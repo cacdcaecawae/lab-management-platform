@@ -225,6 +225,24 @@ cd /srv/lab-management-platform && bash scripts/update.sh v0.2.0   # 不写版�
 
 HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始终带上同一套 `COMPOSE_FILE` 和项目名**。备份、恢复、更新脚本会自己按运行中的网站取；运维 Compose 命令和续期钩子的定时任务要单独写明，不能依赖交互式 shell 的 export。先在已支持本配置的版本上开启 HTTPS，更新脚本在停站前拒绝缺少 HTTPS 配置的目标版本，自动回退只面向支持该覆盖文件的版本。要跨过第一个支持 HTTPS 的版本，须提前安排维护窗口，先备份，手工准备旧版兼容的 TLS 终止/恢复方案（或暂时关闭外部入口，仅在私网恢复），不要自动降级成公开 HTTP。此前在浏览器启用的 HSTS 仍会生效。
 
+### 同一台服务器上的其他站点（可选）
+
+只在 HTTPS 下有。80 / 443 由本站的 web 容器独占，别的静态网站经它按域名分流：容器把宿主的 `/srv/lab-sites`（`.env` 的 `LAB_SITES_ROOT` 可改）只读挂到同一路径，并 include 其中的 `*.conf`。没有这个目录时 Docker 建一个空的，本站照旧。
+
+1. 目录只给装网站的那个用户写：`.conf` 里能写任何 Nginx 指令，等于本站的运维权限。
+   ```bash
+   sudo install -d -o "$USER" -m 755 /srv/lab-sites
+   ```
+2. 每个站点一个 `/srv/lab-sites/<名字>.conf`（自己的 `server` 块，`server_name` 写死），文件放在 `/srv/lab-sites/<名字>/`。
+3. 证书把站点域名加进本站那一张（容器只挂了这一张）：HTTP 挑战由本站的 80 端口应答，续期、续期后重载照旧；站点配置用 `/etc/letsencrypt/live/<HTTPS_DOMAIN>/` 下的证书。
+   ```bash
+   sudo certbot certonly --webroot -w /srv/lab-certbot/www --cert-name "$domain" -d "$domain" -d <站点域名>
+   ```
+4. 改了站点的 `.conf` 先检查再重载（带上同一套 `COMPOSE_FILE`）。**坏的站点配置会让本站的 Nginx 起不来**；更新后起不来时，先把站点的 `.conf` 挪走。
+   ```bash
+   docker compose --env-file .env exec -T web nginx -t && docker compose --env-file .env exec -T web nginx -s reload
+   ```
+
 ### 每日提醒（可选）
 
 按 Asia/Shanghai 的业务日期计算：试件逾期、设备校准、行动项和周五尚未提交的本周周报。周五早上的周报邮件是**提交前提示**，不表示逾期。邮件由“系统管理 → 邮件”配置；`SITE_URL` 可以填写站点 HTTP(S) 地址（不含账号、路径、查询或片段），不填就只写页面路径。修改环境变量后请按部署流程重建 backend 容器。
