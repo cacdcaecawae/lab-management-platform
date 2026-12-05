@@ -28,3 +28,8 @@ server {
     server_name _;
     include /etc/nginx/lab/admin.inc;
 }
+
+# Other static sites on this server (docker-compose.https.yml mounts /srv/lab-sites read-only): one server block per
+# *.conf with its own server_name; an empty directory matches nothing and is fine. A broken file stops this nginx too:
+# run nginx -t before reloading (README "同一台服务器上的其他站点").
+include /srv/lab-sites/*.conf;
