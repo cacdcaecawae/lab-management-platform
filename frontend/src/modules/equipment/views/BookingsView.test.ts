@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
+import FullCalendar from '@fullcalendar/vue3'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { bookingFilters, listQuery } from '../bookingScope'
+import BookingDevicePicker from '../components/BookingDevicePicker.vue'
 import type { Booking, Equipment } from '@/api/types'
 import BookingsView from './BookingsView.vue'
 
@@ -58,7 +60,6 @@ function mountBookings() {
     global: {
       plugins: [ElementPlus],
       stubs: {
-        FullCalendar: { template: '<div />', methods: { getApi: () => ({ gotoDate: vi.fn(), refetchEvents: vi.fn() }) } },
         BookingFormDialog: true,
         BookingList: true,
         RouterLink: { template: '<a><slot /></a>' },
@@ -154,6 +155,35 @@ it('keeps the most recently linked booking when the previous detail arrives late
   await flushPromises()
   expect(wrapper.text()).toContain('后选的预约')
   expect(wrapper.text()).not.toContain('采集波形')
+  wrapper.unmount()
+})
+
+it('repaints existing events when the directory arrives without changing the filter or querying again', async () => {
+  route.query = { equipment: '2' }
+  let finish!: (result: unknown) => void
+  equipmentMock.list.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const device = { ...startedBooking.equipment, id: 2, code: 'EQ-02' }
+  bookingsMock.list.mockResolvedValue([
+    { ...startedBooking, id: 1, equipment: device },
+    { ...startedBooking, id: 2, equipment: device, user: { id: 3, name: '学生乙' } },
+    { ...startedBooking, id: 3, equipment: device, kind: 'maintenance' },
+  ])
+  const wrapper = mountBookings()
+  await flushPromises()
+  const calendar = wrapper.getComponent(FullCalendar).vm.getApi()
+  const picker = wrapper.getComponent(BookingDevicePicker)
+  const fallback = picker.props('colorOf')(device.id)
+  expect(calendar.getEventById('1')?.borderColor).toBe(fallback)
+  finish({ results: [startedBooking.equipment, device] })
+  await flushPromises()
+  const color = picker.props('colorOf')(device.id)
+  expect(color).not.toBe(fallback)
+  for (const id of ['1', '2', '3']) expect(calendar.getEventById(id)?.borderColor).toBe(color)
+  expect(calendar.getEventById('1')?.backgroundColor).toBe(color)
+  expect(calendar.getEventById('2')?.backgroundColor).toMatch(/^rgb\(/)
+  expect(calendar.getEventById('3')?.backgroundColor).toBe('')
+  expect(bookingsMock.list).toHaveBeenCalledTimes(1)
+  expect(replace).not.toHaveBeenCalled()
   wrapper.unmount()
 })
 

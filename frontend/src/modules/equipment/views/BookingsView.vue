@@ -76,6 +76,30 @@ if (window.matchMedia('(max-width: 768px)').matches && !listing.value) {
 const GRACE_MS = 5 * 60_000
 const narrow = window.matchMedia('(max-width: 768px)').matches
 
+function eventColors(booking: Booking) {
+  const color = colorOf(booking.equipment.id)
+  if (booking.kind === 'maintenance') return { borderColor: color }
+  return {
+    borderColor: color,
+    backgroundColor: booking.user.id === auth.user?.id ? color : tint(color),
+  }
+}
+
+// Bookings can arrive before the directory. Repaint existing events without touching the route or fetching again.
+watch(equipment, () => {
+  const cal = api()
+  if (!cal) return
+  cal.batchRendering(() => {
+    for (const event of cal.getEvents()) {
+      const booking = event.extendedProps.booking as Booking | undefined
+      if (!booking) continue
+      const { borderColor, backgroundColor } = eventColors(booking)
+      if (event.borderColor !== borderColor) event.setProp('borderColor', borderColor)
+      if (backgroundColor && event.backgroundColor !== backgroundColor) event.setProp('backgroundColor', backgroundColor)
+    }
+  })
+}, { flush: 'post' })
+
 async function fetchEvents(info: EventSourceFuncArg): Promise<EventInput[]> {
   if (listing.value || (!scope.value.equipment && multi.value?.length === 0)) return []
   try {
@@ -85,7 +109,6 @@ async function fetchEvents(info: EventSourceFuncArg): Promise<EventInput[]> {
     return list
       .filter((b) => !selected || selected.has(b.equipment.id))
       .map((b) => {
-        const color = colorOf(b.equipment.id)
         const own = b.user.id === auth.user?.id
         const maint = b.kind === 'maintenance'
         return {
@@ -94,8 +117,7 @@ async function fetchEvents(info: EventSourceFuncArg): Promise<EventInput[]> {
           start: b.start_at,
           end: b.end_at,
           classNames: [maint ? 'ev-maint' : own ? 'ev-mine' : 'ev-other'],
-          backgroundColor: maint ? undefined : own ? color : tint(color),
-          borderColor: color,
+          ...eventColors(b),
           textColor: maint ? undefined : own ? '#fff' : '#1d1d1f',
           extendedProps: { booking: b },
         }

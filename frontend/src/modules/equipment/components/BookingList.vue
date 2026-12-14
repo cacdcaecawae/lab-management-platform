@@ -88,7 +88,7 @@ const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end
 .zone-note {
   margin: 0 0 8px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--el-font-size-small);
 }
 .project :deep(.el-tag__content) {
   overflow: hidden;
