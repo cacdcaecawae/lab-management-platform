@@ -39,6 +39,7 @@ from .serializers import (
     PurchaseDetailSerializer,
     PurchaseSerializer,
     ReimbursementSerializer,
+    check_reimbursement_version,
     ReviewSerializer,
 )
 
@@ -523,7 +524,7 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
         return filter_reimbursements(reimbursements, self.request.query_params)
 
     def lock(self):
-        return Reimbursement.objects.select_for_update().get(pk=self.get_object().pk)
+        return get_object_or_404(self.scoped().select_for_update(of=("self",)), pk=self.get_object().pk)
 
     def check_writer(self, reimbursement):
         if not (reimbursement.owner_id == self.request.user.id or is_manager(self.request.user)):
@@ -541,7 +542,8 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
             serializer = self.get_serializer(reimbursement, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
-        return Response(self.get_serializer(self.get_queryset().get(pk=reimbursement.pk)).data)
+            # Return the version saved here. The dialog may immediately hand this version to finance.
+            return Response(self.get_serializer(self.get_queryset().get(pk=reimbursement.pk)).data)
 
     def destroy(self, request, *args, **kwargs):
         with transaction.atomic():
@@ -558,8 +560,8 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
         target = AdvanceSerializer(data=request.data)
         target.is_valid(raise_exception=True)
         with transaction.atomic():
-            reimbursement = self.move(self.lock(), target.validated_data["status"])
-        return Response(self.get_serializer(self.get_queryset().get(pk=reimbursement.pk)).data)
+            reimbursement = self.move(self.lock(), target.validated_data["status"], target.validated_data.get("updated_at_seen"))
+            return Response(self.get_serializer(self.get_queryset().get(pk=reimbursement.pk)).data)
 
     @action(detail=False, methods=["post"], url_path="batch-advance")
     def batch_advance(self, request):
@@ -568,6 +570,7 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
         body = BatchAdvanceSerializer(data=request.data)
         body.is_valid(raise_exception=True)
         target = body.validated_data["status"]
+        seen = body.validated_data.get("updated_at_seen", {})
         if target == R.PAID and not is_manager(request.user):
             raise PermissionDenied("只有管理员可以批量标到账")
         done, failed = [], []
@@ -581,16 +584,17 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
                         failed.append({"id": pk, "code": "", "reason": "不存在或无权查看"})
                         continue
                     code = row.code
-                    self.move(row, target)
+                    self.move(row, target, seen.get(str(pk)))
                 done.append(pk)
             except (PermissionDenied, Conflict, ValidationError) as exc:
                 failed.append({"id": pk, "code": code, "reason": first_message(exc.detail)})
         return Response({"done": done, "failed": failed})
 
-    def move(self, reimbursement, target):
+    def move(self, reimbursement, target, seen):
         """Check and apply one status change to a locked row; notify its owner when someone else did it."""
         request = self.request
         self.check_writer(reimbursement)
+        check_reimbursement_version(reimbursement, seen)
         current = reimbursement.status
         if (current, target) not in {(R.PENDING, R.SUBMITTED), (R.SUBMITTED, R.PAID), (R.SUBMITTED, R.PENDING)}:
             raise Conflict(f"不能从“{R(current).label}”改为“{R(target).label}”", code="invalid_state")
