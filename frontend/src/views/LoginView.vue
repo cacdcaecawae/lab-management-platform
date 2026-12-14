@@ -80,7 +80,7 @@ onBeforeUnmount(() => bar?.disconnect())
           <div class="pic"><HomeApps /></div>
           <h2>课题组的日常事务，一个平台管清楚</h2>
           <p>
-            项目进展、设备预约、耗材和试样、周报与组会、采购与报销，都在这里办。个人的记录只有本人、导师和管理员看得到。电脑和手机上都能用。
+            项目进展、设备预约、耗材和试样、周报与组会、采购与报销，都在这里办。你的周报只有你和本组导师能看。电脑和手机上都能用。
           </p>
         </article>
       </section>
@@ -244,6 +244,7 @@ h1 {
 }
 .pic {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   height: 262px;
 }

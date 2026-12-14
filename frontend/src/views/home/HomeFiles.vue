@@ -62,4 +62,14 @@ svg {
     transform: scale(0.62);
   }
 }
+@media (max-width: 360px) {
+  .files {
+    transform: scale(0.52);
+  }
+}
+@media (max-width: 300px) {
+  .files {
+    transform: scale(0.44);
+  }
+}
 </style>

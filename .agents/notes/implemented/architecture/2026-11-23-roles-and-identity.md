@@ -35,6 +35,8 @@ Status: implemented
 
 ### 权限（`backend/core/permissions.py`）
 
+[首页与搜索复核](../bug-fix/2026-12-14-home-visibility-copy.md)记录了两名作者、本组导师、学生管理员和外组管理员的实际可见范围。
+
 | 能力 | 谁有 | 实现 |
 |---|---|---|
 | 看全组的实验记录、处理记录、数据集、周报；退回实验记录；批阅周报；未交名单；周报汇总和导出 | 导师 | `scope_private()`、`IsAdvisor` |
