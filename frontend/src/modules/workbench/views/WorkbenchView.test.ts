@@ -32,6 +32,7 @@ const names = {
   workbench: '/', specimens: '/specimens', 'specimen-detail': '/specimens/:id',
   equipment: '/equipment', 'equipment-detail': '/equipment/:id', 'report-new': '/reports/new',
   reports: '/reports', experiments: '/experiments', bookings: '/bookings', consumables: '/consumables',
+  'project-detail': '/projects/:id',
   runs: '/runs', 'run-edit': '/runs/:id', purchases: '/purchases', 'purchase-detail': '/purchases/:id', members: '/members',
   reimbursements: '/reimbursements', projects: '/projects', meetings: '/meetings', 'purchase-reviews': '/purchases/reviews',
 }
@@ -48,6 +49,27 @@ async function setup(path: string, data = base) {
   vi.stubGlobal('fetch', fetch)
   return { fetch, router, global: { plugins: [ElementPlus, createPinia(), router] } }
 }
+
+it('marks the previous day overdue in Shanghai, including a task just past midnight', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-12-31T16:00:00Z'))
+    const tasks = ['2026-12-31', '2027-01-01', null].map((due_date, id) => ({
+      id, title: '测试任务', due_date, status: 'todo' as const, project: { id: 1, name: '新项目' },
+    }))
+    const { global } = await setup('/', { ...base, my: { ...base.my, tasks } })
+    const wrapper = mount(WorkbenchView, { global })
+    await flushPromises()
+    const rows = wrapper.findAll('a[href="/projects/1?tab=tasks"]').map((link) => link.text())
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toContain('2026-12-31，已逾期')
+    expect(rows[1]).toContain('2027-01-01')
+    expect(rows.slice(1).join('')).not.toContain('已逾期')
+    wrapper.unmount()
+  } finally {
+    vi.useRealTimers()
+  }
+})
 
 it('shows actual totals and links each reminder to its matching filter', async () => {
   const { global } = await setup('/', {

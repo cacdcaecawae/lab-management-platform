@@ -5,7 +5,7 @@ import { ArrowRight, Plus } from '@element-plus/icons-vue'
 import { dashboardApi } from '@/modules/workbench/api'
 import type { Dashboard } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { formatMoney, formatPeriod, toDateStr } from '@/utils/format'
+import { formatMoney, formatPeriod, labDate, toDateStr } from '@/utils/format'
 import { showError } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
 
@@ -13,6 +13,8 @@ const auth = useAuthStore()
 const data = ref<Dashboard | null>(null)
 const loading = ref(true)
 const todayStr = toDateStr(new Date())
+const deadlineDate = labDate()
+const pastDue = (item: { due_date: string | null }) => !!item.due_date && item.due_date < deadlineDate
 const today = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 
 dashboardApi
@@ -102,9 +104,9 @@ const kinds = computed<Kind[]>(() => {
       })),
     },
     {
-      type: '行动项', count: my.action_items.length, to: { name: 'meetings', query: { tab: 'actions', owner: me } }, alert: my.action_items.some((a) => a.due_date && a.due_date < todayStr),
+      type: '行动项', count: my.action_items.length, to: { name: 'meetings', query: { tab: 'actions', owner: me } }, alert: my.action_items.some(pastDue),
       rows: my.action_items.map((a) => {
-        const late = !!a.due_date && a.due_date < todayStr
+        const late = pastDue(a)
         return {
           key: a.id, to: { name: 'meeting-detail', params: { id: a.meeting.id } }, text: a.content,
           hint: a.due_date ? `${a.due_date} 截止${late ? '，已逾期' : ''}` : `${a.meeting.date} 组会`, late,
@@ -112,11 +114,14 @@ const kinds = computed<Kind[]>(() => {
       }),
     },
     {
-      type: '任务', count: my.tasks?.length ?? 0, to: { name: 'projects' },
-      rows: (my.tasks ?? []).map((t) => ({
-        key: t.id, to: { name: 'project-detail', params: { id: t.project.id }, query: { tab: 'tasks' } }, text: t.title,
-        hint: t.due_date ? `${t.project.name} · ${t.due_date}` : t.project.name,
-      })),
+      type: '任务', count: my.tasks?.length ?? 0, to: { name: 'projects' }, alert: my.tasks?.some(pastDue),
+      rows: (my.tasks ?? []).map((t) => {
+        const late = pastDue(t)
+        return {
+          key: t.id, to: { name: 'project-detail', params: { id: t.project.id }, query: { tab: 'tasks' } }, text: t.title,
+          hint: t.due_date ? `${t.project.name} · ${t.due_date}${late ? '，已逾期' : ''}` : t.project.name, late,
+        }
+      }),
     },
   )
   if (d.manager) {
@@ -149,8 +154,8 @@ const kinds = computed<Kind[]>(() => {
         type: '校准到期', count: m.calibration_due_count, to: { name: 'equipment', query: { calibration_within: '30' } },
         rows: m.calibration_due.map((e) => ({
           key: e.id, to: { name: 'equipment-detail', params: { id: e.id } }, code: e.code, text: e.name,
-          hint: `${e.calibration_due} ${e.calibration_due < todayStr ? '已过期' : '到期'}`,
-          late: e.calibration_due < todayStr,
+          hint: `${e.calibration_due} ${e.calibration_due < deadlineDate ? '已过期' : '到期'}`,
+          late: e.calibration_due < deadlineDate,
         })),
       },
       {
@@ -161,8 +166,8 @@ const kinds = computed<Kind[]>(() => {
         type: '批次到期', count: m.expiring_batches?.length ?? 0, to: { name: 'consumables', query: { expiring_within: '30' } },
         rows: (m.expiring_batches ?? []).map((b) => ({
           key: b.id, to: { name: 'consumables', query: { expiring_within: '30' } }, text: `${b.consumable__name} · ${b.batch_no}`,
-          hint: `${b.expires_on} ${b.expires_on < todayStr ? '已过期' : '到期'} · 库存 ${b.stock}`,
-          late: b.expires_on < todayStr,
+          hint: `${b.expires_on} ${b.expires_on < deadlineDate ? '已过期' : '到期'} · 库存 ${b.stock}`,
+          late: b.expires_on < deadlineDate,
         })),
       },
     )
@@ -265,6 +270,7 @@ function drag(e: PointerEvent) {
       <div>
         <h1 class="hello">你好，{{ auth.user?.name || auth.user?.username }}</h1>
         <p class="sub">{{ today }}<template v-if="data"> · {{ summary }}</template></p>
+        <p v-if="todayStr !== deadlineDate" class="sub">期限按北京时间 {{ deadlineDate }} 判断</p>
       </div>
       <el-button v-if="!auth.isAdvisor" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
     </header>

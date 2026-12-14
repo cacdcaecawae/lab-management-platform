@@ -71,3 +71,9 @@
 2026-11-19 在集成提交 `e37d56d` 上，10 个合成 Chromium 场景全部通过，涵盖实验、周报、登录与改密回跳、成员、处理记录、组会、成果、知识库、试件筛选和 390×844 窄屏。运行记录保留各作业的断言结果，合成证据附件保留 3 天。[集成浏览器验证](https://github.com/cacdcaecawae/lab-management-platform/actions/runs/44661844878)
 
 本机隔离实例另用管理员、运维和学生走通 12 条页面路径；证据在 `backend/var/verify-evidence/2026-11-19-pr-integration/`。窄屏只验证合成账号的菜单页，实体设备和纸质标签仍待现场验证。
+
+### 跨时区期限
+
+| 功能 | 结果 | 验证时间与分支 |
+| --- | --- | --- |
+| [试件](./specimens.md)、[耗材](./consumables.md)、[项目任务](./project-tasks.md)、[组会](./meetings.md) | 北京、悉尼、蒂华纳查看同一批合成记录，逾期与过期标记一致。逾期行动项完成后移出筛选结果 | 2026-12-14，`feat/deadline-local-days`，Chromium 390、820、1440 宽 |

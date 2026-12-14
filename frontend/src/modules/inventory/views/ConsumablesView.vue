@@ -14,7 +14,7 @@ import { useLiveSearch } from '@/composables/useLiveSearch'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { suggest, useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
-import { TXN_KIND_LABELS, formatTime, toDateStr } from '@/utils/format'
+import { TXN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -31,9 +31,9 @@ const routeExpiry = () => route?.query.expiring_within === '30' ? 30 : ''
 const filters = reactive({ item: routeItem(), search: '', category: '', location: '', low: routeLow(), expiring_within: routeExpiry() })
 watch(routeLow, (low) => { filters.low = low })
 watch(routeExpiry, (days) => { filters.expiring_within = days })
-const dates = (d: string) => new Date(d + 'T00:00:00')
+const today = labDate()
 const expiry = (d: string) => {
-  const remaining = Math.round((+dates(d) - +dates(toDateStr(new Date()))) / 86_400_000)
+  const remaining = (Date.parse(d) - Date.parse(today)) / 86_400_000
   if (remaining < 0) return { type: 'danger', note: '已过期' } as const
   if (remaining <= 30) return { type: 'warning', note: remaining ? `${remaining} 天后到期` : '今天到期' } as const
   return { type: 'info', note: '' } as const
