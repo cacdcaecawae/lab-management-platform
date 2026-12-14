@@ -24,6 +24,7 @@ import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import AttachmentList from '@/components/AttachmentList.vue'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import { Download, Setting } from '@element-plus/icons-vue'
@@ -346,7 +347,7 @@ async function editFinanceEmail() {
         <el-option v-for="(label, k) in CATEGORY_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
       <el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" placeholder="全部月份" class="month" />
-      <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="发生日期从" end-placeholder="到" />
+      <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="发生日期从" end-placeholder="到" />
       <el-select v-model="filters.fund" placeholder="全部经费" clearable filterable aria-label="经费来源">
         <el-option v-for="f in funds" :key="f.id" :label="`${f.code} ${f.name}`" :value="f.id" />
       </el-select>

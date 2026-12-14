@@ -70,6 +70,8 @@ Status: implemented
 
 ## Consequences
 
+共用工具栏在手机上折叠时显示已选条件，分页与日期范围也适配窄屏。见[手机列表调整](../bug-fix/2026-12-14-phone-list-navigation.md)。
+
 - 以后换风格只改 `theme.css` 和三个共用组件；新页面照 `DESIGN.md` 写，走样的写法会被源码检查拦下。代价是共用组件要随 Element Plus 升级一起看（`FormDialog` 用了 `el-dialog` 暴露的 `handleClose`）。
 - 设备台账没有"预约日历"按钮了，走菜单"设备预约"；成果导出多点一下下拉。
 - 没有铃铛弹层了，看通知要进"通知"页（菜单第二项）；品牌名"课题组管理"不再出现在侧栏，只在登录页和浏览器标签上。

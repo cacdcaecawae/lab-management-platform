@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
-import { h, nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import { h, nextTick, ref } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus, { ElCheckbox, ElDatePicker, ElOption, ElSelect } from 'element-plus'
 import PageToolbar from '@/components/PageToolbar.vue'
 import { labelTableCells, pageHeaders, phone, topBarOwner } from './phone'
 
@@ -42,6 +42,45 @@ it('on a phone the first toolbar of a list page moves its buttons to the top bar
   pageHeaders.value = 1 // a detail page: no top bar, the buttons stay in the card
   await nextTick()
   expect(document.querySelector('#phone-actions')!.textContent).toBe('')
+})
+
+it('describes the selected labels and dates when folded, never placeholders or the visible search text', async () => {
+  phone.value = true
+  const active = ref(true)
+  const wrapper = mount(PageToolbar, {
+    global: { plugins: [ElementPlus] },
+    slots: {
+      default: () => [
+        h('input', { value: '输入内容' }),
+        h(ElSelect, { modelValue: active.value ? 42 : '', placeholder: '全部设备' }, {
+          default: () => h(ElOption, { label: '设备甲', value: 42 }),
+        }),
+        h(ElCheckbox, { modelValue: active.value }, () => '只看我的'),
+        h(ElDatePicker, {
+          type: 'daterange', valueFormat: 'YYYY-MM-DD', singlePanel: true,
+          modelValue: active.value ? ['2026-11-28', '2026-12-02'] : null,
+        }),
+      ],
+    },
+  })
+  await flushPromises()
+  const text = '设备甲 · 只看我的 · 2026-11-28 至 2026-12-02'
+  expect(wrapper.find('.filter-values').text()).toBe(text)
+  expect(wrapper.find('.filters-toggle').attributes('aria-description')).toBe(text)
+  await wrapper.find('.filters-toggle').trigger('click')
+  expect(wrapper.find('.filter-values').exists()).toBe(false)
+  active.value = false
+  await flushPromises()
+  await wrapper.find('.filters-toggle').trigger('click')
+  await flushPromises()
+  expect(wrapper.find('.filter-values').exists()).toBe(false)
+  active.value = true
+  await flushPromises()
+  expect(wrapper.find('.filter-values').text()).toBe(text)
+  phone.value = false
+  await nextTick()
+  expect(wrapper.find('.filters-toggle').exists()).toBe(false)
+  wrapper.unmount()
 })
 
 it('folds the dropdown filters behind 筛选 on a phone, except single chips and non-foldable toolbars', async () => {

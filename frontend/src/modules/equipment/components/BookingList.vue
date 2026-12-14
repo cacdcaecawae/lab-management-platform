@@ -5,6 +5,7 @@ import { bookingsApi } from '../api'
 import type { Booking, Equipment } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { BOOKING_KIND_LABELS, CONDITION_LABELS, formatPeriod } from '@/utils/format'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 
 // The bookings page's 列表: every booking, newest first, paged (the calendar only fetches the weeks on screen).
@@ -36,7 +37,7 @@ const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end
     <el-select v-model="filters.equipment" placeholder="全部设备" aria-label="设备" clearable filterable>
       <el-option v-for="e in props.equipment" :key="e.id" :label="`${e.code} ${e.name}`" :value="e.id" />
     </el-select>
-    <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期从" end-placeholder="到" />
+    <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="开始日期从" end-placeholder="到" />
   </PageToolbar>
   <el-table v-loading="loading" :data="items" empty-text="暂无预约" row-class-name="clickable" @row-click="(row: Booking) => emit('open', row)">
     <el-table-column label="时间" min-width="190">
