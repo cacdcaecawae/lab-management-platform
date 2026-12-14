@@ -601,7 +601,7 @@ async function editFinanceEmail() {
 }
 .secondary {
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--el-font-size-small);
   line-height: 1.5;
 }
 .missing {
