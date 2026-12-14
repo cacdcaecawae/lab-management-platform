@@ -2,6 +2,8 @@
 
 按开发手册分期，每期完成集成验收后再开始下一期。AI 模块不在范围内（[原 D2](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)）。
 
+2026-12-14 的[跨模块复查清单](../.claude/skills/verify-lab/features/module-walkthrough.md)按业务列出本轮 PR、已走通的流程与现场待验项。不同分支的测试范围见[验收记录](../.agents/notes/implemented/testing/2026-12-14-module-walkthrough.md)。独立分支和临时副本的结果不表示已发版。
+
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
 ## 第一期：可运行的完整闭环（完成）
