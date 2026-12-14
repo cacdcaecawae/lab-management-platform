@@ -10,6 +10,8 @@ import zhCnLocale from '@fullcalendar/core/locales/zh-cn'
 import type { CalendarOptions, DatesSetArg, EventInput, EventSourceFuncArg } from '@fullcalendar/core'
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import { bookingsApi, equipmentApi } from '../api'
+import { bookingFilters, listQuery } from '../bookingScope'
+import BookingDevicePicker from '../components/BookingDevicePicker.vue'
 import { projectsApi } from '@/modules/projects/api'
 import type { Booking, Condition } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
@@ -31,46 +33,57 @@ const projects = useOptions(() => projectsApi.list({ status: 'active', page_size
 
 // Each device keeps one colour (by its place in the list). Its bookings use it: solid for one's own, tinted for others.
 const PALETTE = ['#0071e3', '#1f7a35', '#a34a00', '#7a3fbf', '#00796b', '#b0336b', '#3f51b5', '#795548']
-const colorOf = (id: number) => PALETTE[Math.max(0, equipment.value.findIndex((e) => e.id === id)) % PALETTE.length]
+const colors = computed(() => new Map(equipment.value.map((e, i) => [e.id, PALETTE[i % PALETTE.length]])))
+const colorOf = (id: number) => colors.value.get(id) ?? PALETTE[0]
 const tint = (hex: string) => {
   const n = parseInt(hex.slice(1), 16)
   const mix = (c: number) => Math.round(c * 0.14 + 255 * 0.86)
   return `rgb(${mix(n >> 16)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`
 }
 
-// Devices ticked in the side list: all of them, or only the one the equipment page linked to (?equipment=).
-const linked = route.query.equipment ? Number(route.query.equipment) : null
-const shown = ref<number[]>([])
-watch(equipment, (list) => (shown.value = list.some((e) => e.id === linked) ? [linked as number] : list.map((e) => e.id)), {
-  once: true,
+// A linked device goes straight into both queries, even while the directory is loading.
+// Keep a multi-selection local to the calendar: the list accepts a single equipment id.
+const listing = computed(() => route.query.view === 'list')
+const scope = computed(() => bookingFilters(route.query))
+const projectName = computed(() => projects.value.find((p) => p.id === scope.value.project)?.name)
+const multi = ref<number[] | null>(null)
+watch(() => scope.value.equipment, () => {
+  if (listing.value) multi.value = null
 })
-// Phones: the page opens on the working day, 08:00 at the top (the night and the device list are above it); once,
-// after the device list has its height.
-if (window.matchMedia('(max-width: 768px)').matches) {
-  watch(equipment, () => nextTick(() => document.querySelector('.calendar .fc-timegrid-slot[data-time="08:00:00"]')?.scrollIntoView({ block: 'start' })), {
-    once: true,
-  })
+const shown = computed<number[]>({
+  get: () => scope.value.equipment ? [scope.value.equipment] : multi.value ?? equipment.value.map((e) => e.id),
+  set(ids) {
+    multi.value = ids.length === 1 || ids.length === equipment.value.length ? null : ids
+    void router.replace({ query: { ...route.query, equipment: ids.length === 1 ? ids[0] : undefined } })
+  },
+})
+const only = computed(() => shown.value.length === 1 ? equipment.value.find((e) => e.id === shown.value[0]) : undefined)
+const mineOnly = computed<1 | ''>({
+  get: () => scope.value.mine,
+  set: (mine) => { void router.replace({ query: { ...route.query, mine: mine || undefined } }) },
+})
+watch([() => scope.value.equipment, multi, mineOnly, listing], () => {
+  if (!listing.value) api()?.refetchEvents()
+})
+// A phone opens on the working day, with 08:00 below the sticky header. Do not scroll a linked list.
+if (window.matchMedia('(max-width: 768px)').matches && !listing.value) {
+  watch(equipment, () => nextTick(() => {
+    if (!listing.value) document.querySelector('.calendar .fc-timegrid-slot[data-time="08:00:00"]')?.scrollIntoView({ block: 'start' })
+  }), { once: true })
 }
-const allShown = computed(() => equipment.value.length > 0 && shown.value.length === equipment.value.length)
-const toggleAll = (on: boolean | string | number) => (shown.value = on ? equipment.value.map((e) => e.id) : [])
-const mineOnly = ref<1 | ''>('')
-const only = computed(() => (shown.value.length === 1 ? equipment.value.find((e) => e.id === shown.value[0]) : undefined))
-watch([shown, mineOnly], () => {
-  router.replace({ query: only.value ? { equipment: only.value.id } : {} }) // also drops ?booking
-  api()?.refetchEvents()
-})
 
 // The API accepts a start up to 5 minutes in the past (form-filling time); the calendar only offers future slots.
 const GRACE_MS = 5 * 60_000
 const narrow = window.matchMedia('(max-width: 768px)').matches
 
 async function fetchEvents(info: EventSourceFuncArg): Promise<EventInput[]> {
+  if (listing.value || (!scope.value.equipment && multi.value?.length === 0)) return []
   try {
-    const query = { from: info.start.toISOString(), to: info.end.toISOString(), equipment: only.value?.id ?? ('' as const), mine: mineOnly.value }
+    const query = { from: info.start.toISOString(), to: info.end.toISOString(), equipment: scope.value.equipment, mine: mineOnly.value }
+    const selected = multi.value && !scope.value.equipment ? new Set(multi.value) : null
     const list = await bookingsApi.list(query)
-    const hidden = new Set(equipment.value.map((e) => e.id).filter((id) => !shown.value.includes(id)))
     return list
-      .filter((b) => !hidden.has(b.equipment.id))
+      .filter((b) => !selected || selected.has(b.equipment.id))
       .map((b) => {
         const color = colorOf(b.equipment.id)
         const own = b.user.id === auth.user?.id
@@ -99,12 +112,22 @@ const UNIT: Record<string, string> = { dayGridMonth: '月', timeGridWeek: '周',
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
 const view = ref<string>(narrow ? 'timeGridDay' : 'timeGridWeek')
 // 列表 (also ?view=list from the workbench) hides the calendar but keeps it, so switching back keeps its week.
-const listing = ref(route.query.view === 'list')
 const list = ref<InstanceType<typeof BookingList>>()
 const refresh = () => (listing.value ? list.value?.load() : api()?.refetchEvents())
-function switchView(v: string) {
-  listing.value = v === 'list'
-  if (!listing.value) void nextTick(() => api()?.changeView(v))
+let previousList = bookingFilters({})
+async function switchView(v: string) {
+  const { mine, equipment } = scope.value
+  if (v === 'list') {
+    await router.replace({ query: listQuery({ ...previousList, mine, equipment }) })
+    return
+  }
+  if (listing.value) {
+    previousList = scope.value
+    await router.replace({ query: { mine: mine || undefined, equipment: equipment || undefined } })
+    await nextTick()
+  }
+  if (v === view.value) api()?.updateSize()
+  else api()?.changeView(v)
 }
 const title = ref('')
 const day = ref(new Date())
@@ -164,6 +187,11 @@ function onSaved() {
 
 // ---- booking detail: cancel / usage report ----
 const detail = ref<Booking | null>(null)
+watch(detail, (current, previous) => {
+  if (!current && previous && route.query.booking === String(previous.id)) {
+    void router.replace({ query: { ...route.query, booking: undefined } })
+  }
+})
 const detailOpen = computed({ get: () => !!detail.value, set: (v) => !v && (detail.value = null) })
 const mine = computed(() => detail.value?.user.id === auth.user?.id)
 const started = computed(() => !!detail.value && new Date(detail.value.start_at).getTime() <= Date.now())
@@ -193,12 +221,16 @@ watch(detail, (b) => {
 // already open (the view is reused).
 watch(
   () => route.query.booking,
-  (id) => {
+  (id, _, onCleanup) => {
     if (typeof id !== 'string' || !id) return
+    let active = true
+    const previous = detail.value
+    onCleanup(() => { active = false })
     bookingsApi.get(Number(id)).then((b) => {
+      if (!active || detail.value !== previous) return
       detail.value = b
       api()?.gotoDate(b.start_at)
-    }, showError)
+    }, (e) => { if (active && detail.value === previous) showError(e) })
   },
   { immediate: true },
 )
@@ -296,25 +328,14 @@ async function submitReport() {
         :closable="false"
         class="status-alert"
       />
-      <BookingList v-if="listing" ref="list" :equipment="equipment" @open="(b) => (detail = b)" />
+      <p v-if="listing && multi" class="muted">列表可按单台设备筛选。返回日历可继续查看之前勾选的设备。</p>
+      <BookingList v-if="listing" ref="list" :equipment="equipment" :project-name="projectName" @open="(b) => (detail = b)" />
       <FullCalendar v-show="!listing" ref="calendar" class="calendar" :options="options" />
     </el-card>
 
     <el-card v-if="!listing" class="card side">
       <el-date-picker-panel class="mini" :model-value="day" :border="false" @update:model-value="jump" />
-      <div class="side-head">
-        <span>设备</span>
-        <el-checkbox v-model="mineOnly" :true-value="1" false-value="">只看我的</el-checkbox>
-      </div>
-      <el-checkbox :model-value="allShown" :indeterminate="shown.length > 0 && !allShown" @change="toggleAll">全部设备</el-checkbox>
-      <el-checkbox-group v-model="shown" class="devices" aria-label="显示哪些设备">
-        <el-checkbox v-for="e in equipment" :key="e.id" :value="e.id">
-          <span class="swatch" :style="{ background: colorOf(e.id) }" />
-          <span class="code">{{ e.code }}</span> {{ e.name }}
-          <span v-if="e.status !== 'available'" class="muted">· {{ STATUS[e.status].label }}</span>
-        </el-checkbox>
-      </el-checkbox-group>
-      <p v-if="!equipment.length" class="muted">暂无设备</p>
+      <BookingDevicePicker v-model="shown" v-model:mine="mineOnly" :equipment="equipment" :color-of="colorOf" />
     </el-card>
   </div>
 
@@ -427,36 +448,6 @@ async function submitReport() {
 .mini :deep(.el-date-table td) {
   width: auto;
 }
-.side-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-top: 8px;
-  border-top: 1px solid var(--lab-border);
-  font-weight: 600;
-}
-.devices {
-  display: flex;
-  flex-direction: column;
-}
-.devices .el-checkbox {
-  height: auto;
-  min-height: 30px;
-  margin-right: 0;
-  white-space: normal;
-}
-/* a ticked device is a choice, not a link: keep its name black */
-.side :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
-  color: var(--lab-text);
-}
-.swatch {
-  display: inline-block;
-  width: 10px;
-  height: 10px;
-  margin-right: 6px;
-  border-radius: 3px;
-  vertical-align: -1px;
-}
 .cal-title {
   margin-left: 8px;
   font-size: 16px;
@@ -468,17 +459,6 @@ async function submitReport() {
 @media (max-width: 768px) {
   .view-switch {
     margin-left: 0;
-  }
-  /* the devices above the calendar, not after its 24 hours; jumping to a date is the 月 view's */
-  .side {
-    order: -1;
-  }
-  .mini {
-    display: none;
-  }
-  .side-head {
-    padding-top: 0;
-    border-top: 0;
   }
   /* scrolled to 08:00 (script): stop under the top bar (52px) and the sticky day header (53px) */
   .calendar :deep(.fc-timegrid-slot) {
@@ -558,6 +538,10 @@ async function submitReport() {
   }
   .side {
     position: static;
+    order: -1;
+  }
+  .mini {
+    display: none;
   }
 }
 .report-thumb {
