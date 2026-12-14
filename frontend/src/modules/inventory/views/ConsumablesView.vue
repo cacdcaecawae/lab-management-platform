@@ -42,7 +42,13 @@ const keyword = useLiveSearch(filters)
 // 耗材 / 流水 (?tab=ledger; ?project= from a project's 资产 filters the ledger)
 const tab = ref(route?.query.tab === 'ledger' ? 'ledger' : 'items')
 const ledgerProject = Number(route?.query.project) || ''
-watch(tab, (t) => void router?.replace({ query: t === 'ledger' ? { tab: 'ledger' } : {} }))
+watch(tab, (t) => void router?.replace({
+  query: {
+    tab: t === 'ledger' ? 'ledger' : undefined,
+    project: route?.query.project,
+    purchase: route?.query.purchase,
+  },
+}))
 // Labels (managers): tick rows, print; each label's code opens 领用 of that consumable (?item=&scan=1).
 const selected = ref<number[]>([])
 const printSelected = () => router?.push({ name: 'labels', query: { type: 'consumable', ids: selected.value.join(',') } })
@@ -152,8 +158,38 @@ function resetCounted() {
 // the safety stock.
 const orderMore = (c: Consumable) =>
   router?.push({ name: 'purchase-new', query: { name: c.name, spec: c.spec, quantity: Math.max(1, c.safety_stock * 2 - c.stock) } })
-// ?purchase=&code= : 入库到耗材 on an arrived purchase request; the stock-in form starts with it chosen.
-const stockFor = Number(route?.query.purchase) ? { id: Number(route?.query.purchase), code: String(route?.query.code ?? ''), purpose: '' } : null
+// 入库到耗材: both the banner and the form use the verified request, even beyond the first page of options.
+const purchase = computed(() => auth.isManager ? route?.query.purchase : undefined)
+const stockFor = ref<(PurchaseRef & { purpose: string }) | null>(null)
+const purchaseError = ref('')
+const retry = ref(0)
+watch([purchase, retry], async ([source], _, onCleanup) => {
+  stockFor.value = null
+  purchaseError.value = ''
+  if (!source) return
+  const id = Number(source)
+  if (typeof source !== 'string' || !/^\d+$/.test(source) || !Number.isSafeInteger(id) || id < 1) {
+    purchaseError.value = '采购链接无效'
+    return
+  }
+  let active = true
+  onCleanup(() => { active = false })
+  try {
+    const order = await purchasesApi.get(id)
+    if (!active) return
+    if (order.status !== 'arrived') {
+      purchaseError.value = '这笔采购尚未到货'
+      return
+    }
+    stockFor.value = { id: order.id, code: order.code, purpose: order.purpose }
+  } catch (e) {
+    if (active) purchaseError.value = e instanceof ApiError && e.status === 404 ? '采购申请不存在或无权查看' : '暂时无法核对采购申请'
+  }
+}, { immediate: true })
+
+function endStockIn() {
+  void router?.replace({ query: { ...route?.query, purchase: undefined, code: undefined }, hash: route?.hash })
+}
 
 // A scanned label: once the item is on the page, open 领用 (quantity 1). A manager may switch it to 入库.
 const scanned = ref(false)
@@ -166,12 +202,13 @@ watch(items, (list) => {
 })
 
 function openTxn(c: Consumable, kind: TxnKind) {
+  if (kind === 'in' && purchase.value && !stockFor.value) return
   txnTarget.value = c
   Object.assign(txnForm, {
     kind, quantity: 1, batch_id: null, batch_no: '', expires_on: '', project_id: null, purchase_id: null, note: '',
   })
   if (c.tracks_batches && kind === 'out') txnForm.batch_id = batchOptions.value[0]?.id ?? null
-  if (kind === 'in' && stockFor) txnForm.purchase_id = stockFor.id
+  if (kind === 'in' && stockFor.value) txnForm.purchase_id = stockFor.value.id
   resetCounted()
   txnErrors.clear()
   txnOpen.value = true
@@ -226,7 +263,7 @@ async function loadTxns(c: Consumable, reset: boolean) {
   }
 }
 
-// The row's "更多" menu: everything except 领用 / 退回, which everyone uses most.
+// Stocking an order swaps 入库 and 退回 between the row and 更多.
 function more(c: Consumable, command: string) {
   if (command === 'edit') openItem(c)
   else if (command === 'batches') openBatchMode(c)
@@ -251,7 +288,14 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     </el-tabs>
     <StockLedger v-if="tab === 'ledger'" :project="ledgerProject" />
     <template v-else>
-    <el-alert v-if="stockFor && auth.isManager" class="notice" type="info" :closable="false" :title="`为 ${stockFor.code} 入库：在要入库的耗材那一行点“入库”，采购申请已经选好。`" />
+    <el-alert v-if="purchase" class="notice" :type="purchaseError ? 'warning' : 'info'" :closable="false">
+      <template #title>
+        <span v-if="stockFor">为 {{ stockFor.code }} 入库。点耗材旁的“入库”，可连续登记多种耗材。</span>
+        <span v-else>{{ purchaseError || '正在核对采购申请…' }}</span>
+        <el-button v-if="purchaseError" link type="primary" @click="retry++">重试</el-button>
+        <el-button link type="primary" @click="endStockIn">结束关联</el-button>
+      </template>
+    </el-alert>
     <PageToolbar>
       <el-button v-if="filters.item" @click="showAll">显示全部</el-button>
       <el-input v-model="keyword" placeholder="搜索名称、规格、分类、位置" clearable @change="filters.search = keyword" />
@@ -299,13 +343,15 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
       <el-table-column prop="location" label="存放位置" min-width="110" />
       <el-table-column label="操作" min-width="170" fixed="right">
         <template #default="{ row }">
+          <el-button v-if="purchase" link type="primary" :disabled="!stockFor" @click="openTxn(row as Consumable, 'in')">入库</el-button>
           <el-button link type="primary" @click="openTxn(row as Consumable, 'out')">领用</el-button>
-          <el-button link type="primary" @click="openTxn(row as Consumable, 'return')">退回</el-button>
+          <el-button v-if="!purchase" link type="primary" @click="openTxn(row as Consumable, 'return')">退回</el-button>
           <el-dropdown v-if="auth.isManager" trigger="click" class="row-more" @command="(c: string) => more(row as Consumable, c)">
             <el-button link type="primary">更多<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item command="in">入库</el-dropdown-item>
+                <el-dropdown-item v-if="purchase" command="return">退回</el-dropdown-item>
+                <el-dropdown-item v-else command="in">入库</el-dropdown-item>
                 <el-dropdown-item command="adjust">盘点</el-dropdown-item>
                 <el-dropdown-item command="batches">批次管理</el-dropdown-item>
                 <el-dropdown-item command="edit">编辑</el-dropdown-item>
@@ -375,7 +421,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
         @change="(k) => openTxn(txnTarget!, k as TxnKind)"
       >
         <el-radio-button value="out">领用</el-radio-button>
-        <el-radio-button value="in">入库</el-radio-button>
+        <el-radio-button value="in" :disabled="!!purchase && !stockFor">入库</el-radio-button>
       </el-radio-group>
       <p class="book">总账 {{ txnTarget.stock }} {{ txnTarget.unit }}<template v-if="txnTarget.tracks_batches && bookStock !== undefined">，该批次 {{ bookStock }} {{ txnTarget.unit }}</template></p>
       <template v-if="txnTarget.tracks_batches">

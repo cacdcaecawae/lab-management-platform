@@ -16,7 +16,7 @@ Status: implemented
   - 导师、管理员看全组，其他人只看自己经手的。
   - 筛选：耗材、类型、经手人、项目、日期范围；最新在前、分页；导出与页面同样的范围和筛选。
   - 每条在 `StockTxn` 之外带上是哪种耗材（名称、规格、单位）。
-  - 耗材页加"流水"标签（`?tab=ledger`），项目"资产"里的耗材块也用它（`?project=`）。
+  - 耗材页加"流水"标签（`?tab=ledger`），项目"资产"里的耗材块也用它（`?project=`）。 [核对采购时，切换流水保留本轮关联](../bug-fix/2026-12-14-stock-in-arrived-purchase.md)。
 
 ## Alternatives considered
 
