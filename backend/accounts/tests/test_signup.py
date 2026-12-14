@@ -62,10 +62,33 @@ def test_a_closed_rotated_or_wrong_link_rejects_before_looking_at_the_student_nu
         r = register(code, username="s_a")  # s_a exists, but that must not show without a valid link
         assert r.status_code == 400 and list(r.data["errors"]) == ["code"], (code, r.data)
     assert register(new, username="s_a").status_code == 409
-    assert api(manager).post(SIGNUP, {"open": False}, format="json").data == {"code": ""}
+    assert api(manager).post(SIGNUP, {"open": False}, format="json").data["code"] == ""
     assert register(new).status_code == 400
-    assert api(manager).get(SIGNUP).data == {"code": ""}
+    assert api(manager).get(SIGNUP).data["code"] == ""
     assert not User.objects.filter(username="s_new").exists()
+
+
+def test_signup_version_keeps_another_managers_change(api, manager, other_manager):
+    first, second = api(manager), api(manager)
+    closed = first.get(SIGNUP).data
+    assert closed["code"] == "" and closed["version"]
+
+    def change(client, opened, seen):
+        return client.post(SIGNUP, {"open": opened, "version_seen": seen}, format="json")
+
+    initial = change(first, True, closed["version"]).data
+    assert initial["code"] and initial["version"] != closed["version"]
+    assert change(second, True, closed["version"]).status_code == 409
+    latest = change(second, True, initial["version"]).data
+    assert latest["code"] != initial["code"]
+    for stale in (initial["version"], None, api(other_manager).get(SIGNUP).data["version"]):
+        response = change(first, False, stale)
+        assert response.status_code == 409 and response.data["code"] == "signup_link_changed"
+        assert latest["code"] not in str(response.data)
+    assert first.get(SIGNUP).data == latest
+    assert change(first, False, latest["version"]).data["code"] == ""
+    assert change(second, True, latest["version"]).status_code == 409
+    assert first.get(SIGNUP).data == closed
 
 
 def test_form_is_checked_like_a_new_account(api, manager):
@@ -215,6 +238,7 @@ def test_approving_while_another_manager_rejects_never_deletes_an_approved_accou
 
 @pytest.mark.django_db(transaction=True)
 def test_a_link_closed_during_a_registration_lets_nothing_in_after_it(api, manager, monkeypatch):
+    before = api(manager).get(SIGNUP).data
     code = open_link(api, manager)
     client, closed, workers, seen = api(manager), threading.Event(), [], {}
     original = RegisterSerializer.is_valid
@@ -237,5 +261,5 @@ def test_a_link_closed_during_a_registration_lets_nothing_in_after_it(api, manag
     monkeypatch.setattr(RegisterSerializer, "is_valid", is_valid_after_closing)
     r = register(code)
     workers[0].join(15)
-    assert not workers[0].is_alive() and api(manager).get(SIGNUP).data == {"code": ""}
+    assert not workers[0].is_alive() and api(manager).get(SIGNUP).data == before
     assert (r.status_code == 201) != seen["closed_first"], (r.status_code, seen)

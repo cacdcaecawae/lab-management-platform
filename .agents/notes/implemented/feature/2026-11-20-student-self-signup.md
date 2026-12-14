@@ -53,6 +53,8 @@ sub2api 的做法（源码 `backend/internal/service/auth_service.go`、`domain_
 
 ## Consequences
 
+- 成员页读写链接的版本核对、独立重试和申请状态提示见[注册链接状态](../bug-fix/2026-12-14-registration-link-state.md)。
+
 - 迁移 `accounts/0004_signup` 加两个字段，默认值不改变已有账号。
 - 链接被转发到组外，陌生人也能提交申请，靠管理员核对学号和姓名挡住；"全部通过"会把所有申请一起放进来。
 - 处理完申请后，管理员铃铛里的那几条"申请加入"通知仍是未读，要自己点掉。

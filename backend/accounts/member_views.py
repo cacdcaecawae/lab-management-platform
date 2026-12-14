@@ -1,4 +1,5 @@
 import secrets
+from hashlib import sha256
 
 from django.db import transaction
 from django.db.models import Q
@@ -12,6 +13,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
+from core.exceptions import Conflict
 from core.export import xlsx_bytes
 from core.filters import Ordering
 from core.params import plain_int
@@ -19,7 +21,7 @@ from core.permissions import IsApprover, IsManager, is_supervisor, scope_group
 
 from .member_serializers import STATUSES, IdsSerializer, MemberCreateSerializer, MemberSerializer, PendingMemberSerializer
 from .mixins import ResetPasswordMixin
-from .models import User
+from .models import ResearchGroup, User
 
 SIGNUP_ACTIONS = ("pending", "approve", "reject", "signup")
 STATUS_LOOKUPS = {
@@ -27,6 +29,11 @@ STATUS_LOOKUPS = {
     "disabled": {"is_active": False, "graduated": False},
 }
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def signup_version(group):
+    # Compare the state the manager saw without sending a working signup code back on writes.
+    return sha256(f"{group.pk}:{group.signup_code}".encode()).hexdigest()
 
 
 class MemberViewSet(
@@ -150,8 +157,14 @@ class MemberViewSet(
     @action(detail=False, methods=["get", "post"])
     def signup(self, request):
         """The group's registration link: GET reads it; POST {open: true} makes a new one, {open: false} turns it off."""
-        group = request.user.group
         if request.method == "POST":
-            group.signup_code = secrets.token_urlsafe(9) if serializers.BooleanField().run_validation(request.data.get("open")) else ""
-            group.save(update_fields=["signup_code"])
-        return Response({"code": group.signup_code})
+            enabled = serializers.BooleanField().run_validation(request.data.get("open"))
+            with transaction.atomic():
+                group = ResearchGroup.objects.select_for_update().get(pk=request.user.group_id)
+                if "version_seen" in request.data and request.data["version_seen"] != signup_version(group):
+                    raise Conflict("注册链接已变更，请核对最新状态后再操作", code="signup_link_changed")
+                group.signup_code = secrets.token_urlsafe(9) if enabled else ""
+                group.save(update_fields=["signup_code"])
+        else:
+            group = request.user.group
+        return Response({"code": group.signup_code, "version": signup_version(group)})
