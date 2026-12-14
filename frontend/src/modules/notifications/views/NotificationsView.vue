@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { notificationsApi, type SiteNotification } from '@/api/notifications'
 import { usePagedList } from '@/composables/usePagedList'
@@ -12,9 +12,11 @@ import IconButton from '@/components/IconButton.vue'
 
 const router = useRouter()
 const store = useNotificationsStore()
-const filters = reactive({ unread: '' as 1 | '', module: '' })
 // the sidebar's groups (backend core/notification_views.py MODULE_PATHS)
 const MODULES = { projects: '项目', research: '科研记录', reports: '周报组会', lab: '设备耗材', money: '采购经费', members: '成员' }
+const filters = reactive({ unread: '' as 1 | '', module: '' as keyof typeof MODULES | '' })
+const readLabel = computed(() => filters.module ? `将“${MODULES[filters.module]}”全部标为已读` : '全部标为已读')
+const emptyText = computed(() => filters.unread ? '暂无未读通知' : filters.module ? '没有符合条件的通知' : '暂无通知')
 const busy = ref(false)
 const { items, count, page, pageSize, loading, load } = usePagedList(notificationsApi.list, filters)
 
@@ -33,11 +35,20 @@ async function open(item: SiteNotification) {
 }
 
 async function markRead(item: SiteNotification) {
+  if (busy.value) return
+  busy.value = true
   try {
     Object.assign(item, await notificationsApi.read(item.id))
     void store.refresh()
+    if (filters.unread) {
+      // The last result on the last page just disappeared. DRF returns 404 for that page.
+      if (page.value > 1 && items.value.length === 1) page.value--
+      else await load()
+    }
   } catch (err) {
     showError(err)
+  } finally {
+    busy.value = false
   }
 }
 
@@ -45,7 +56,7 @@ async function readAll() {
   if (busy.value) return
   busy.value = true
   try {
-    await notificationsApi.readAll()
+    await notificationsApi.readAll(filters.module)
     void store.refresh()
     if (page.value === 1) await load()
     else page.value = 1
@@ -59,32 +70,51 @@ async function readAll() {
 
 <template>
   <el-card v-loading="loading" class="card">
-    <PageToolbar>
-      <el-select v-model="filters.module" placeholder="全部模块" aria-label="模块" clearable>
+    <PageToolbar :foldable="false">
+      <el-select v-model="filters.module" class="module-filter" placeholder="全部模块" aria-label="模块" :disabled="busy" clearable>
         <el-option v-for="(label, key) in MODULES" :key="key" :label="label" :value="key" />
       </el-select>
-      <el-checkbox v-model="filters.unread" :true-value="1" false-value="">仅未读</el-checkbox>
+      <el-checkbox v-model="filters.unread" :true-value="1" false-value="" :disabled="busy">仅未读</el-checkbox>
       <template #actions>
-        <IconButton :icon="Finished" label="全部标为已读" :loading="busy" @click="readAll" />
+        <IconButton :icon="Finished" :label="readLabel" :disabled="busy || loading || !count" @click="readAll" />
       </template>
     </PageToolbar>
-    <el-empty v-if="!items.length" description="暂无通知" />
+    <el-empty v-if="!items.length" :description="emptyText" />
     <ul v-else class="notifications">
       <li v-for="item in items" :key="item.id">
-        <el-button link type="primary" :disabled="busy" @click="open(item)">{{ item.title }}</el-button>
-        <el-tag v-if="!item.read_at" class="status-tag" type="primary" disable-transitions>未读</el-tag>
-        <span>{{ formatTime(item.created_at) }}</span>
-        <el-button v-if="!item.read_at" link class="mark" @click="markRead(item)">标为已读</el-button>
-        <p v-if="item.body">{{ item.body }}</p>
+        <div class="summary">
+          <el-button link type="primary" class="title" :disabled="busy" @click="open(item)">{{ item.title }}</el-button>
+          <el-tag v-if="!item.read_at" class="status-tag" type="primary" disable-transitions>未读</el-tag>
+        </div>
+        <p v-if="item.body" class="pre">{{ item.body }}</p>
+        <time :datetime="item.created_at">{{ formatTime(item.created_at) }}</time>
+        <el-button v-if="!item.read_at" link class="mark" :disabled="busy" @click="markRead(item)">标为已读</el-button>
       </li>
     </ul>
-    <el-pagination v-if="count > pageSize" v-model:current-page="page" class="pager" layout="prev, pager, next" :page-size="pageSize" :total="count" />
+    <el-pagination v-if="count > pageSize" v-model:current-page="page" class="pager" layout="prev, pager, next" :disabled="busy" :page-size="pageSize" :total="count" />
   </el-card>
 </template>
 
 <style scoped>
 .notifications { list-style: none; margin: 0; padding: 0; }
-.notifications li { border-bottom: 1px solid var(--lab-border); padding: 12px 0; }
-.notifications span { margin-left: 10px; color: var(--el-text-color-secondary); }
-.notifications .mark { margin-left: 10px; }
+.notifications li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 12px 0;
+}
+.notifications li + li { border-top: 1px solid var(--lab-border); }
+.summary { display: flex; align-items: center; gap: 8px; }
+.title { white-space: normal; text-align: left; overflow-wrap: anywhere; }
+.notifications p { grid-column: 1; grid-row: 2; color: var(--lab-text-2); }
+.notifications time { grid-row: 1; grid-column: 2; color: var(--lab-text-3); }
+.mark { grid-row: 1; grid-column: 3; }
+@media (max-width: 768px) {
+  .module-filter { flex: 1; min-width: 120px; }
+  .notifications li { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .summary, .notifications p { grid-column: 1 / -1; }
+  .notifications time { grid-row: 3; grid-column: 1; }
+  .mark { grid-row: 3; grid-column: 2; min-height: 32px; }
+}
 </style>

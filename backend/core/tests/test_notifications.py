@@ -48,6 +48,40 @@ def test_scope_listing_read_all_and_group_role_changes(api, group, other_group, 
     assert api(student_a).get(URL).json()["count"] == 0
 
 
+def test_read_all_matches_module_across_pages_without_changing_other_badges(
+    api, group, other_group, student_a, student_b, manager, ops
+):
+    recipients = [student_a.pk, student_b.pk]
+    for i in range(21):
+        notify(group.pk, "周报", f"/reports/{i + 1}", recipient_ids=recipients)
+    notify(group.pk, "组会", "/meetings", recipient_ids=recipients)
+    notify(group.pk, "其他", "/reports-extra", recipient_ids=recipients)
+    notify(group.pk, "任务", "/projects/1", recipient_ids=recipients)
+    # A previous group and a role this member no longer holds are out of scope.
+    hidden = [
+        Notification.objects.create(group=other_group, recipient=student_a, link="/reports/1", title="旧组"),
+        Notification.objects.create(group=group, recipient=student_a, link="/meetings/1", title="旧标签", audience_role="manager"),
+    ]
+    client = api(student_a)
+    assert client.get(URL + "?module=reports&unread=1").json()["count"] == 22
+    assert client.post(URL + "read-all/?module=reports").json() == {"updated": 22}
+    assert client.post(URL + "read-all/?module=reports").json() == {"updated": 0}
+    assert client.get(URL + "unread-count/").json() == {"count": 2}
+    assert api(student_b).get(URL + "unread-count/").json() == {"count": 24}
+    assert not Notification.objects.filter(pk__in=[n.pk for n in hidden], read_at__isnull=False).exists()
+    assert api(manager).post(URL + "read-all/?module=reports").json() == {"updated": 0}
+    assert api(ops).post(URL + "read-all/?module=reports").status_code == 403
+
+
+@pytest.mark.parametrize("query", ["module=", "module=unknown", "module=lab&module=projects"])
+def test_read_all_invalid_module_never_falls_back_to_all(api, group, student_a, query):
+    notify(group.pk, "任务", "/projects/1", recipient_ids=[student_a.pk])
+    client = api(student_a)
+    assert client.post(URL + "read-all/?" + query).json() == {"updated": 0}
+    assert client.get(URL + "?module=").json()["count"] == 1
+    assert client.post(URL + "read-all/").json() == {"updated": 1}
+
+
 def test_creation_scope_and_rollback(group, student_a, other_manager):
     inactive = make_user("retired-manager", group, is_manager=True, is_active=False)
     with pytest.raises(ValueError, match="local"):
