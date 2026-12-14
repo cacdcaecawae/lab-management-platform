@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+后续的[工作台预览和计数](../bug-fix/2026-12-14-workbench-preview-counts.md)统一了各列表的上限和总数。
+
 **接口**（`GET /api/dashboard/`，新增字段与各自的真实总数，旧字段不变）：
 
 - `my.borrowed_specimens`：当前用户未归还的借用，预览最多 20 条，到期日早的在前，没有到期日的放最后。每条为 `{loan_id, specimen: SpecimenBrief, borrowed_at, due_date, overdue}`，`overdue` 按服务器本地日期判断。
