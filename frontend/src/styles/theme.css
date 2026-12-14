@@ -334,12 +334,26 @@ a:focus-visible {
   color: var(--lab-text);
 }
 
+.el-page-header__left {
+  margin-right: 0;
+  align-items: flex-start;
+}
+.el-page-header__left .el-divider--vertical {
+  margin: 0.35em 12px 0;
+}
 .el-page-header__content {
+  overflow-wrap: anywhere;
   font-size: 16px;
   font-weight: 600;
   color: var(--lab-text);
 }
+.el-page-header__content .code {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+}
 .el-page-header__back {
+  flex: none;
   color: var(--lab-text-3);
 }
 
@@ -460,7 +474,11 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+}
+.page-head-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 /* Form grid: every row shares the same columns; long fields take a whole row. */
@@ -508,6 +526,18 @@ a:focus-visible {
 }
 .code {
   white-space: nowrap;
+}
+/* Keep both the version prefix and the extension visible, including on preview buttons. */
+.file-link {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.el-button.file-link {
+  white-space: normal;
+  line-height: 1.5;
+  text-align: start;
+  vertical-align: top;
 }
 .muted {
   color: var(--lab-text-3);

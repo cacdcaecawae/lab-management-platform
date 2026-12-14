@@ -217,7 +217,7 @@ watch(() => route.query.doc, (doc, previous) => {
     </PageToolbar>
     <el-table @sort-change="sort" v-loading="loading" :data="items" empty-text="没有符合条件的文档">
       <el-table-column label="标题" min-width="200">
-        <template #default="{ row }"><el-button link type="primary" @click="openFromList(row.id)">{{ row.title }}</el-button></template>
+        <template #default="{ row }"><el-button link type="primary" class="file-link" @click="openFromList(row.id)">{{ row.title }}</el-button></template>
       </el-table-column>
       <el-table-column label="分类" min-width="90">
         <template #default="{ row }">{{ DOC_CATEGORY_LABELS[row.category] }}</template>
@@ -233,8 +233,8 @@ watch(() => route.query.doc, (doc, previous) => {
       <el-table-column label="最新文件" min-width="180">
         <template #default="{ row }">
           <template v-if="row.latest">
-            <el-button v-if="previewKindOf(row.latest.name)" link type="primary" @click="openPreview(row.latest)">{{ row.latest.name }}</el-button>
-            <a v-else :href="row.latest.url" target="_blank" rel="noopener">{{ row.latest.name }}</a>
+            <el-button v-if="previewKindOf(row.latest.name)" link type="primary" class="file-link" @click="openPreview(row.latest)">{{ row.latest.name }}</el-button>
+            <a v-else :href="row.latest.url" target="_blank" rel="noopener" class="file-link">{{ row.latest.name }}</a>
             <span class="muted"> 第 {{ row.latest.number }} 版</span>
           </template>
         </template>
@@ -291,8 +291,8 @@ watch(() => route.query.doc, (doc, previous) => {
         <ul v-if="current.versions.length" class="versions">
           <li v-for="v in current.versions" :key="v.id">
             <span class="version-no">第 {{ v.number }} 版</span>
-            <el-button v-if="previewKindOf(v.name)" link type="primary" class="name" @click="openPreview(v)">{{ v.name }}</el-button>
-            <a v-else :href="v.url" target="_blank" rel="noopener" class="name">{{ v.name }}</a>
+            <el-button v-if="previewKindOf(v.name)" link type="primary" class="file-link" @click="openPreview(v)">{{ v.name }}</el-button>
+            <a v-else :href="v.url" target="_blank" rel="noopener" class="file-link">{{ v.name }}</a>
             <span class="muted">{{ formatSize(v.size) }} · {{ v.uploaded_by.name }} · {{ formatTime(v.created_at) }}</span>
             <a v-if="previewKindOf(v.name)" :href="v.url" :download="v.name" class="muted">下载</a>
             <span v-if="v.note" class="note">{{ v.note }}</span>
@@ -362,10 +362,6 @@ watch(() => route.query.doc, (doc, previous) => {
 }
 .version-no {
   font-weight: 500;
-}
-.name {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .note {
   flex-basis: 100%;

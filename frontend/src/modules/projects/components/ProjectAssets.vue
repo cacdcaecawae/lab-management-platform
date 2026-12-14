@@ -71,8 +71,9 @@ const blocks = [
 <style scoped>
 .assets {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
   gap: 16px 24px;
+  overflow-wrap: anywhere;
 }
 .block h3 {
   margin: 0 0 8px;

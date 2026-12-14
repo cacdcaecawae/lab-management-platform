@@ -9,6 +9,12 @@
 - 每个功能文件都从刚启动的状态开始，除非文件里另写了前提。
 - 只驱动本次 launch.sh 启动的实例。
 
+### 详情页长名称复查
+
+| 文件 | 详情页验证 | 实际走通 |
+|---|---|---|
+| [phone.md](./phone.md) · [knowledge.md](./knowledge.md) · [project-tasks.md](./project-tasks.md) · [meetings.md](./meetings.md) | 资产、详情页头、文档和附件长名称 | 2026-12-14，`feat/detail-card-wrap`，320 至 1440 像素，含预览、跨角色下载与内容比对 |
+
 ## 驱动约定
 
 - 每个账号一个 `isolatedContext`，名字就用账号名，例如 `s_a`。
