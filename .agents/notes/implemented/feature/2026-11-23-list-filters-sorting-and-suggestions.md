@@ -64,6 +64,8 @@ Status: implemented
 
 ## Consequences
 
+2026-12-14 补充。历届成员和设备台账会超过 100 条。[目录翻页与耗材流水搜索](../bug-fix/2026-12-14-directory-pages.md)修正了这里对规模的假设。
+
 - 测试：
   - `core/tests/test_list_filters.py`：每个新筛选和排序的结果、编号搜索（含别人的、外组的编号搜不到）、报销统计与列表同一个搜索。
   - `workbench/tests/test_suggestions.py`：按用量排序、外组隔离、标签、未知字段 404、NUL 400。

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
 import { membersApi } from '@/modules/members/api'
+import { loadOptions } from '@/composables/useOptions'
 import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectStatus, ProjectWrite, UserBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
@@ -36,8 +37,7 @@ watch(visible, async (v) => {
   errors.clear()
   if (members.value.length) return
   try {
-    // shortcut: first 100 active members only; switch to remote search if a group gets larger.
-    members.value = (await membersApi.list({ is_active: true, page_size: 100 })).results
+    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
   } catch (e) {
     showError(e)
   }
