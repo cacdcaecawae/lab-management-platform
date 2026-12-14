@@ -1,5 +1,5 @@
-import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, h, ref } from 'vue'
+import { ElButton, ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 
 export const isNotFound = (e: unknown) => e instanceof ApiError && e.status === 404
@@ -13,6 +13,18 @@ export function errorMessage(e: unknown): string {
 export function showError(e: unknown) {
   if (!(e instanceof ApiError)) console.error(e)
   ElMessage.error(errorMessage(e))
+}
+
+// The list owns the message and closes it on navigation, another search or retry.
+export function showListError(e: unknown, retry: () => void) {
+  if (!(e instanceof ApiError)) console.error(e)
+  return ElMessage.error({
+    duration: 0, showClose: true, placement: 'bottom', customClass: 'list-load-error',
+    message: h('span', [
+      e instanceof ApiError ? `列表加载失败，${errorMessage(e)}` : '网络异常，列表加载失败',
+      h(ElButton, { text: true, type: 'primary', onClick: retry }, () => '重试'),
+    ]),
+  })
 }
 
 // Nested serializers answer with objects, e.g. items: {"1": {"link": [...]}}, not a list of strings: flatten them.

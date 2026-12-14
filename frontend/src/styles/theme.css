@@ -319,6 +319,13 @@ a:focus-visible {
   border-color: var(--el-color-danger-light-8);
 }
 
+/* Leave the filters and the phone tab bar reachable while a list is offline. */
+@media (max-width: 768px) {
+  .el-message.list-load-error {
+    margin-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+}
+
 .el-dialog {
   --el-dialog-border-radius: 16px;
   --el-dialog-padding-primary: 20px;

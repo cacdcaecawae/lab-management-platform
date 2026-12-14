@@ -361,7 +361,7 @@ async function editFinanceEmail() {
 
     <el-tabs v-model="tab">
       <el-tab-pane label="报销记录" name="records">
-        <div v-if="picked.length" class="state">
+        <div v-if="picked.length && !loading" class="state">
           <span>已选 {{ picked.length }} 笔</span>
           <el-button :loading="batching" @click="batch('submitted')">交财务</el-button>
           <el-button v-if="auth.isManager" :loading="batching" @click="batch('paid')">标到账</el-button>
