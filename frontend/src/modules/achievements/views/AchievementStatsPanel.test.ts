@@ -29,3 +29,33 @@ it('loads formal outcomes and exports the query that produced the displayed tota
   expect(stats.exportUrl).toHaveBeenCalledWith({ status: 'formal' })
   page.unmount()
 })
+
+it('allows equal years, drops invalid totals and coalesces keystrokes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  stats.list.mockReset().mockResolvedValue({ by_year: [], by_member: [], total: { total: 4 } })
+  const page = mount(AchievementStatsPanel, { global: { plugins: [ElementPlus] } })
+  try {
+    await flushPromises()
+    const years = page.findAllComponents({ name: 'ElInputNumber' })
+    for (const year of [2, 20, 202, 2026]) {
+      years[0]!.vm.$emit('update:modelValue', year)
+      await flushPromises()
+    }
+    expect(page.find('a').exists()).toBe(false)
+    years[1]!.vm.$emit('update:modelValue', 2025)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(page.text()).toContain('结束年份不能早于开始年份')
+    expect(page.text()).not.toContain('4 项')
+    expect(stats.list).toHaveBeenCalledTimes(1)
+    years[1]!.vm.$emit('update:modelValue', 2026)
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(stats.list).toHaveBeenCalledTimes(2)
+    expect(stats.exportUrl).toHaveBeenLastCalledWith({ status: 'formal', year_from: 2026, year_to: 2026 })
+    expect(page.get('a').attributes('href')).toBe('/filtered-export')
+  } finally {
+    page.unmount()
+    vi.useRealTimers()
+  }
+})
