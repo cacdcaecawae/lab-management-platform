@@ -429,6 +429,17 @@ a:focus-visible {
 .page-toolbar .el-select {
   width: 180px;
 }
+@media (min-width: 769px) and (max-width: 1100px) {
+  .page-toolbar-filters > .el-select {
+    width: 140px;
+  }
+  .page-toolbar-filters > .el-input:not(.el-date-editor) {
+    width: 232px;
+  }
+  .page-toolbar-filters > .el-date-editor.el-input {
+    width: 172px;
+  }
+}
 /* a date range would otherwise stretch across the row (it is an input wrapper, which grows) */
 .page-toolbar .el-date-editor.el-range-editor {
   flex-grow: 0;
