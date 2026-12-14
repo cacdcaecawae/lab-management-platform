@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
@@ -36,7 +36,12 @@ const emit = defineEmits<{ changed: [] }>()
 
 const kind = ref<AttachmentKind>(props.defaultKind ?? 'quote')
 const picker = ref<HTMLInputElement>()
-const busy = ref(false)
+const uploading = ref('')
+const deleting = ref(false)
+const busy = computed(() => !!uploading.value || deleting.value)
+defineExpose({ busy })
+let disposed = false
+onBeforeUnmount(() => (disposed = true))
 const percent = ref<number | null>(null) // only uploads that report progress (meeting files) show a bar
 // Leaving the page while a file is still uploading would lose it: ask first.
 useUnsavedGuard({}, () => busy.value, () => busy.value)
@@ -52,14 +57,19 @@ async function onPick(e: Event) {
   const input = e.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = '' // allow picking the same file again after an error
-  if (!files.length || !props.upload) return
-  busy.value = true
+  // A batch belongs to the record and kind chosen when the picker returned.
+  const upload = props.upload
+  const selectedKind = kind.value
+  if (busy.value || !files.length || !upload) return
   try {
-    for (const file of files) {
+    for (const [index, file] of files.entries()) {
+      if (disposed) break // the user chose to leave while the previous request was in flight
+      uploading.value = `正在上传 ${index + 1} / ${files.length}`
       try {
         percent.value = null
-        await props.upload(file, kind.value, (p) => (percent.value = p))
+        await upload(file, selectedKind, (p) => (percent.value = p))
       } catch (err) {
+        if (disposed) break
         // A rejected file says why (type, size) in errors.file.
         const reason = err instanceof ApiError ? err.body.errors?.file?.join('；') : undefined
         if (reason) ElMessage.error(`${file.name}：${reason}`)
@@ -67,23 +77,28 @@ async function onPick(e: Event) {
       }
     }
   } finally {
-    busy.value = false
+    uploading.value = ''
     percent.value = null
-    emit('changed')
+    if (!disposed) emit('changed')
   }
 }
 
 async function remove(a: FileItem) {
+  if (busy.value) return
   try {
     await ElMessageBox.confirm(`删除附件“${a.name}”？`, '删除附件', { type: 'warning' })
   } catch {
     return
   }
+  if (disposed || busy.value) return
+  deleting.value = true
   try {
     await props.remove(a.id)
-    emit('changed')
+    if (!disposed) emit('changed')
   } catch (err) {
     showError(err)
+  } finally {
+    deleting.value = false
   }
 }
 </script>
@@ -106,17 +121,19 @@ async function remove(a: FileItem) {
         <a v-else :href="a.url" target="_blank" rel="noopener" class="name">{{ a.name }}</a>
         <span class="meta">{{ formatSize(a.size) }} · {{ a.uploaded_by.name }} · {{ formatTime(a.created_at) }}</span>
         <a v-if="previewKindOf(a.name)" :href="a.url" :download="a.name" class="meta">下载</a>
-        <el-button v-if="canDelete(a)" link type="danger" @click="remove(a)">删除</el-button>
+        <el-button v-if="canDelete(a)" link type="danger" :disabled="busy" @click="remove(a)">删除</el-button>
       </li>
     </ul>
     <p v-else class="empty">暂无附件</p>
     <div v-if="upload" class="add">
-      <el-select v-if="withKinds" v-model="kind" class="kind" aria-label="附件类型">
+      <el-select v-if="withKinds" v-model="kind" class="kind" aria-label="附件类型" :disabled="busy">
         <el-option v-for="(label, k) in ATTACHMENT_KIND_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
-      <el-button :icon="Upload" :loading="busy" @click="picker?.click()">上传附件</el-button>
+      <el-button :icon="Upload" :loading="!!uploading" :disabled="busy" @click="picker?.click()">
+        {{ uploading || '上传附件' }}
+      </el-button>
       <span class="meta">{{ hint }}</span>
-      <input ref="picker" type="file" :accept="accept" multiple hidden @change="onPick" />
+      <input ref="picker" type="file" :accept="accept" multiple hidden :disabled="busy" @change="onPick" />
       <el-progress v-if="busy && percent !== null" class="progress" :percentage="percent" />
     </div>
     <FilePreviewDialog v-model="previewOpen" :target="previewTarget" />

@@ -34,6 +34,8 @@ Status: implemented
 
 ## Consequences
 
+[同批附件固定单据和类型](../bug-fix/2026-12-14-attachment-batch-target.md)，处理完上一批才能再选文件或删除附件。
+
 - 收益：采购批准后补传的发票、到货单传错了能自己删；审批人看过的材料删不掉；报销不再出现"能传不能删"。
 - 测试：
   - 后端 `test_files_a_reviewer_has_seen_stay`：批准后补传的发票能删，审批前上传的报价单 409；到货后管理员补传的附件能删，报价单仍是 409。
