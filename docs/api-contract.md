@@ -486,7 +486,7 @@
 | GET | `/api/docs/?search=&category=&equipment=&tag=` | 本组全员 | 分页 `Doc`；`search` 按子串匹配标题、说明、标签、设备编号和设备名；可排序：`updated_at` |
 | POST | `/api/docs/` | 本组全员 | `{title, category, equipment_id?, tags?, description?}` → 201 `DocDetail`；标签最多 10 个，每个不超过 30 字 |
 | GET | `/api/docs/{id}/` | 本组全员 | `DocDetail` |
-| PATCH | `/api/docs/{id}/` | 作者或管理员 | 同 POST 字段；否则 403 |
+| PATCH | `/api/docs/{id}/` | 作者或管理员 | 接受 POST 字段的子集，未提交的元数据保持不变。无权限返回 403 |
 | DELETE | `/api/docs/{id}/` | 管理员 | 连同所有版本的文件一起删 |
 | POST | `/api/docs/{id}/versions/` | 作者或管理员 | `multipart/form-data`：`file`、`note?` → 201 `DocVersion`。任意类型，单个不超过上传上限（2 GB）。旧版本保留，版本号逐一递增；同时上传撞号 409 |
 | GET | `/api/docs/{id}/versions/{number}/file/` | 本组全员 | 下载这一版 |

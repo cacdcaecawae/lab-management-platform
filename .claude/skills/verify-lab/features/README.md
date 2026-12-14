@@ -54,6 +54,10 @@
 | [phone.md](./phone.md) | 手机骨架：底部标签栏、列表页顶栏和按钮、列表变卡片、筛选收起、全屏弹窗、详情字段一行一对、电脑不受影响 | 2026-11-21，本地 390×844 走过成员、设备台账和详情、新建设备、报销（两组按钮）、工作台、菜单抽屉；1440 宽对比设备台账 |
 
 
+| 文件 | 补充验证 | 实际走通 |
+|---|---|---|
+| [knowledge.md](./knowledge.md) | 版本上传与未保存的文档修改 | 2026-12-14，`feat/knowledge-version-edits` 复验中断重试、版本补齐、错开编辑、离开提醒、下载、预览、标签和跨组隔离，未测大文件 |
+
 2026-11-23 在 issue #48 B8/U1/U3 分支（`fix/issue-48-b8-u1-u3`）上走过：equipment 的 `mobile`、`booking-link`；achievements `phone-title`；meetings `not-found` 和行动项手机卡片；consumables 到期文字；reports `reports-week-fixed`、`reports-feedback-guard`；system `mail-unsaved`；login `login-wrong`（重开不留红字）、`login-first-change`（连点只发一次）；knowledge 菜单清掉设备筛选；phone `phone-two-tags`；首页图标在 375 / 490px 不出卡片。证据在 `backend/var/verify-evidence/2026-11-23-issue48-b8/`。
 
 2026-11-23 在 issue #48 其余提案分支（`feat/issue-48-rest`）上走过：procurement、reimbursements、consumables 的采购到货链（入库、登记为设备、发起报销、低库存发起采购、批量交财务）；consumables 标签扫码领用和流水；equipment 提前结束、预约列表、"登记本次使用"；meetings 导师新建、带入行动项、行动项标签页；reports 提醒未交的人；project-tasks 资产标签页、成员写进展、看板按负责人筛选；datasets 拖入上传（合成 drop 事件）；experiments 关联数据集按编号远程搜索；工作台新待办。证据和没走的部分在 `backend/var/verify-evidence/2026-11-23-issue48-rest/README.md`。
