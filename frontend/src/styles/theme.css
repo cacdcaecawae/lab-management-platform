@@ -695,6 +695,12 @@ a:focus-visible {
     white-space: normal;
     line-height: 1.5;
   }
+  /* Tooltip columns carry a desktop width inline. Let long values wrap across the card. */
+  .el-table .el-table__body td.el-table__cell .cell.el-tooltip {
+    width: auto !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .el-table .el-table__body td.el-table__cell::before {
     content: attr(data-label);
     flex: none;

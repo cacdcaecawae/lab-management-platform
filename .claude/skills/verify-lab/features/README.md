@@ -26,6 +26,12 @@
 
 每个文件以 H1 标题开头，接一段话说明用户看得到的行为，然后依次是四个 H2：`Sub-features`、`How to get to it (user POV)`、`Driving it with chrome-devtools MCP`、`Gotchas`。只写用户路径、元素名称、前提条件和可观察的结果，不写实现细节。
 
+### 手机卡片中的长文本
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [phone.md](./phone.md) | 报销说明、采购用途、项目最新进展的换行和电脑悬停查看 | 2026-12-14，`feat/mobile-card-text`，320、390、768、769 和 1440 宽 |
+
 ## 功能
 
 | 文件 | 内容 | 实际走通 |

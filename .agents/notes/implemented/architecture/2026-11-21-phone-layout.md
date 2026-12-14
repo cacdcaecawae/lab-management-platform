@@ -36,6 +36,7 @@ Status: implemented
 - **详情字段**：`el-descriptions` 在手机上一行一对"名称 | 值"。
 - **间距**：卡片内边距 16px，内容区左右 12px；有底部栏时内容区下面留 72px 加上 home 条的安全区（`viewport-fit=cover`）。
 - **文档**：DESIGN.md 加"手机"一节；verify-lab 加 `features/phone.md`。
+- 电脑表格中悬停查看的字段在手机上如何折行，见[手机卡片按可用宽度显示长文本](../bug-fix/2026-12-14-mobile-card-text.md)。
 
 ## Alternatives considered
 
