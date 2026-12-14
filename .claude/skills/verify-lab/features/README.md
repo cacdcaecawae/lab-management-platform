@@ -39,7 +39,7 @@
 | [experiments.md](./experiments.md) | 新建实验记录、提交锁定、导师退回、修改历史 | 未走过 |
 | [reports.md](./reports.md) | 写周报、提交、需补充、重新提交、已阅 | 其余流程待复验；2026-11-23 `e10bbb5` 实测跨年带入、上周缺报、未交名单失败后重试；`reports-manager-not-advisor` 在 R1 分支上走过 |
 | [signup.md](./signup.md) | 学生用注册链接申请、待审核不能登录、管理员通过 / 拒绝 / 全部通过、换链接后旧链接失效 | 2026-11-20，基于 `c22694e` 的改动：全部子功能走通（`signup-hidden` 用学生丙的视角看）；"复制链接"没有读回剪贴板 |
-| [members.md](./members.md) | 管理员新建学生、角色和标签、身份与花名册、重置密码 | 2026-11-17 在本机试用栈上走过 `members-create`、`members-no-edit-supervisors`；2026-11-23 在 R1 分支上走过 `members-identity`、`members-filters`、`members-manager-tag`（另外走过取消管理员、导师给自己加管理员），其余未走 |
+| [members.md](./members.md) | 管理员新建学生、角色和标签、身份与花名册、重置密码 | 2026-11-17 在本机试用栈上走过 `members-create`、`members-no-edit-supervisors`；2026-11-23 在 R1 分支上走过 `members-identity`、`members-filters`、`members-manager-tag`（另外走过取消管理员、导师给自己加管理员）。2026-12-14 `feat/compact-table-columns` 核对学生可见范围、联系方式、排序、双角色菜单与运维账号列。证据在 `2026-12-14-columns-after/` |
 | [equipment.md](./equipment.md) | 设备台账、拖选预约、提前结束、预约列表、扫码登记、重叠与并发拒绝、使用登记与照片、待检查、编辑不覆盖待检查、取消、实验记录选设备、修改历史显示名字、维护预约、导师只读、外组隔离、手机日视图 | 2026-11-17，代码 `e6d92a7`；"编辑不覆盖待检查"在 F1 修复后单独走过；修改历史显示名字、维护预约、导师只读在第二期收尾时走过；`booking-max` 在 `c38b47a` 上走过；集成实例中管理员已打开使用统计页；Excel 下载仍以自动测试为据 |
 | [labels.md](./labels.md) | 设备与试件二维码标签、批量或单件打印、扫码登录与首次改密回跳 | 集成实例已核对设备与试件的打印入口、首次改密回跳；纸质标签和实体扫码待验证 |
 | [consumables.md](./consumables.md) | 耗材新增、入库、领用与超量拒绝、低库存提醒、盘点、流水、退回、导师只读、外组隔离 | 2026-11-17，代码 `e6d92a7`；退回、导师只读在第二期收尾时走过 |

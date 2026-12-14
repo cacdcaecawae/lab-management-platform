@@ -8,6 +8,7 @@ import { useLiveSearch } from '@/composables/useLiveSearch'
 import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, formatTime, renamedMessage, roleText } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
+import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
 
 const filters = reactive({ search: '', group: '' as number | '', role: '', flag: '' })
@@ -138,17 +139,18 @@ async function doReset() {
       <el-button type="primary" @click="openForm(null)">新建账号</el-button>
     </template>
   </PageToolbar>
-  <el-table empty-text="暂无账号" v-loading="loading" :data="items">
-    <el-table-column prop="name" label="姓名" min-width="100" />
-    <el-table-column prop="username" label="学号 / 工号" min-width="110" />
-    <el-table-column label="课题组" min-width="140">
+  <el-table class="accounts" empty-text="暂无账号" v-loading="loading" :data="items">
+    <el-table-column prop="name" label="姓名" min-width="124" fixed="left">
+      <template #default="{ row }"><AccountLabel :name="row.name" :login="row.username" /></template>
+    </el-table-column>
+    <el-table-column label="课题组" min-width="104">
       <template #default="{ row }">{{ row.group?.name ?? '（未分配）' }}</template>
     </el-table-column>
-    <el-table-column label="角色" min-width="130">
-      <template #default="{ row }">{{ roleText(row as Account) }}</template>
+    <el-table-column label="角色" min-width="110">
+      <template #default="{ row }"><span class="account-role">{{ roleText(row as Account) }}</span></template>
     </el-table-column>
-    <el-table-column prop="email" label="邮箱" min-width="170" />
-    <el-table-column label="状态" min-width="160">
+    <el-table-column prop="email" label="邮箱" min-width="142" />
+    <el-table-column label="状态" width="136">
       <template #default="{ row }">
         <!-- one tag: 未改初始密码 is an account in use that has not signed in for real yet -->
         <el-tag v-if="row.pending" class="status-tag" type="warning" disable-transitions>待审核</el-tag>
@@ -156,10 +158,10 @@ async function doReset() {
         <el-tag v-else class="status-tag" :type="MEMBER_STATUS[row.member_status].type" disable-transitions>{{ MEMBER_STATUS[row.member_status].label }}</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="最近登录" min-width="150">
+    <el-table-column label="最近登录" min-width="148">
       <template #default="{ row }">{{ row.last_login ? formatTime(row.last_login) : '从未登录' }}</template>
     </el-table-column>
-    <el-table-column label="操作" min-width="190" fixed="right">
+    <el-table-column label="操作" width="186" fixed="right">
       <template #default="{ row }">
         <el-button link type="primary" @click="openForm(row as Account)">编辑</el-button>
         <el-button link type="primary" @click="openReset(row as Account)">重置密码</el-button>

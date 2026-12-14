@@ -512,6 +512,16 @@ a:focus-visible {
 .muted {
   color: var(--lab-text-3);
 }
+.table-detail {
+  display: block;
+  color: var(--lab-text-3);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.account-role {
+  word-break: keep-all;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -743,7 +753,11 @@ a:focus-visible {
     font-weight: 600;
   }
   .el-table .el-table__body tr:has(td[data-label='状态'] .status-tag) td:is(:first-child:not(.el-table-column--selection), .el-table-column--selection + td) {
-    padding-right: 88px;
+    padding-right: var(--lab-status-space, 88px);
+  }
+  .el-table.accounts {
+    /* 未改初始密码 is wider than the usual two or three characters. */
+    --lab-status-space: 124px;
   }
   .el-table .el-table__body td:is(:first-child, .el-table-column--selection + td, .el-table-fixed-column--right, [data-label='操作'], [data-label='状态']:has(.status-tag))::before {
     content: none;
