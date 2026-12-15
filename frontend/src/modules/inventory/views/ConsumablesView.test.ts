@@ -4,7 +4,8 @@ import ElementPlus from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import type { Consumable, Me } from '@/api/types'
-import { routeLocationKey } from 'vue-router'
+import { reactive } from 'vue'
+import { routeLocationKey, routerKey } from 'vue-router'
 import ConsumablesView from './ConsumablesView.vue'
 
 afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
@@ -67,5 +68,67 @@ it('opens 领用 of a scanned label once the item is on the page, and a manager 
     .querySelector('input')!.click()
   await flushPromises()
   expect(document.querySelector('.el-dialog')?.textContent).toContain('入库：耦合剂')
+  wrapper.unmount()
+})
+
+function purchaseLink(manager: boolean, detail: (url: string) => Promise<Response>) {
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (/^\/api\/purchases\/\d+\/$/.test(url)) return detail(url)
+    const results = url.startsWith('/api/consumables/?') ? [{ id: 1, name: '耦合剂', stock: 0, unit: '瓶' }] : []
+    return Promise.resolve(Response.json(url.startsWith('/api/suggestions/') ? [] : { count: results.length, results, next: null }))
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { id: 1, role: 'student', is_manager: manager } as Me
+  const route = reactive({ query: { purchase: '3', code: '错误编号' } })
+  const router = { replace: vi.fn(({ query }) => { route.query = query }) }
+  const wrapper = mount(ConsumablesView, {
+    global: { plugins: [ElementPlus, pinia], provide: { [routeLocationKey as symbol]: route, [routerKey as symbol]: router } },
+    attachTo: document.body,
+  })
+  const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)
+  return { wrapper, router, button }
+}
+
+it('pins the verified order even when it is missing from the recent arrivals', async () => {
+  const detail = vi.fn(async () => Response.json({ id: 3, code: 'PR-03', purpose: '补货', status: 'arrived' }))
+  const { wrapper, button } = purchaseLink(true, detail)
+  await flushPromises()
+  expect(detail).toHaveBeenCalledWith('/api/purchases/3/')
+  expect(wrapper.text()).toContain('为 PR-03 入库')
+  expect(wrapper.text()).not.toContain('错误编号')
+  await button('入库')!.trigger('click')
+  await flushPromises()
+  expect(document.querySelector('.el-dialog .el-select')?.textContent).toContain('PR-03 补货')
+  wrapper.unmount()
+})
+
+it('blocks stock-in until arrival and ignores a slow retry after ending the link', async () => {
+  let finish!: (response: Response) => void
+  const detail = vi.fn().mockResolvedValueOnce(Response.json({ status: 'draft' }))
+    .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve }))
+  const { wrapper, router, button } = purchaseLink(true, detail)
+  await flushPromises()
+  expect(wrapper.text()).toContain('尚未到货')
+  expect(button('入库')!.element.disabled).toBe(true)
+  await button('重试')!.trigger('click')
+  expect(wrapper.text()).toContain('正在核对')
+  expect(button('入库')!.element.disabled).toBe(true)
+  await button('结束关联')!.trigger('click')
+  expect(router.replace).toHaveBeenCalledWith(expect.objectContaining({ query: { purchase: undefined, code: undefined } }))
+  finish(Response.json({ id: 3, code: 'PR-03', status: 'arrived' }))
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('PR-03')
+  expect(button('入库')).toBeUndefined()
+  expect(button('退回')).toBeDefined()
+  wrapper.unmount()
+})
+
+it('does not request the linked purchase for a student', async () => {
+  const detail = vi.fn()
+  const { wrapper, button } = purchaseLink(false, detail)
+  await flushPromises()
+  expect(detail).not.toHaveBeenCalled()
+  expect(button('入库')).toBeUndefined()
+  expect(button('退回')).toBeDefined()
   wrapper.unmount()
 })
