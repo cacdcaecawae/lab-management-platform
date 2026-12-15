@@ -5,15 +5,18 @@ import { ArrowRight, Plus } from '@element-plus/icons-vue'
 import { dashboardApi } from '@/modules/workbench/api'
 import type { Dashboard } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { formatMoney, formatPeriod, toDateStr } from '@/utils/format'
+import { formatMoney, formatPeriod, labDate, toDateStr } from '@/utils/format'
 import { showError } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
 
 const auth = useAuthStore()
 const data = ref<Dashboard | null>(null)
 const loading = ref(true)
-const todayStr = toDateStr(new Date())
-const today = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
+const now = new Date()
+const localToday = toDateStr(now)
+const todayStr = labDate(now)
+const pastDue = (item: { due_date: string | null }) => !!item.due_date && item.due_date < todayStr
+const today = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 
 dashboardApi
   .get()
@@ -104,7 +107,7 @@ const kinds = computed<Kind[]>(() => {
     {
       type: '行动项', count: my.action_items.length, to: { name: 'meetings', query: { tab: 'actions', owner: me } }, alert: my.action_items.some((a) => a.due_date && a.due_date < todayStr),
       rows: my.action_items.map((a) => {
-        const late = !!a.due_date && a.due_date < todayStr
+        const late = pastDue(a)
         return {
           key: a.id, to: { name: 'meeting-detail', params: { id: a.meeting.id } }, text: a.content,
           hint: a.due_date ? `${a.due_date} 截止${late ? '，已逾期' : ''}` : `${a.meeting.date} 组会`, late,
@@ -115,8 +118,10 @@ const kinds = computed<Kind[]>(() => {
       type: '任务', count: my.tasks?.length ?? 0, to: { name: 'projects' },
       rows: (my.tasks ?? []).map((t) => ({
         key: t.id, to: { name: 'project-detail', params: { id: t.project.id }, query: { tab: 'tasks' } }, text: t.title,
-        hint: t.due_date ? `${t.project.name} · ${t.due_date}` : t.project.name,
+        hint: t.due_date ? `${t.project.name} · ${t.due_date}${pastDue(t) ? '，已逾期' : ''}` : t.project.name,
+        late: pastDue(t),
       })),
+      alert: my.tasks?.some(pastDue),
     },
   )
   if (d.manager) {
@@ -197,7 +202,7 @@ const days = computed<Day[]>(() => {
     let d = out.find((x) => x.key === key)
     if (!d) {
       const date = new Date(`${key}T00:00:00`)
-      d = { key, month: `${date.getMonth() + 1}月`, day: date.getDate(), weekday: date.toLocaleDateString('zh-CN', { weekday: 'short' }), today: key === todayStr, rows: [] }
+      d = { key, month: `${date.getMonth() + 1}月`, day: date.getDate(), weekday: date.toLocaleDateString('zh-CN', { weekday: 'short' }), today: key === localToday, rows: [] }
       out.push(d)
     }
     d.rows.push({ key: b.id, to: { name: 'bookings', query: { booking: b.id } }, code: b.equipment.code, text: b.equipment.name, hint: p.slice(11) })
@@ -265,6 +270,7 @@ function drag(e: PointerEvent) {
       <div>
         <h1 class="hello">你好，{{ auth.user?.name || auth.user?.username }}</h1>
         <p class="sub">{{ today }}<template v-if="data"> · {{ summary }}</template></p>
+        <p v-if="localToday !== todayStr" class="sub">期限按北京时间 {{ todayStr }} 判断</p>
       </div>
       <el-button v-if="!auth.isAdvisor" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
     </header>

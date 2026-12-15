@@ -37,6 +37,8 @@ Status: implemented
 
 ## Consequences
 
+- 逾期行的日期口径及完成后的筛选刷新见[跨时区期限](../bug-fix/2026-12-14-deadline-local-days.md)。
+
 - 测试：
   - `reports/tests/test_remind_missing.py`：通知发给未交的人（含学生 + 管理员），一封密送邮件；同一天第二次不再发；只有导师能调。
   - `meetings/tests/test_actions_overview.py`：总览只列本组、按截止日期排序、筛选；导师能建能改、不能删；带入的旧事项记为完成并指向新组会，外组的事项不受影响，不发重复通知。

@@ -4,6 +4,7 @@ import {
   formatPeriod,
   formatSize,
   itemsTotal,
+  labDate,
   mergeById,
   mondayOf,
   purchaseFileDeletable,
@@ -13,6 +14,12 @@ import { normalizeErrors } from './errors'
 import { paramsProblem, toObject, toRows } from './params'
 
 describe('dates', () => {
+  it('compares deadlines at midnight in Shanghai, including leap days', () => {
+    expect(labDate(new Date('2026-12-31T15:59:59Z'))).toBe('2026-12-31')
+    expect(labDate(new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-01')
+    expect(labDate(new Date('2028-02-28T16:00:00Z'))).toBe('2028-02-29')
+  })
+
   it('uses the local calendar date', () => {
     expect(toDateStr(new Date(2026, 0, 5, 0, 30))).toBe('2026-01-05')
   })
