@@ -273,7 +273,7 @@ const filesApi: DataFilesApi = {
   files: datasetsApi.files,
   upload: (id, file, onProgress, path) => datasetsApi.uploadFile(id, file, onProgress, path),
   remove: datasetsApi.removeFile,
-  zipUrl: (id) => datasetsApi.downloadZipUrl(id),
+  zipUrl: datasetsApi.downloadZipUrl,
 }
 
 async function prepareFiles() {

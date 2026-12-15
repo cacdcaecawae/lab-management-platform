@@ -256,7 +256,7 @@ const filesApi: DataFilesApi = {
   files: datasetsApi.files,
   upload: (id, file, onProgress, path) => datasetsApi.uploadFile(id, file, onProgress, path),
   remove: datasetsApi.removeFile,
-  zipUrl: (id) => datasetsApi.downloadZipUrl(id),
+  zipUrl: datasetsApi.downloadZipUrl,
 }
 const prepareScripts = async () => (await save())?.script_dataset?.id ?? null
 const prepareResults = async () => (await save())?.output_dataset?.id ?? null

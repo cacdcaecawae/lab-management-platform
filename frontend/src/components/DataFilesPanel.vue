@@ -18,7 +18,8 @@ export interface DataFilesApi {
   files: (datasetId: number, version?: string) => Promise<DataFile[]>
   upload: (datasetId: number, file: File, onProgress: (percent: number) => void, path?: string) => Promise<unknown>
   remove: (fileId: number) => Promise<unknown>
-  zipUrl: (datasetId: number) => string
+  // with a version: the files a submitted record pinned, without what was uploaded since
+  zipUrl: (datasetId: number, version?: string) => string
 }
 
 const props = withDefaults(
@@ -42,6 +43,8 @@ const files = ref<DataFile[]>([])
 const pinnedIds = ref<Set<number> | null>(null)
 const loading = ref(false)
 const total = computed(() => files.value.reduce((sum, f) => sum + f.size, 0))
+// Files uploaded after the record was submitted: not in the version it pinned, so not in that version's ZIP.
+const addedSince = computed(() => !!pinnedIds.value && files.value.some((f) => !pinnedIds.value!.has(f.id)))
 
 async function load() {
   const id = props.datasetId
@@ -77,8 +80,11 @@ const uploading = ref(false)
 // holds its submit meanwhile: a record submitted now would pin a half-uploaded folder.
 const busy = ref(false)
 const current = computed(() => queue.value.find((q) => q.status === 'uploading'))
-const finished = computed(() => queue.value.filter((q) => q.status === 'done' || q.status === 'error').length)
+const step = ref({ at: 0, of: 0 }) // the file going up now, within this batch
+// Failures stay listed (and counted for the page's submit) until the same file goes up or the owner dismisses them:
+// uploading something else must not hide that an earlier file is still missing.
 const failed = computed(() => queue.value.filter((q) => q.status === 'error'))
+const dismiss = (item: Item) => (queue.value = queue.value.filter((q) => q !== item))
 defineExpose({ reload: load, busy, failed: computed(() => failed.value.length) })
 useUnsavedGuard({}, () => uploading.value, () => uploading.value) // leaving now would drop the files not sent yet
 
@@ -114,11 +120,14 @@ async function upload(picked: DroppedFile[]) {
   if (!picked.length) return
   const id = props.datasetId ?? (await props.prepare?.()) ?? null
   if (!id) return
-  queue.value = picked.map(({ file, path }) => ({ name: path || file.name, progress: 0, status: 'waiting', error: '' }))
+  const names = picked.map(({ file, path }) => path || file.name)
+  const earlier = failed.value.filter((q) => !names.includes(q.name)) // a file picked again is a retry
+  queue.value = [...earlier, ...names.map((name): Item => ({ name, progress: 0, status: 'waiting', error: '' }))]
   uploading.value = true
   let sent = 0
   for (const [i, { file, path }] of picked.entries()) {
-    const item = queue.value[i]!
+    const item = queue.value[earlier.length + i]!
+    step.value = { at: i + 1, of: picked.length }
     item.status = 'uploading'
     try {
       await props.api.upload(id, file, (p) => (item.progress = p), path || undefined)
@@ -177,7 +186,14 @@ function openPreview(row: DataFile) {
       <span v-if="title" class="title">{{ title }}</span>
       <span class="muted">{{ files.length }} 个文件<template v-if="files.length">，共 {{ formatSize(total) }}</template></span>
       <span class="grow" />
-      <IconButton v-if="zip && datasetId && files.length" :icon="Download" label="打包下载 ZIP" tag="a" :href="api.zipUrl(datasetId)" />
+      <template v-if="zip && datasetId && files.length">
+        <IconButton v-if="!version" :icon="Download" label="打包下载 ZIP" tag="a" :href="api.zipUrl(datasetId)" />
+        <!-- a submitted record: its ZIP is the version it pinned; what came later is a download of its own -->
+        <template v-else-if="pinnedIds">
+          <IconButton v-if="pinnedIds.size" :icon="Download" label="打包下载提交时的版本 ZIP" tag="a" :href="api.zipUrl(datasetId, version)" />
+          <el-link v-if="addedSince" type="primary" :href="api.zipUrl(datasetId)">全部文件 ZIP</el-link>
+        </template>
+      </template>
       <template v-if="editable">
         <input ref="picker" type="file" multiple hidden @change="onPick" />
         <el-button :icon="Upload" :loading="busy" @click="picker?.click()">上传文件</el-button>
@@ -187,10 +203,13 @@ function openPreview(row: DataFile) {
       提交时的版本 <span class="mono">{{ version.slice(0, 12) }}</span>，标“提交后新增”的是之后上传的
     </div>
     <div v-if="current" class="progress">
-      <div class="muted">正在上传 {{ finished + 1 }} / {{ queue.length }}：{{ current.name }}</div>
+      <div class="muted">正在上传 {{ step.at }} / {{ step.of }}：{{ current.name }}</div>
       <el-progress :percentage="current.progress" />
     </div>
-    <el-alert v-for="q in failed" :key="q.name" type="error" :title="`${q.name} 上传失败：${q.error}`" :closable="false" class="failed" />
+    <el-alert
+      v-for="q in failed" :key="q.name" type="error" :title="`${q.name} 上传失败：${q.error}`" class="failed"
+      @close="dismiss(q)"
+    />
     <el-table v-loading="loading" :data="files" :empty-text="editable ? '暂无文件，可把文件或整个文件夹拖到这里' : '暂无文件'">
       <el-table-column label="文件名" min-width="200">
         <template #default="{ row }">

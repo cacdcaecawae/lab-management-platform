@@ -16,7 +16,7 @@ function fakeApi(listed: DataFile[], pinned: DataFile[] = listed) {
     files: vi.fn(async (_id: number, version?: string) => (version ? pinned : listed)),
     upload: vi.fn(async () => []),
     remove: vi.fn(async () => undefined),
-    zipUrl: (id: number) => `/api/datasets/${id}/download-zip/`,
+    zipUrl: (id: number, version?: string) => `/api/datasets/${id}/download-zip/${version ? `?version=${version}` : ''}`,
   } satisfies DataFilesApi
 }
 
@@ -40,7 +40,40 @@ describe('DataFilesPanel', () => {
     const rows = w.findAll('.el-table__body tr').map((r) => r.text())
     expect(rows.find((r) => r.includes('02.csv'))).toContain('提交后新增')
     expect(rows.find((r) => r.includes('01.csv'))).not.toContain('提交后新增')
-    expect(w.find('a[href="/api/datasets/5/download-zip/"]').exists()).toBe(true)
+    // the record's ZIP is the version it pinned; 02.csv came later, so everything is a second download
+    expect(w.find(`a[href="/api/datasets/5/download-zip/?version=${'f'.repeat(64)}"]`).attributes('aria-label')).toBe('打包下载提交时的版本 ZIP')
+    expect(w.find('a[href="/api/datasets/5/download-zip/"]').text()).toBe('全部文件 ZIP')
+  })
+
+  it('offers only the pinned ZIP while nothing was added since, and the plain ZIP for a draft', async () => {
+    const pinned = await render({ datasetId: 5, api: fakeApi([file(1, '01.csv', true)]), editable: false, version: 'f'.repeat(64) })
+    expect(pinned.findAll('a[href*="download-zip"]').map((a) => a.attributes('href'))).toEqual([`/api/datasets/5/download-zip/?version=${'f'.repeat(64)}`])
+    const draft = await render({ datasetId: 5, api: fakeApi([file(1, '01.csv')]), editable: true })
+    expect(draft.findAll('a[href*="download-zip"]').map((a) => a.attributes('href'))).toEqual(['/api/datasets/5/download-zip/'])
+  })
+
+  it('keeps an earlier failure until the same file goes up or the owner dismisses it', async () => {
+    const api = fakeApi([])
+    const offline = () => Promise.reject(new Error('offline'))
+    api.upload.mockImplementationOnce(offline).mockImplementationOnce(async () => []).mockImplementationOnce(offline)
+    const w = await render({ datasetId: 5, api, editable: true })
+    const pick = async (name: string) => {
+      const input = w.find('input[type="file"]')
+      Object.defineProperty(input.element, 'files', { value: [new File(['x'], name)], configurable: true })
+      await input.trigger('change')
+      await flushPromises()
+    }
+    await pick('a.csv') // fails
+    await pick('b.csv') // goes up: a.csv is still missing, and the page must still ask before a submit
+    expect(w.vm.failed).toBe(1)
+    expect(w.text()).toContain('a.csv 上传失败')
+    await pick('c.csv') // fails too
+    expect(w.vm.failed).toBe(2)
+    await pick('a.csv') // the retry goes up
+    expect(w.vm.failed).toBe(1)
+    expect(w.text()).not.toContain('a.csv 上传失败')
+    await w.find('.el-alert__close-btn').trigger('click') // c.csv: dismissed by the owner
+    expect(w.vm.failed).toBe(0)
   })
 
   it('shows a reader the files without upload or delete', async () => {
