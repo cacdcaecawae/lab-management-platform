@@ -5,7 +5,6 @@ from django.db.models import Exists, F, Max, OuterRef, Subquery, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.http import content_disposition_header
 from openpyxl import Workbook
 from rest_framework import mixins, status, viewsets
@@ -17,7 +16,7 @@ from core.exceptions import Conflict
 from core.export import xlsx_bytes
 from core.filters import Ordering, Search, equal
 from core.notifications import notify
-from core.params import plain_int
+from core.params import day_param, plain_int
 from core.permissions import IsActiveMember, IsManager, is_manager, is_supervisor, scope_group
 
 from .models import Batch, Consumable, StockTxn
@@ -196,16 +195,6 @@ class ConsumableViewSet(
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-def local_day(text, name):
-    try:
-        day = parse_date(text)
-    except ValueError:  # 2026-13-45: the right shape, not a date
-        day = None
-    if day is None:
-        raise ValidationError({name: ["格式为 YYYY-MM-DD"]})
-    return day
-
-
 class StockTxnViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
     """The group's ledger across consumables, newest first: advisors and managers see every entry, others only what
     they handled themselves. Filters: consumable, kind, handler, project, from / to (YYYY-MM-DD, local). The export
@@ -224,10 +213,10 @@ class StockTxnViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         if kind := params.get("kind"):
             txns = txns.filter(kind=kind) if kind in StockTxn.Kind.values else txns.none()
         txns = equal(txns, params, consumable="consumable_id", handler="handler_id", project="project_id")
-        if params.get("from"):
-            txns = txns.filter(created_at__date__gte=local_day(params["from"], "from"))
-        if params.get("to"):
-            txns = txns.filter(created_at__date__lte=local_day(params["to"], "to"))
+        if first := day_param(params, "from"):
+            txns = txns.filter(created_at__date__gte=first)
+        if last := day_param(params, "to"):
+            txns = txns.filter(created_at__date__lte=last)
         return txns.order_by("-created_at", "-id")
 
     @action(detail=False)
