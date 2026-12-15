@@ -320,7 +320,7 @@
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/bookings/?from=&to=&equipment=&mine=1` | 本组全员 | **不分页**。`from`、`to` 必填（ISO 8601），范围大于 0 且不超过 62 天；返回与 `[from, to)` 重叠的未取消预约，按开始时间排序 |
-| GET | `/api/bookings/all/?mine=1&pending=1&reportable=1&equipment=&project=&from=&to=` | 本组全员 | 预约页的列表视图：未取消的预约，分页，开始时间新的在前，不受 62 天限制。`pending=1` 待登记：已结束、14 天内、还没有使用登记的使用预约（和工作台"待登记使用"一样）；`reportable=1` 还包括已经开始、正在进行的；`from`、`to` 按开始日期（`YYYY-MM-DD`，含）筛选，格式不对 400 |
+| GET | `/api/bookings/all/?mine=1&pending=1&reportable=1&equipment=&project=&from=&to=` | 本组全员 | 预约页的列表视图：未取消的预约，分页，开始时间新的在前，不受 62 天限制。`pending=1` 待登记：已结束、14 天内、还没有使用登记的使用预约（和工作台"待登记使用"一样）；`reportable=1` 还包括已经开始、正在进行的；`from`、`to` 按北京时间的开始日期（`YYYY-MM-DD`，含）筛选，格式不对 400 |
 | POST | `/api/bookings/` | 本组全员 | `{equipment_id, kind, start_at, end_at, project_id?, purpose?}` → 201 `Booking`。规则见下 |
 | GET | `/api/bookings/{id}/` | 本组全员 | |
 | POST | `/api/bookings/{id}/cancel/` | 本人（尚未开始）或管理员 | → `Booking`；已取消、已登记使用结果 → 409 `invalid_state`；本人取消已开始的预约 → 409；取消别人的 → 403 |

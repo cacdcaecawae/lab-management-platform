@@ -29,6 +29,8 @@ Status: implemented
 
 ## Consequences
 
+[预约筛选与设备清单](../bug-fix/2026-12-14-booking-filter-context.md)保留从资产页带来的项目条件，在预约列表中可以直接取消。
+
 - 测试：`projects/tests/test_assets_and_logs.py`（成员能写进展、非成员 403；各列表按项目筛、学生只看到自己的实验、外组看不到）。前端 `SpecimenDetailView.test.ts` 的借用数据加了试件。
 - 项目页一次发五个请求，网络差时会慢一点；各块独立显示失败，与 B8 / U3 的"副接口失败不白屏"一致。
 - 借用接口多了 `specimen` 字段（单个试件的借用列表也有），只是编号和名称。
