@@ -526,7 +526,7 @@
 | PATCH | `/api/achievements/{id}/` | 登记人、署名的本组成员或管理员 | 否则 403 |
 | DELETE | `/api/achievements/{id}/` | 管理员 | 连同全文一起删 |
 | GET / POST / DELETE | `/api/achievements/{id}/fulltext/` | 读：本组全员；写：同 PATCH | POST `multipart/form-data` 的 `file`：只收 PDF，单个不超过 50 MB；替换时旧文件在提交后删除。没有全文时 GET 404 |
-| GET | `/api/achievements/export/?…` | 本组全员 | `.xlsx`，工作表"成果清单"；加 `files=1` 返回 `成果清单与全文-<日期>.zip`：清单加 `全文/<序号>-<标题>.pdf`，清单的"全文"列写对应路径 |
+| GET | `/api/achievements/export/?…` | 本组全员 | 默认下载 `.xlsx`。加 `files=1` 返回 `成果清单与全文-<日期>.zip`，清单“全文”列指向 `全文/<序号>-<标题>.pdf`。筛选结果中可用 PDF 合计超过 200 MB 时返回 413 `too_large_for_zip`（Django 设置 `ACHIEVEMENT_ZIP_MAX_BYTES` 可调），不限制单独下载的 Excel。清点时已缺失的标记“文件缺失”，打包时才消失的返回 404，可重试 |
 | GET | `/api/achievements/{id}/history/` | 本组全员 | |
 
 ---

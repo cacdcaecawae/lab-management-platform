@@ -57,6 +57,11 @@
 2026-11-23 在 issue #48 B8/U1/U3 分支（`fix/issue-48-b8-u1-u3`）上走过：equipment 的 `mobile`、`booking-link`；achievements `phone-title`；meetings `not-found` 和行动项手机卡片；consumables 到期文字；reports `reports-week-fixed`、`reports-feedback-guard`；system `mail-unsaved`；login `login-wrong`（重开不留红字）、`login-first-change`（连点只发一次）；knowledge 菜单清掉设备筛选；phone `phone-two-tags`；首页图标在 375 / 490px 不出卡片。证据在 `backend/var/verify-evidence/2026-11-23-issue48-b8/`。
 
 2026-11-23 在 issue #48 其余提案分支（`feat/issue-48-rest`）上走过：procurement、reimbursements、consumables 的采购到货链（入库、登记为设备、发起报销、低库存发起采购、批量交财务）；consumables 标签扫码领用和流水；equipment 提前结束、预约列表、"登记本次使用"；meetings 导师新建、带入行动项、行动项标签页；reports 提醒未交的人；project-tasks 资产标签页、成员写进展、看板按负责人筛选；datasets 拖入上传（合成 drop 事件）；experiments 关联数据集按编号远程搜索；工作台新待办。证据和没走的部分在 `backend/var/verify-evidence/2026-11-23-issue48-rest/README.md`。
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [achievements.md](./achievements.md) | 成果全文导出上限与失败后重试 | 2026-12-15，`fix/achievement-archive-size` 在 1440 和 390 宽度复验超限、筛选重试、Excel 和 ZIP 全文校验，外组 ZIP 只有空表。证据在 `2026-12-15-audit-zip-browser/` |
+
 开发计划里"未在浏览器验证"的项目（导师角色、退回、修改历史抽屉、处理记录完整提交、窄屏等）还没有对应的功能文件或尚未走过；做这些功能时按上面的格式补齐。
 
 耗材批次新增流程：未走过，隔离 Chromium 启动受环境限制。
