@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, Upload } from '@element-plus/icons-vue'
 import { docsApi } from '../api'
@@ -8,6 +8,7 @@ import { equipmentApi } from '@/modules/equipment/api'
 import type { DocCategory, DocDetail, DocWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
@@ -47,18 +48,39 @@ const errors = useFieldErrors(Object.keys(blank()))
 const current = ref<DocDetail | null>(null)
 const dialogOpen = ref(false)
 const saving = ref(false)
+const deleting = ref(false)
+const note = ref('')
+const progress = ref<number | null>(null)
+const busy = computed(() => saving.value || deleting.value || progress.value !== null)
 const historyOpen = ref(false)
 const detailLoading = ref(false)
 const writer = computed(() => !current.value || current.value.author.id === auth.user?.id || auth.isManager)
 const deviceOptions = computed(() => mergeById(devices.value, [current.value?.equipment]))
 
+function fields(doc: DocDetail | null): DocWrite {
+  if (!doc) return blank()
+  return {
+    title: doc.title, category: doc.category, equipment_id: doc.equipment?.id ?? null,
+    tags: [...doc.tags], description: doc.description,
+  }
+}
+
+// Never send a stale, untouched field over another editor's change.
+function changesSince(base: DocWrite): Partial<DocWrite> {
+  const keys = Object.keys(base) as (keyof DocWrite)[]
+  return Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
+}
+
+const changes = computed(() => changesSince(fields(current.value)))
+const dirty = computed(() => Object.keys(changes.value).length > 0)
+const editable = () => dialogOpen.value && writer.value
+const pending = () => dirty.value || !!note.value.trim() || busy.value
+// Compare to the server's fields above. A snapshot of the form after save would include later keystrokes.
+useUnsavedGuard({}, editable, pending)
+
 function fill(doc: DocDetail | null) {
   current.value = doc
-  Object.assign(
-    form,
-    blank(),
-    doc && { title: doc.title, category: doc.category, equipment_id: doc.equipment?.id ?? null, tags: [...doc.tags], description: doc.description },
-  )
+  Object.assign(form, fields(doc))
 }
 
 let detailGeneration = 0
@@ -70,13 +92,14 @@ function resetDetail() {
   historyOpen.value = false
   detailLoading.value = false
   saving.value = false
+  deleting.value = false
   progress.value = null
   errors.clear()
   note.value = ''
   fill(null)
 }
 
-function closeDetail() {
+function dismiss() {
   const routeDoc = route.query.doc
   resetDetail()
   if (routeDoc != null) {
@@ -85,6 +108,25 @@ function closeDetail() {
     void router.replace({ query, hash: route.hash })
   }
 }
+
+async function confirmDiscard() {
+  if (!editable() || !pending()) return true
+  const text = busy.value ? '操作还在进行，离开后请重新核对结果。确定离开？' : '有未保存的修改，离开后会丢失。确定离开？'
+  try {
+    await ElMessageBox.confirm(text, '离开文档', { confirmButtonText: '离开', cancelButtonText: '留下', type: 'warning' })
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function closeDetail() {
+  const generation = detailGeneration
+  if (await confirmDiscard() && isCurrent(generation)) dismiss()
+}
+
+// A document switch only changes the query, so the page's id-based guard does not see it.
+onBeforeRouteUpdate((to, from) => to.query.doc === from.query.doc || confirmDiscard())
 
 function isCurrent(generation: number) {
   return generation === detailGeneration
@@ -117,17 +159,19 @@ async function openFromList(id: number | null) {
 }
 
 async function save() {
-  if (saving.value) return
+  if (busy.value || !editable()) return
   const generation = detailGeneration
   const id = current.value?.id
   const payload = { ...form, tags: [...form.tags] }
   saving.value = true
   try {
-    const saved = id ? await docsApi.update(id, payload) : await docsApi.create(payload)
+    const saved = id ? await docsApi.update(id, changes.value) : await docsApi.create(payload)
     load()
     if (!isCurrent(generation)) return
+    const typedWhileSaving = changesSince(payload)
     fill(saved)
-    ElMessage.success(id ? '已保存' : '已新建，可以上传文件')
+    Object.assign(form, typedWhileSaving)
+    ElMessage.success(dirty.value ? '已保存，后续修改请再次保存' : id ? '已保存' : '已新建，可以上传文件')
     errors.clear()
   } catch (e) {
     if (isCurrent(generation)) errors.handle(e)
@@ -139,47 +183,59 @@ async function save() {
 async function remove() {
   const doc = current.value
   const generation = detailGeneration
-  if (!doc) return
+  if (!doc || busy.value) return
   try {
     await ElMessageBox.confirm(`删除“${doc.title}”及它的全部 ${doc.versions.length} 个版本？删除后无法恢复。`, '删除文档', { type: 'warning' })
   } catch {
     return
   }
-  if (!isCurrent(generation)) return
+  if (!isCurrent(generation) || busy.value) return
+  deleting.value = true
   try {
     await docsApi.remove(doc.id)
     load()
     if (!isCurrent(generation)) return
     ElMessage.success('已删除')
-    closeDetail()
+    dismiss()
   } catch (e) {
     if (isCurrent(generation)) showActionError(e)
+  } finally {
+    if (isCurrent(generation)) deleting.value = false
   }
 }
 
 // ---- versions ----
 const picker = ref<HTMLInputElement>()
-const note = ref('')
-const progress = ref<number | null>(null)
 
 async function onPick(e: Event) {
   const input = e.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = '' // allow picking the same file again after an error
-  const id = current.value?.id
+  const doc = current.value
   const generation = detailGeneration
-  if (!file || !id || progress.value !== null) return
+  if (!file || !doc || busy.value || !editable()) return
   progress.value = 0
   try {
-    const version = await docsApi.addVersion(id, file, note.value, (p) => {
+    const version = await docsApi.addVersion(doc.id, file, note.value, (p) => {
       if (isCurrent(generation)) progress.value = p
     })
     load()
     if (!isCurrent(generation)) return
-    ElMessage.success(`已上传第 ${version.number} 版`)
+    ElMessage.success(`已上传第 ${version.number} 版${dirty.value ? '，文档修改尚未保存' : ''}`)
     note.value = ''
-    const doc = await docsApi.get(id)
-    if (isCurrent(generation)) fill(doc)
+    // A version is independent of the editable metadata. Only reread if someone else also uploaded.
+    doc.latest = version
+    doc.versions.unshift(version)
+    if (version.number > doc.versions.length) {
+      try {
+        const fresh = await docsApi.get(doc.id)
+        if (!isCurrent(generation)) return
+        doc.latest = fresh.latest
+        doc.versions = fresh.versions
+      } catch {
+        if (isCurrent(generation)) ElMessage.warning('文件已上传，暂时无法补全历史版本，请重新打开文档查看')
+      }
+    }
   } catch (err) {
     if (isCurrent(generation)) showActionError(err)
   } finally {
@@ -255,7 +311,10 @@ watch(() => route.query.doc, (doc, previous) => {
     />
   </el-card>
 
-  <FormDialog :model-value="dialogOpen" :before-close="closeDetail" :title="current ? current.title : '新建文档'" :readonly="!writer" :loading="saving" @submit="save">
+  <FormDialog
+    :model-value="dialogOpen" :before-close="closeDetail" :title="current ? current.title : '新建文档'"
+    :readonly="!writer" :loading="saving" :disabled="busy || (!!current && !dirty)" @submit="save"
+  >
     <template #before>
       <div v-if="current" class="meta-line">
         <span>{{ current.author.name }} 创建于 {{ formatTime(current.created_at) }}</span>
@@ -300,18 +359,18 @@ watch(() => route.query.doc, (doc, previous) => {
         </ul>
         <p v-else class="muted">暂无文件</p>
         <div v-if="writer" class="add">
-          <el-input v-model="note" class="version-note" placeholder="本版说明（可不填），如 适配新固件" maxlength="200" />
-          <el-button :icon="Upload" :loading="progress !== null" @click="picker?.click()">
+          <el-input v-model="note" :disabled="progress !== null" class="version-note" placeholder="本版说明（可不填），如 适配新固件" maxlength="200" />
+          <el-button :icon="Upload" :disabled="busy" :loading="progress !== null" @click="picker?.click()">
             {{ current.versions.length ? '上传新版本' : '上传文件' }}
           </el-button>
           <input ref="picker" type="file" hidden @change="onPick" />
         </div>
         <el-progress v-if="progress !== null" :percentage="progress" />
-        <p v-if="writer && current.versions.length" class="muted">上传新版本不会覆盖旧版本，旧版本都还能下载。</p>
+        <p v-if="writer" class="muted">本版说明随文件上传。旧版本仍可下载。<template v-if="dirty">文档修改需另点“保存”。</template></p>
       </template>
     </template>
     <template #extra>
-      <el-button v-if="current && auth.isManager" type="danger" plain @click="remove">删除文档</el-button>
+      <el-button v-if="current && auth.isManager" type="danger" plain :disabled="busy" @click="remove">删除文档</el-button>
     </template>
   </FormDialog>
   <FilePreviewDialog v-model="previewOpen" :target="previewTarget" />
