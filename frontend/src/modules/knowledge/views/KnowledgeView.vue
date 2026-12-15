@@ -329,7 +329,7 @@ watch(() => route.query.doc, (doc, previous) => {
         </el-select>
       </el-form-item>
       <el-form-item class="span-2" label="关联设备" :error="errors.fe('equipment_id')">
-        <el-select v-model="form.equipment_id" filterable clearable placeholder="可不选">
+        <el-select v-model="form.equipment_id" filterable clearable :value-on-clear="null" placeholder="可不选">
           <el-option v-for="d in deviceOptions" :key="d.id" :label="`${d.code} ${d.name}`" :value="d.id" />
         </el-select>
       </el-form-item>
