@@ -35,4 +35,6 @@ Status: implemented
 
 ## Verification
 
+后续的[跨模块走查](./2026-12-14-module-walkthrough.md)补充了换角色、错误恢复、手机卡片和多个分支一起运行时的核对方法。
+
 2026-11-17 在代码 `d6405d9` 上按 `features/datasets.md` 走通：新建数据集、上传、同名拒绝；本地文件、页面显示、浏览器下载和数据库记录的 SHA256 一致；学生乙打开学生甲的数据集看到"记录不存在或无权查看"，接口和下载都返回 404（对应 [数据范围与 404](../architecture/2026-11-16-access-scope-404.md)）。数据集版本码的行为见 [数据集版本](../feature/2026-11-17-dataset-versions.md)。清理后端口释放、`lab_verify` 删除、证据保留。

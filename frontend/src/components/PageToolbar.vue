@@ -13,17 +13,35 @@ const filters = useTemplateRef<HTMLElement>('filters')
 const open = ref(false)
 const hasFoldable = ref(false)
 const lonely = ref(false) // nothing but folded filters: the 筛选 button is the whole row, so it gets its word
+const summary = ref('')
+const showSummary = computed(() => !open.value && !!summary.value)
 const empty = ref(false)
 const me = Symbol('PageToolbar')
 const toTopBar = computed(() => phone.value && topBarOwner.value === me && pageHeaders.value === 0)
 
 const FOLDED = '.el-select, .el-checkbox, .el-date-editor'
+
+// Read the labels shown by the controls, not their ids. An empty select's hint is also a placeholder.
+function selectedText(control: Element) {
+  if (control.classList.contains('el-date-editor')) {
+    return Array.from(control.querySelectorAll('input'), (input) => input.value).filter(Boolean).join(' 至 ')
+  }
+  if (control.classList.contains('el-checkbox')) {
+    return control.classList.contains('is-checked') ? control.textContent?.trim() : ''
+  }
+  return Array.from(
+    control.querySelectorAll('.el-select__placeholder:not(.is-transparent), .el-select__tags-text'),
+    (label) => label.textContent?.trim(),
+  ).join('、')
+}
+
 function check() {
   const el = filters.value
   empty.value = !el?.children.length
   if (!props.foldable || !el) {
     hasFoldable.value = false
     lonely.value = false
+    summary.value = ''
     return
   }
   const folded = Array.from(el.querySelectorAll(`:scope > :is(${FOLDED})`))
@@ -32,6 +50,7 @@ function check() {
   const singleChip = !hasOther && folded.length === 1 && folded[0]!.classList.contains('el-checkbox')
   hasFoldable.value = folded.length > 0 && !singleChip
   lonely.value = hasFoldable.value && !hasOther
+  summary.value = phone.value && hasFoldable.value && !open.value ? folded.map(selectedText).filter(Boolean).join(' · ') : ''
 }
 onMounted(() => {
   check()
@@ -48,14 +67,18 @@ onBeforeUnmount(() => {
   <div ref="root" class="page-toolbar" :class="{ 'filters-open': open, 'filters-foldable': hasFoldable, 'phone-empty': toTopBar && empty }">
     <div ref="filters" class="page-toolbar-filters"><slot /></div>
     <el-button
-      v-if="phone && lonely"
-      class="filters-toggle lonely"
+      v-if="phone && hasFoldable && (lonely || showSummary)"
+      class="filters-toggle"
+      :class="{ lonely, 'filter-summary': showSummary }"
       :icon="Filter"
       text
+      :aria-label="open ? '收起筛选' : '筛选'"
+      :aria-description="showSummary ? summary : undefined"
       :aria-expanded="open"
       @click="open = !open"
     >
-      {{ open ? '收起筛选' : '筛选' }}
+      <span v-if="showSummary" class="filter-values">{{ summary }}</span>
+      <template v-else>{{ open ? '收起筛选' : '筛选' }}</template>
     </el-button>
     <IconButton
       v-else-if="phone && hasFoldable"

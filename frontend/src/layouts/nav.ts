@@ -156,10 +156,22 @@ export function pinGroup(key: string, open: boolean) {
   localStorage.setItem(GROUPS_KEY, JSON.stringify([...pinnedGroups]))
 }
 
-// The computer's sidebar folded down to its icons (DESIGN.md), kept per browser.
+// Resizing switches between preferences without overwriting either. A phone uses its own drawer.
 const FOLDED_KEY = 'lab.sidebar.folded'
-export const sidebarFolded = ref(localStorage.getItem(FOLDED_KEY) === '1')
-watch(sidebarFolded, (v) => localStorage.setItem(FOLDED_KEY, v ? '1' : '0'))
+const NARROW_KEY = 'lab.sidebar.narrow.folded'
+const narrowWindow = window.matchMedia?.('(min-width: 769px) and (max-width: 1100px)')
+const narrow = ref(narrowWindow?.matches ?? false)
+narrowWindow?.addEventListener('change', (e) => (narrow.value = e.matches))
+const wideFolded = ref(localStorage.getItem(FOLDED_KEY) === '1')
+const narrowFolded = ref(localStorage.getItem(NARROW_KEY) !== '0')
+export const sidebarFolded = computed({
+  get: () => narrow.value ? narrowFolded.value : wideFolded.value,
+  set(value: boolean) {
+    if (narrow.value) narrowFolded.value = value
+    else wideFolded.value = value
+    localStorage.setItem(narrow.value ? NARROW_KEY : FOLDED_KEY, value ? '1' : '0')
+  },
+})
 
 export function useNav() {
   const auth = useAuthStore()

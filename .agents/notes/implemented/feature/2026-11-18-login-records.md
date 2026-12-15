@@ -25,4 +25,4 @@ Status: implemented
 ## Consequences
 
 - PostgreSQL 测试验证认证结果、源地址、429 聚合去重、写入异常、分页/过滤/权限和恰好 180 天的清理边界。
-- Vue 组件测试验证结构化结果展示与筛选。真实浏览器验收另列。
+- Vue 组件测试验证结构化结果展示与筛选。真实浏览器验收另列。见[时间范围与失败重试](../bug-fix/2026-12-14-login-history-retry.md)。

@@ -13,20 +13,29 @@ const loading = ref(false)
 const done = ref(false)
 
 async function submit() {
+  if (loading.value || done.value) return
   errors.value = []
   if (form.password !== form.confirm) {
     errors.value = ['两次输入的密码不一致']
     return
   }
+  const { confirm: _, ...body } = form
+  let sent = false
   loading.value = true
   try {
     await authApi.csrf()
-    const { confirm: _, ...body } = form
+    sent = true
     await authApi.register({ code, ...body })
+    form.password = form.confirm = ''
     done.value = true
   } catch (e) {
-    if (!(e instanceof ApiError)) throw e
-    errors.value = e.body.errors ? Object.values(e.body.errors).flat() : [e.message]
+    if (e instanceof ApiError) {
+      errors.value = e.body.errors ? Object.values(e.body.errors).flat() : [e.message]
+    } else {
+      errors.value = [sent
+        ? '没有收到申请结果，请先尝试登录或联系管理员核对，避免重复申请'
+        : '申请还未发出，请检查网络后重试']
+    }
   } finally {
     loading.value = false
   }
@@ -46,7 +55,7 @@ async function submit() {
         <p class="auth-sub">注册要用课题组管理员发的注册链接打开，请向管理员索取。</p>
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
-      <el-form v-else label-position="top" size="large" @submit.prevent="submit">
+      <el-form v-else label-position="top" size="large" :disabled="loading" @submit.prevent="submit">
         <el-form-item label="学号（登录名）" required>
           <el-input v-model="form.username" autocomplete="username" />
         </el-form-item>

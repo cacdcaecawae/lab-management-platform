@@ -1,4 +1,4 @@
-Django==5.2.19
+Django==5.2.20
 djangorestframework==3.18.3
 django-simple-history==3.13.0
 psycopg[binary]==3.3.9

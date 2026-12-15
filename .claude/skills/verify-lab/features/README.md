@@ -2,6 +2,12 @@
 
 这里是在浏览器里验证用户可见行为的维护来源。驱动前先读本页，再按对应的功能文件操作。
 
+## 跨模块复查
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [module-walkthrough.md](./module-walkthrough.md) | 按业务路径查找相关 PR、复现条件和现场待验项 | 2026-12-14，`test/module-walkthrough` 汇总 `ff4395a` 上的独立分支和临时组合副本。区分原有科研流程与待审改动，下面的历史记录保留当时的范围 |
+
 ## 基线前提
 
 - 已运行 `bash .claude/skills/verify-lab/scripts/launch.sh`，并且 `doctor.sh` 全部为 ok。
@@ -9,58 +15,131 @@
 - 每个功能文件都从刚启动的状态开始，除非文件里另写了前提。
 - 只驱动本次 launch.sh 启动的实例。
 
+### 详情页长名称复查
+
+| 文件 | 详情页验证 | 实际走通 |
+|---|---|---|
+| [phone.md](./phone.md) · [knowledge.md](./knowledge.md) · [project-tasks.md](./project-tasks.md) · [meetings.md](./meetings.md) | 资产、详情页头、文档和附件长名称 | 2026-12-14，`feat/detail-card-wrap`，320 至 1440 像素，含预览、跨角色下载与内容比对 |
+
 ## 驱动约定
+
+| 多人共用网络 | 实际走通 |
+|---|---|
+| [集中入组](./signup.md) | 2026-12-15，基于 `ff4395a`。同一来源开 11 个独立会话，修复前第 11 份被限流，修复后 11 份全部待审核。证据在 `2026-12-15-audit-signup-after/` |
 
 - 每个账号一个 `isolatedContext`，名字就用账号名，例如 `s_a`。
 - 按无障碍名称定位：按钮文字、输入框标签、菜单项文字。名称照抄下面文件里的写法，包括全角括号和斜杠两侧的空格。必填字段的名称前有星号，例如 combobox "*项目"、textbox "*名称"。
 - 标着"未走过"的功能文件是按页面代码写的，第一次走时以快照为准，把不一致的地方改回文件里。
 - 下拉框用"点击 → `ArrowDown` → `Enter`"选择，详见 `../SKILL.md`。
 
+### 登录中断与恢复
+
+| 功能 | 已走过的场景 | 最近验证 |
+|---|---|---|
+| [login.md](./login.md) | 会话重试、首次改密、退出和重新登录、目标页权限 | 2026-12-14，`feat/session-startup-recovery`，320、390、1440 宽，含断网和响应丢失 |
+
 ## 证据与跳过
+
+| 受限条件 | 核对结果 |
+|---|---|
+| [设备使用登记](./equipment.md) · 低磁盘余量 | 2026-12-15，基于 `ff4395a` 的上传保护修复。隔离实例调高余量阈值，带照片返回 507，移除照片后异常登记成功，管理员看到待检查。证据在 `2026-12-15-audit-disk-final/` |
 
 - 证据放在 `backend/var/verify-evidence/<日期>-<功能文件名>/`。
 - 界面证据：截图加无障碍快照。数据变化要再从第二个视角确认（query.sh 读数据库、看磁盘，或者换一个账号查看）。
 - 走不通的步骤写清尝试了什么、缺什么前提；不要用另一条路径代替后报告"已验证"。
 
+### 注册状态走查
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [signup.md](./signup.md) | 链接迟到、两个窗口更换与关闭、失败重试、申请丢失响应、拒绝后重申请和审批 | 2026-12-14，`feat/registration-link-state`，隔离 Chromium 390、1440 宽 |
+
 ## 功能文件格式
 
 每个文件以 H1 标题开头，接一段话说明用户看得到的行为，然后依次是四个 H2：`Sub-features`、`How to get to it (user POV)`、`Driving it with chrome-devtools MCP`、`Gotchas`。只写用户路径、元素名称、前提条件和可观察的结果，不写实现细节。
 
-## 功能
+### 手机卡片中的长文本
 
 | 文件 | 内容 | 实际走通 |
 |---|---|---|
-| [navigation.md](./navigation.md) | 可收起的侧栏分组、模块颜色、共用的顶栏标签、离开前提醒 | 2026-11-21，PR #39 分支（mgr，1440 宽） |
+| [phone.md](./phone.md) | 报销说明、采购用途、项目最新进展的换行和电脑悬停查看 | 2026-12-14，`feat/mobile-card-text`，320、390、768、769 和 1440 宽 |
+
+## 功能
+
+### 运维查询
+
+| 功能 | 实际走通 | 最近验证 |
+|---|---|---|
+| [登录记录](./system.md#登录记录) | 采集关闭与开启、权限、筛选、第二页重试与过期页 | 2026-12-14，`feat/login-history-retry`，桌面及手机视口 |
+
+### 从页面到打印文件
+
+| 功能 | 实际走通 | 最近验证 |
+|---|---|---|
+| [二维码标签](./labels.md) | 设备、试件、耗材，A4 实际页数与解码，缺项重试和首次改密回跳。仍需实物试印 | 2026-12-14，`feat/label-print-sheets` 本机隔离实例 |
+
+### 分功能记录
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [navigation.md](./navigation.md) | 可收起的侧栏分组、模块颜色、共用的顶栏标签、离开前提醒 | 2026-11-21，PR #39 分支（mgr，1440 宽）。2026-12-14 在 `feat/tablet-sidebar` 用 12 页对照宽窄窗口，复验侧栏偏好、触摸、菜单权限和手机抽屉 |
 | [search.md](./search.md) | 分组搜索、角色范围、导航、窄屏 | 2026-11-23 issue #48 其余提案分支走过新增类别（成员、经费、报销、任务、行动项、文件）、编号搜索和 ↑ / ↓ / Enter；里程碑、角色范围、窄屏未走 |
+| [notifications.md](./notifications.md#sub-features) | 未读筛选与批量范围 | 2026-12-14，`feat/notification-read-scope` 在 1440、390、320 宽走通项目和组会混合通知、单条和按模块已读、角标、跳转、外组空列表、21 条未读末页回退和全量已读 |
 | [lists.md](./lists.md) | 即时搜索、按列排序、新筛选、编号搜索、远程下拉、填写提示、上传中离开先问 | 2026-11-23 issue #48 其余提案分支走过设备、采购、任务看板；上传中离开先问、知识库标签筛选未走 |
 | [datasets.md](./datasets.md) | 数据集页：旧地址跳转、提交时的版本与 ZIP、被引用处、下载与 SHA256、隔离 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走）；改版前：2026-11-17 `d01c121`，2026-11-23 `e10bbb5` 实测预览与整包下载 |
 | [notifications.md](./notifications.md) | 通知角标、跳转、已读和账号隔离 | 2026-11-23 issue #48 其余提案分支走过按模块筛选、单条标为已读和新增的几类通知；账号隔离未走 |
+| [lists.md](./lists.md) | 列表失败重试、失效页返回和勾选清理 | 2026-12-14，`feat/paged-list-recovery` 上用设备和报销验证查询失败、重试、分页和切换菜单，未给每个模块断网 |
 | [login.md](./login.md) | 首页、登录弹窗、首次登录改密、退出 | 2026-11-22 首页改版时走过 `home`、`home-next`、`login-ok`、`login-wrong`（见 login.md 顶部）；改版前没按本文件的步骤走过；2026-11-17 在本机试用栈（`scripts/trial.ps1`，不是 verify-lab 实例）上走过 `login-ok`、`login-wrong`、`login-first-change`（运维、管理员、学生各一次），`login-logout` 未走 |
 | [experiments.md](./experiments.md) | 实验与原始数据：草稿（项目选填）、现场照片、上传与同名拒绝、拖入文件夹、删除未锁定文件、提交锁定、导师退回、修改历史、项目内共享、隔离、预填 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走） |
 | [runs.md](./runs.md) | 数据处理：缺项提示、只写方法说明也能提交、脚本与结果文件、版本固定、引用队友已提交的实验、被退回后不能提交、复制共用脚本 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走） |
-| [reports.md](./reports.md) | 写周报、提交、需补充、重新提交、已阅 | 其余流程待复验；2026-11-23 `e10bbb5` 实测跨年带入、上周缺报、未交名单失败后重试；`reports-manager-not-advisor` 在 R1 分支上走过 |
+| [reports.md](./reports.md) | 写周报、提交、需补充、重新提交、已阅，撤回、附图、带入本周记录、在汇总里批阅 | 其余流程待复验；2026-11-23 `e10bbb5` 实测跨年带入、上周缺报、未交名单失败后重试；`reports-manager-not-advisor` 在 R1 分支上走过；2026-11-25 在 #58 P4 分支走过 `reports-withdraw`、`reports-files`、`reports-week-records`、`reports-digest-review`，证据在 `2026-11-25-p4-reports/` |
 | [signup.md](./signup.md) | 学生用注册链接申请、待审核不能登录、管理员通过 / 拒绝 / 全部通过、换链接后旧链接失效 | 2026-11-20，基于 `c22694e` 的改动：全部子功能走通（`signup-hidden` 用学生丙的视角看）；"复制链接"没有读回剪贴板 |
-| [members.md](./members.md) | 管理员新建学生、角色和标签、身份与花名册、重置密码 | 2026-11-17 在本机试用栈上走过 `members-create`、`members-no-edit-supervisors`；2026-11-23 在 R1 分支上走过 `members-identity`、`members-filters`、`members-manager-tag`（另外走过取消管理员、导师给自己加管理员），其余未走 |
+| [members.md](./members.md) | 管理员新建学生、角色和标签、身份与花名册、重置密码 | 2026-11-17 在本机试用栈上走过 `members-create`、`members-no-edit-supervisors`；2026-11-23 在 R1 分支上走过 `members-identity`、`members-filters`、`members-manager-tag`（另外走过取消管理员、导师给自己加管理员）。2026-12-14 `feat/compact-table-columns` 核对学生可见范围、联系方式、排序、双角色菜单与运维账号列。证据在 `2026-12-14-columns-after/` |
 | [equipment.md](./equipment.md) | 设备台账、拖选预约、提前结束、预约列表、扫码登记、重叠与并发拒绝、使用登记与照片、待检查、编辑不覆盖待检查、取消、实验记录选设备、修改历史显示名字、维护预约、导师只读、外组隔离、手机日视图 | 2026-11-17，代码 `e6d92a7`；"编辑不覆盖待检查"在 F1 修复后单独走过；修改历史显示名字、维护预约、导师只读在第二期收尾时走过；`booking-max` 在 `c38b47a` 上走过；集成实例中管理员已打开使用统计页；Excel 下载仍以自动测试为据 |
+| [equipment.md](./equipment.md) | 预约筛选链接、视图切换、清单搜索、时区提示 | 2026-12-14 在 `feat/booking-calendar-filters` 复验工作台、项目、单设备、手机登记、桌面拖选、并发、提前结束、取消和延迟加载后的预约配色 |
 | [labels.md](./labels.md) | 设备与试件二维码标签、批量或单件打印、扫码登录与首次改密回跳 | 集成实例已核对设备与试件的打印入口、首次改密回跳；纸质标签和实体扫码待验证 |
-| [consumables.md](./consumables.md) | 耗材新增、入库、领用与超量拒绝、低库存提醒、盘点、流水、退回、导师只读、外组隔离 | 2026-11-17，代码 `e6d92a7`；退回、导师只读在第二期收尾时走过 |
+| [consumables.md](./consumables.md) | 耗材新增、入库、领用与超量拒绝、低库存提醒、盘点、流水、退回、导师只读、外组隔离 | 2026-12-14，`feat/stock-in-purchase` 在电脑和手机走通采购转入、连续入库、结束关联、领退、两种过期盘点、扫码入口、批次、提醒和流水导出，未实物扫码 |
 | [specimens.md](./specimens.md) | 试样与标准件：新增与缺陷参数、盲测时学生看不到（页面和接口）、借用与逾期、别人借不了、归还、公开缺陷参数、修改历史不记数值、实验记录选台账试件 | 2026-11-18，分支 `feat/specimens`（走查中发现详情地址直接打开是"页面不存在"，修好路由后重走）；集成 Chromium 已走借用筛选、外组隔离及点击侧栏清除逾期筛选；2026-11-23 `e10bbb5` 实测两次带照片归还后展示最新位置 |
-| [procurement.md](./procurement.md) | 经费来源、采购申请、附件、初审退回、过期审批被拒（409）、两级审批、手机宽度终审、批准后改价重审、已采购 / 已到货、设备和入库关联、外组和同组隔离 | 2026-11-17，代码 `4692d22`（走查中修的问题已包含在内）；`total-limit` 在 `b136cfa`、`attachments-after-review` 在 `c38b47a` 上单独走过；2026-11-23 在 R1 分支上走过 `two-level`、`same-reviewer`（导师兼管理员、组里唯一的终审人） |
+| [procurement.md](./procurement.md) | 经费来源、采购申请、附件、初审退回、过期审批被拒（409）、两级审批、手机宽度终审、批准后改价重审、已采购 / 已到货、设备和入库关联、外组和同组隔离 | 2026-11-17，代码 `4692d22`（走查中修的问题已包含在内）；`total-limit` 在 `b136cfa`、`attachments-after-review` 在 `c38b47a` 上单独走过；2026-11-23 在 R1 分支上走过 `two-level`、`same-reviewer`（导师兼管理员、组里唯一的终审人）。2026-12-14 在 `feat/reimbursement-attachments` 复验退回、重送后拒绝旧审批、两级审批、改价重审和到货发起报销，附件慢网步骤见 [报销](./reimbursements.md) |
 | [system.md](./system.md) | 运维账号侧栏六页：存储与备份（含用量）、账号、课题组、邮件、版本、登录记录，管理员可改本组财务邮箱 | 2026-11-22 拆页时走过 `ops-landing`、`backup-status`（菜单"需处理"随重新检查出现和消失）、`not-for-others`、`storage-usage`（只有 0 B 的合成数据）；2026-11-17 验证邮件与账号（`74595d4`）；集成 Chromium 已打开存储与备份、容量和登录记录标签；2026-11-20 验证备份状态 `backup-status`（基于 `fdb4524` 的改动，逾期只有自动化测试）；2026-11-23 在 R1 分支上看过账号编辑框（基础角色、管理员 / 终审人勾选、身份、入学年份、词条）；学校 SMTP 待验证 |
+| [lists.md](./lists.md) · [system.md](./system.md) | 百条以后选人、选设备、搜耗材、选课题组 | 2026-12-14 `feat/complete-directory-options` 分支用四份各 103 条的目录走过。1440 宽核对设备、项目、年级、词条、日历和运维开通账号，390 宽核对试件，两种宽度都走过耗材流水。证据在 `2026-12-14-directories-before/` 和 `2026-12-14-directories-after/` |
+| [equipment.md](./equipment.md) · [consumables.md](./consumables.md) · [reimbursements.md](./reimbursements.md) | 预约、流水、报销的单日区间与导出 | 2026-12-15，`refactor/shared-day-params` 在 1440 和 390 宽度复查本地零点后的预约、入库、两笔报销与统计。核对四份 Excel 和六个查询对空值及非法日期的处理。证据在 `2026-12-15-audit-dates-ui/` |
 | [knowledge.md](./knowledge.md) | 知识库：新建文档、多版本与 SHA256、PDF 打开 / 其他下载、按设备编号和名称搜索、其他学生只读、只有管理员能删、设备页"资料"、外组隔离 | 2026-11-17，代码 `3c45126`；证据在 `2026-11-17-phase4/`；2026-11-23 `e10bbb5` 实测GB18030 中文附件预览 |
-| [project-tasks.md](./project-tasks.md) | 项目任务、里程碑、历史、权限和工作台 | 2026-11-23 issue #48 B8/U1/U3 分支走过历史显示名字、里程碑边框和 `?tab=`；其余未走过 |
-| [meetings.md](./meetings.md) | 组会：新建、汇报人上传 PPT、其他学生只读、工作台"我的行动项"、负责人勾选完成、外组隔离 | 2026-11-17，代码 `e4786ff`（走查中看到上传提示和文件选择框只列 PDF / JPG / PNG，改为任意类型后重走；`upload_file` 不受 `accept` 限制，`accept` 没有读回）；证据在 `2026-11-17-phase4/` |
+| [project-tasks.md](./project-tasks.md) | 项目任务、里程碑、历史、权限和工作台，进展改删、项目文件、逾期直达 | 2026-11-23 issue #48 B8/U1/U3 分支走过历史显示名字、里程碑边框和 `?tab=`；2026-11-25 在 #58 P4 分支走过 `project-files`、`log-edit`、`assets`、`overdue`，证据在 `2026-11-25-p4-projects/`；其余未走过 |
+| [meetings.md](./meetings.md) | 组会：新建、汇报人上传 PPT、其他学生只读、工作台"我的行动项"、负责人勾选完成、外组隔离、时间地点与记录人 | 2026-11-17，代码 `e4786ff`（走查中看到上传提示和文件选择框只列 PDF / JPG / PNG，改为任意类型后重走；`upload_file` 不受 `accept` 限制，`accept` 没有读回）；证据在 `2026-11-17-phase4/`；2026-11-25 在 #58 P4 分支走过 `time-place-recorder`、`recorder` 和导师勾行动项完成，证据在 `2026-11-25-p4-meetings/` |
 | [achievements.md](./achievements.md) | 成果：登记、上传全文、按类型 / 年份 / "已录用（含已发表）"筛选、导出清单加全文、外组隔离 | 2026-11-17，代码 `e4786ff`；第一篇论文走的表单，另外 4 条对照记录是用同一接口直接建的；外组导出只看了状态码，内容由后端测试核对；证据在 `2026-11-17-phase4/`；成果统计：待真实浏览器走查 |
+| [reimbursements.md](./reimbursements.md) | 交接版本核对、补发票、批量确认、退回和统计乱序 | 2026-12-14 在 `feat/reimbursement-handoff` 走过双窗口、手机、只读和 Excel 对照 |
 | [reimbursements.md](./reimbursements.md) | 登记报销、没有发票不能交财务、交财务后只读、管理员退回、到账、修改历史、统计与 Excel 导出、财务提醒提示、导师和其他学生的权限 | 2026-11-17，代码 `4692d22`；交财务后不能上传在 `c38b47a` 上走过；对话框里改了不存直接交财务、财务提醒先确认、手机表单一列在 2026-11-23 issue #48 分支上走过；真实发信未验证 |
-| [phone.md](./phone.md) | 手机骨架：底部标签栏、列表页顶栏和按钮、列表变卡片、筛选收起、全屏弹窗、详情字段一行一对、电脑不受影响 | 2026-11-21，本地 390×844 走过成员、设备台账和详情、新建设备、报销（两组按钮）、工作台、菜单抽屉；1440 宽对比设备台账 |
+| [phone.md](./phone.md) | 手机骨架：底部标签栏、列表页顶栏和按钮、列表变卡片、筛选收起、全屏弹窗、详情字段一行一对、电脑不受影响 | 2026-11-21，本地 390×844 走过成员、设备台账和详情、新建设备、报销（两组按钮）、工作台、菜单抽屉；1440 宽对比设备台账。2026-12-14 `feat/phone-list-navigation` 核对 320 至 1440 宽的分页，手机筛选与跨月日期范围，证据在 `2026-12-14-phone-lists-after/` |
 
+
+| 文件 | 补充验证 | 实际走通 |
+|---|---|---|
+| [knowledge.md](./knowledge.md) | 版本上传与未保存的文档修改 | 2026-12-14，`feat/knowledge-version-edits` 复验中断重试、版本补齐、错开编辑、离开提醒、下载、预览、标签和跨组隔离，未测大文件 |
 
 2026-11-23 在 issue #48 B8/U1/U3 分支（`fix/issue-48-b8-u1-u3`）上走过：equipment 的 `mobile`、`booking-link`；achievements `phone-title`；meetings `not-found` 和行动项手机卡片；consumables 到期文字；reports `reports-week-fixed`、`reports-feedback-guard`；system `mail-unsaved`；login `login-wrong`（重开不留红字）、`login-first-change`（连点只发一次）；knowledge 菜单清掉设备筛选；phone `phone-two-tags`；首页图标在 375 / 490px 不出卡片。证据在 `backend/var/verify-evidence/2026-11-23-issue48-b8/`。
 
+### 工作台预览验证
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [workbench.md](./workbench.md) | 超过 20 条的待办和预约、名单人数、角色范围 | 2026-12-14，`feat/workbench-preview-counts`，320、390、1440 宽 |
+
 2026-11-23 在 issue #48 其余提案分支（`feat/issue-48-rest`）上走过：procurement、reimbursements、consumables 的采购到货链（入库、登记为设备、发起报销、低库存发起采购、批量交财务）；consumables 标签扫码领用和流水；equipment 提前结束、预约列表、"登记本次使用"；meetings 导师新建、带入行动项、行动项标签页；reports 提醒未交的人；project-tasks 资产标签页、成员写进展、看板按负责人筛选；datasets 拖入上传（合成 drop 事件）；experiments 关联数据集按编号远程搜索；工作台新待办。证据和没走的部分在 `backend/var/verify-evidence/2026-11-23-issue48-rest/README.md`。
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [achievements.md](./achievements.md) | 成果全文导出上限与失败后重试 | 2026-12-15，`fix/achievement-archive-size` 在 1440 和 390 宽度复验超限、筛选重试、Excel 和 ZIP 全文校验，外组 ZIP 只有空表。证据在 `2026-12-15-audit-zip-browser/` |
+
 开发计划里"未在浏览器验证"的项目（导师角色、退回、修改历史抽屉、处理记录完整提交、窄屏等）还没有对应的功能文件或尚未走过；做这些功能时按上面的格式补齐。
 
-耗材批次新增流程：未走过，隔离 Chromium 启动受环境限制。
+2026-12-14 在 `feat/stock-in-purchase` 核对批次期初转拨净额为零、近效期优先、过期不可领用、清零后退回原批次。隔离证据在 `2026-12-14-stock-batches/` 和 `2026-12-14-stock-ledger/`。
+
+### 统计与导出复验
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [equipment.md](./equipment.md) · [achievements.md](./achievements.md) | 设备使用统计、成果统计、Excel | 2026-12-14，`feat/stats-filter-export` 复验无效区间、失败重试和迟到响应，核对跨月、四种设备分组、多人署名去重及外组空表。未实测成员转组后的匿名分组 |
 
 ### Linux 合成数据试跑
 
@@ -69,6 +148,16 @@
 - 实验记录：通过页面新建数据集并上传第一、第二份文件；用数据库核对文件清单、版本固定、退回状态和历史。
 - 周报：用数据库核对草稿、提交、补充、已阅、两条反馈，以及重复周没有新增记录。
 
+| 功能 | 已走过的场景 | 最近验证 |
+|---|---|---|
+| [首页](./login.md)、[搜索](./search.md) | 窄屏插图、登录入口和五种身份的搜索与详情 | 2026-12-14，`feat/home-visibility-copy`，两名作者的实验与周报草稿、键盘和手机跳转，不含共享项目 |
+
 2026-11-19 在集成提交 `e37d56d` 上，10 个合成 Chromium 场景全部通过，涵盖实验、周报、登录与改密回跳、成员、处理记录、组会、成果、知识库、试件筛选和 390×844 窄屏。运行记录保留各作业的断言结果，合成证据附件保留 3 天。[集成浏览器验证](https://github.com/cacdcaecawae/lab-management-platform/actions/runs/44661844878)
 
 本机隔离实例另用管理员、运维和学生走通 12 条页面路径；证据在 `backend/var/verify-evidence/2026-11-19-pr-integration/`。窄屏只验证合成账号的菜单页，实体设备和纸质标签仍待现场验证。
+
+### 跨时区期限
+
+| 功能 | 结果 | 验证时间与分支 |
+| --- | --- | --- |
+| [试件](./specimens.md)、[耗材](./consumables.md)、[项目任务](./project-tasks.md)、[组会](./meetings.md) | 北京、悉尼、蒂华纳查看同一批合成记录，逾期与过期标记一致。逾期行动项完成后移出筛选结果 | 2026-12-14，`feat/deadline-local-days`，Chromium 390、820、1440 宽 |

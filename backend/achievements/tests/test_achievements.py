@@ -1,6 +1,8 @@
 import io
+import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from django.conf import settings
@@ -115,6 +117,7 @@ def test_export_a_years_accepted_papers_with_full_texts(api, student_a, manager,
     r = a.get("/api/achievements/export/", {**query, "files": "1"})
     assert r.status_code == 200 and r["Content-Disposition"].startswith("attachment")
     archive = zipfile.ZipFile(io.BytesIO(b"".join(r.streaming_content)))
+    assert all(entry.compress_type == zipfile.ZIP_STORED for entry in archive.infolist())
     rows = list(load_workbook(io.BytesIO(archive.read("成果清单.xlsx")))["成果清单"].iter_rows(min_row=2, values_only=True))
     assert len(rows) == listed["count"]
     for row in rows:  # each row names its full text in the archive
@@ -130,6 +133,44 @@ def test_export_a_years_accepted_papers_with_full_texts(api, student_a, manager,
     archive = zipfile.ZipFile(io.BytesIO(b"".join(r.streaming_content)))
     assert archive.namelist() == ["成果清单.xlsx"]
     assert load_workbook(io.BytesIO(archive.read("成果清单.xlsx")))["成果清单"].max_row == 1
+
+
+def test_zip_limit_sums_only_matching_full_texts_before_packing(api, student_a, settings):
+    client = api(student_a)
+    payload = b"%PDF-1.4 example"
+    settings.ACHIEVEMENT_ZIP_MAX_BYTES = len(payload)
+    for title in ("论文甲", "论文乙"):
+        aid = register(client, title=title).data["id"]
+        assert client.post(f"/api/achievements/{aid}/fulltext/", {"file": pdf(payload)}).status_code == 200
+
+    url = "/api/achievements/export/"
+    with patch("achievements.views.tempfile.SpooledTemporaryFile") as spool:
+        response = client.get(url, {"files": "1"})
+        assert response.status_code == 413 and response.json()["code"] == "too_large_for_zip"
+        spool.assert_not_called()
+    assert client.get(url).status_code == 200
+    # Filtering down to a single paper hits the limit exactly.
+    response = client.get(url, {"files": "1", "search": "论文甲"})
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as archive:
+        assert archive.namelist() == ["成果清单.xlsx", "全文/001-论文甲.pdf"]
+        assert archive.read("全文/001-论文甲.pdf") == payload
+
+
+def test_export_closes_upload_spool_if_pdf_disappears_during_packing(api, student_a, settings, tmp_path):
+    client = api(student_a)
+    aid = register(client).data["id"]
+    client.post(f"/api/achievements/{aid}/fulltext/", {"file": pdf()})
+    settings.FILE_UPLOAD_TEMP_DIR = str(tmp_path)
+    spool = tempfile.SpooledTemporaryFile(dir=tmp_path)
+    with (
+        patch("achievements.views.tempfile.SpooledTemporaryFile", return_value=spool) as create,
+        patch.object(Achievement.objects.get().fulltext.storage, "open", side_effect=FileNotFoundError),
+    ):
+        response = client.get("/api/achievements/export/", {"files": "1"})
+    assert response.status_code == 404
+    assert create.call_args.kwargs["dir"] == settings.FILE_UPLOAD_TEMP_DIR
+    assert spool.closed
 
 
 def test_export_names_a_full_text_missing_from_storage(api, student_a):

@@ -47,3 +47,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Other static sites on this server (README "同一台服务器上的其他站点"): nginx includes the *.conf files here,
+      # whose content belongs to those sites. A deployment without any gets an empty directory and behaves as before.
+      - type: bind
+        source: "${LAB_SITES_ROOT:-/srv/lab-sites}"
+        target: /srv/lab-sites
+        read_only: true
+        bind:
+          create_host_path: true

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { equipmentApi } from '../api'
 import { membersApi } from '@/modules/members/api'
+import { loadOptions } from '@/composables/useOptions'
 import { purchasesApi } from '@/modules/procurement/api'
 import type { Equipment, EquipmentStatus, EquipmentWrite, PurchaseRef, UserBrief } from '@/api/types'
 import { EQUIPMENT_STATUSES, STATUS, mergeById } from '@/utils/format'
@@ -49,8 +50,7 @@ watch(visible, async (v) => {
   arrived.search()
   if (optionsLoaded) return
   try {
-    // shortcut: first 100 active members only; switch to remote search if a group gets larger.
-    members.value = (await membersApi.list({ is_active: true, page_size: 100 })).results
+    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
     optionsLoaded = true
   } catch (e) {
     showError(e)

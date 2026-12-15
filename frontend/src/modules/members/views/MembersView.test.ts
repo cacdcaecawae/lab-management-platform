@@ -20,13 +20,16 @@ const person = (id: number, name: string, extra: Partial<MemberListItem> = {}): 
   id, name, role: 'student', is_manager: false, is_approver: false, identity: '', enrollment_year: null,
   member_status: 'active', tags: [], research_direction: '', is_active: true, ...extra,
 })
-const student = person(2, '学生乙', { identity: 'phd', enrollment_year: 2024, tags: ['安全员'] })
+const student = person(2, '学生乙', {
+  identity: 'phd', enrollment_year: 2024, tags: ['安全员'],
+  username: '登录名示例', email: '邮箱示例', phone: '电话示例', wechat: '微信示例',
+})
 const advisor = person(3, '导师甲', { role: 'advisor', is_approver: true })
 
 async function show(me: Partial<Me>) {
   vi.mocked(membersApi.list).mockResolvedValue({ count: 2, next: null, previous: null, results: [student, advisor] })
   vi.mocked(membersApi.pending).mockResolvedValue([])
-  vi.mocked(membersApi.signup).mockResolvedValue({ code: '' })
+  vi.mocked(membersApi.signup).mockResolvedValue({ code: '', version: 'closed' })
   const pinia = createPinia()
   useAuthStore(pinia).user = { id: 9, name: '我', role: 'student', is_manager: false, is_approver: false, is_supervisor: false, ...me } as Me
   const wrapper = mount(MembersView, { global: { plugins: [ElementPlus, pinia] }, attachTo: document.body })
@@ -43,6 +46,25 @@ it('shows the base role, tags, identity, year and 词条', async () => {
   expect(row('学生乙').text()).toContain('博士生')
   expect(row('学生乙').text()).toContain('2024级')
   expect(row('学生乙').text()).toContain('安全员')
+  for (const field of ['登录名示例', '邮箱示例', '电话示例', '微信示例']) {
+    expect(row('学生乙').text()).toContain(field)
+  }
+  wrapper.unmount()
+})
+
+it('omits login names and contact details from the student directory even on the viewer’s own row', async () => {
+  const { wrapper, row } = await show({ id: student.id })
+  expect(wrapper.text()).not.toContain('联系方式')
+  expect(row('学生乙').text()).not.toContain('示例')
+  expect(row('学生乙').text()).toContain('博士生')
+  wrapper.unmount()
+})
+
+it('keeps three visible actions when a manager also handles final reviews', async () => {
+  const { wrapper, row } = await show({ is_manager: true, is_approver: true, is_supervisor: true })
+  const labels = (name: string) => row(name).findAll('button').map((b) => b.text())
+  expect(labels('学生乙')).toEqual(['编辑', '重置密码', '更多'])
+  expect(labels('导师甲')).toEqual(['设为管理员'])
   wrapper.unmount()
 })
 

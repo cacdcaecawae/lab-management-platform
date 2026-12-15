@@ -138,6 +138,8 @@ function printLabels() {
 }
 @page label-sheet { size: A4 portrait; margin: 9mm; }
 @media print {
+  /* A leftover popover host after the named sheets can start an empty, unnamed page. */
+  :global(body:has(.label-print) > :not(#app)) { display: none !important; }
   .label-print { page: label-sheet; margin: 0; width: auto; max-width: none; padding: 0; color: #000; }
   .label-toolbar { display: none; }
   .label-sheet { grid-auto-rows: 32mm; margin: 0; }

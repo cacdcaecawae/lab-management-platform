@@ -417,6 +417,7 @@ onBeforeUnmount(() => {
   line-height: 1.55;
 }
 .muted {
+  white-space: nowrap;
   color: var(--lab-text-3);
   font-size: var(--el-font-size-small);
 }

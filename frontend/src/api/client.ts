@@ -53,10 +53,15 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   if (method !== 'GET') headers['X-CSRFToken'] = csrfToken()
   const init: RequestInit = { method, headers, body: payload, credentials: 'same-origin' }
   if (signal) init.signal = signal
-  const res = await fetch(withQuery(path, query), init)
+  const res = await checkedFetch(path, init, query)
   if (res.status === 204) return undefined as T
-  const data = await res.json().catch(() => null)
+  return res.json().catch(() => null)
+}
+
+async function checkedFetch(path: string, init: RequestInit, query?: Query) {
+  const res = await fetch(withQuery(path, query), init)
   if (!res.ok) {
+    const data = await res.json().catch(() => null)
     // Non-JSON errors come from Nginx (e.g. 429 login rate limit, 413 body too large).
     const message = res.status === 429 ? '尝试次数过多，请一分钟后再试' : `请求失败（${res.status}）`
     const fallback: ApiErrorBody = { code: `http_${res.status}`, message }
@@ -68,7 +73,27 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
     }
     throw error
   }
-  return data as T
+  return res
+}
+
+// Only for size-limited exports. An ordinary download would replace the page with a JSON error.
+export async function downloadAttachment(path: string, fallbackName: string, signal?: AbortSignal) {
+  const res = await checkedFetch(path, { credentials: 'same-origin', signal })
+  const disposition = res.headers.get('Content-Disposition') ?? ''
+  if (!/^attachment\b/i.test(disposition)) {
+    throw new ApiError(res.status, { code: 'missing_attachment', message: '没有收到导出文件，请重试' })
+  }
+  const link = document.createElement('a')
+  const encoded = disposition.match(/filename\*=utf-8''([^;]+)/i)?.[1]
+  link.download = encoded ? decodeURIComponent(encoded) : fallbackName
+  const url = URL.createObjectURL(await res.blob())
+  try {
+    link.href = url
+    link.click()
+  } finally {
+    // Give the browser time to start reading the blob.
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 }
 
 export const api = {

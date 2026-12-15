@@ -2,7 +2,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { reactive } from 'vue'
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { DocDetail } from '@/api/types'
+import type { DocDetail, DocVersion } from '@/api/types'
 import KnowledgeView from './KnowledgeView.vue'
 
 const { get, update, addVersion, remove } = vi.hoisted(() => ({ get: vi.fn(), update: vi.fn(), addVersion: vi.fn(), remove: vi.fn() }))
@@ -12,6 +12,7 @@ vi.mock('@/modules/equipment/api', () => ({ equipmentApi: { list: () => list() }
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isManager: true }) }))
 const route = reactive({ query: {} as { doc?: string } })
 vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn(),
   useRoute: () => route,
   useRouter: () => ({ replace: async ({ query }: { query: typeof route.query }) => { route.query = query } }),
 }))
@@ -92,9 +93,26 @@ it('hides the previous doc during and after a failed route-selected lookup', asy
   } finally { wrapper.unmount() }
 })
 
-it('never applies delayed save or upload results to the newly selected doc', async () => {
+function editDescription(text: string) {
+  const field = document.querySelector<HTMLTextAreaElement>('.el-dialog textarea')!
+  field.value = text
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  return field
+}
+
+function uploadFile() {
+  const picker = document.querySelector<HTMLInputElement>('.el-dialog input[type=file]')!
+  Object.defineProperty(picker, 'files', { value: [new File(['fixture'], 'one.txt')], configurable: true })
+  picker.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+function version(number: number): DocVersion {
+  return { id: number, number, name: `file-${number}.txt`, size: 7, sha256: 'abc', note: '', url: '', created_at: '', uploaded_by: doc(1).author }
+}
+
+it.each(['save', 'upload'])('never applies a delayed %s to the newly selected doc', async action => {
   const saving = deferred<DocDetail>()
-  const upload = deferred<{ number: number }>()
+  const upload = deferred<DocVersion>()
   get.mockImplementation((id: number) => Promise.resolve(doc(id)))
   update.mockReturnValue(saving.promise)
   addVersion.mockReturnValue(upload.promise)
@@ -102,20 +120,84 @@ it('never applies delayed save or upload results to the newly selected doc', asy
   const wrapper = mountKnowledge()
   try {
     await flushPromises()
-    press('保存')
-    const picker = document.body.querySelector<HTMLInputElement>('.el-dialog input[type=file]')!
-    Object.defineProperty(picker, 'files', { value: [new File(['fixture'], 'one.txt')] })
-    picker.dispatchEvent(new Event('change', { bubbles: true }))
-    expect(update.mock.calls[0]?.[0]).toBe(1)
-    expect(addVersion.mock.calls[0]?.[0]).toBe(1)
+    editDescription('原文档')
+    await flushPromises()
+    if (action === 'save') {
+      press('保存')
+      expect(update.mock.calls[0]?.[0]).toBe(1)
+      uploadFile()
+      expect(addVersion).not.toHaveBeenCalled()
+    } else {
+      uploadFile()
+      expect(addVersion.mock.calls[0]?.[0]).toBe(1)
+      press('保存')
+      expect(update).not.toHaveBeenCalled()
+    }
     route.query.doc = '2'
     await flushPromises()
     expect(title()).toBe('文档 2')
     saving.resolve({ ...doc(1), title: '旧响应' })
-    upload.resolve({ number: 1 })
+    upload.resolve(version(1))
     await flushPromises()
     expect(title()).toBe('文档 2')
+    expect(document.body.textContent).not.toContain('file-1.txt')
     expect(get.mock.calls.map(([id]) => id)).toEqual([1, 2])
+  } finally { wrapper.unmount() }
+})
+
+it('keeps the unsaved text while uploading and retrieves intervening versions without resetting the form', async () => {
+  get.mockResolvedValueOnce(doc(1)).mockResolvedValueOnce({
+    ...doc(1), latest: version(3), versions: [version(3), version(2), version(1)],
+  })
+  addVersion.mockResolvedValueOnce(version(1)).mockResolvedValueOnce(version(3))
+  route.query.doc = '1'
+  const wrapper = mountKnowledge()
+  try {
+    await flushPromises()
+    const field = editDescription('准备修改的说明')
+    uploadFile()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(field.value).toBe('准备修改的说明')
+    expect(document.body.textContent).toContain('file-1.txt')
+    uploadFile()
+    await flushPromises()
+    expect(get).toHaveBeenCalledTimes(2)
+    expect(field.value).toBe('准备修改的说明')
+    for (const n of [1, 2, 3]) expect(document.body.textContent).toContain(`file-${n}.txt`)
+    expect(update).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it('patches only the edited field and keeps later typing when the response arrives', async () => {
+  const saving = deferred<DocDetail>()
+  get.mockResolvedValue(doc(1))
+  update.mockReturnValue(saving.promise)
+  route.query.doc = '1'
+  const wrapper = mountKnowledge()
+  try {
+    await flushPromises()
+    editDescription('第一稿')
+    await flushPromises()
+    press('保存')
+    expect(update).toHaveBeenCalledWith(1, { description: '第一稿' })
+    const field = editDescription('第二稿')
+    saving.resolve({ ...doc(1), title: '管理员的新标题', description: '第一稿' })
+    await flushPromises()
+    expect(field.value).toBe('第二稿')
+    expect(title()).toBe('管理员的新标题')
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+      .mockResolvedValueOnce('confirm' as unknown as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+    try {
+      press('取消')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(field.value).toBe('第二稿')
+      expect(route.query.doc).toBe('1')
+      press('取消')
+      await flushPromises()
+      expect(route.query.doc).toBeUndefined()
+    } finally { confirm.mockRestore() }
   } finally { wrapper.unmount() }
 })
 

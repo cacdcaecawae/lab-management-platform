@@ -7,7 +7,7 @@ import { projectsApi } from '@/modules/projects/api'
 import type { Specimen, SpecimenLoan } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useAuthStore } from '@/stores/auth'
-import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, formatTime, toDateStr } from '@/utils/format'
+import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { ApiError } from '@/api/client'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
@@ -50,7 +50,7 @@ async function load() {
 const loan = computed(() => specimen.value?.current_loan ?? null)
 const canBorrow = computed(() => specimen.value?.status === 'available' && !loan.value)
 const canReturn = computed(() => !!loan.value && (loan.value.borrower.id === auth.user?.id || auth.isManager))
-const today = toDateStr(new Date())
+const today = labDate()
 const overdue = (l: SpecimenLoan) => !l.returned_at && !!l.due_date && l.due_date < today
 
 const borrowing = ref(false)

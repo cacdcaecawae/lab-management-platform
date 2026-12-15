@@ -125,9 +125,14 @@ export interface Project {
   status: ProjectStatus
   description: string
   latest_log: ProjectLog | null
+  // open tasks past their due date; not in the response to a create
+  overdue_tasks?: number
   created_at: string
   updated_at: string
 }
+
+// 项目文件 / 阶段资料: same shape as a meeting file; url is /api/project-files/{id}/file/
+export type ProjectFile = MeetingFile
 
 export interface ProjectWrite {
   name: string
@@ -350,8 +355,18 @@ export interface WeeklyReport extends WeeklyReportBrief {
   datasets: DatasetBrief[]
   runs: RunBrief[]
   feedback: Feedback[]
+  files: ReportFile[]
   created_at: string
   updated_at: string
+}
+
+// images and files of the week's work: same shape as a meeting file; url is /api/report-files/{id}/file/
+export type ReportFile = MeetingFile
+
+// GET /api/reports/week-records/: the user's own records created or submitted that week
+export interface WeekRecords {
+  experiments: ExperimentBrief[]
+  runs: RunBrief[]
 }
 
 export interface ReportWrite {
@@ -400,42 +415,61 @@ export interface Dashboard {
     borrowed_specimens: BorrowedSpecimenReminder[]
     borrowed_specimens_count: number
     action_items: MyActionItem[]
+    action_items_count?: number
     tasks: WorkbenchTask[]
+    tasks_count?: number
     reports_needing_revision: WeeklyReportBrief[]
+    reports_needing_revision_count?: number
     draft_experiments: ExperimentBrief[]
+    draft_experiments_count?: number
     draft_runs: RunBrief[]
+    draft_runs_count?: number
     // never submitted; a returned one is in returned_purchases
     draft_purchases: Purchase[]
+    draft_purchases_count?: number
     // still 待提交 and no invoice uploaded yet
     reimbursements_without_invoice: Reimbursement[]
+    reimbursements_without_invoice_count?: number
     current_week_report: WeeklyReportBrief | null
     upcoming_bookings: Booking[]
+    upcoming_bookings_count?: number
     unreported_bookings: Booking[]
+    unreported_bookings_count?: number
     // my drafts whose last submission was sent back with a comment
     returned_purchases: Purchase[]
+    returned_purchases_count?: number
   }
   supervisor: {
     week_start: string
     missing_reports: UserBrief[]
+    missing_reports_count?: number
     pending_reviews: WeeklyReportBrief[]
+    pending_reviews_count?: number
     // managers: waiting for the initial review; advisors: for the final review
     purchases_to_review: Purchase[]
+    purchases_to_review_count?: number
   } | null
   // advisors and managers: open tasks past their due date in the group's projects
   overdue_tasks?: number
   // managers only (they maintain equipment and consumables)
   manager: {
     pending_signups: UserBrief[]
+    pending_signups_count?: number
     // approved, not bought yet; bought, not arrived yet
     to_purchase: Purchase[]
+    to_purchase_count?: number
     to_receive: Purchase[]
+    to_receive_count?: number
     overdue_loans: (BorrowedSpecimenReminder & { borrower: UserBrief })[]
     overdue_loans_count: number
     calibration_due: (EquipmentBrief & { calibration_due: string })[]
     calibration_due_count: number
     equipment_to_check: EquipmentBrief[]
+    equipment_to_check_count?: number
     low_stock: Consumable[]
+    low_stock_count?: number
     expiring_batches?: { id: number; batch_no: string; expires_on: string; stock: number; consumable__name: string }[]
+    expiring_batches_count?: number
   } | null
 }
 
@@ -973,7 +1007,10 @@ export interface MeetingFile {
 export interface Meeting {
   id: number
   date: string
+  time: string | null // HH:mm
+  location: string
   title: string
+  recorder: UserBrief | null
   minutes: string
   agenda: AgendaItem[]
   actions: ActionItem[]
@@ -985,7 +1022,11 @@ export interface Meeting {
 
 export interface MeetingWrite {
   date: string
+  time: string | null
+  location: string
   title: string
+  // the recorder may change only minutes and actions
+  recorder_id: number | null
   minutes: string
   agenda: { presenter_id: number; topic: string }[]
   // an item with id is kept (and keeps its done state); items left out are removed

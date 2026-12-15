@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Clock, Download, Histogram, Upload } from '@element-plus/icons-vue'
 import { achievementsApi } from '@/modules/achievements/api'
+import { downloadAttachment } from '@/api/client'
 import { membersApi } from '@/modules/members/api'
 import type { Achievement, AchievementStatus, AchievementType, AchievementWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
@@ -20,7 +21,7 @@ import {
   mergeById,
   toDateStr,
 } from '@/utils/format'
-import { showActionError, showError, useFieldErrors } from '@/utils/errors'
+import { isNotFound, showActionError, showError, useFieldErrors } from '@/utils/errors'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import AchievementStatsPanel from './AchievementStatsPanel.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
@@ -29,8 +30,6 @@ import IconButton from '@/components/IconButton.vue'
 import FilePreviewDialog, { type PreviewTarget } from '@/components/FilePreviewDialog.vue'
 
 const auth = useAuthStore()
-// the export answers with an attachment, so the page stays where it is
-const download = (url: string) => window.location.assign(url)
 const previewOpen = ref(false)
 const previewTarget = ref<PreviewTarget | null>(null)
 function openPdf(name: string, url: string) {
@@ -56,7 +55,25 @@ function showAll() {
 }
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(achievementsApi.list, filters)
 const members = useOptions(() => membersApi.list({ page_size: 100 })) // former members too: they stay authors
-const exportQuery = computed(() => ({ ...filters }))
+const exporting = ref(false)
+const exportController = new AbortController()
+onBeforeUnmount(() => exportController.abort())
+
+async function download(kind: string) {
+  if (exporting.value) return
+  const url = achievementsApi.exportUrl(filters, kind === 'files')
+  if (kind === 'excel') return window.location.assign(url)
+  exporting.value = true
+  try {
+    await downloadAttachment(url, '成果清单与全文.zip', exportController.signal)
+  } catch (e) {
+    if (exportController.signal.aborted) return
+    if (isNotFound(e)) ElMessage.warning('打包时有全文被移除，请重新导出')
+    else showError(e)
+  } finally {
+    exporting.value = false
+  }
+}
 
 // ---- dialog ----
 const blank = (): AchievementWrite => ({
@@ -184,8 +201,8 @@ async function removeFulltext() {
       <el-checkbox v-model="filters.has_fulltext" :true-value="1" false-value="">有全文</el-checkbox>
       <template #actions>
         <IconButton :icon="Histogram" label="成果统计" @click="statsOpen = true" />
-        <el-dropdown trigger="click" @command="(kind: string) => download(achievementsApi.exportUrl(exportQuery, kind === 'files'))">
-          <el-button class="icon-only" :icon="Download" text circle aria-label="导出" />
+        <el-dropdown trigger="click" :disabled="exporting" @command="download">
+          <el-button class="icon-only" :icon="Download" :loading="exporting" text circle aria-label="导出" />
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="excel">导出 Excel</el-dropdown-item>

@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+后续的[工作台预览和计数](../bug-fix/2026-12-14-workbench-preview-counts.md)统一了各列表的上限和总数。
+
 **接口**（`GET /api/dashboard/`，新增字段与各自的真实总数，旧字段不变）：
 
 - `my.borrowed_specimens`：当前用户未归还的借用，预览最多 20 条，到期日早的在前，没有到期日的放最后。每条为 `{loan_id, specimen: SpecimenBrief, borrowed_at, due_date, overdue}`，`overdue` 按服务器本地日期判断。
@@ -34,6 +36,8 @@ Status: implemented
 - **校准提醒按设备设置提前天数**：更灵活。但目前没有人提过不同设备要不同的提前量，统一 30 天就够；需要时再加字段。
 
 ## Consequences
+
+- 试件、校准的详情和工作台提示见[跨时区期限](../bug-fix/2026-12-14-deadline-local-days.md)。
 
 - 服务端 PostgreSQL 用例覆盖：本人和外组隔离、管理角色可见、到期当天和无日期不逾期、已归还排除、真实计数不截断、校准含当天与第 30 天并排除停用和其他组、无效校准天数返回 400。
 - 前端用例覆盖：卡片展示真实总数并链接正确筛选；列表打开时按链接查询参数筛选。

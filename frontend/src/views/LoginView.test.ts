@@ -58,6 +58,7 @@ describe('LoginView (the home page)', () => {
   it('shows the home page; 登录 opens the sign-in sheet', async () => {
     const { wrapper, open } = await show('/login')
     expect(wrapper.get('h1').text()).toBe('Phase')
+    expect(wrapper.text()).toContain('你的周报只有你和本组导师能看。')
     expect(open()).toBe(false)
     await wrapper.get('main button').trigger('click')
     expect(open()).toBe(true)

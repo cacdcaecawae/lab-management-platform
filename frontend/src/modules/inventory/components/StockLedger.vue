@@ -5,9 +5,11 @@ import { consumablesApi } from '@/modules/inventory/api'
 import { membersApi } from '@/modules/members/api'
 import { projectsApi } from '@/modules/projects/api'
 import { useOptions } from '@/composables/useOptions'
+import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useAuthStore } from '@/stores/auth'
 import { TXN_KIND_LABELS, formatTime } from '@/utils/format'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 import IconButton from '@/components/IconButton.vue'
 
@@ -23,7 +25,8 @@ const dates = computed({
   set: (range: string[] | null) => Object.assign(filters, { from: range?.[0] ?? '', to: range?.[1] ?? '' }),
 })
 const { items, count, page, pageSize, loading } = usePagedList(consumablesApi.ledger, filters)
-const consumables = useOptions(() => consumablesApi.list({ page_size: 100 }))
+const catalog = useRemoteOptions((search) => consumablesApi.list({ search, page_size: 20 }))
+const consumables = computed(() => catalog.options([filters.consumable || null]))
 const members = auth.isSupervisor ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
 const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
 const KINDS = ['in', 'out', 'return', 'adjust'] as const
@@ -32,8 +35,11 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
 
 <template>
   <PageToolbar>
-    <el-select v-model="filters.consumable" placeholder="全部耗材" aria-label="耗材" clearable filterable>
-      <el-option v-for="c in consumables" :key="c.id" :label="`${c.name} ${c.spec}`" :value="c.id" />
+    <el-select
+      v-model="filters.consumable" placeholder="搜耗材名称、规格" aria-label="耗材" clearable filterable remote
+      :remote-method="catalog.search" :loading="catalog.loading.value"
+    >
+      <el-option v-for="c in consumables" :key="c.id" :label="`${c.name} ${c.spec}`.trim()" :value="c.id" />
     </el-select>
     <el-select v-model="filters.kind" placeholder="全部类型" aria-label="类型" clearable>
       <el-option v-for="k in KINDS" :key="k" :label="TXN_KIND_LABELS[k]" :value="k" />
@@ -44,7 +50,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     <el-select v-model="filters.project" placeholder="全部项目" aria-label="项目" clearable filterable>
       <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
     </el-select>
-    <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="日期从" end-placeholder="到" />
+    <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="日期从" end-placeholder="到" />
     <template #actions>
       <IconButton :icon="Download" label="导出 Excel" tag="a" :href="consumablesApi.ledgerExportUrl(filters)" />
     </template>

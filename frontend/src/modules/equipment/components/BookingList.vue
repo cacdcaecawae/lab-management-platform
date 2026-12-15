@@ -1,42 +1,52 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, reactive, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { bookingFilters, listQuery } from '../bookingScope'
 import { bookingsApi } from '../api'
 import type { Booking, Equipment } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { BOOKING_KIND_LABELS, CONDITION_LABELS, formatPeriod } from '@/utils/format'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 
 // The bookings page's 列表: every booking, newest first, paged (the calendar only fetches the weeks on screen).
 // ?pending=1 comes from the workbench (待登记使用 → 全部).
-const props = defineProps<{ equipment: Equipment[] }>()
+const props = defineProps<{ equipment: Equipment[]; projectName?: string }>()
 const emit = defineEmits<{ open: [booking: Booking] }>()
 const route = useRoute()
-const filters = reactive({
-  mine: (route.query.pending === '1' ? 1 : '') as 1 | '',
-  pending: (route.query.pending === '1' ? 1 : '') as 1 | '',
-  equipment: '' as number | '',
-  project: (Number(route.query.project) || '') as number | '', // a project's 资产 → 全部
-  from: '',
-  to: '',
+const router = useRouter()
+const filters = reactive(bookingFilters(route.query))
+watch(() => route.query, (query) => {
+  if (query.view === 'list') Object.assign(filters, bookingFilters(query))
+})
+watch(filters, () => {
+  if (route.query.view === 'list') void router.replace({ query: { ...route.query, ...listQuery(filters) } })
 })
 const dates = computed({
   get: () => (filters.from && filters.to ? [filters.from, filters.to] : null),
   set: (range: string[] | null) => Object.assign(filters, { from: range?.[0] ?? '', to: range?.[1] ?? '' }),
 })
 const { items, count, page, pageSize, loading, load } = usePagedList(bookingsApi.page, filters)
+// Django's start_at__date uses Asia/Shanghai. Check the selected dates (the browser may observe DST).
+const differentZone = computed(() => [filters.from, filters.to].some((date) =>
+  date && new Date(`${date}T12:00:00`).getTimezoneOffset() !== -8 * 60,
+))
 defineExpose({ load })
 const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end_at).getTime() <= Date.now()
 </script>
 
 <template>
+  <p v-if="differentZone" class="zone-note">按北京时间筛选，时段显示本地时间。</p>
   <PageToolbar>
+    <el-tag v-if="filters.project" class="project" closable @close="filters.project = ''">
+      <span :title="projectName">项目 · {{ projectName || `#${filters.project}` }}</span>
+    </el-tag>
     <el-checkbox v-model="filters.mine" :true-value="1" false-value="">只看我的</el-checkbox>
     <el-checkbox v-model="filters.pending" :true-value="1" false-value="">待登记</el-checkbox>
     <el-select v-model="filters.equipment" placeholder="全部设备" aria-label="设备" clearable filterable>
       <el-option v-for="e in props.equipment" :key="e.id" :label="`${e.code} ${e.name}`" :value="e.id" />
     </el-select>
-    <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="开始日期从" end-placeholder="到" />
+    <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="开始日期从" end-placeholder="到" />
   </PageToolbar>
   <el-table v-loading="loading" :data="items" empty-text="暂无预约" row-class-name="clickable" @row-click="(row: Booking) => emit('open', row)">
     <el-table-column label="时间" min-width="190">
@@ -73,6 +83,18 @@ const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end
 </template>
 
 <style scoped>
+.project {
+  max-width: 100%;
+}
+.zone-note {
+  margin: 0 0 8px;
+  color: var(--lab-text-3);
+  font-size: var(--el-font-size-small);
+}
+.project :deep(.el-tag__content) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .muted {
   margin-left: 6px;
   color: var(--lab-text-3);

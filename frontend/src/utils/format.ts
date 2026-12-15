@@ -120,6 +120,15 @@ export function toDateStr(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
+// Deadlines are date fields. Match Django's localdate() even when the viewer is abroad.
+const labCalendar = new Intl.DateTimeFormat('en', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+})
+export function labDate(d: Date = new Date()): string {
+  const parts = Object.fromEntries(labCalendar.formatToParts(d).map(({ type, value }) => [type, value]))
+  return `${parts.year}-${parts.month}-${parts.day}`
+}
+
 export function mondayOf(d: Date = new Date()): string {
   return toDateStr(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)))
 }

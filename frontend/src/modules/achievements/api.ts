@@ -14,7 +14,7 @@ export const achievementsApi = {
     return api.post<Achievement>(`/api/achievements/${id}/fulltext/`, form)
   },
   removeFulltext: (id: number) => api.delete(`/api/achievements/${id}/fulltext/`),
-  // plain links: the browser downloads with the session cookie; files=1 adds the full texts (a .zip)
+  // files=1 adds the full texts (a size-limited .zip)
   exportUrl: (q: ListQuery, files = false) => withQuery('/api/achievements/export/', { ...q, files: files ? 1 : undefined }),
 }
 

@@ -78,6 +78,7 @@ authRequired.handler = (code) => {
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   await auth.load()
+  if (!auth.loaded) return false
   if (to.meta.public) {
     // Signed in, a page to return to opens at once; otherwise the home page, whose button then goes in (the sidebar's
     // Phase leads there).

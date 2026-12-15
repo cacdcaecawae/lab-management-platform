@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { membersApi } from '@/modules/members/api'
 import type { Identity, MemberListItem, MemberStatus } from '@/api/types'
-import { useOptions } from '@/composables/useOptions'
+import { useDirectory } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { suggest } from '@/api/suggestions'
@@ -13,9 +13,10 @@ import { authApi } from '@/api/auth'
 import { showError, useFieldErrors } from '@/utils/errors'
 import StorageUsage from '@/components/StorageUsage.vue'
 import MemberSignups from '@/modules/members/components/MemberSignups.vue'
+import AccountLabel from '@/components/AccountLabel.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { Download, PieChart } from '@element-plus/icons-vue'
+import { ArrowDown, Download, PieChart } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 // Base role and the 管理员 / 终审人 tags decide what one may do; identity, year, status and 词条 only describe the
@@ -27,8 +28,11 @@ const isManager = computed(() => auth.isManager)
 const filters = reactive({ search: '', role: '', identity: '', flag: '', tag: '', year: '' as number | '', status: 'active' })
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(membersApi.list, filters)
-// shortcut: the 词条 and years offered come from the first 100 members; a group has fewer.
-const everyone = useOptions(() => membersApi.list({ page_size: 100 }))
+const { list: everyone, reload: reloadDirectory } = useDirectory(() => membersApi.list({ page_size: 100 }))
+function refreshMembers() {
+  load()
+  reloadDirectory() // a new year or tag may have appeared outside the visible page
+}
 const tagOptions = computed(() => [...new Set(everyone.value.flatMap((m) => m.tags))].sort())
 const yearOptions = computed(() => [...new Set(everyone.value.map((m) => m.enrollment_year).filter((y) => y))].sort().reverse())
 // A plain student: the accounts a manager may edit (with their own); others are managed in 系统管理.
@@ -66,7 +70,7 @@ async function save() {
     ElMessage.success(renamedMessage(before?.username, username))
     if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
     dialog.value = false
-    load()
+    refreshMembers()
   } catch (e) {
     formErrors.handle(e)
   } finally {
@@ -144,7 +148,7 @@ async function doReset() {
 </script>
 
 <template>
-  <MemberSignups v-if="isManager" @approved="load" />
+  <MemberSignups v-if="isManager" @approved="refreshMembers" />
   <el-card class="card">
     <PageToolbar>
       <el-input v-model="keyword" :placeholder="auth.isSupervisor ? '搜索姓名、学号、研究方向' : '搜索姓名、研究方向'" clearable @change="filters.search = keyword" />
@@ -164,7 +168,7 @@ async function doReset() {
       <el-select v-model="filters.year" aria-label="年级" placeholder="全部年级" clearable>
         <el-option v-for="y in yearOptions" :key="y!" :label="`${y}级`" :value="y!" />
       </el-select>
-      <el-select v-if="tagOptions.length" v-model="filters.tag" aria-label="词条" placeholder="全部词条" clearable filterable>
+      <el-select v-if="tagOptions.length || filters.tag" v-model="filters.tag" aria-label="词条" placeholder="全部词条" clearable filterable>
         <el-option v-for="t in tagOptions" :key="t" :label="t" :value="t" />
       </el-select>
       <template #actions>
@@ -174,46 +178,62 @@ async function doReset() {
       </template>
     </PageToolbar>
     <el-table @sort-change="sort" :empty-text="filters.status || filters.identity || filters.role || filters.flag || filters.year || filters.tag || filters.search ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
-      <el-table-column prop="name" label="姓名" sortable="custom" min-width="100" />
-      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="120" />
-      <el-table-column label="角色" min-width="120">
-        <template #default="{ row }">{{ roleText(row as MemberListItem) }}</template>
-      </el-table-column>
-      <el-table-column label="身份" min-width="80">
-        <template #default="{ row }">{{ IDENTITY_LABELS[row.identity] ?? '' }}</template>
-      </el-table-column>
-      <el-table-column label="年级" prop="enrollment_year" sortable="custom" min-width="90">
-        <template #default="{ row }">{{ row.enrollment_year ? `${row.enrollment_year}级` : '' }}</template>
-      </el-table-column>
-      <el-table-column label="词条" min-width="120">
+      <el-table-column prop="name" label="姓名" sortable="custom" min-width="124" fixed="left">
         <template #default="{ row }">
-          <div class="actions"><el-tag v-for="t in row.tags" :key="t" type="info" disable-transitions>{{ t }}</el-tag></div>
+          <AccountLabel :name="row.name" :login="auth.isSupervisor ? row.username : undefined" />
         </template>
       </el-table-column>
-      <el-table-column prop="research_direction" label="研究方向" min-width="140" />
-      <template v-if="auth.isSupervisor">
-        <el-table-column prop="email" label="邮箱" min-width="160" />
-        <el-table-column prop="phone" label="电话" min-width="140" />
-        <el-table-column prop="wechat" label="微信号" min-width="120" />
-      </template>
-      <el-table-column label="状态" min-width="80">
+      <el-table-column label="角色 / 身份" min-width="114">
+        <template #default="{ row }">
+          <span class="account-role">{{ roleText(row as MemberListItem) }}</span>
+          <span v-if="row.identity" class="table-detail">{{ IDENTITY_LABELS[row.identity] }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="年级" prop="enrollment_year" sortable="custom" width="88">
+        <template #default="{ row }">{{ row.enrollment_year ? `${row.enrollment_year}级` : '' }}</template>
+      </el-table-column>
+      <el-table-column label="研究方向 / 词条" min-width="142">
+        <template #default="{ row }">
+          {{ row.research_direction }}
+          <div v-if="row.tags.length" class="actions member-tags">
+            <el-tag v-for="t in row.tags" :key="t" type="info" disable-transitions>{{ t }}</el-tag>
+          </div>
+        </template>
+      </el-table-column>
+      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="188" class-name="contact-column">
+        <template #default="{ row }">
+          <div v-if="row.email" class="contact"><span class="muted">邮箱</span>{{ row.email }}</div>
+          <div v-if="row.phone" class="contact"><span class="muted">电话</span>{{ row.phone }}</div>
+          <div v-if="row.wechat" class="contact"><span class="muted">微信号</span>{{ row.wechat }}</div>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="96">
         <template #default="{ row }">
           <el-tag class="status-tag" :type="MEMBER_STATUS[row.member_status].type" disable-transitions>{{ MEMBER_STATUS[row.member_status].label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="isManager || auth.isApprover" label="操作" min-width="220" fixed="right">
+      <el-table-column v-if="isManager || auth.isApprover" label="操作" width="194" fixed="right">
         <template #default="{ row }">
           <template v-if="isManager">
             <!-- Managers handle plain student accounts and their own profile; the rest are managed by ops in 系统管理. -->
             <el-button v-if="plain(row as MemberListItem) || row.id === auth.user?.id" link type="primary" @click="openForm(row as MemberListItem)">编辑</el-button>
             <template v-if="plain(row as MemberListItem)">
               <el-button link type="primary" @click="openReset(row as MemberListItem)">重置密码</el-button>
-              <el-button link :type="row.is_active ? 'danger' : 'primary'" @click="toggleActive(row as MemberListItem)">
+              <el-dropdown v-if="auth.isApprover" trigger="click" class="member-more">
+                <el-button link type="primary">更多<el-icon><ArrowDown /></el-icon></el-button>
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item @click="toggleManager(row as MemberListItem)">设为管理员</el-dropdown-item>
+                    <el-dropdown-item @click="toggleActive(row as MemberListItem)">{{ row.is_active ? '停用' : '启用' }}</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
+              <el-button v-else link :type="row.is_active ? 'danger' : 'primary'" @click="toggleActive(row as MemberListItem)">
                 {{ row.is_active ? '停用' : '启用' }}
               </el-button>
             </template>
           </template>
-          <el-button v-if="auth.isApprover" link type="primary" @click="toggleManager(row as MemberListItem)">
+          <el-button v-if="auth.isApprover && !(isManager && plain(row as MemberListItem))" link type="primary" @click="toggleManager(row as MemberListItem)">
             {{ row.is_manager ? '取消管理员' : '设为管理员' }}
           </el-button>
           <el-text v-else-if="isManager && !plain(row as MemberListItem) && row.id !== auth.user?.id" type="info" size="small">由运维管理</el-text>
@@ -293,3 +313,42 @@ async function doReset() {
     <StorageUsage v-if="storageOpen" />
   </el-dialog>
 </template>
+
+<style scoped>
+.member-tags {
+  gap: 4px;
+}
+.member-tags .el-tag {
+  height: auto;
+  min-height: 24px;
+  padding-block: 3px;
+  border-radius: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.member-tags :deep(.el-tag__content) {
+  line-height: 1.4;
+}
+.contact {
+  display: grid;
+  grid-template-columns: 3.5em minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.member-more {
+  vertical-align: middle;
+}
+@media (min-width: 769px) {
+  .member-more {
+    margin-left: 8px;
+  }
+}
+@media (max-width: 768px) {
+  :deep(.el-table__body td.contact-column) {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+  :deep(.el-table__body td.contact-column::before) {
+    display: none;
+  }
+}
+</style>
