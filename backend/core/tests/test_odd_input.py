@@ -52,6 +52,20 @@ def test_a_day_window_of_zero_still_counts(api, manager):
     assert api(manager).get("/api/consumables/", {"expiring_within": "0"}).status_code == 200
 
 
+@pytest.mark.parametrize("url", [
+    "/api/bookings/all/", "/api/stock-txns/", "/api/stock-txns/export/",
+    "/api/reimbursements/", "/api/reimbursements/stats/", "/api/reimbursements/export/",
+])
+def test_day_filters_accept_blanks_and_report_the_invalid_field(api, manager, url):
+    client = api(manager)
+    assert client.get(url, {"from": "", "to": ""}).status_code == 200
+    assert client.get(url, {"from": "2024-02-29", "to": "2024-02-29"}).status_code == 200
+    for field, value in (("from", "not-a-date"), ("to", "2025-02-29")):
+        response = client.get(url, {field: value})
+        assert response.status_code == 400
+        assert response.json()["errors"] == {field: ["格式为 YYYY-MM-DD"]}
+
+
 def test_a_nul_in_a_hand_written_search_is_a_400(api, manager):
     for url in ("/api/docs/", "/api/achievements/"):
         assert api(manager).get(url, {"search": NUL}).status_code == 400  # as with DRF's SearchFilter elsewhere

@@ -5,7 +5,7 @@ from pathlib import Path
 from django.db import IntegrityError, transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
-from django.utils.dateparse import parse_date, parse_datetime
+from django.utils.dateparse import parse_datetime
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
@@ -19,6 +19,7 @@ from core.filters import Ordering, Search, equal
 from core.history import serialize_history
 from core.notifications import notify
 from core.pagination import Pagination
+from core.params import day_param
 from core.permissions import IsActiveMember, IsManager, is_manager, scope_group
 
 from .models import Booking, Equipment, UsageReport
@@ -26,13 +27,6 @@ from .queries import awaiting_report, calibration_within
 from .serializers import BookingSerializer, EquipmentSerializer, UsageReportSerializer
 
 logger = logging.getLogger(__name__)
-
-
-def parse_day(text):
-    try:
-        return parse_date(text)
-    except ValueError:  # 2026-13-45: the right shape, not a date
-        return None
 
 RECENT_USAGE = 20
 MAX_WINDOW = timedelta(days=62)  # the calendar asks for one week; a month view fits too
@@ -184,10 +178,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             bookings = awaiting_report(bookings, now, ongoing=params.get("reportable") == "1")
         bookings = equal(bookings, params, equipment="equipment_id", project="project_id")
         for name, lookup in (("from", "start_at__date__gte"), ("to", "start_at__date__lte")):
-            if params.get(name):
-                day = parse_day(params[name])
-                if day is None:
-                    raise ValidationError({name: ["格式为 YYYY-MM-DD"]})
+            if day := day_param(params, name):
                 bookings = bookings.filter(**{lookup: day})
         paginator = Pagination()
         page = paginator.paginate_queryset(bookings.order_by("-start_at", "-id"), request, view=self)
