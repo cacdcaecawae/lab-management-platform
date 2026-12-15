@@ -1,7 +1,7 @@
 // A new meeting starts from the minutes outline and can carry over the open items of the latest meeting.
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -88,5 +88,39 @@ it('lets the recorder write only the minutes and action items', async () => {
   expect(patches).toHaveLength(1)
   expect(Object.keys(patches[0] as object).sort()).toEqual(['actions', 'minutes'])
   expect((patches[0] as { minutes: string }).minutes).toBe('讨论了重复性')
+  wrapper.unmount()
+})
+
+it('really removes the recorder when a supervisor clears the select', async () => {
+  const meeting: Meeting = { ...last, recorder: { id: 2, name: '学生甲' } }
+  const patches: Record<string, unknown>[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+    if (init.method === 'PATCH') patches.push(JSON.parse(init.body as string))
+    const page = { count: 0, next: null, previous: null, results: [] }
+    return Promise.resolve(new Response(JSON.stringify(url === '/api/meetings/7/' ? meeting : page), { status: 200 }))
+  }))
+  const pinia = createPinia()
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [
+      { path: '/meetings', name: 'meetings', component: { template: '<div />' } },
+      { path: '/meetings/:id', name: 'meeting-detail', component: MeetingDetailView },
+    ],
+  })
+  await router.push('/meetings/7')
+  await router.isReady()
+  useAuthStore(pinia).user = { id: 3, name: '导师甲', role: 'advisor', is_manager: false, is_supervisor: true } as Me
+  const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const recorder = wrapper.findAllComponents(ElSelect).find((s) => s.props('placeholder') === '本组成员')!
+  await recorder.trigger('mouseenter')
+  await recorder.find('.el-select__clear').trigger('click') // the user's own click on ×, not a value the test picks
+  await wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
+  await flushPromises()
+  // undefined would be dropped from the JSON body and the recorder would stay
+  expect(patches).toHaveLength(1)
+  expect(patches[0]).toHaveProperty('recorder_id', null)
   wrapper.unmount()
 })
