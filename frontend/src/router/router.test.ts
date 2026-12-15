@@ -96,6 +96,61 @@ describe('route guard', () => {
     expect(router.currentRoute.value.name).toBe('labels')
   })
 
+  it('stops on a failed session check and checks permissions again on retry', async () => {
+    const auth = useAuthStore()
+    const from = router.currentRoute.value
+    const path = '/labels?type=equipment&ids=42'
+    me.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({ ...student })
+    await router.push(path)
+    expect(router.currentRoute.value).toBe(from)
+    expect(auth.loaded).toBe(false)
+    expect(auth.unavailable).toBe(true)
+    await router.replace(path)
+    expect(auth.unavailable).toBe(false)
+    expect(auth.loaded).toBe(true)
+    expect(router.currentRoute.value.name).toBe('workbench')
+  })
+
+  it('keeps a link through a service outage and a signed-out retry', async () => {
+    const path = '/projects/7?tab=tasks#records'
+    me.mockRejectedValueOnce(new ApiError(503, { code: 'unavailable', message: '' }))
+      .mockRejectedValueOnce(new ApiError(403, { code: 'not_authenticated', message: '' }))
+    await router.push(path)
+    expect(useAuthStore().unavailable).toBe(true)
+    await router.replace(path)
+    expect(router.currentRoute.value.name).toBe('login')
+    expect(router.currentRoute.value.query.next).toBe(path)
+  })
+
+  it('does not treat a proxy denial or a non-JSON response as a signed-out session', async () => {
+    me.mockRejectedValueOnce(new ApiError(403, { code: 'http_403', message: '' }))
+      .mockResolvedValueOnce(null)
+    const auth = useAuthStore()
+    await auth.load()
+    expect(auth.unavailable).toBe(true)
+    expect(auth.loaded).toBe(false)
+    await auth.load()
+    expect(auth.unavailable).toBe(true)
+    expect(auth.loaded).toBe(false)
+  })
+
+  it('aborts a stalled first read and allows another check', async () => {
+    vi.useFakeTimers()
+    try {
+      me.mockImplementationOnce((signal: AbortSignal) => new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason))
+      })).mockResolvedValueOnce({ ...student })
+      const auth = useAuthStore()
+      const first = auth.load()
+      await vi.advanceTimersByTimeAsync(15000)
+      await first
+      expect(auth.unavailable).toBe(true)
+      await auth.load()
+      expect(auth.user?.id).toBe(student.id)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 

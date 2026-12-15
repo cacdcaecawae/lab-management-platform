@@ -7,6 +7,7 @@ import type { Me } from '@/api/types'
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Me | null>(null)
   const loaded = ref(false)
+  const unavailable = ref(false)
   // What each may see and do (backend core/permissions.py): the base role and the two tags.
   const isAdvisor = computed(() => user.value?.role === 'advisor') // the group's research records and their review
   const isApprover = computed(() => user.value?.is_approver ?? false) // final purchase reviews, the 管理员 tag
@@ -16,16 +17,31 @@ export const useAuthStore = defineStore('auth', () => {
   const isFinance = computed(() => isManager.value || isApprover.value) // the group's purchases and reimbursements
   const isSuperuser = computed(() => user.value?.is_superuser ?? false)
 
-  // Called once by the router guard; a 403 just means "not logged in".
+  // Only the API's signed-out response answers the session question for a guest.
+  async function refreshSession() {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+      const current = await authApi.me(controller.signal)
+      if (!current?.id) throw new Error('Invalid session response')
+      user.value = current
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 403 && e.body.code === 'not_authenticated')) throw e
+      user.value = null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   async function load() {
     if (loaded.value) return
     try {
-      user.value = await authApi.me()
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 403)) throw e
-      user.value = null
+      await refreshSession()
+      loaded.value = true
+      unavailable.value = false
+    } catch {
+      unavailable.value = true
     }
-    loaded.value = true
   }
 
   async function login(username: string, password: string) {
@@ -40,9 +56,14 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function changePassword(oldPassword: string, newPassword: string) {
+    const current = user.value
     await authApi.changePassword(oldPassword, newPassword)
-    user.value = await authApi.me()
+    // A 204 confirms the server cleared the flag and kept this session signed in.
+    if (current) current.must_change_password = false
   }
 
-  return { user, loaded, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser, load, login, logout, changePassword }
+  return {
+    user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
+    load, refreshSession, login, logout, changePassword,
+  }
 })

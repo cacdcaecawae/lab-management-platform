@@ -4,6 +4,10 @@
 
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
+## 首次打开与改密恢复（待合并）
+
+读取登录状态中断时可以保留原地址重试。收到改密成功响应就回原页。结果未知时先检查是否仍需改密，避免重复提交。见[决策及验证](../.agents/notes/implemented/bug-fix/2026-12-14-session-startup-recovery.md)。
+
 ## 第一期：可运行的完整闭环（完成）
 
 | 里程碑 | 内容 | 负责 | 状态 |
