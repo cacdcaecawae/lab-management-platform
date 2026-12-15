@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
-import { usageStatsApi, type UsageStatsQuery, type UsageStatsRow } from '../api'
+import { reactive } from 'vue'
+import { useStatsQuery } from '@/composables/useStatsQuery'
+import StatsFeedback from '@/components/StatsFeedback.vue'
+import { usageStatsApi, type UsageStatsQuery } from '../api'
 import { Download } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
@@ -16,51 +17,28 @@ const filters = reactive<UsageStatsQuery>({
   to: dateKey(monthNumber === 12 ? year + 1 : year, monthNumber === 12 ? 1 : monthNumber + 1),
   by: 'equipment',
 })
-const rows = ref<UsageStatsRow[]>([])
-const applied = ref<UsageStatsQuery>()
-const loading = ref(false)
-const exportUrl = computed(() => applied.value ? usageStatsApi.exportUrl(applied.value) : '')
 const groups = { equipment: '按设备', user: '按人员', project: '按项目', month: '按月份' }
-let latest = 0
-
-// Every filter applies on change (DESIGN.md list toolbar); a slower earlier answer never replaces a newer one.
-async function refresh() {
-  if (!filters.from || !filters.to || filters.from >= filters.to) {
-    ElMessage.warning('请选择有效日期范围，结束日期须晚于开始日期')
-    return
-  }
-  const query = { ...filters }
-  const id = ++latest
-  loading.value = true
-  try {
-    const result = await usageStatsApi.list(query)
-    if (id !== latest) return
-    rows.value = result
-    applied.value = query
-  } catch (error) {
-    if (id === latest) ElMessage.error(error instanceof Error ? error.message : '无法加载设备使用统计')
-  } finally {
-    if (id === latest) loading.value = false
-  }
-}
-
-onMounted(refresh)
+const { result, issue, retry } = useStatsQuery(filters, usageStatsApi, ({ from, to }) => {
+  if (!from || !to || from >= to) return '结束日期须晚于开始日期'
+  if (Date.parse(to) - Date.parse(from) > 366 * 86_400_000) return '统计区间不能超过 366 天'
+})
 </script>
 
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-date-picker v-model="filters.from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" aria-label="开始日期" :clearable="false" @change="refresh" />
-      <el-date-picker v-model="filters.to" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（不含）" aria-label="结束日期（不含）" :clearable="false" @change="refresh" />
-      <el-select v-model="filters.by" aria-label="分组" @change="refresh">
+      <el-date-picker v-model="filters.from" type="date" value-format="YYYY-MM-DD" placeholder="开始日期" aria-label="开始日期" :clearable="false" />
+      <el-date-picker v-model="filters.to" type="date" value-format="YYYY-MM-DD" placeholder="结束日期（不含）" aria-label="结束日期（不含）" :clearable="false" />
+      <el-select v-model="filters.by" aria-label="分组">
         <el-option v-for="(label, value) in groups" :key="value" :label="label" :value="value" />
       </el-select>
       <template #actions>
-        <IconButton v-if="exportUrl" :icon="Download" label="导出当前结果 Excel" tag="a" :href="exportUrl" />
+        <IconButton :icon="Download" label="导出当前结果 Excel" :tag="result ? 'a' : 'button'" :disabled="!result" :href="result?.exportUrl" />
       </template>
     </PageToolbar>
-    <p v-if="applied" class="range">{{ applied.from }} 至 {{ applied.to }}（不含），{{ groups[applied.by] }}统计</p>
-    <el-table empty-text="暂无使用记录" v-loading="loading" :data="rows">
+    <StatsFeedback v-if="!result" :issue="issue" @retry="retry" />
+    <p v-if="result" class="range">{{ result.query.from }} 至 {{ result.query.to }}（不含），{{ groups[result.query.by] }}统计</p>
+    <el-table v-if="result" empty-text="暂无使用记录" :data="result.data">
       <el-table-column prop="key.label" label="分组" min-width="140" />
       <el-table-column label="预约小时" prop="booked_hours" sortable min-width="110">
         <template #default="{ row }">{{ row.booked_hours.toFixed(2) }}</template>
@@ -78,6 +56,6 @@ onMounted(refresh)
 .range {
   margin: 0 0 8px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--el-font-size-small);
 }
 </style>

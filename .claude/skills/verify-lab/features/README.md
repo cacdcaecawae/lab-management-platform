@@ -83,6 +83,12 @@
 
 2026-12-14 在 `feat/stock-in-purchase` 核对批次期初转拨净额为零、近效期优先、过期不可领用、清零后退回原批次。隔离证据在 `2026-12-14-stock-batches/` 和 `2026-12-14-stock-ledger/`。
 
+### 统计与导出复验
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [equipment.md](./equipment.md) · [achievements.md](./achievements.md) | 设备使用统计、成果统计、Excel | 2026-12-14，`feat/stats-filter-export` 复验无效区间、失败重试和迟到响应，核对跨月、四种设备分组、多人署名去重及外组空表。未实测成员转组后的匿名分组 |
+
 ### Linux 合成数据试跑
 
 浏览器试跑草稿新增独立 GitHub Actions 工作流，仅对 `test/browser-experiments-reports` 同仓分支 PR 启动。实验记录与周报分别用一个 Ubuntu 托管作业，复用现有合成账户；PostgreSQL、Django、Vite、ChromeDriver 都只监听回环地址。没有生产数据、凭据或调度。截图、可见文字和数据库只读断言存到 3 天过期的合成证据附件，不提交到仓库。
