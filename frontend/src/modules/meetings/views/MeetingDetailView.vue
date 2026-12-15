@@ -212,7 +212,7 @@ async function reload() {
             <el-input v-model="form.location" placeholder="会议室，或线上会议号" />
           </el-form-item>
           <el-form-item label="记录人" :error="errors.fe('recorder_id')">
-            <el-select v-model="form.recorder" filterable clearable placeholder="本组成员">
+            <el-select v-model="form.recorder" filterable clearable :value-on-clear="null" placeholder="本组成员">
               <el-option v-for="m in memberOptions" :key="m.id" :label="m.name" :value="m.id" />
             </el-select>
           </el-form-item>
