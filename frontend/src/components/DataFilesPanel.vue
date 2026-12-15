@@ -63,7 +63,6 @@ async function load() {
   }
 }
 watch(() => [props.datasetId, props.version], load, { immediate: true })
-defineExpose({ reload: load })
 
 // ---- upload: one request per file, one after another ----
 interface Item {
@@ -74,9 +73,13 @@ interface Item {
 }
 const queue = ref<Item[]>([])
 const uploading = ref(false)
+// From picking or dropping to the end of the batch, the folder listing and the record's first save included. The page
+// holds its submit meanwhile: a record submitted now would pin a half-uploaded folder.
+const busy = ref(false)
 const current = computed(() => queue.value.find((q) => q.status === 'uploading'))
 const finished = computed(() => queue.value.filter((q) => q.status === 'done' || q.status === 'error').length)
 const failed = computed(() => queue.value.filter((q) => q.status === 'error'))
+defineExpose({ reload: load, busy, failed: computed(() => failed.value.length) })
 useUnsavedGuard({}, () => uploading.value, () => uploading.value) // leaving now would drop the files not sent yet
 
 const picker = ref<HTMLInputElement>()
@@ -84,14 +87,27 @@ function onPick(e: Event) {
   const input = e.target as HTMLInputElement
   const picked = Array.from(input.files ?? []).map((file) => ({ file, path: '' }))
   input.value = '' // the same file can be picked again after an error
-  void upload(picked)
+  void batch(async () => picked)
 }
 
 const dragging = ref(false)
 function onDrop(e: DragEvent) {
   dragging.value = false
-  if (!props.editable || uploading.value || !e.dataTransfer) return
-  void droppedFiles(e.dataTransfer).then(upload, showError)
+  const dropped = e.dataTransfer
+  if (!props.editable || busy.value || !dropped) return
+  void batch(() => droppedFiles(dropped)) // listed at once: the browser empties a drop after its event
+}
+
+async function batch(list: () => Promise<DroppedFile[]>) {
+  if (busy.value) return
+  busy.value = true
+  try {
+    await upload(await list())
+  } catch (e) {
+    showError(e)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function upload(picked: DroppedFile[]) {
@@ -152,7 +168,7 @@ function openPreview(row: DataFile) {
   <section
     class="data-files"
     :class="{ dropping: dragging }"
-    @dragover.prevent="dragging = editable && !uploading"
+    @dragover.prevent="dragging = editable && !busy"
     @dragleave.self="dragging = false"
     @drop.prevent="onDrop"
   >
@@ -164,7 +180,7 @@ function openPreview(row: DataFile) {
       <IconButton v-if="zip && datasetId && files.length" :icon="Download" label="打包下载 ZIP" tag="a" :href="api.zipUrl(datasetId)" />
       <template v-if="editable">
         <input ref="picker" type="file" multiple hidden @change="onPick" />
-        <el-button :icon="Upload" :loading="uploading" @click="picker?.click()">上传文件</el-button>
+        <el-button :icon="Upload" :loading="busy" @click="picker?.click()">上传文件</el-button>
       </template>
     </div>
     <div v-if="version" class="muted pinned">
@@ -251,7 +267,7 @@ function openPreview(row: DataFile) {
 }
 .muted {
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--el-font-size-small);
 }
 .pinned,
 .progress,

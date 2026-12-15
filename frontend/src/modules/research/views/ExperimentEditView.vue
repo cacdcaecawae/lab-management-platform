@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { replaceSavedEditor } from '@/router/saved-editor'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { datasetsApi } from '@/modules/datasets/api'
@@ -8,6 +8,7 @@ import { equipmentApi } from '@/modules/equipment/api'
 import { specimensApi } from '@/modules/specimens/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi } from '@/modules/research/api'
+import { confirmFailedUploads } from '@/modules/research/uploads'
 import type { DatasetReferences, EquipmentBrief, Experiment, ExperimentWrite, ProjectBrief, SpecimenBrief } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
@@ -15,6 +16,7 @@ import { useAuthStore } from '@/stores/auth'
 import { formatTime, mergeById, toDateStr } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import { preparePhoto } from '@/utils/image'
+import { singleFlight } from '@/utils/singleFlight'
 import StatusTag from '@/components/StatusTag.vue'
 import ParamsEditor from '@/modules/research/components/ParamsEditor.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
@@ -40,6 +42,10 @@ const saving = ref(false)
 const historyOpen = ref(false)
 const paramsEditor = ref<InstanceType<typeof ParamsEditor>>()
 const refs = ref<DatasetReferences | null>(null)
+const rawFiles = useTemplateRef<InstanceType<typeof DataFilesPanel>>('rawFiles')
+const photoList = useTemplateRef<InstanceType<typeof AttachmentList>>('photoList')
+// Submitting pins the files as they are now: not while a batch is still going up.
+const filesBusy = computed(() => !!rawFiles.value?.busy || !!photoList.value?.busy)
 
 const blank = (): ExperimentWrite => ({
   project_id: null,
@@ -159,7 +165,8 @@ function copyAsDraft() {
   void router.push({ name: 'experiment-new', query: { copy: String(record.value.id) } })
 }
 
-async function save(): Promise<Experiment | null> {
+// One save at a time: a photo and a raw file added to an unsaved record ask twice, and two creates would make two records.
+const save = singleFlight(async (): Promise<Experiment | null> => {
   if (paramsEditor.value && !paramsEditor.value.validate()) {
     ElMessage.error('实验参数有误，请检查')
     return null
@@ -179,13 +186,14 @@ async function save(): Promise<Experiment | null> {
   } finally {
     saving.value = false
   }
-}
+})
 
 async function saveDraft() {
   if (await save()) ElMessage.success('草稿已保存')
 }
 
 async function submit() {
+  if (filesBusy.value || !(await confirmFailedUploads(rawFiles.value?.failed ?? 0))) return
   const r = await save()
   if (!r) return
   saving.value = true
@@ -331,9 +339,9 @@ else prefillFromQuery()
           <IconButton v-if="record" :icon="Clock" label="修改历史" @click="historyOpen = true" />
           <el-button v-if="canReturn" type="warning" @click="returnToDraft">退回</el-button>
           <template v-if="editable">
-            <el-button v-if="canDelete" type="danger" plain :loading="saving" @click="removeDraft">删除记录</el-button>
+            <el-button v-if="canDelete" type="danger" plain :loading="saving" :disabled="filesBusy" @click="removeDraft">删除记录</el-button>
             <el-button :loading="saving" @click="saveDraft">保存草稿</el-button>
-            <el-button type="primary" :loading="saving" @click="submit">提交</el-button>
+            <el-button type="primary" :loading="saving" :disabled="filesBusy" @click="submit">提交</el-button>
           </template>
         </PageHeader>
       </template>
@@ -343,7 +351,7 @@ else prefillFromQuery()
         <el-form class="form-page" :disabled="!editable" label-position="top">
           <div class="form-grid">
             <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
-              <el-select v-model="form.project_id" filterable clearable placeholder="选填；关联项目并提交后，项目成员可以查看">
+              <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
                 <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-form-item>
@@ -354,7 +362,7 @@ else prefillFromQuery()
               <el-date-picker v-model="form.date" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
             <el-form-item label="台账设备" :error="errors.fe('equipment_item_id')">
-              <el-select v-model="form.equipment_item_id" filterable clearable placeholder="从设备台账选择">
+              <el-select v-model="form.equipment_item_id" filterable clearable :value-on-clear="null" placeholder="从设备台账选择">
                 <el-option v-for="e in equipmentOptions" :key="e.id" :label="`${e.code} ${e.name}`" :value="e.id" />
               </el-select>
             </el-form-item>
@@ -383,6 +391,7 @@ else prefillFromQuery()
         <div class="form-page">
           <div class="section-title">现场照片 / 现象附图</div>
           <AttachmentList
+            ref="photoList"
             :attachments="record?.photos ?? []"
             :upload="editable ? uploadPhoto : undefined"
             :can-delete="() => editable"
@@ -405,6 +414,7 @@ else prefillFromQuery()
     </el-card>
     <el-card v-if="record || isNew" class="card" header="原始数据">
       <DataFilesPanel
+        ref="rawFiles"
         :dataset-id="record?.dataset?.id ?? null"
         :api="filesApi"
         :editable="isOwner"

@@ -14,7 +14,7 @@ from core.history import serialize_history
 from core.notifications import notify
 from core.permissions import IsActiveMember, IsAdvisor, IsOwnerOrReadOnly, scope_research
 from datasets.models import DataFile, Dataset
-from datasets.versions import locked_file_ids, pin_versions
+from datasets.versions import lock_datasets, locked_file_ids, pin_versions
 
 from .models import Experiment, ExperimentPhoto, ProcessingRun, RecordStatus
 from .serializers import ExperimentPhotoSerializer, ExperimentSerializer, ProcessingRunSerializer, ReturnSerializer
@@ -118,12 +118,16 @@ class RecordViewSet(viewsets.ModelViewSet):
             obj = self.lock_object()
             if obj.status != RecordStatus.DRAFT:
                 raise Conflict("只有草稿可以提交", code="invalid_state")
+            cited = obj.cited_datasets()
+            # Before the checks: deleting a file locks its dataset as well, so a script or result the checks count is
+            # still there when the versions are pinned.
+            lock_datasets([dataset.pk for dataset in cited])
             errors = self.submit_errors(obj)
             if errors:
                 raise ValidationError(errors)
             obj.status = RecordStatus.SUBMITTED
             obj.submitted_at = timezone.now()
-            obj.data_versions = pin_versions(obj.cited_datasets())
+            obj.data_versions = pin_versions(cited)
             obj.save()
         return Response(self.get_serializer(obj).data)
 
@@ -283,7 +287,8 @@ class ProcessingRunViewSet(RecordViewSet):
         return errors
 
     def own_files(self, run):
-        return [run.script_dataset_id, run.output_dataset_id]
+        """Not the scripts a copy shares with its source: they stay filed where they are."""
+        return [d.pk for d in (run.script_dataset, run.output_dataset) if d is not None and used_by_this_record_only(d)]
 
     def removable_files(self, run):
         """The run's script and result files go with it, unless another record uses them too (a copied run shares

@@ -66,6 +66,17 @@ def test_correcting_the_project_moves_the_records_files_along(api, student_a, pr
     assert {d.project for d in Dataset.objects.filter(pk__in=[run.script_dataset_id, run.output_dataset_id])} == {None}
 
 
+def test_changing_a_copys_project_leaves_the_scripts_it_shares(api, student_a, project, group):
+    other = Project.objects.create(group=group, name="另一个项目", leader=student_a)
+    source = make_run(student_a, project)
+    client = api(student_a)
+    body = {"title": "复制", "project_id": project.pk, "script_dataset_id": source.script_dataset_id}
+    copy = ProcessingRun.objects.get(pk=client.post("/api/runs/", body, format="json").json()["id"])
+    assert client.patch(f"/api/runs/{copy.pk}/", {"project_id": other.pk}, format="json").status_code == 200
+    assert Dataset.objects.get(pk=source.script_dataset_id).project == project  # still filed with the source run
+    assert Dataset.objects.get(pk=copy.output_dataset_id).project == other  # the copy's own results follow it
+
+
 def test_list_filters_by_device_and_specimen(api, student_a, project, group, advisor):
     device = Equipment.objects.create(group=group, code="UT-001", name="超声探伤仪")
     specimen = Specimen.objects.create(group=group, code="SP-01", name="标准试块")

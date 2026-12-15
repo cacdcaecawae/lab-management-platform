@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import { replaceSavedEditor } from '@/router/saved-editor'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { datasetsApi } from '@/modules/datasets/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi, runsApi } from '@/modules/research/api'
+import { confirmFailedUploads } from '@/modules/research/uploads'
 import type { CitedExperiment, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { useAuthStore } from '@/stores/auth'
 import { formatTime, mergeById } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
+import { singleFlight } from '@/utils/singleFlight'
 import StatusTag from '@/components/StatusTag.vue'
 import ParamsEditor from '@/modules/research/components/ParamsEditor.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
@@ -34,11 +36,16 @@ const loading = ref(false)
 const saving = ref(false)
 const historyOpen = ref(false)
 const paramsEditor = ref<InstanceType<typeof ParamsEditor>>()
+const scriptFiles = useTemplateRef<InstanceType<typeof DataFilesPanel>>('scriptFiles')
+const resultFiles = useTemplateRef<InstanceType<typeof DataFilesPanel>>('resultFiles')
+// Submitting pins the files as they are now: not while a batch is still going up.
+const filesBusy = computed(() => !!scriptFiles.value?.busy || !!resultFiles.value?.busy)
 
 const form = reactive<RunWrite>({
   project_id: null,
   title: '',
   experiment_ids: [],
+  input_ids: undefined,
   script_dataset_id: undefined,
   script_repo: '',
   script_commit: '',
@@ -80,6 +87,8 @@ const experimentOptions = computed(() =>
     ...(copiedFrom.value?.experiments ?? []).filter((e) => form.experiment_ids.includes(e.id)), // what the copy took
   ]),
 )
+// A saved run's earlier input datasets, or the ones an unsaved copy carries over.
+const legacyInputs = computed(() => record.value?.inputs ?? (form.input_ids?.length ? copiedFrom.value?.inputs : undefined) ?? [])
 const label = (e: Experiment | CitedExperiment) =>
   `${e.code} ${e.title}${e.owner.id === auth.user?.id ? '' : `（${e.owner.name}）`}`
 
@@ -90,6 +99,7 @@ function fill(r: ProcessingRun) {
     project_id: r.project?.id ?? null,
     title: r.title,
     experiment_ids: r.experiments.map((e) => e.id),
+    input_ids: undefined,
     script_dataset_id: undefined,
     script_repo: r.script_repo,
     script_commit: r.script_commit,
@@ -112,6 +122,7 @@ function prefillCopy(src: ProcessingRun) {
     project_id: src.project?.id ?? null,
     title: `${src.title}（复制）`,
     experiment_ids: own ? src.experiments.map((e) => e.id) : [],
+    input_ids: own && src.inputs.length ? src.inputs.map((d) => d.id) : undefined, // cited before runs cited experiments
     script_dataset_id: own ? src.script_dataset?.id : undefined,
     script_repo: src.script_repo,
     script_commit: src.script_commit,
@@ -154,7 +165,8 @@ function copyAsDraft() {
   void router.push({ name: 'run-new', query: { copy: String(record.value.id) } })
 }
 
-async function save(): Promise<ProcessingRun | null> {
+// One save at a time: uploading scripts and results to an unsaved run asks twice, and two creates would make two runs.
+const save = singleFlight(async (): Promise<ProcessingRun | null> => {
   if (paramsEditor.value && !paramsEditor.value.validate()) {
     ElMessage.error('处理参数有误，请检查')
     return null
@@ -174,13 +186,14 @@ async function save(): Promise<ProcessingRun | null> {
   } finally {
     saving.value = false
   }
-}
+})
 
 async function saveDraft() {
   if (await save()) ElMessage.success('草稿已保存')
 }
 
 async function submit() {
+  if (filesBusy.value || !(await confirmFailedUploads((scriptFiles.value?.failed ?? 0) + (resultFiles.value?.failed ?? 0)))) return
   const r = await save()
   if (!r) return
   saving.value = true
@@ -281,9 +294,9 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
         <IconButton v-if="record" :icon="Clock" label="修改历史" @click="historyOpen = true" />
         <el-button v-if="canReturn" type="warning" @click="returnToDraft">退回</el-button>
         <template v-if="editable">
-          <el-button v-if="canDelete" type="danger" plain :loading="saving" @click="removeDraft">删除记录</el-button>
+          <el-button v-if="canDelete" type="danger" plain :loading="saving" :disabled="filesBusy" @click="removeDraft">删除记录</el-button>
           <el-button :loading="saving" @click="saveDraft">保存草稿</el-button>
-          <el-button type="primary" :loading="saving" @click="submit">提交</el-button>
+          <el-button type="primary" :loading="saving" :disabled="filesBusy" @click="submit">提交</el-button>
         </template>
       </PageHeader>
     </template>
@@ -293,7 +306,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <el-form :disabled="!editable" label-position="top">
         <div class="form-grid">
           <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
-            <el-select v-model="form.project_id" filterable clearable placeholder="选填；关联项目并提交后，项目成员可以查看">
+            <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
               <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </el-form-item>
@@ -318,18 +331,24 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
             <div v-for="e in record?.experiments ?? []" :key="e.id" class="actions">
               <RouterLink :to="{ name: 'experiment-edit', params: { id: e.id } }"><span class="code">{{ e.code }}</span> {{ e.title }}</RouterLink>
               <span v-if="e.owner.id !== auth.user?.id" class="muted">{{ e.owner.name }}</span>
-              <span v-if="e.version" class="mono muted">@ {{ e.version.slice(0, 12) }}</span>
+              <!-- the files this run pinned; the experiment page shows the version the experiment pinned -->
+              <RouterLink
+                v-if="e.version && e.dataset_id"
+                :to="{ name: 'dataset-detail', params: { id: e.dataset_id }, query: { version: e.version } }"
+                class="mono"
+                :aria-label="`${e.code} 在这次处理里固定的数据版本 ${e.version.slice(0, 12)}`"
+              >@ {{ e.version.slice(0, 12) }}</RouterLink>
               <el-tag v-if="e.changed" size="small" type="warning" disable-transitions>提交后有新增</el-tag>
             </div>
             <span v-if="!record?.experiments.length" class="muted">无</span>
           </div>
         </el-form-item>
       </el-form>
-      <template v-if="record?.inputs.length">
+      <template v-if="legacyInputs.length">
         <div class="section-title">早期引用的数据集</div>
-        <PinnedDatasets v-if="record.status === 'submitted'" :datasets="record.inputs" />
+        <PinnedDatasets v-if="record?.status === 'submitted'" :datasets="legacyInputs" />
         <div v-else class="actions">
-          <RouterLink v-for="d in record.inputs" :key="d.id" :to="{ name: 'dataset-detail', params: { id: d.id } }">
+          <RouterLink v-for="d in legacyInputs" :key="d.id" :to="{ name: 'dataset-detail', params: { id: d.id } }">
             <span class="code">{{ d.code }}</span> {{ d.name }}
           </RouterLink>
         </div>
@@ -338,6 +357,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <div class="section-title">处理算法</div>
       <div v-if="scriptError" class="field-error">{{ scriptError }}</div>
       <DataFilesPanel
+        ref="scriptFiles"
         title="脚本文件"
         :dataset-id="record?.script_dataset?.id ?? null"
         :api="filesApi"
@@ -372,6 +392,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <div class="section-title">处理结果</div>
       <div v-if="errors.fe('results')" class="field-error">{{ errors.fe('results') }}</div>
       <DataFilesPanel
+        ref="resultFiles"
         title="结果文件"
         :dataset-id="record?.output_dataset?.id ?? null"
         :api="filesApi"
@@ -404,7 +425,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
 .field-error {
   margin-bottom: 8px;
   color: var(--el-color-danger);
-  font-size: 13px;
+  font-size: var(--el-font-size-small);
 }
 .after-files {
   margin-top: 12px;

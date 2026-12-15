@@ -311,6 +311,8 @@ export interface RunWrite {
   project_id: number | null
   title: string
   experiment_ids: number[]
+  // set on create only: a copy keeps the input datasets its source cited before runs cited experiments
+  input_ids?: number[]
   // set on create only: a copy shares its source's uploaded scripts
   script_dataset_id?: number
   script_repo: string

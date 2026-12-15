@@ -1,6 +1,10 @@
+from unittest.mock import patch
+
 import pytest
 
 from datasets.models import Dataset
+from datasets.versions import lock_datasets
+from research import views
 from research.models import ProcessingRun
 
 from .factories import add_file, make_dataset, make_experiment, make_run
@@ -90,6 +94,25 @@ def test_script_and_result_files_cannot_be_dropped(api, student_a, project):
     response = api(student_a).patch(f"{URL}{run.pk}/", {"script_dataset_id": None, "output_dataset_id": None}, format="json")
     assert response.status_code == 400
     assert set(response.json()["errors"]) == {"script_dataset_id", "output_dataset_id"}
+
+
+def test_submit_locks_the_cited_files_before_checking_them(api, student_a, project):
+    """Deleting a file takes the same dataset lock: it finishes before the checks, or waits until the versions are pinned."""
+    run = make_run(student_a, project)
+    cited = sorted(dataset.pk for dataset in run.cited_datasets())
+    order = []
+
+    def lock(ids):
+        order.append(("lock", sorted(ids)))
+        return lock_datasets(ids)
+
+    def check(self, record):
+        order.append(("check", record.pk))
+        return {}
+
+    with patch.object(views, "lock_datasets", lock), patch.object(views.ProcessingRunViewSet, "submit_errors", check):
+        assert api(student_a).post(f"{URL}{run.pk}/submit/").status_code == 200
+    assert order == [("lock", cited), ("check", run.pk)]
 
 
 def test_submit_lists_everything_missing(api, student_a, project):

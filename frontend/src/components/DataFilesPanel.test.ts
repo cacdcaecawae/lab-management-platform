@@ -63,3 +63,22 @@ describe('DataFilesPanel', () => {
     expect(api.upload).toHaveBeenCalledWith(9, picked, expect.any(Function), undefined)
   })
 })
+
+it('is busy from the pick until the whole batch is up, and counts what failed', async () => {
+  const api = fakeApi([])
+  let failSecond!: () => void
+  api.upload.mockResolvedValueOnce([]).mockImplementationOnce(() => new Promise<never[]>((_, reject) => {
+    failSecond = () => reject(new Error('offline'))
+  }))
+  const w = await render({ datasetId: 5, api, editable: true })
+  const input = w.find('input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: [new File(['a'], 'a.csv'), new File(['b'], 'b.csv')] })
+  await input.trigger('change')
+  await flushPromises()
+  expect(api.upload).toHaveBeenCalledTimes(2)
+  expect(w.vm.busy).toBe(true) // the first file is in and the second still going: the page must not submit yet
+  failSecond()
+  await flushPromises()
+  expect(w.vm.busy).toBe(false)
+  expect(w.vm.failed).toBe(1)
+})
