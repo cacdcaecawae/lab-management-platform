@@ -1,6 +1,3 @@
-from functools import reduce
-from operator import or_
-
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import mixins, serializers, viewsets
@@ -38,9 +35,18 @@ class NotificationViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         params = self.request.query_params
         if self.action == "list" and params.get("unread") == "1":
             scoped = scoped.filter(read_at__isnull=True)
-        if self.action == "list" and (module := params.get("module")):
-            paths = MODULE_PATHS.get(module)
-            scoped = scoped.filter(reduce(or_, (Q(link__startswith=p) for p in paths))) if paths else scoped.none()
+        if self.action in ("list", "read_all") and "module" in params:
+            # Only an omitted module means "all" on a write. Keep the list's empty filter compatible.
+            modules = params.getlist("module")
+            if self.action == "list" and modules == [""]:
+                return scoped
+            paths = MODULE_PATHS.get(modules[0]) if len(modules) == 1 else None
+            if not paths:
+                return scoped.none()
+            matches = Q(link__in=paths)
+            for path in paths:
+                matches |= Q(link__startswith=path + "/") | Q(link__startswith=path + "?")
+            scoped = scoped.filter(matches)
         return scoped
 
     @action(detail=False, url_path="unread-count")

@@ -13,6 +13,8 @@ Status: implemented
 
 ## Decision
 
+长标题、编号和附件开始换行时的操作布局见[项目资产和附件名称](../bug-fix/2026-12-14-detail-card-wrap.md)。
+
 只在宽 ≤ 768px 时生效，电脑上不变。断点写在两处，必须一致：`layouts/phone.ts`（`matchMedia`）和 `theme.css`。
 
 - **底部标签栏**（`layouts/PhoneTabBar.vue`）：
@@ -36,6 +38,7 @@ Status: implemented
 - **详情字段**：`el-descriptions` 在手机上一行一对"名称 | 值"。
 - **间距**：卡片内边距 16px，内容区左右 12px；有底部栏时内容区下面留 72px 加上 home 条的安全区（`viewport-fit=cover`）。
 - **文档**：DESIGN.md 加"手机"一节；verify-lab 加 `features/phone.md`。
+- 电脑表格中悬停查看的字段在手机上如何折行，见[手机卡片按可用宽度显示长文本](../bug-fix/2026-12-14-mobile-card-text.md)。
 
 ## Alternatives considered
 
@@ -45,6 +48,8 @@ Status: implemented
 - **另做一个手机端（独立页面或小程序）**：体验最好，但要维护两套前端。
 
 ## Consequences
+
+2026-12-14 补充了[折叠后的筛选摘要、窄屏分页和单月日期范围](../bug-fix/2026-12-14-phone-list-navigation.md)，避免筛选来源和翻页操作藏在屏幕外。
 
 - 表头必须写清楚：卡片上的"表头 值"直接用表头文字，空表头的列在卡片上没有名字。
 - `el-table` 自己按列宽算布局，卡片样式要用 `!important` 压住它的宽度和固定列；以后升级 Element Plus 时要用手机宽度看一遍列表。

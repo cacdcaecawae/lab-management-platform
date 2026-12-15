@@ -78,9 +78,9 @@ class LoginView(APIView):
 
 
 class RegisterRateThrottle(SimpleRateThrottle):
-    """Per source address, as LoginRateThrottle sees it."""
+    """Allow a campus sharing one address a full group of applicants plus a retry each. Failed forms count."""
 
-    rate = "10/hour"
+    rate = "60/hour"
 
     def get_cache_key(self, request, view):
         return "throttle_register_" + hashlib.sha256((source_address(request) or "").encode()).hexdigest()

@@ -1,5 +1,7 @@
 """Uploads stop before the disk fills up (core.disk), and 系统管理 says so."""
 
+from unittest.mock import patch
+
 import pytest
 
 from datasets.models import DataFile
@@ -19,3 +21,15 @@ def test_upload_refused_when_it_would_leave_too_little_free_space(settings, api,
     settings.MIN_FREE_DISK = 0
     assert upload(api(student_a), dataset_a, [("wave.csv", b"t,a\n0,1\n")]).status_code == 201
     assert api(ops).get("/api/system/storage-status/").json()["disk_low"] is False
+
+
+def test_disk_guard_checks_the_whole_batch_once(settings, api, student_a, dataset_a, upload):
+    settings.MIN_FREE_DISK = 1024
+    files = [("a.csv", b"a" * 800), ("b.csv", b"b" * 800)]
+    with patch("core.disk.free_bytes", return_value=1024 + 1200):  # either file would fit, both would not
+        assert upload(api(student_a), dataset_a, files).status_code == 507
+    assert not DataFile.objects.exists()
+    with patch("core.disk.free_bytes", return_value=1024 + 4096) as free:
+        assert upload(api(student_a), dataset_a, files).status_code == 201
+        free.assert_called_once()
+    assert DataFile.objects.count() == 2

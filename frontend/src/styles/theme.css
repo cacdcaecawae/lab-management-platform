@@ -319,6 +319,13 @@ a:focus-visible {
   border-color: var(--el-color-danger-light-8);
 }
 
+/* Leave the filters and the phone tab bar reachable while a list is offline. */
+@media (max-width: 768px) {
+  .el-message.list-load-error {
+    margin-bottom: calc(64px + env(safe-area-inset-bottom));
+  }
+}
+
 .el-dialog {
   --el-dialog-border-radius: 16px;
   --el-dialog-padding-primary: 20px;
@@ -334,12 +341,26 @@ a:focus-visible {
   color: var(--lab-text);
 }
 
+.el-page-header__left {
+  margin-right: 0;
+  align-items: flex-start;
+}
+.el-page-header__left .el-divider--vertical {
+  margin: 0.35em 12px 0;
+}
 .el-page-header__content {
+  overflow-wrap: anywhere;
   font-size: 16px;
   font-weight: 600;
   color: var(--lab-text);
 }
+.el-page-header__content .code {
+  display: inline-block;
+  max-width: 100%;
+  white-space: normal;
+}
 .el-page-header__back {
+  flex: none;
   color: var(--lab-text-3);
 }
 
@@ -429,6 +450,17 @@ a:focus-visible {
 .page-toolbar .el-select {
   width: 180px;
 }
+@media (min-width: 769px) and (max-width: 1100px) {
+  .page-toolbar-filters > .el-select {
+    width: 140px;
+  }
+  .page-toolbar-filters > .el-input:not(.el-date-editor) {
+    width: 232px;
+  }
+  .page-toolbar-filters > .el-date-editor.el-input {
+    width: 172px;
+  }
+}
 /* a date range would otherwise stretch across the row (it is an input wrapper, which grows) */
 .page-toolbar .el-date-editor.el-range-editor {
   flex-grow: 0;
@@ -460,7 +492,11 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+}
+.page-head-actions .el-button + .el-button {
+  margin-left: 0;
 }
 
 /* Form grid: every row shares the same columns; long fields take a whole row. */
@@ -488,6 +524,20 @@ a:focus-visible {
 .pager {
   margin-top: 16px;
   justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.pager .el-pager {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
+.pager .el-pager li {
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.pager .el-pager li.is-active {
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
 }
 .card + .card {
   margin-top: 16px;
@@ -509,8 +559,30 @@ a:focus-visible {
 .code {
   white-space: nowrap;
 }
+/* Keep both the version prefix and the extension visible, including on preview buttons. */
+.file-link {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.el-button.file-link {
+  white-space: normal;
+  line-height: 1.5;
+  text-align: start;
+  vertical-align: top;
+}
 .muted {
   color: var(--lab-text-3);
+}
+.table-detail {
+  display: block;
+  color: var(--lab-text-3);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.account-role {
+  word-break: keep-all;
 }
 .actions {
   display: flex;
@@ -611,6 +683,35 @@ a:focus-visible {
   .page-toolbar:not(.filters-open):has(.filters-toggle.lonely) .page-toolbar-filters {
     display: none;
   }
+  .page-toolbar:has(.filter-summary) .page-toolbar-filters {
+    flex-basis: 100%;
+  }
+  .page-toolbar .filters-toggle.filter-summary {
+    max-width: 100%;
+    margin-left: 0;
+    background: var(--lab-selected-bg);
+    color: var(--lab-selected-fg);
+    border-radius: 999px;
+  }
+  .filter-summary > span {
+    min-width: 0;
+  }
+  .filter-values {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A single calendar still has a fixed 322px panel and 292px grid in Element Plus. */
+  .el-date-picker.el-picker-panel,
+  .el-date-range-picker.single-panel {
+    max-width: calc(100vw - 20px);
+  }
+  .el-date-range-picker.single-panel .el-picker-panel__body {
+    min-width: 0;
+  }
+  .el-date-picker.el-picker-panel .el-picker-panel__content,
+  .el-date-range-picker.single-panel .el-picker-panel__content {
+    width: auto;
+  }
   /* a toolbar that keeps its buttons (a second one on the page, one in a dialog): they go on their own line */
   .page-toolbar > .page-toolbar-actions {
     flex-basis: 100%;
@@ -695,6 +796,12 @@ a:focus-visible {
     white-space: normal;
     line-height: 1.5;
   }
+  /* Tooltip columns carry a desktop width inline. Let long values wrap across the card. */
+  .el-table .el-table__body td.el-table__cell .cell.el-tooltip {
+    width: auto !important;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
   .el-table .el-table__body td.el-table__cell::before {
     content: attr(data-label);
     flex: none;
@@ -743,7 +850,11 @@ a:focus-visible {
     font-weight: 600;
   }
   .el-table .el-table__body tr:has(td[data-label='状态'] .status-tag) td:is(:first-child:not(.el-table-column--selection), .el-table-column--selection + td) {
-    padding-right: 88px;
+    padding-right: var(--lab-status-space, 88px);
+  }
+  .el-table.accounts {
+    /* 未改初始密码 is wider than the usual two or three characters. */
+    --lab-status-space: 124px;
   }
   .el-table .el-table__body td:is(:first-child, .el-table-column--selection + td, .el-table-fixed-column--right, [data-label='操作'], [data-label='状态']:has(.status-tag))::before {
     content: none;
@@ -817,6 +928,47 @@ a:focus-visible {
   .el-dialog.is-fullscreen .el-dialog__body {
     flex: 1;
     overflow-y: auto;
+  }
+}
+
+/* Keep the arrows in a stable position even on a middle page with both jump controls. */
+@media (max-width: 520px) {
+  .el-pagination.pager {
+    justify-content: space-between;
+    row-gap: 6px;
+    border-top: 1px solid var(--lab-border);
+    padding-top: 12px;
+  }
+  .el-pagination.pager .el-pagination__total {
+    margin: 0;
+    color: var(--lab-text-3);
+  }
+  .el-pagination.pager .btn-prev,
+  .el-pagination.pager .btn-next {
+    margin: 0;
+    width: 44px;
+    height: 40px;
+    border-radius: 999px;
+    background: var(--lab-bg);
+    color: var(--lab-link);
+  }
+  .el-pagination.pager button:disabled {
+    color: var(--lab-text-3);
+    opacity: 0.55;
+  }
+  .pager .btn-prev {
+    order: -1;
+  }
+  .pager .el-pager {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .pager .el-pager li {
+    flex: 1 0 auto;
+    min-width: 28px;
+    max-width: 44px;
+    height: 36px;
+    padding-inline: 3px;
   }
 }
 

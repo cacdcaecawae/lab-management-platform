@@ -191,6 +191,12 @@ class VisiblePurchaseField(serializers.PrimaryKeyRelatedField):
         return scope_finance(PurchaseRequest.objects.all(), self.context["request"].user)
 
 
+def check_reimbursement_version(reimbursement, seen):
+    # The caller holds the row lock. Older clients do not send a timestamp.
+    if seen is not None and seen != reimbursement.updated_at:
+        raise Conflict("报销单已变化，请重新打开核对金额和明细", code="stale")
+
+
 class ReimbursementSerializer(serializers.ModelSerializer):
     owner = UserBriefSerializer(read_only=True)
     fund = FundBriefSerializer(read_only=True)
@@ -199,16 +205,20 @@ class ReimbursementSerializer(serializers.ModelSerializer):
     purchase_id = VisiblePurchaseField(source="purchase", write_only=True, required=False, allow_null=True)
     amount = serializers.DecimalField(**MONEY, min_value=Decimal("0.01"))
     attachments = AttachmentSerializer(many=True, read_only=True)
+    updated_at_seen = serializers.DateTimeField(write_only=True, required=False)
 
     class Meta:
         model = Reimbursement
         fields = [
             "id", "code", "owner", "fund", "fund_id", "purchase", "purchase_id", "category", "amount", "occurred_on",
-            "description", "status", "submitted_at", "paid_at", "attachments", "created_at", "updated_at",
+            "description", "status", "submitted_at", "paid_at", "attachments", "created_at", "updated_at", "updated_at_seen",
         ]
         read_only_fields = ["status", "submitted_at", "paid_at"]
 
     def validate(self, attrs):
+        seen = attrs.pop("updated_at_seen", None)
+        if self.instance is not None:
+            check_reimbursement_version(self.instance, seen)
         # Also when a manager edits someone's record: the linked purchase must be the reimbursing person's own.
         purchase = attrs.get("purchase")
         owner_id = self.instance.owner_id if self.instance else self.context["request"].user.id
@@ -219,11 +229,19 @@ class ReimbursementSerializer(serializers.ModelSerializer):
 
 class AdvanceSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=Reimbursement.Status.choices)
+    updated_at_seen = serializers.DateTimeField(required=False)
 
 
 class BatchAdvanceSerializer(serializers.Serializer):
     ids = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=2**63 - 1), min_length=1, max_length=100)
     status = serializers.ChoiceField(choices=[Reimbursement.Status.SUBMITTED, Reimbursement.Status.PAID])
+    updated_at_seen = serializers.DictField(child=serializers.DateTimeField(), required=False)
+
+    def validate(self, attrs):
+        seen = attrs.get("updated_at_seen")
+        if seen is not None and set(seen) != {str(pk) for pk in attrs["ids"]}:
+            raise serializers.ValidationError({"updated_at_seen": ["报销单和版本必须一一对应"]})
+        return attrs
 
 
 class ArrivedPurchaseField(serializers.PrimaryKeyRelatedField):

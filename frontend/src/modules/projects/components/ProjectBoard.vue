@@ -4,7 +4,7 @@ import { ElMessageBox } from 'element-plus'
 import { projectsApi } from '@/modules/projects/api'
 import type { MilestoneWrite, Project, ProjectMilestone, ProjectTask, TaskStatus, TaskWrite } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
-import { formatTime, toDateStr } from '@/utils/format'
+import { formatTime, labDate } from '@/utils/format'
 import FormDialog from '@/components/FormDialog.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 
@@ -177,7 +177,8 @@ async function remove(title: string, action: () => Promise<unknown>, note: strin
   await mutate(action)
 }
 
-const late = (task: ProjectTask) => task.status !== 'done' && task.due_date && task.due_date < toDateStr(new Date())
+const today = labDate()
+const late = (task: ProjectTask) => task.status !== 'done' && task.due_date && task.due_date < today
 const transitions: Record<TaskStatus, { to: TaskStatus; label: string }[]> = {
   todo: [{ to: 'doing', label: '→ 进行中' }, { to: 'done', label: '→ 完成' }],
   doing: [{ to: 'todo', label: '↩ 待办' }, { to: 'done', label: '→ 完成' }],

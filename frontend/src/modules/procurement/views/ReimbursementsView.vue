@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, inject, reactive, ref, watch } from 'vue'
+import { computed, inject, reactive, ref, useTemplateRef, watch } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ApiError } from '@/api/client'
 import { membersApi } from '@/modules/members/api'
 import { attachmentsApi, fundsApi, purchasesApi, reimbursementsApi } from '@/modules/procurement/api'
 import type {
@@ -24,9 +25,10 @@ import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import AttachmentList from '@/components/AttachmentList.vue'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { Download, Setting } from '@element-plus/icons-vue'
+import { Clock, Download, Setting } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
@@ -50,6 +52,12 @@ const dates = computed({
 // All funds for filtering (a stopped one still has records); the form offers active ones only.
 const funds = useOptions(() => fundsApi.list({ page_size: 100 }))
 const members = auth.isFinance ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const invoiceSection = ref<HTMLElement>()
+function addInvoice(row: Reimbursement) {
+  openDialog(row)
+  requestAnimationFrame(() => invoiceSection.value?.scrollIntoView?.({ block: 'start' }))
+}
+
 const statusLabels = Object.fromEntries(Object.entries(REIMBURSEMENT_STATUS).map(([k, v]) => [k, v.label]))
 const historyValues = { status: statusLabels, category: CATEGORY_LABELS }
 
@@ -70,6 +78,12 @@ const form = reactive<FormState>(blank())
 let opened: FormState = blank()
 const errors = useFieldErrors(Object.keys(blank()))
 const current = ref<Reimbursement | null>(null)
+const attachments = useTemplateRef<InstanceType<typeof AttachmentList>>('attachments')
+const filesBusy = computed(() => !!attachments.value?.busy)
+function closeAfterFiles(done: () => void) {
+  if (filesBusy.value) ElMessage.warning('正在处理附件，请稍后再关闭')
+  else done()
+}
 const dialogOpen = ref(false)
 const saving = ref(false)
 const editable = computed(() => !current.value || (current.value.status === 'pending' && writer(current.value)))
@@ -85,10 +99,10 @@ const purchaseOptions = computed(() =>
 )
 
 // Opening another record makes answers for the one before stale: they must not land on this one.
-let dialogGen = 0
+const dialogGen = ref(0)
 
 function openDialog(r: Reimbursement | null) {
-  dialogGen++
+  dialogGen.value++
   for (const key of Object.keys(filled) as (keyof FormState)[]) delete filled[key]
   current.value = r
   Object.assign(form, blank(), r && {
@@ -106,11 +120,11 @@ function openDialog(r: Reimbursement | null) {
 const filled: Partial<FormState> = {}
 async function fillFromPurchase(id: number | null) {
   if (!id) return
-  const gen = dialogGen
+  const gen = dialogGen.value
   try {
     const p = await purchasesApi.get(id)
     // a late answer: another record opened meanwhile, or another purchase picked; it must not touch this form
-    if (gen !== dialogGen || form.purchase_id !== id) return
+    if (gen !== dialogGen.value || saving.value || form.purchase_id !== id) return
     linked.value = p
     const values: Partial<FormState> = { fund_id: p.fund?.id ?? null, amount: Number(p.total), description: p.purpose.slice(0, 200) }
     for (const key of ['fund_id', 'amount', 'description'] as const) {
@@ -119,7 +133,7 @@ async function fillFromPurchase(id: number | null) {
       Object.assign(filled, { [key]: values[key] })
     }
   } catch (e) {
-    if (gen === dialogGen) showError(e)
+    if (gen === dialogGen.value) showError(e)
   }
 }
 
@@ -128,13 +142,13 @@ async function fillFromPurchase(id: number | null) {
 watch(() => route?.query.item, async (item, _, onCleanup) => {
   const id = Number(item)
   if (!id) return
-  let expectedDialog: number | undefined = dialogGen
+  let expectedDialog: number | undefined = dialogGen.value
   onCleanup(() => { expectedDialog = undefined })
   try {
     const record = await reimbursementsApi.get(id)
-    if (expectedDialog === dialogGen) openDialog(record)
+    if (expectedDialog === dialogGen.value) openDialog(record)
   } catch (e) {
-    if (expectedDialog === dialogGen) showError(e)
+    if (expectedDialog === dialogGen.value) showError(e)
   }
 }, { immediate: true })
 // ?purchase=<id> (发起报销 on an arrived purchase request): a new one, linked and filled in
@@ -148,19 +162,35 @@ if (routePurchase) {
 // Several at once (交财务 / 标到账): each goes on its own; the ones that cannot are listed with the reason.
 const picked = ref<Reimbursement[]>([])
 const batching = ref(false)
+const selectable = (r: Reimbursement) => writer(r) && (r.status === 'pending' || (auth.isManager && r.status === 'submitted'))
+const toHandIn = computed(() => picked.value.filter((r) => r.status === 'pending'))
+const toPay = computed(() => picked.value.filter((r) => r.status === 'submitted'))
+
 async function batch(status: 'submitted' | 'paid') {
+  if (batching.value || loading.value) return
+  const submit = status === 'submitted'
+  // A refresh during confirmation must never substitute a new selection or version.
+  const rows = submit ? toHandIn.value : toPay.value
+  if (!rows.length) return
+  const what = submit ? '交财务' : '标为已到账'
+  const action = submit ? '交财务' : '到账'
+  const total = rows.reduce((sum, r) => sum + Math.round(Number(r.amount) * 100), 0) / 100
+  const missing = submit ? rows.filter((r) => !hasInvoice(r)).length : 0
+  const note = missing ? `其中 ${missing} 笔缺发票，不能交财务。` : ''
+  const consequence = submit ? '交财务后不能修改金额等信息。' : '请核对款项都已收到。'
+  const message = `确认将${rows.length === picked.value.length ? '选中的' : '其中的'} ${rows.length} 笔报销${what}？合计 ¥ ${formatMoney(total)}。${note}${consequence}`
   batching.value = true
   try {
-    const { done, failed } = await reimbursementsApi.batchAdvance(picked.value.map((r) => r.id), status)
-    const what = status === 'submitted' ? '交财务' : '标为已到账'
+    await ElMessageBox.confirm(message, submit ? '批量交财务' : '批量确认到账', { type: 'warning', confirmButtonText: `确认${action}` })
+    const { done, failed } = await reimbursementsApi.batchAdvance(rows, status)
     if (failed.length) {
-      await ElMessageBox.alert(failed.map((f) => `${f.code || `#${f.id}`}：${f.reason}`).join('\n'), `${done.length} 笔已${what}，${failed.length} 笔没有`, {
+      await ElMessageBox.alert(failed.map((f) => `${f.code || `#${f.id}`}：${f.reason}`).join('\n'), `${done.length} 笔已${action}，${failed.length} 笔未处理`, {
         confirmButtonText: '知道了',
       }).catch(() => undefined)
-    } else ElMessage.success(`${done.length} 笔已${what}`)
-    load()
+    } else ElMessage.success(`${done.length} 笔已${action}`)
+    await load()
   } catch (e) {
-    showError(e)
+    if (e !== 'cancel' && e !== 'close') showError(e)
   } finally {
     batching.value = false
   }
@@ -182,7 +212,8 @@ function body(): Partial<ReimbursementWrite> {
 }
 
 async function save() {
-  const gen = dialogGen
+  if (saving.value) return
+  const gen = dialogGen.value
   saving.value = true
   try {
     const isNew = !current.value
@@ -190,10 +221,10 @@ async function save() {
     const saved = isNew
       ? await reimbursementsApi.create(data as ReimbursementWrite)
       : Object.keys(data).length
-        ? await reimbursementsApi.update(current.value!.id, data)
+        ? await reimbursementsApi.update(current.value!, data)
         : current.value!
     load()
-    if (gen !== dialogGen || !dialogOpen.value) {
+    if (gen !== dialogGen.value || !dialogOpen.value) {
       ElMessage.success(isNew ? '已登记' : '已保存') // the dialog was closed or shows another record by now
     } else if (isNew) {
       // Stay open: the invoice is uploaded next, onto the record that now exists.
@@ -204,8 +235,9 @@ async function save() {
       ElMessage.success('已保存')
     }
   } catch (e) {
-    if (gen === dialogGen) errors.handle(e)
+    if (gen === dialogGen.value) errors.handle(e)
     else showError(e)
+    if (e instanceof ApiError && e.body.code === 'stale') load()
   } finally {
     saving.value = false
   }
@@ -213,10 +245,11 @@ async function save() {
 
 async function refreshCurrent() {
   if (!current.value) return
-  const gen = dialogGen
+  const gen = dialogGen.value
   try {
     const fresh = await reimbursementsApi.get(current.value.id)
-    if (gen === dialogGen) current.value = fresh
+    // The form still shows the original fields. Keep their version even if someone else just edited the bill.
+    if (gen === dialogGen.value && current.value) current.value.attachments = fresh.attachments
   } catch (e) {
     showError(e)
   }
@@ -230,38 +263,42 @@ const NEXT: Record<string, { to: ReimbursementStatus; label: string; confirm: st
 }
 
 // 交财务 in the dialog hands in what is on screen: edits not saved yet go first, as afterwards nothing can change.
-async function saveEdits() {
-  const data = body()
-  if (!Object.keys(data).length) return true
-  const gen = dialogGen
-  try {
-    await reimbursementsApi.update(current.value!.id, data)
-    if (gen === dialogGen) opened = { ...form }
-    return true
-  } catch (e) {
-    errors.handle(e)
-    return false
-  }
-}
-
 async function advance(r: Reimbursement, to: ReimbursementStatus, message: string, fromDialog = false) {
+  if (saving.value || batching.value) return
+  const gen = dialogGen.value
+  const amount = fromDialog ? form.amount : r.amount
   try {
-    await ElMessageBox.confirm(message, `报销 ${r.code}`, { type: 'warning' })
+    await ElMessageBox.confirm(`${r.owner.name} · ¥ ${formatMoney(amount)}。${message}`, `报销 ${r.code}`, { type: 'warning' })
   } catch {
     return
   }
-  if (fromDialog && !(await saveEdits())) return
+  if (fromDialog && (gen !== dialogGen.value || !dialogOpen.value)) return
+  saving.value = true
   try {
-    const saved = await reimbursementsApi.advance(r.id, to)
-    if (current.value?.id === r.id) current.value = saved
+    let seen = r
+    if (fromDialog) {
+      const data = body()
+      if (Object.keys(data).length) {
+        seen = await reimbursementsApi.update(r, data)
+        if (gen !== dialogGen.value || !dialogOpen.value) return
+        current.value = seen
+        opened = { ...form }
+      }
+    }
+    const saved = await reimbursementsApi.advance(seen, to)
+    if (gen === dialogGen.value && current.value?.id === r.id) current.value = saved
     ElMessage.success(`已改为“${REIMBURSEMENT_STATUS[saved.status].label}”`)
-    load()
   } catch (e) {
-    showActionError(e) // e.g. 交财务前请先上传发票
+    if (fromDialog && gen === dialogGen.value && e instanceof ApiError && e.body.errors && !e.body.errors.attachments) errors.handle(e)
+    else showActionError(e)
+  } finally {
+    saving.value = false
+    load()
   }
 }
 
 async function remove(r: Reimbursement) {
+  if (saving.value) return
   try {
     await ElMessageBox.confirm(`删除报销 ${r.code}？`, '删除', { type: 'warning' })
     await reimbursementsApi.remove(r.id)
@@ -283,18 +320,26 @@ const stats = ref<ReimbursementStats | null>(null)
 const statsLoading = ref(false)
 const statsQuery = computed(() => ({ ...filters, by: by.value }))
 
-async function loadStats() {
+const statsFailed = ref(false)
+const statsRetry = ref(0)
+watch([tab, statsQuery, statsRetry], async ([activeTab, query], _, onCleanup) => {
+  if (activeTab !== 'stats') return
+  let currentQuery = true
+  onCleanup(() => { currentQuery = false })
+  stats.value = null
+  statsFailed.value = false
   statsLoading.value = true
   try {
-    stats.value = await reimbursementsApi.stats(statsQuery.value)
+    const result = await reimbursementsApi.stats(query)
+    if (currentQuery) stats.value = result
   } catch (e) {
+    if (!currentQuery) return
+    statsFailed.value = true
     showError(e)
   } finally {
-    statsLoading.value = false
+    if (currentQuery) statsLoading.value = false
   }
-}
-
-watch([tab, statsQuery], () => tab.value === 'stats' && loadStats())
+})
 
 const summary = () => (stats.value ? [`合计`, String(stats.value.count), formatMoney(stats.value.total)] : [])
 
@@ -346,7 +391,7 @@ async function editFinanceEmail() {
         <el-option v-for="(label, k) in CATEGORY_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
       <el-date-picker v-model="filters.month" type="month" value-format="YYYY-MM" placeholder="全部月份" class="month" />
-      <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="发生日期从" end-placeholder="到" />
+      <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="发生日期从" end-placeholder="到" />
       <el-select v-model="filters.fund" placeholder="全部经费" clearable filterable aria-label="经费来源">
         <el-option v-for="f in funds" :key="f.id" :label="`${f.code} ${f.name}`" :value="f.id" />
       </el-select>
@@ -361,10 +406,14 @@ async function editFinanceEmail() {
 
     <el-tabs v-model="tab">
       <el-tab-pane label="报销记录" name="records">
-        <div v-if="picked.length" class="state">
+        <div v-if="picked.length && !loading" class="state">
           <span>已选 {{ picked.length }} 笔</span>
-          <el-button :loading="batching" @click="batch('submitted')">交财务</el-button>
-          <el-button v-if="auth.isManager" :loading="batching" @click="batch('paid')">标到账</el-button>
+          <el-button v-if="toHandIn.length" :disabled="loading || batching" @click="batch('submitted')">
+            交财务{{ toPay.length ? `（${toHandIn.length} 笔）` : '' }}
+          </el-button>
+          <el-button v-if="auth.isManager && toPay.length" :disabled="loading || batching" @click="batch('paid')">
+            标到账{{ toHandIn.length ? `（${toPay.length} 笔）` : '' }}
+          </el-button>
         </div>
         <el-table
           v-loading="loading"
@@ -373,51 +422,53 @@ async function editFinanceEmail() {
           @sort-change="sort"
           @selection-change="(rows: Reimbursement[]) => (picked = rows)"
         >
-          <el-table-column type="selection" width="44" />
-          <el-table-column label="编号" min-width="120">
+          <el-table-column v-if="items.some(selectable)" type="selection" width="40" :selectable="selectable" />
+          <el-table-column :label="auth.isFinance ? '编号 / 报销人' : '编号'" min-width="132">
             <template #default="{ row }">
               <el-button link type="primary" class="code" @click="openDialog(row as Reimbursement)">{{ row.code }}</el-button>
+              <div v-if="auth.isFinance" class="secondary">{{ row.owner.name }}</div>
             </template>
-          </el-table-column>
-          <el-table-column v-if="auth.isFinance" label="报销人" min-width="80">
-            <template #default="{ row }">{{ row.owner.name }}</template>
-          </el-table-column>
-          <el-table-column label="类别" min-width="80">
-            <template #default="{ row }">{{ CATEGORY_LABELS[row.category] }}</template>
           </el-table-column>
           <el-table-column label="金额（元）" prop="amount" sortable="custom" min-width="120" align="right">
             <template #default="{ row }"><span class="amount">{{ formatMoney(row.amount) }}</span></template>
           </el-table-column>
-          <el-table-column prop="occurred_on" label="发生日期" sortable="custom" min-width="110" />
-          <el-table-column label="经费来源" min-width="110" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.fund.code }}</template>
+          <el-table-column prop="occurred_on" label="发生日期" sortable="custom" min-width="114" />
+          <el-table-column label="经费 / 类别" min-width="130">
+            <template #default="{ row }">
+              <div>{{ row.fund.code }}</div>
+              <div class="secondary">{{ CATEGORY_LABELS[row.category] }}</div>
+            </template>
           </el-table-column>
-          <el-table-column label="状态" min-width="100">
+          <el-table-column label="状态" min-width="110">
             <template #default="{ row }"><StatusTag :status="row.status" :map="REIMBURSEMENT_STATUS" /></template>
           </el-table-column>
-          <el-table-column label="发票" min-width="80">
+          <el-table-column label="发票" min-width="72">
             <template #default="{ row }">
               <span v-if="hasInvoice(row as Reimbursement)">已上传</span>
               <span v-else class="missing">未上传</span>
             </template>
           </el-table-column>
-          <el-table-column prop="description" label="说明" min-width="140" show-overflow-tooltip />
-          <el-table-column label="操作" min-width="190" fixed="right">
+          <el-table-column prop="description" label="说明" min-width="102" show-overflow-tooltip />
+          <el-table-column label="操作" class-name="bill-actions" width="144" fixed="right">
             <template #default="{ row }">
               <template v-if="writer(row as Reimbursement) && NEXT[row.status]">
-                <el-button link type="primary" @click="advance(row as Reimbursement, NEXT[row.status].to, NEXT[row.status].confirm)">
+                <el-button v-if="row.status === 'pending' && !hasInvoice(row as Reimbursement)" link type="primary" @click="addInvoice(row as Reimbursement)">
+                  补发票
+                </el-button>
+                <el-button v-else link type="primary" :disabled="saving || batching" @click="advance(row as Reimbursement, NEXT[row.status].to, NEXT[row.status].confirm)">
                   {{ NEXT[row.status].label }}
                 </el-button>
               </template>
               <el-button
                 v-if="auth.isManager && row.status === 'submitted'"
+                :disabled="saving || batching"
                 link
                 type="primary"
                 @click="advance(row as Reimbursement, 'pending', '退回“待提交”后可以修改金额等信息，修改历史里会留下记录。')"
               >
                 退回
               </el-button>
-              <el-button link type="primary" @click="historyOf = row as Reimbursement">历史</el-button>
+              <IconButton :icon="Clock" label="修改历史" @click="historyOf = row as Reimbursement" />
             </template>
           </el-table-column>
         </el-table>
@@ -442,7 +493,14 @@ async function editFinanceEmail() {
             <el-button v-if="auth.isManager" :loading="reminding" @click="remindFinance">发送财务提醒</el-button>
           </template>
         </PageToolbar>
-        <el-table v-loading="statsLoading" :data="stats?.rows ?? []" show-summary :summary-method="summary" empty-text="没有符合条件的报销">
+        <el-table
+          v-loading="statsLoading" :data="stats?.rows ?? []" :show-summary="!!stats" :summary-method="summary"
+          :empty-text="statsLoading ? '正在读取统计' : '没有符合条件的报销'"
+        >
+          <template v-if="statsFailed" #empty>
+            统计加载失败
+            <el-button link type="primary" @click="statsRetry++">重试</el-button>
+          </template>
           <el-table-column prop="label" :label="BY_LABELS[by]" min-width="160" />
           <el-table-column prop="count" label="笔数" min-width="80" align="right" />
           <el-table-column label="金额（元）" min-width="120" align="right">
@@ -453,7 +511,10 @@ async function editFinanceEmail() {
     </el-tabs>
   </el-card>
 
-  <FormDialog v-model="dialogOpen" :title="current ? `报销 ${current.code}` : '登记报销'" :readonly="!editable" :loading="saving" @submit="save">
+  <FormDialog
+    v-model="dialogOpen" :title="current ? `报销 ${current.code}` : '登记报销'" :readonly="!editable"
+    :loading="saving" :disabled="filesBusy" :before-close="closeAfterFiles" @submit="save"
+  >
     <template #before>
       <template v-if="current">
         <div class="state">
@@ -471,7 +532,7 @@ async function editFinanceEmail() {
         />
       </template>
     </template>
-    <div class="form-grid">
+    <div class="form-grid" :inert="saving">
       <el-form-item label="经费来源" :error="errors.fe('fund_id')" required class="span-2">
         <el-select v-model="form.fund_id" filterable placeholder="选择经费来源">
           <el-option v-for="f in fundOptions" :key="f.id" :label="`${f.code} ${f.name}`" :value="f.id" />
@@ -494,31 +555,33 @@ async function editFinanceEmail() {
         </el-select>
       </el-form-item>
     </div>
-    <el-form-item label="说明" :error="errors.fe('description')">
+    <el-form-item label="说明" :error="errors.fe('description')" :inert="saving">
       <el-input v-model="form.description" maxlength="200" placeholder="如 耦合剂 3 瓶、会议差旅" />
     </el-form-item>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
     <template #after>
-      <template v-if="current">
-        <div class="section-title">发票和附件</div>
+      <div v-if="current" :key="dialogGen">
+        <div ref="invoiceSection" class="section-title">发票和附件</div>
         <AttachmentList
+          :key="current.id"
+          ref="attachments"
           :remove="attachmentsApi.remove"
           :attachments="current.attachments"
           default-kind="invoice"
-          :upload="writer(current) && current.status === 'pending' ? (file, kind) => reimbursementsApi.upload(current!.id, file, kind) : undefined"
-          :can-delete="(a) => current!.status === 'pending' && (a.uploaded_by.id === auth.user?.id || auth.isManager)"
+          :upload="!saving && writer(current) && current.status === 'pending' ? reimbursementsApi.upload.bind(null, current.id) : undefined"
+          :can-delete="(a) => !saving && current!.status === 'pending' && (a.uploaded_by.id === auth.user?.id || auth.isManager)"
           @changed="refreshCurrent"
         />
-      </template>
+      </div>
     </template>
     <template #extra>
-      <el-button v-if="current && editable" type="danger" text @click="remove(current)">删除报销</el-button>
+      <el-button v-if="current && editable" type="danger" text :disabled="filesBusy" @click="remove(current)">删除报销</el-button>
     </template>
     <template #actions>
       <!-- not blue: one main button per dialog (DESIGN.md), and that is 保存 -->
       <el-button
         v-if="current && writer(current) && current.status === 'pending'"
-        :disabled="!hasInvoice(current) || saving"
+        :disabled="!hasInvoice(current) || saving || filesBusy"
         @click="advance(current, 'submitted', NEXT.pending.confirm, true)"
       >
         交财务
@@ -535,8 +598,23 @@ async function editFinanceEmail() {
 </template>
 
 <style scoped>
+@media (min-width: 769px) {
+  :deep(td.bill-actions .cell) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  :deep(td.bill-actions .el-button + .el-button) {
+    margin-left: 0;
+  }
+}
 .amount {
   font-variant-numeric: tabular-nums;
+}
+.secondary {
+  color: var(--lab-text-3);
+  font-size: var(--el-font-size-small);
+  line-height: 1.5;
 }
 .missing {
   color: var(--el-color-danger);

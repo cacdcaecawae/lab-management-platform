@@ -18,7 +18,7 @@ Status: implemented
 - **列表视图** `GET /api/bookings/all/`：分页、按开始时间倒序、不受 62 天窗口限制；日历仍走原来的窗口查询。
   - 筛选：只看我的、待登记、设备、开始日期范围。
   - "待登记"和工作台"待登记使用"用同一个查询 `equipment.queries.awaiting_report`（已结束、14 天内、没有使用登记的使用预约），工作台不再自己写一份。
-  - 预约页的视图切换加"列表"，日历只是隐藏，切回去还在原来那一周；工作台的链接用 `?view=list&pending=1`。
+  - 预约页的视图切换加"列表"，日历只是隐藏，切回去还在原来那一周；工作台的链接用 `?view=list&pending=1`。 后续的[预约筛选与设备清单](../bug-fix/2026-12-14-booking-filter-context.md)保留这个链接的范围。
 - **扫码登记**：设备详情页查 `reportable=1`（自己在这台设备上已开始、14 天内结束、还没登记的使用预约）。有就把主按钮换成"登记本次使用"，打开的就是 `/bookings?booking=<id>`，登记表单和权限都复用预约详情。
 - **模型检查**：`spec/EquipmentBooking.tla` 加了"提前结束"请求（`EndStart`、`EndLockBooking`、`EndUpdate`），两条新规则：
   - `NoOverlap`：同一设备未取消的预约不重叠，提前结束的不再占着自己时段的剩余部分。

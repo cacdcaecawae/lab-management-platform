@@ -37,7 +37,7 @@ Notification(recipient → User, group → ResearchGroup, audience_role, title �
 | GET | `/api/notifications/?unread=1` | 分页，最新在前 |
 | GET | `/api/notifications/unread-count/` | `{count}` |
 | POST | `/api/notifications/{id}/read/` | 标记已读；别人的通知 404 |
-| POST | `/api/notifications/read-all/` | 全部标记已读 |
+| POST | `/api/notifications/read-all/` | 全部标记已读，支持[按模块标记](../bug-fix/2026-12-14-notification-read-scope.md) |
 
 **前端**：
 

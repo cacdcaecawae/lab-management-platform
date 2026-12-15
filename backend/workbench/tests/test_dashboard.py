@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from conftest import make_user
 from equipment.models import Booking, Equipment
+from inventory.models import Batch, Consumable, StockTxn
 from reports.models import WeeklyReport
 from reports.queries import current_week_start
 from research.models import Experiment
@@ -128,3 +129,60 @@ def test_bookings_of_a_former_group_stay_out_of_sight(api, group, other_group, s
     student_a.group = other_group  # moved to another group
     student_a.save()
     assert api(student_a).get("/api/dashboard/").data["my"]["upcoming_bookings"] == []
+
+
+def test_all_previews_have_scoped_totals_and_no_extra_columns(api, group, advisor, manager, other_group):
+    for i in range(22):
+        make_user(f"missing-{i}", group)
+    make_user("outside", other_group)
+    dashboard = api(advisor).get("/api/dashboard/").json()
+    sup = dashboard["supervisor"]
+    assert len(sup["missing_reports"]) == 20
+    assert sup["missing_reports_count"] == 23  # the manager is also a student
+    assert all(set(u) == {"id", "name"} for u in sup["missing_reports"])
+    managed = api(manager).get("/api/dashboard/").json()
+    assert managed["supervisor"]["missing_reports_count"] == 0
+    assert managed["supervisor"]["pending_reviews_count"] == 0
+    for section in (dashboard["my"], sup, managed["manager"]):
+        for key, rows in section.items():
+            if isinstance(rows, list):
+                assert len(rows) == min(section[f"{key}_count"], 20)
+
+
+def test_balances_count_items_and_batches_after_grouping(api, group, manager, other_group, django_assert_num_queries):
+    from workbench.views import limited
+
+    for i in range(22):
+        item = Consumable.objects.create(
+            group=group, name=f"试剂-{i:02d}", safety_stock=5 if i < 20 else 1, tracks_batches=True
+        )
+        batch = Batch.objects.create(consumable=item, batch_no="A", expires_on=timezone.localdate())
+        for kind, qty in [("in", 3), ("out", -1)]:
+            StockTxn.objects.create(consumable=item, batch=batch, handler=manager, quantity=qty, kind=kind)
+    Consumable.objects.create(group=other_group, name="外组", safety_stock=5)
+    with django_assert_num_queries(1):
+        rows, count = limited(Consumable.objects.filter(group=group).order_by("name"))
+    assert len(rows) == 20 and count == 22
+    client = api(manager)
+    data = client.get("/api/dashboard/").json()["manager"]
+    assert data["low_stock_count"] == client.get("/api/consumables/?low=1").json()["count"] == 20
+    assert len(data["low_stock"]) == 20
+    assert len(data["expiring_batches"]) == 20
+    assert data["expiring_batches_count"] == 22
+    assert all(b["stock"] == 2 and b["consumable__name"].startswith("试剂") for b in data["expiring_batches"])
+
+
+def test_personal_totals_exclude_other_users_and_split_ended_and_upcoming(api, group, project, student_a, student_b):
+    device = Equipment.objects.create(group=group, code="D-1", name="仪器")
+    now = timezone.now()
+    for i in range(22):
+        owner = student_a if i < 21 else student_b
+        Experiment.objects.create(owner=owner, project=project, title=f"草稿{i}", date=now.date())
+        for sign in (-1, 1):
+            start = now + timedelta(hours=sign * (i + 1))
+            Booking.objects.create(equipment=device, user=owner, start_at=start, end_at=start + timedelta(minutes=30))
+    for user, total in ((student_a, 21), (student_b, 1)):
+        mine = api(user).get("/api/dashboard/").json()["my"]
+        for key in ("draft_experiments", "upcoming_bookings", "unreported_bookings"):
+            assert len(mine[key]) == min(total, 20)
+            assert mine[f"{key}_count"] == total

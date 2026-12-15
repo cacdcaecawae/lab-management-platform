@@ -46,6 +46,62 @@ def test_only_managers_mark_several_paid(api, student_a, manager, fund):
     assert api(manager).post("/api/reimbursements/batch-advance/", {"ids": ids, "status": "pending"}, format="json").status_code == 400
 
 
+def test_stale_reimbursement_cannot_overwrite_or_hand_in_a_changed_amount(api, student_a, manager, fund):
+    row = bill(student_a, fund)
+    url = f"/api/reimbursements/{row.pk}/"
+    old = api(manager).get(url).data["updated_at"]
+    edited = api(student_a).patch(url, {"amount": "19.99", "updated_at_seen": old}, format="json")
+    assert edited.status_code == 200
+    current = edited.data["updated_at"]
+    assert current != old
+
+    stale_edit = api(manager).patch(url, {"amount": "30.00", "updated_at_seen": old}, format="json")
+    stale_move = api(manager).post(url + "advance/", {"status": "submitted", "updated_at_seen": old}, format="json")
+    for response in (stale_edit, stale_move):
+        assert (response.status_code, response.data["code"]) == (409, "stale")
+    row.refresh_from_db()
+    assert (row.amount, row.status, row.submitted_at) == (Decimal("19.99"), R.PENDING, None)
+
+    handed = api(manager).post(url + "advance/", {"status": "submitted", "updated_at_seen": current}, format="json")
+    assert handed.status_code == 200
+    assert handed.data["status"] == R.SUBMITTED and handed.data["updated_at"] != current
+    assert "updated_at_seen" not in handed.data
+    # A return to the same state and amount still invalidates the earlier confirmation.
+    assert api(manager).post(url + "advance/", {"status": "pending", "updated_at_seen": handed.data["updated_at"]}, format="json").status_code == 200
+    retry = api(student_a).post(url + "advance/", {"status": "submitted", "updated_at_seen": current}, format="json")
+    assert retry.status_code == 409 and retry.data["code"] == "stale"
+
+
+def test_batch_checks_versions_independently_and_preserves_visibility(api, manager, student_a, fund, other_manager):
+    ready, changed = bill(student_a, fund), bill(student_a, fund)
+    seen = {str(r.pk): r.updated_at.isoformat() for r in [ready, changed]}
+    payload = {"ids": [ready.pk, changed.pk], "status": "submitted", "updated_at_seen": seen}
+    url = "/api/reimbursements/batch-advance/"
+    changed.description = "内容已改"
+    changed.save()
+
+    outside = api(other_manager).post(url, payload, format="json").data
+    assert outside["done"] == []
+    assert [(f["code"], f["reason"]) for f in outside["failed"]] == [("", "不存在或无权查看")] * 2
+    result = api(manager).post(url, payload, format="json").data
+    assert result["done"] == [ready.pk]
+    assert len(result["failed"]) == 1
+    failure = result["failed"][0]
+    assert failure["code"] == changed.code and "重新打开" in failure["reason"]
+    changed.refresh_from_db()
+    assert changed.status == R.PENDING
+
+
+def test_batch_requires_complete_valid_versions_when_provided(api, manager, student_a, fund):
+    row = bill(student_a, fund)
+    payload = {"ids": [row.pk], "status": "submitted"}
+    for seen in [{}, {"0": row.updated_at.isoformat()}, {str(row.pk): "bad"}, {str(row.pk): None}]:
+        result = api(manager).post("/api/reimbursements/batch-advance/", {**payload, "updated_at_seen": seen}, format="json")
+        assert result.status_code == 400 and "updated_at_seen" in result.data["errors"]
+    row.refresh_from_db()
+    assert row.status == R.PENDING
+
+
 def test_purchase_export_follows_the_list(api, student_a, student_b, manager, fund):
     for owner, purpose, price in ((student_a, "探头", "1200"), (student_b, "耦合剂", "45.5")):
         p = PurchaseRequest.objects.create(owner=owner, fund=fund, purpose=purpose)

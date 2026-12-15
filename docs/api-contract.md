@@ -35,7 +35,7 @@
 | 409 | `conflict` / `file_exists` / `invalid_state` / `stale_status` / `stale` / `not_configured` | 唯一性冲突、文件已存在、当前状态不允许该操作、设备状态在编辑期间被他人改过、采购申请在审批人打开后变了、财务邮箱或发信邮箱没配置 |
 | 502 | `mail_failed` | 手动发送财务提醒或测试邮件时 SMTP 出错，`message` 带上服务器给的原因 |
 | 413 | `file_too_large` | 超过 `MAX_UPLOAD_SIZE` |
-| 507 | `insufficient_storage` | 上传后服务器剩余空间会低于 10 GB（`MIN_FREE_DISK`），在接收文件之前就拒绝，所有上传接口都一样 |
+| 507 | `insufficient_storage` | 遇到首个文件时，用整批请求大小估算上传后余量，低于 10 GB（`MIN_FREE_DISK`）时拒绝整批。纯文字 multipart 表单不触发，例如不带照片的设备使用登记 |
 | 429 | `throttled` | 登录限速：同一账号从同一来源地址每分钟最多 5 次，不锁定账号（计数不是原子的，同一瞬间的大量并发请求能多过几次）；硬上限是 Nginx 按 IP 每分钟 60 次（非 JSON 响应） |
 
 后端抛 `core.exceptions.Conflict(detail, code=...)` 得到 409。
@@ -63,7 +63,7 @@
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
 | POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
-| POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, password}` → 201。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组待审核超过 30 个时 409 `too_many_pending`；同一来源地址每小时 10 次，超过 429 |
+| POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, password}` → 201。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
 
 `Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url}`（`is_supervisor`：导师或管理员）（`is_superuser`：运维账号；`avatar_url`：本人头像，每次上传都会变，没有头像为 `null`）
 
@@ -111,7 +111,9 @@
 }
 ```
 
-每个列表最多 20 条；上述三个 `*_count` 字段为相同条件下的真实总数。
+每个直接位于 `my`、`supervisor`、`manager` 中的列表最多预览 20 条。每个列表同层都返回一个以列表名加 `_count` 命名的整数，表示当前权限和筛选条件下的完整总数。上例只列出其中三个。比如 `my.upcoming_bookings_count` 含全部进行中和将来的本人预约，`manager.low_stock_count` 按耗材品类计，`manager.expiring_batches_count` 按批次计。无结果返回空列表和总数 0。
+
+未交名单 `supervisor.missing_reports` 同样限制为 20 人，完整名单从周报模块按 `week_start` 查。非导师的财务人员仍只收到空名单和总数 0。整个区块无权查看时仍返回 `null`。前端兼容旧服务端未给出总数的列表。
 `BorrowedSpecimenReminder = {loan_id, specimen: SpecimenBrief, borrowed_at, due_date: date | null, overdue}`；不含缺陷参数。
 逾期是到期日小于应用所在时区的当日且未归还。校准提醒包含到期日在当日后 30 天以内及已过期的非停用设备。
 
@@ -137,7 +139,7 @@
 | GET | `/api/notifications/?unread=1&module=` | 可分页；默认 20、最多 100；最新在前；省略 unread 返回全部。`module` 按链接分组：`projects` 项目、`research` 科研记录（实验、处理、数据集）、`reports` 周报组会、`lab` 设备耗材（设备、预约、试件、耗材）、`money` 采购经费、`members` 成员；不认识的值返回空列表 |
 | GET | `/api/notifications/unread-count/` | `{count}` |
 | POST | `/api/notifications/{id}/read/` | 幂等，返回更新后的通知 |
-| POST | `/api/notifications/read-all/` | 标记当前范围内未读通知，返回 `{updated}` |
+| POST | `/api/notifications/read-all/?module=…` | 标记当前用户在该模块所有页的未读通知，返回 `{updated}`。模块与列表相同。省略参数表示全部模块，传空值、重复或未知的模块均更新 0 条。全站角标仍计所有可见模块 |
 
 ---
 
@@ -155,8 +157,8 @@
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
 | POST | `/api/members/{id}/manager/` | 终审人 | `{is_manager: bool}` → `MemberDetail`；本组任何成员（运维账号 404） |
 | GET | `/api/members/export/?<同列表筛选>` | 导师、管理员 | 花名册 `.xlsx`（姓名、学号 / 工号、基础角色、管理员、终审人、身份、入学年份、状态、词条、邮箱、电话、研究方向），与列表筛选一致 |
-| GET | `/api/members/signup/` | 管理员 | 本组注册链接的码 `{code}`，空串表示关闭 |
-| POST | `/api/members/signup/` | 管理员 | `{open: true}` 生成新码（旧码失效），`{open: false}` 关闭 → `{code}` |
+| GET | `/api/members/signup/` | 管理员 | 返回本组的 `{code, version}`。码为空串表示关闭，版本只供比较本组链接状态 |
+| POST | `/api/members/signup/` | 管理员 | `{open, version_seen}` → `{code, version}`。开启会生成新码并使旧码失效，关闭会清空码。带上读取时的版本，状态已变化返回 409 `signup_link_changed`，重新读取后再确认。兼容省略版本的旧客户端，省略时按原规则更新 |
 | GET | `/api/members/pending/` | 管理员 | 本组待审核的申请 `[{id, username, name, email, date_joined}]`，不分页 |
 | POST | `/api/members/approve/` | 管理员 | `{ids}`（1–100 个）→ `{count}`；只处理本组待审核的账号，其他编号忽略；通过后 `is_active=true`、`pending=false` |
 | POST | `/api/members/reject/` | 管理员 | `{ids}` → `{count}`；锁住仍待审核的那几行再删除（从未登录过，没有数据），同时被别人通过的不删；同一学号可以重新申请 |
@@ -320,7 +322,7 @@
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/bookings/?from=&to=&equipment=&mine=1` | 本组全员 | **不分页**。`from`、`to` 必填（ISO 8601），范围大于 0 且不超过 62 天；返回与 `[from, to)` 重叠的未取消预约，按开始时间排序 |
-| GET | `/api/bookings/all/?mine=1&pending=1&reportable=1&equipment=&project=&from=&to=` | 本组全员 | 预约页的列表视图：未取消的预约，分页，开始时间新的在前，不受 62 天限制。`pending=1` 待登记：已结束、14 天内、还没有使用登记的使用预约（和工作台"待登记使用"一样）；`reportable=1` 还包括已经开始、正在进行的；`from`、`to` 按开始日期（`YYYY-MM-DD`，含）筛选，格式不对 400 |
+| GET | `/api/bookings/all/?mine=1&pending=1&reportable=1&equipment=&project=&from=&to=` | 本组全员 | 预约页的列表视图：未取消的预约，分页，开始时间新的在前，不受 62 天限制。`pending=1` 待登记：已结束、14 天内、还没有使用登记的使用预约（和工作台"待登记使用"一样）；`reportable=1` 还包括已经开始、正在进行的；`from`、`to` 按北京时间的开始日期（`YYYY-MM-DD`，含）筛选，格式不对 400 |
 | POST | `/api/bookings/` | 本组全员 | `{equipment_id, kind, start_at, end_at, project_id?, purpose?}` → 201 `Booking`。规则见下 |
 | GET | `/api/bookings/{id}/` | 本组全员 | |
 | POST | `/api/bookings/{id}/cancel/` | 本人（尚未开始）或管理员 | → `Booking`；已取消、已登记使用结果 → 409 `invalid_state`；本人取消已开始的预约 → 409；取消别人的 → 403 |
@@ -450,6 +452,8 @@
 `category`: `equipment` 设备 | `consumable` 耗材 | `travel` 差旅 | `ai_tool` AI 工具 | `other` 其他
 `status`: `pending` 待提交 | `submitted` 已交财务 | `paid` 已到账
 
+网页在修改单据、单笔和批量流转时都带上打开单据或加载列表时的版本，服务端锁行后再核对。为兼容旧客户端，省略 `updated_at_seen` 时沿用原校验。附件增删不改变报销字段版本，交财务仍须有发票。
+
 列表、统计、导出共用这些过滤参数：`status`、`category`、`fund`、`owner`、`month`（`YYYY-MM`）、`from` / `to`（`YYYY-MM-DD`，按发生日期）、`no_invoice=1`（还没有发票类附件）。非法值 400。
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -457,9 +461,9 @@
 | GET | `/api/reimbursements/?…` | 个人数据范围 | 分页；另有 `search`（说明、报销人姓名或编号），统计和导出也认它；可排序：`occurred_on`、`amount` |
 | POST | `/api/reimbursements/` | 本组全员 | `{fund_id, category, amount, occurred_on, description?, purchase_id?}`；`amount` 大于 0；`purchase_id` 只能是报销人自己的采购申请 |
 | GET | `/api/reimbursements/{id}/` | 个人数据范围 | |
-| PATCH / DELETE | `/api/reimbursements/{id}/` | 本人或管理员 | 只有待提交可以改、删，否则 409 |
-| POST | `/api/reimbursements/batch-advance/` | 本人或管理员 | `{ids: [1–100 个], status: submitted \| paid}`：几笔一起交财务或标到账（标到账只限管理员，否则 403）。每笔单独锁行、单独检查（发票、状态、是不是自己的），做不了的不影响其他笔 → `{done: [id], failed: [{id, code, reason}]}`；看不到的那笔 `reason` 是"不存在或无权查看" |
-| POST | `/api/reimbursements/{id}/advance/` | 本人或管理员 | `{status}`：待提交 → 已交财务（必须已有发票类附件，400 `errors.attachments`）→ 已到账；已交财务 → 待提交只限管理员（403），修改历史记下退回人。其他变化 409 |
+| PATCH / DELETE | `/api/reimbursements/{id}/` | 本人或管理员 | 只有待提交可以改、删，否则 409。PATCH 可以带 `updated_at_seen`（页面打开时的 `updated_at` 原文），不一致返回 409 `stale`。使用返回的 `updated_at` 做下一步操作 |
+| POST | `/api/reimbursements/batch-advance/` | 本人或管理员 | `{ids: [1–100 个], status: submitted \| paid}`，可以另带 `updated_at_seen` 对象，键为每个 ID 的十进制字符串，值为各自的 `updated_at`。提供时键必须和去重后的 IDs 完全对应，缺项、多项或时间格式错误返回 400。版本不符的单据列入 `failed`。几笔一起交财务或标到账（标到账只限管理员，否则 403）。每笔单独锁行、单独检查（发票、状态、是不是自己的），做不了的不影响其他笔 → `{done: [id], failed: [{id, code, reason}]}`；看不到的那笔 `reason` 是"不存在或无权查看" |
+| POST | `/api/reimbursements/{id}/advance/` | 本人或管理员 | `{status}`，可以另带 `updated_at_seen`，不一致时返回 409 `stale`，需要重新核对。待提交 → 已交财务（必须已有发票类附件，400 `errors.attachments`）→ 已到账；已交财务 → 待提交只限管理员（403），修改历史记下退回人。其他变化 409 |
 | POST | `/api/reimbursements/{id}/attachments/` | 本人或管理员 | 同采购申请；只有待提交可以上传，否则 409 `invalid_state` |
 | GET | `/api/reimbursements/{id}/history/` | 个人数据范围 | |
 | GET | `/api/reimbursements/stats/?by=&…` | 管理员、终审人 | `by`: `fund` \| `category`（默认）\| `owner` \| `month`。→ `{by, rows: [{key, label, count, total}], count, total}`，合计由数据库按同样条件求和 |
@@ -486,7 +490,7 @@
 | GET | `/api/docs/?search=&category=&equipment=&tag=` | 本组全员 | 分页 `Doc`；`search` 按子串匹配标题、说明、标签、设备编号和设备名；可排序：`updated_at` |
 | POST | `/api/docs/` | 本组全员 | `{title, category, equipment_id?, tags?, description?}` → 201 `DocDetail`；标签最多 10 个，每个不超过 30 字 |
 | GET | `/api/docs/{id}/` | 本组全员 | `DocDetail` |
-| PATCH | `/api/docs/{id}/` | 作者或管理员 | 同 POST 字段；否则 403 |
+| PATCH | `/api/docs/{id}/` | 作者或管理员 | 接受 POST 字段的子集，未提交的元数据保持不变。无权限返回 403 |
 | DELETE | `/api/docs/{id}/` | 管理员 | 连同所有版本的文件一起删 |
 | POST | `/api/docs/{id}/versions/` | 作者或管理员 | `multipart/form-data`：`file`、`note?` → 201 `DocVersion`。任意类型，单个不超过上传上限（2 GB）。旧版本保留，版本号逐一递增；同时上传撞号 409 |
 | GET | `/api/docs/{id}/versions/{number}/file/` | 本组全员 | 下载这一版 |
@@ -526,7 +530,7 @@
 | PATCH | `/api/achievements/{id}/` | 登记人、署名的本组成员或管理员 | 否则 403 |
 | DELETE | `/api/achievements/{id}/` | 管理员 | 连同全文一起删 |
 | GET / POST / DELETE | `/api/achievements/{id}/fulltext/` | 读：本组全员；写：同 PATCH | POST `multipart/form-data` 的 `file`：只收 PDF，单个不超过 50 MB；替换时旧文件在提交后删除。没有全文时 GET 404 |
-| GET | `/api/achievements/export/?…` | 本组全员 | `.xlsx`，工作表"成果清单"；加 `files=1` 返回 `成果清单与全文-<日期>.zip`：清单加 `全文/<序号>-<标题>.pdf`，清单的"全文"列写对应路径 |
+| GET | `/api/achievements/export/?…` | 本组全员 | 默认下载 `.xlsx`。加 `files=1` 返回 `成果清单与全文-<日期>.zip`，清单“全文”列指向 `全文/<序号>-<标题>.pdf`。筛选结果中可用 PDF 合计超过 200 MB 时返回 413 `too_large_for_zip`（Django 设置 `ACHIEVEMENT_ZIP_MAX_BYTES` 可调），不限制单独下载的 Excel。清点时已缺失的标记“文件缺失”，打包时才消失的返回 404，可重试 |
 | GET | `/api/achievements/{id}/history/` | 本组全员 | |
 
 ---

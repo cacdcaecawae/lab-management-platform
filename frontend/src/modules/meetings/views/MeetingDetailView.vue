@@ -10,7 +10,7 @@ import { ApiError } from '@/api/client'
 import type { ActionItem, Meeting, MeetingWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useAuthStore } from '@/stores/auth'
-import { formatTime, mergeById, toDateStr } from '@/utils/format'
+import { formatTime, labDate, mergeById, toDateStr } from '@/utils/format'
 import { errorMessage, showActionError, showError, useFieldErrors } from '@/utils/errors'
 import AttachmentList from '@/components/AttachmentList.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
@@ -34,7 +34,8 @@ const memberOptions = computed(() =>
   mergeById(members.value, [...(meeting.value?.agenda.map((a) => a.presenter) ?? []), ...(meeting.value?.actions.map((a) => a.owner) ?? [])]),
 )
 const today = toDateStr(new Date())
-const overdue = (a: ActionItem) => !a.done_at && !!a.due_date && a.due_date < today
+const deadlineDate = labDate()
+const overdue = (a: ActionItem) => !a.done_at && !!a.due_date && a.due_date < deadlineDate
 
 // ---- edit form (managers) ----
 interface Row {
@@ -257,7 +258,7 @@ async function reload() {
           </el-table-column>
           <el-table-column label="截止" min-width="110">
             <template #default="{ row }">
-              <span :class="{ overdue: overdue(row as ActionItem) }">{{ row.due_date ?? '' }}{{ overdue(row as ActionItem) ? '（已过期）' : '' }}</span>
+              <span :class="{ overdue: overdue(row as ActionItem) }">{{ row.due_date ?? '' }}{{ overdue(row as ActionItem) ? '（已逾期）' : '' }}</span>
             </template>
           </el-table-column>
           <el-table-column label="完成时间" min-width="140">

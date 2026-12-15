@@ -9,7 +9,7 @@ import type { MyActionItem } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useAuthStore } from '@/stores/auth'
-import { toDateStr } from '@/utils/format'
+import { labDate } from '@/utils/format'
 import { showError } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 
@@ -17,18 +17,32 @@ import PageToolbar from '@/components/PageToolbar.vue'
 const auth = useAuthStore()
 // ?owner= comes from the workbench (my action items)
 const filters = reactive({ open: 1 as 1 | '', overdue: '' as 1 | '', owner: (Number(useRoute().query.owner) || '') as number | '' })
-const { items, count, page, pageSize, loading } = usePagedList(meetingsApi.actions, filters)
+const { items, count, page, pageSize, loading, load } = usePagedList(meetingsApi.actions, filters)
+const saving = reactive(new Set<number>())
 const members = useOptions(() => membersApi.list({ page_size: 100 }))
-const today = toDateStr(new Date())
+const today = labDate()
 const late = (a: MyActionItem) => !a.done_at && !!a.due_date && a.due_date < today
 const canToggle = (a: MyActionItem) => !a.carried_to && (a.owner.id === auth.user?.id || auth.isManager)
 
 async function toggle(a: MyActionItem, done: boolean) {
+  if (saving.has(a.id)) return
+  saving.add(a.id)
   try {
     Object.assign(a, await meetingsApi.setDone(a.id, done))
+    if (done && (filters.open || filters.overdue) && items.value.some((row) => row.id === a.id)) {
+      items.value = items.value.filter((row) => row.id !== a.id)
+      count.value--
+      if (!items.value.length && page.value > 1) {
+        page.value--
+        return
+      }
+    }
+    await load()
   } catch (e) {
     if (e instanceof ApiError && e.status === 403) ElMessage.error('只有负责人和管理员可以修改完成状态')
     else showError(e)
+  } finally {
+    saving.delete(a.id)
   }
 }
 </script>
@@ -62,7 +76,7 @@ async function toggle(a: MyActionItem, done: boolean) {
         <el-checkbox
           v-else
           :model-value="!!row.done_at"
-          :disabled="!canToggle(row as MyActionItem)"
+          :disabled="saving.has(row.id) || !canToggle(row as MyActionItem)"
           :aria-label="`完成：${row.content}`"
           @change="(v) => toggle(row as MyActionItem, !!v)"
         />

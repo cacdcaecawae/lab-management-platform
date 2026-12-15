@@ -51,7 +51,7 @@ Status: implemented
 - `usePagedList` 多给一个 `sort`：表格 `@sort-change="sort"`，列的 `prop` 就是服务器的排序名，`sortable="custom"`。
 - `useRemoteOptions(fetch)`：下拉打开时列最近 20 条，输入时按 `?search=` 去服务器查（el-select 自带 300 ms 等待）。从早先搜索里选中的项记在一张表里，换了搜索词标签名也不丢。替换了实验、处理、周报里选数据集、记录、试件的下拉，以及报销、设备、入库里选采购申请的下拉；选成员、项目、经费的下拉不换（一个组不会超过 100）。
 - 联想：表单里的自由文本框换成 `el-autocomplete :fetch-suggestions="suggest(字段)"`，知识库标签的 `allow-create` 下拉列出候选；筛选下拉用 `useSuggestions(字段)`，写成 `filterable remote`。运维的账号页不提示（运维不属于任何课题组）。
-- 附件：`AttachmentList` 上传中用 `useUnsavedGuard` 拦离开；上传函数报告进度时显示进度条。组会附件改走数据集的 `uploadForm`（XMLHttpRequest），所以有进度。
+- 附件：`AttachmentList` 上传中用 `useUnsavedGuard` 拦离开；上传函数报告进度时显示进度条。组会附件改走数据集的 `uploadForm`（XMLHttpRequest），所以有进度。 [同批附件固定单据和类型](../bug-fix/2026-12-14-attachment-batch-target.md)，关报销弹窗时单独检查上传和删除是否结束。
 - 任务看板加"负责人""里程碑"下拉，"只看我的"优先。
 
 ## Alternatives considered
@@ -64,12 +64,14 @@ Status: implemented
 
 ## Consequences
 
+2026-12-14 补充。历届成员和设备台账会超过 100 条。[目录翻页与耗材流水搜索](../bug-fix/2026-12-14-directory-pages.md)修正了这里对规模的假设。
+
 - 测试：
   - `core/tests/test_list_filters.py`：每个新筛选和排序的结果、编号搜索（含别人的、外组的编号搜不到）、报销统计与列表同一个搜索。
   - `workbench/tests/test_suggestions.py`：按用量排序、外组隔离、标签、未知字段 404、NUL 400。
   - `core/tests/test_odd_input.py` 加了新参数的非法值；探测脚本把新参数也试了一遍，没有 500。
   - 前端 `useLiveSearch.test.ts`：停手 300 ms 才生效、离开页面丢弃；远程下拉保留早先选中项的标签。
 - 浏览器验证清单：`.claude/skills/verify-lab/features/lists.md`。
-- 搜索即时生效会让请求变多：停手才发，`usePagedList` 只用最后一次的结果。
+- 搜索即时生效会让请求变多：停手才发，`usePagedList` 只用最后一次的结果。 [查询失败清空旧勾选，保留条件重试](../bug-fix/2026-12-14-paged-list-recovery.md)。
 - 排序在手机上不可用（手机上表格是卡片，没有表头）。
 - 设备表单（`EquipmentFormDialog.vue`）只是把两个输入框换成联想框、采购申请下拉换成远程搜索，打开时记值、只提交改了的字段、带 `status_seen` 都没变；设备模型检查的同步点随后更新。

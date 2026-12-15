@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import { specimensApi } from '../api'
 import { membersApi } from '@/modules/members/api'
+import { loadOptions } from '@/composables/useOptions'
 import type { Defect, Specimen, SpecimenWrite, UserBrief } from '@/api/types'
 import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, SPECIMEN_STATUSES, STATUS, mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
@@ -42,8 +43,7 @@ watch(visible, async (v) => {
   errors.clear()
   if (membersLoaded) return
   try {
-    // shortcut: the first 100 active members only; switch to remote search if a group gets larger.
-    members.value = (await membersApi.list({ is_active: true, page_size: 100 })).results
+    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
     membersLoaded = true
   } catch (e) {
     showError(e)

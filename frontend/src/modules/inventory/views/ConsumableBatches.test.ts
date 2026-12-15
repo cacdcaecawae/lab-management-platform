@@ -7,8 +7,31 @@ import type { Consumable, Me } from '@/api/types'
 import ConsumablesView from './ConsumablesView.vue'
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
+})
+
+it('counts calendar days from Shanghai midnight through the last warning day', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-31T16:00:00Z'))
+  const results = ['2026-12-31', '2027-01-01', '2027-01-02', '2027-01-31', '2027-02-01']
+    .map((nearest_expiry, id) => ({ id, name: '试剂', stock: 1, tracks_batches: true, nearest_expiry }))
+  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify({
+    count: results.length, next: null, previous: null, results: url.startsWith('/api/consumables/?') ? results : [],
+  })))))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { id: 2, name: '学生甲', role: 'student' } as Me
+  const wrapper = mount(ConsumablesView, { global: { plugins: [ElementPlus, pinia] } })
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('.status-tag').map((el) => el.text())).toEqual([
+      '2026-12-31 · 已过期', '2027-01-01 · 今天到期', '2027-01-02 · 1 天后到期',
+      '2027-01-31 · 30 天后到期', '2027-02-01',
+    ])
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 it('defaults issue to earliest eligible positive batch, not expired or zero-balance rows', async () => {

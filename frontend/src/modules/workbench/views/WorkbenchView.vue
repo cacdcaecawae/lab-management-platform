@@ -5,15 +5,18 @@ import { ArrowRight, Plus } from '@element-plus/icons-vue'
 import { dashboardApi } from '@/modules/workbench/api'
 import type { Dashboard } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { formatMoney, formatPeriod, toDateStr } from '@/utils/format'
+import { formatMoney, formatPeriod, labDate, toDateStr } from '@/utils/format'
 import { showError } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
 
 const auth = useAuthStore()
 const data = ref<Dashboard | null>(null)
 const loading = ref(true)
-const todayStr = toDateStr(new Date())
-const today = new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
+const now = new Date()
+const localToday = toDateStr(now)
+const todayStr = labDate(now)
+const pastDue = (item: { due_date: string | null }) => !!item.due_date && item.due_date < todayStr
+const today = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 
 dashboardApi
   .get()
@@ -26,6 +29,7 @@ interface Row { key: string | number; to: RouteLocationRaw; code?: string; text:
 interface Kind {
   type: string
   count: number
+  lowerBound?: boolean
   to: RouteLocationRaw
   alert?: boolean
   rows?: Row[]
@@ -34,7 +38,11 @@ interface Kind {
   action?: { label: string; to: RouteLocationRaw } // nothing to list, one thing to do
 }
 const me = String(auth.user?.id ?? '')
-const total = (k: Kind) => (k.rows && k.rows.length >= 20 && k.count <= 20 ? '20+' : String(k.count))
+// A previous server may still cap its preview at 20 without sending a total.
+function counted(rows: readonly unknown[] | undefined, total?: number) {
+  return { count: total ?? rows?.length ?? 0, lowerBound: total == null && rows?.length === 20 }
+}
+const total = (k: Kind) => k.lowerBound ? `至少 ${k.count}` : String(k.count)
 
 // The workbench answers "what needs me now" (DESIGN.md).
 const kinds = computed<Kind[]>(() => {
@@ -45,27 +53,27 @@ const kinds = computed<Kind[]>(() => {
     const sv = d.supervisor
     s.push(
       {
-        type: '待审批采购', count: sv.purchases_to_review.length, to: { name: 'purchase-reviews' }, alert: true,
+        type: '待审批采购', ...counted(sv.purchases_to_review, sv.purchases_to_review_count), to: { name: 'purchase-reviews' }, alert: true,
         rows: sv.purchases_to_review.map((p) => ({
           key: p.id, to: { name: 'purchase-detail', params: { id: p.id }, query: { from: 'reviews' } },
           code: p.code, text: `${p.owner.name} · ${p.purpose}`, hint: `¥ ${formatMoney(p.total)}`,
         })),
       },
       {
-        type: '待反馈周报', count: sv.pending_reviews.length, to: { name: 'reports', query: { tab: 'pending' } }, alert: true,
+        type: '待反馈周报', ...counted(sv.pending_reviews, sv.pending_reviews_count), to: { name: 'reports', query: { tab: 'pending' } }, alert: true,
         rows: sv.pending_reviews.map((r) => ({
           key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.owner.name} · ${r.week_start} 这一周`,
         })),
       },
       {
-        type: '未交周报', count: sv.missing_reports.length, to: { name: 'reports', query: { tab: 'missing', week: sv.week_start } },
+        type: '未交周报', ...counted(sv.missing_reports, sv.missing_reports_count), to: { name: 'reports', query: { tab: 'missing', week: sv.week_start } },
         names: sv.missing_reports.map((u) => u.name), hint: `${sv.week_start} 这一周`,
       },
     )
   }
   const my = d.my
   s.push({
-    type: '采购被退回', count: my.returned_purchases.length, to: { name: 'purchases', query: { mine: '1', returned: '1' } }, alert: true,
+    type: '采购被退回', ...counted(my.returned_purchases, my.returned_purchases_count), to: { name: 'purchases', query: { mine: '1', returned: '1' } }, alert: true,
     rows: my.returned_purchases.map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: p.purpose, hint: '去修改' })),
   })
   // students write weekly reports, also those with the 管理员 tag (who get the supervisor block for purchases)
@@ -74,37 +82,37 @@ const kinds = computed<Kind[]>(() => {
   }
   s.push(
     {
-      type: '周报需补充', count: my.reports_needing_revision.length, to: { name: 'reports', query: { status: 'needs_revision' } }, alert: true,
+      type: '周报需补充', ...counted(my.reports_needing_revision, my.reports_needing_revision_count), to: { name: 'reports', query: { status: 'needs_revision' } }, alert: true,
       rows: my.reports_needing_revision.map((r) => ({ key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.week_start} 这一周` })),
     },
     {
-      type: '待登记使用', count: my.unreported_bookings.length, to: { name: 'bookings', query: { view: 'list', pending: '1' } },
+      type: '待登记使用', ...counted(my.unreported_bookings, my.unreported_bookings_count), to: { name: 'bookings', query: { view: 'list', pending: '1' } },
       rows: my.unreported_bookings.map((b) => ({
         key: b.id, to: { name: 'bookings', query: { booking: b.id } }, code: b.equipment.code, text: formatPeriod(b.start_at, b.end_at), hint: '去登记',
       })),
     },
     {
-      type: '实验未提交', count: my.draft_experiments.length, to: { name: 'experiments', query: { status: 'draft', owner: me } },
+      type: '实验未提交', ...counted(my.draft_experiments, my.draft_experiments_count), to: { name: 'experiments', query: { status: 'draft', owner: me } },
       rows: my.draft_experiments.map((x) => ({ key: x.id, to: { name: 'experiment-edit', params: { id: x.id } }, code: x.code, text: x.title, status: x.status })),
     },
     {
-      type: '处理记录未提交', count: my.draft_runs?.length ?? 0, to: { name: 'runs', query: { status: 'draft', owner: me } },
+      type: '处理记录未提交', ...counted(my.draft_runs, my.draft_runs_count), to: { name: 'runs', query: { status: 'draft', owner: me } },
       rows: (my.draft_runs ?? []).map((x) => ({ key: x.id, to: { name: 'run-edit', params: { id: x.id } }, code: x.code, text: x.title, status: 'draft' })),
     },
     {
-      type: '采购草稿', count: my.draft_purchases?.length ?? 0, to: { name: 'purchases', query: { status: 'draft', mine: '1', returned: '0' } },
+      type: '采购草稿', ...counted(my.draft_purchases, my.draft_purchases_count), to: { name: 'purchases', query: { status: 'draft', mine: '1', returned: '0' } },
       rows: (my.draft_purchases ?? []).map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: p.purpose, hint: '去提交' })),
     },
     {
-      type: '报销缺发票', count: my.reimbursements_without_invoice?.length ?? 0, to: { name: 'reimbursements', query: { status: 'pending', no_invoice: '1', owner: me } },
+      type: '报销缺发票', ...counted(my.reimbursements_without_invoice, my.reimbursements_without_invoice_count), to: { name: 'reimbursements', query: { status: 'pending', no_invoice: '1', owner: me } },
       rows: (my.reimbursements_without_invoice ?? []).map((r) => ({
         key: r.id, to: { name: 'reimbursements', query: { item: r.id } }, code: r.code, text: r.description || `¥ ${formatMoney(r.amount)}`, hint: '上传发票',
       })),
     },
     {
-      type: '行动项', count: my.action_items.length, to: { name: 'meetings', query: { tab: 'actions', owner: me } }, alert: my.action_items.some((a) => a.due_date && a.due_date < todayStr),
+      type: '行动项', ...counted(my.action_items, my.action_items_count), to: { name: 'meetings', query: { tab: 'actions', owner: me } }, alert: my.action_items.some((a) => a.due_date && a.due_date < todayStr),
       rows: my.action_items.map((a) => {
-        const late = !!a.due_date && a.due_date < todayStr
+        const late = pastDue(a)
         return {
           key: a.id, to: { name: 'meeting-detail', params: { id: a.meeting.id } }, text: a.content,
           hint: a.due_date ? `${a.due_date} 截止${late ? '，已逾期' : ''}` : `${a.meeting.date} 组会`, late,
@@ -112,26 +120,28 @@ const kinds = computed<Kind[]>(() => {
       }),
     },
     {
-      type: '任务', count: my.tasks?.length ?? 0, to: { name: 'projects' },
+      type: '任务', ...counted(my.tasks, my.tasks_count), to: { name: 'projects' },
       rows: (my.tasks ?? []).map((t) => ({
         key: t.id, to: { name: 'project-detail', params: { id: t.project.id }, query: { tab: 'tasks' } }, text: t.title,
-        hint: t.due_date ? `${t.project.name} · ${t.due_date}` : t.project.name,
+        hint: t.due_date ? `${t.project.name} · ${t.due_date}${pastDue(t) ? '，已逾期' : ''}` : t.project.name,
+        late: pastDue(t),
       })),
+      alert: my.tasks?.some(pastDue),
     },
   )
   if (d.manager) {
     const m = d.manager
     s.push(
       {
-        type: '待审核注册', count: m.pending_signups?.length ?? 0, to: { name: 'members' }, alert: true,
+        type: '待审核注册', ...counted(m.pending_signups, m.pending_signups_count), to: { name: 'members' }, alert: true,
         names: (m.pending_signups ?? []).map((u) => u.name), hint: '在成员页审核',
       },
       {
-        type: '待采购', count: m.to_purchase?.length ?? 0, to: { name: 'purchases', query: { status: 'approved' } },
+        type: '待采购', ...counted(m.to_purchase, m.to_purchase_count), to: { name: 'purchases', query: { status: 'approved' } },
         rows: (m.to_purchase ?? []).map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: `${p.owner.name} · ${p.purpose}`, hint: '已批准' })),
       },
       {
-        type: '待到货', count: m.to_receive?.length ?? 0, to: { name: 'purchases', query: { status: 'purchased' } },
+        type: '待到货', ...counted(m.to_receive, m.to_receive_count), to: { name: 'purchases', query: { status: 'purchased' } },
         rows: (m.to_receive ?? []).map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: `${p.owner.name} · ${p.purpose}`, hint: '已采购' })),
       },
       {
@@ -142,7 +152,7 @@ const kinds = computed<Kind[]>(() => {
         })),
       },
       {
-        type: '设备待检查', count: m.equipment_to_check.length, to: { name: 'equipment', query: { status: 'needs_check' } }, alert: true,
+        type: '设备待检查', ...counted(m.equipment_to_check, m.equipment_to_check_count), to: { name: 'equipment', query: { status: 'needs_check' } }, alert: true,
         rows: m.equipment_to_check.map((e) => ({ key: e.id, to: { name: 'equipment-detail', params: { id: e.id } }, code: e.code, text: e.name })),
       },
       {
@@ -154,11 +164,11 @@ const kinds = computed<Kind[]>(() => {
         })),
       },
       {
-        type: '库存不足', count: m.low_stock.length, to: { name: 'consumables', query: { low: '1' } },
+        type: '库存不足', ...counted(m.low_stock, m.low_stock_count), to: { name: 'consumables', query: { low: '1' } },
         rows: m.low_stock.map((c) => ({ key: c.id, to: { name: 'consumables', query: { low: '1' } }, text: `${c.name} ${c.spec}`, hint: `剩 ${c.stock} ${c.unit} / 安全库存 ${c.safety_stock}` })),
       },
       {
-        type: '批次到期', count: m.expiring_batches?.length ?? 0, to: { name: 'consumables', query: { expiring_within: '30' } },
+        type: '批次到期', ...counted(m.expiring_batches, m.expiring_batches_count), to: { name: 'consumables', query: { expiring_within: '30' } },
         rows: (m.expiring_batches ?? []).map((b) => ({
           key: b.id, to: { name: 'consumables', query: { expiring_within: '30' } }, text: `${b.consumable__name} · ${b.batch_no}`,
           hint: `${b.expires_on} ${b.expires_on < todayStr ? '已过期' : '到期'} · 库存 ${b.stock}`,
@@ -178,10 +188,17 @@ const lines = computed<Line[]>(() =>
   [...kinds.value.filter((k) => k.alert), ...kinds.value.filter((k) => !k.alert)].flatMap((k): Line[] => {
     const head = { type: k.type, alert: k.alert }
     if (k.action) return [{ ...head, key: k.type, to: k.action.to, text: k.action.label, link: true }]
-    if (k.names) return [{ ...head, key: k.type, to: k.to, text: k.names.join('、'), hint: k.hint }]
+    if (k.names) {
+      const names = k.names.slice(0, 3).join('、')
+      const text = `${total(k)} 人 · ${names}${k.count > 3 ? '等' : ''}`
+      return [{ ...head, key: k.type, to: k.to, text, hint: k.hint }]
+    }
     const rows = k.rows ?? []
     const shown: Line[] = rows.slice(0, SHOW).map((r) => ({ ...head, ...r, key: `${k.type}-${r.key}` }))
-    if (k.count > shown.length) shown.push({ ...head, key: `${k.type}-more`, to: k.to, text: `全部 ${total(k)} 条`, more: true, link: true })
+    if (k.count > shown.length) {
+      const text = k.lowerBound ? `查看全部（${total(k)} 条）` : `全部 ${k.count} 条`
+      shown.push({ ...head, key: `${k.type}-more`, to: k.to, text, more: true, link: true })
+    }
     return shown
   }),
 )
@@ -197,7 +214,7 @@ const days = computed<Day[]>(() => {
     let d = out.find((x) => x.key === key)
     if (!d) {
       const date = new Date(`${key}T00:00:00`)
-      d = { key, month: `${date.getMonth() + 1}月`, day: date.getDate(), weekday: date.toLocaleDateString('zh-CN', { weekday: 'short' }), today: key === todayStr, rows: [] }
+      d = { key, month: `${date.getMonth() + 1}月`, day: date.getDate(), weekday: date.toLocaleDateString('zh-CN', { weekday: 'short' }), today: key === localToday, rows: [] }
       out.push(d)
     }
     d.rows.push({ key: b.id, to: { name: 'bookings', query: { booking: b.id } }, code: b.equipment.code, text: b.equipment.name, hint: p.slice(11) })
@@ -232,8 +249,11 @@ const others = computed(() => {
 // One line under the greeting; a kind listing names (未交周报) counts once.
 const summary = computed(() => {
   const todo = kinds.value.reduce((n, k) => n + (k.names ? 1 : k.count), 0)
-  const booked = data.value?.my.upcoming_bookings.length ?? 0
-  return [todo ? `${todo} 件事等你处理` : '没有要你处理的事', booked ? `接下来 ${booked} 个预约` : ''].filter(Boolean).join(' · ')
+  const prefix = kinds.value.some((k) => !k.names && k.lowerBound) ? '至少 ' : ''
+  const my = data.value?.my
+  const booked = counted(my?.upcoming_bookings, my?.upcoming_bookings_count)
+  const appointments = booked.count ? `接下来${booked.lowerBound ? '至少' : ''} ${booked.count} 个预约` : ''
+  return [todo ? `${prefix}${todo} 件事等你处理` : '没有要你处理的事', appointments].filter(Boolean).join(' · ')
 })
 
 // Width of the right column: drag the gap between the cards, or focus it and use ←/→; double-click resets.
@@ -265,6 +285,7 @@ function drag(e: PointerEvent) {
       <div>
         <h1 class="hello">你好，{{ auth.user?.name || auth.user?.username }}</h1>
         <p class="sub">{{ today }}<template v-if="data"> · {{ summary }}</template></p>
+        <p v-if="localToday !== todayStr" class="sub">期限按北京时间 {{ todayStr }} 判断</p>
       </div>
       <el-button v-if="!auth.isAdvisor" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
     </header>
@@ -321,6 +342,9 @@ function drag(e: PointerEvent) {
             </li>
           </ul>
         </div>
+        <p v-if="data?.my.upcoming_bookings_count && data.my.upcoming_bookings_count > data.my.upcoming_bookings.length" class="quiet">
+          这里只列出最近 {{ data.my.upcoming_bookings.length }} 个预约
+        </p>
         <section v-for="g in others" :key="g.title" class="group">
           <h3 class="group-title">{{ g.title }}</h3>
           <ul class="rows">

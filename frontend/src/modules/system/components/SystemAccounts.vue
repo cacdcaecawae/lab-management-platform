@@ -2,27 +2,21 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
-import type { Account, Identity, Role, SystemGroup } from '@/api/types'
+import type { Account, Identity, Role } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
+import { useDirectory } from '@/composables/useOptions'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, formatTime, renamedMessage, roleText } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
+import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
 
 const filters = reactive({ search: '', group: '' as number | '', role: '', flag: '' })
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load } = usePagedList(systemApi.accounts, filters)
 
-const groups = ref<SystemGroup[]>([])
-async function loadGroups() {
-  try {
-    groups.value = (await systemApi.groups({ page_size: 100 })).results
-  } catch (e) {
-    showError(e)
-  }
-}
-loadGroups()
+const { list: groups, reload: loadGroups } = useDirectory(() => systemApi.groups({ page_size: 100 }))
 
 // ---- create / edit ----
 const dialog = ref(false)
@@ -124,7 +118,7 @@ async function doReset() {
 <template>
   <PageToolbar>
     <el-input v-model="keyword" placeholder="搜索姓名、学号、邮箱" clearable @change="filters.search = keyword" />
-    <el-select v-model="filters.group" placeholder="全部课题组" aria-label="课题组" clearable>
+    <el-select v-model="filters.group" placeholder="全部课题组" aria-label="课题组" clearable filterable>
       <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
     </el-select>
     <el-select v-model="filters.role" placeholder="全部角色" aria-label="角色" clearable>
@@ -138,17 +132,18 @@ async function doReset() {
       <el-button type="primary" @click="openForm(null)">新建账号</el-button>
     </template>
   </PageToolbar>
-  <el-table empty-text="暂无账号" v-loading="loading" :data="items">
-    <el-table-column prop="name" label="姓名" min-width="100" />
-    <el-table-column prop="username" label="学号 / 工号" min-width="110" />
-    <el-table-column label="课题组" min-width="140">
+  <el-table class="accounts" empty-text="暂无账号" v-loading="loading" :data="items">
+    <el-table-column prop="name" label="姓名" min-width="124" fixed="left">
+      <template #default="{ row }"><AccountLabel :name="row.name" :login="row.username" /></template>
+    </el-table-column>
+    <el-table-column label="课题组" min-width="104">
       <template #default="{ row }">{{ row.group?.name ?? '（未分配）' }}</template>
     </el-table-column>
-    <el-table-column label="角色" min-width="130">
-      <template #default="{ row }">{{ roleText(row as Account) }}</template>
+    <el-table-column label="角色" min-width="110">
+      <template #default="{ row }"><span class="account-role">{{ roleText(row as Account) }}</span></template>
     </el-table-column>
-    <el-table-column prop="email" label="邮箱" min-width="170" />
-    <el-table-column label="状态" min-width="160">
+    <el-table-column prop="email" label="邮箱" min-width="142" />
+    <el-table-column label="状态" width="136">
       <template #default="{ row }">
         <!-- one tag: 未改初始密码 is an account in use that has not signed in for real yet -->
         <el-tag v-if="row.pending" class="status-tag" type="warning" disable-transitions>待审核</el-tag>
@@ -156,10 +151,10 @@ async function doReset() {
         <el-tag v-else class="status-tag" :type="MEMBER_STATUS[row.member_status].type" disable-transitions>{{ MEMBER_STATUS[row.member_status].label }}</el-tag>
       </template>
     </el-table-column>
-    <el-table-column label="最近登录" min-width="150">
+    <el-table-column label="最近登录" min-width="148">
       <template #default="{ row }">{{ row.last_login ? formatTime(row.last_login) : '从未登录' }}</template>
     </el-table-column>
-    <el-table-column label="操作" min-width="190" fixed="right">
+    <el-table-column label="操作" width="186" fixed="right">
       <template #default="{ row }">
         <el-button link type="primary" @click="openForm(row as Account)">编辑</el-button>
         <el-button link type="primary" @click="openReset(row as Account)">重置密码</el-button>
@@ -187,7 +182,7 @@ async function doReset() {
       <!-- fixed once created: moving someone changes who can see their records (done in /admin/ if ever needed) -->
       <el-form-item label="课题组" :error="formErrors.fe('group_id')" required>
         <span v-if="editing">{{ editing.group?.name ?? '（未分配）' }}</span>
-        <el-select v-else v-model="form.group_id" placeholder="选择课题组">
+        <el-select v-else v-model="form.group_id" placeholder="选择课题组" filterable>
           <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
         </el-select>
       </el-form-item>

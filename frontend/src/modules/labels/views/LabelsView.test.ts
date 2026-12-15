@@ -79,6 +79,16 @@ it.each([
   wrapper.unmount()
 })
 
+it.each([1, 24, 48, 96])('creates only populated sheets for %i equipment labels', async (n) => {
+  const ids = Array.from({ length: n }, (_, i) => i + 1)
+  const { wrapper } = await show('/labels?type=equipment&ids=' + ids.join(','))
+  const sheets = wrapper.findAll('.label-sheet')
+  expect(sheets).toHaveLength(Math.ceil(n / 24))
+  expect(sheets.every((sheet) => sheet.findAll('.label').length > 0)).toBe(true)
+  expect(wrapper.findAll('.label')).toHaveLength(n)
+  wrapper.unmount()
+})
+
 it('does not print a partial batch or expose an inaccessible label', async () => {
   mocks.equipment.mockRejectedValueOnce(new Error('not found'))
   const { wrapper } = await show('/labels?type=equipment&ids=1,2')

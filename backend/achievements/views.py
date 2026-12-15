@@ -1,7 +1,9 @@
 import re
+import shutil
 import tempfile
 import zipfile
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse, HttpResponse
@@ -16,7 +18,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
 from core.export import xlsx_bytes
-from core.files import checked_upload, delete_name_on_commit, delete_on_commit, download
+from core.files import FileTooLarge, checked_upload, delete_name_on_commit, delete_on_commit, download, open_stored
 from core.filters import Ordering
 from core.history import serialize_history
 from core.params import plain_int, search_text
@@ -29,6 +31,7 @@ from .stats import export_stats, stats as build_stats
 
 FULLTEXT_TYPES = {".pdf"}
 FULLTEXT_MAX_SIZE = 50 * 1024**2
+DEFAULT_ACHIEVEMENT_ZIP_MAX_BYTES = 200 * 1024**2
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
@@ -142,6 +145,8 @@ class AchievementViewSet(viewsets.ModelViewSet):
         items = self.get_queryset()
         items = list(self.filter_queryset(items) if request.query_params.get("ordering") else items.order_by("type", "date", "id"))
         with_files = request.query_params.get("files") == "1"
+        max_bytes = getattr(settings, "ACHIEVEMENT_ZIP_MAX_BYTES", DEFAULT_ACHIEVEMENT_ZIP_MAX_BYTES)
+        total_bytes = 0
         book = Workbook()
         sheet = book.active
         sheet.title = "成果清单"
@@ -150,11 +155,16 @@ class AchievementViewSet(viewsets.ModelViewSet):
         for row, a in enumerate(items, 1):
             path = ""
             if with_files and a.fulltext:
-                if a.fulltext.storage.exists(a.fulltext.name):
+                try:
+                    total_bytes += a.fulltext.size
+                except FileNotFoundError:  # already missing when the list was made
+                    path = "（文件缺失）"
+                else:
+                    if total_bytes > max_bytes:
+                        hint = f"（{max_bytes // 1024**2} MB）" if max_bytes >= 1024**2 else ""
+                        raise FileTooLarge(f"全文总大小超过打包上限{hint}，请缩小筛选范围或只导出 Excel。", code="too_large_for_zip")
                     path = f"全文/{row:03d}-{file_safe(a.title)}.pdf"
                     files.append((path, a.fulltext))
-                else:  # lost from storage: said in the table instead of failing the whole export
-                    path = "（文件缺失）"
             sheet.append([
                 row, a.get_type_display(), a.title, a.authors, "、".join(m.display_name for m in a.members.all()), a.venue,
                 a.date, a.get_status_display(), a.link, path or ("（无）" if with_files else ("有" if a.fulltext else "")),
@@ -167,13 +177,16 @@ class AchievementViewSet(viewsets.ModelViewSet):
             response = HttpResponse(table, content_type=XLSX)
             response["Content-Disposition"] = content_disposition_header(as_attachment=True, filename=f"成果清单-{stamp}.xlsx")
             return response
-        # Spooled: small exports stay in memory, large ones go to a temp file instead of filling it.
-        bundle = tempfile.SpooledTemporaryFile(max_size=50 * 1024**2)
-        with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as archive:
-            archive.writestr("成果清单.xlsx", table)
-            for path, field_file in files:
-                with field_file.open("rb") as source, archive.open(path, "w") as target:
-                    for chunk in iter(lambda: source.read(1024**2), b""):
-                        target.write(chunk)
-        bundle.seek(0)
-        return FileResponse(bundle, as_attachment=True, filename=f"成果清单与全文-{stamp}.zip")
+        bundle = tempfile.SpooledTemporaryFile(max_size=10 * 1024**2, dir=settings.FILE_UPLOAD_TEMP_DIR)
+        try:
+            # PDFs and XLSX are already compressed. Let FileResponse close the spool after streaming.
+            with zipfile.ZipFile(bundle, "w", compression=zipfile.ZIP_STORED) as archive:
+                archive.writestr("成果清单.xlsx", table)
+                for path, field_file in files:
+                    with open_stored(field_file) as source, archive.open(path, "w") as target:
+                        shutil.copyfileobj(source, target, 1024**2)
+            bundle.seek(0)
+            return FileResponse(bundle, as_attachment=True, filename=f"成果清单与全文-{stamp}.zip", content_type="application/zip")
+        except Exception:
+            bundle.close()
+            raise
