@@ -111,7 +111,9 @@
 }
 ```
 
-每个列表最多 20 条；上述三个 `*_count` 字段为相同条件下的真实总数。
+每个直接位于 `my`、`supervisor`、`manager` 中的列表最多预览 20 条。每个列表同层都返回一个以列表名加 `_count` 命名的整数，表示当前权限和筛选条件下的完整总数。上例只列出其中三个。比如 `my.upcoming_bookings_count` 含全部进行中和将来的本人预约，`manager.low_stock_count` 按耗材品类计，`manager.expiring_batches_count` 按批次计。无结果返回空列表和总数 0。
+
+未交名单 `supervisor.missing_reports` 同样限制为 20 人，完整名单从周报模块按 `week_start` 查。非导师的财务人员仍只收到空名单和总数 0。整个区块无权查看时仍返回 `null`。前端兼容旧服务端未给出总数的列表。
 `BorrowedSpecimenReminder = {loan_id, specimen: SpecimenBrief, borrowed_at, due_date: date | null, overdue}`；不含缺陷参数。
 逾期是到期日小于应用所在时区的当日且未归还。校准提醒包含到期日在当日后 30 天以内及已过期的非停用设备。
 

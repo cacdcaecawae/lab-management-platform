@@ -1,6 +1,6 @@
 from datetime import timedelta
 
-from django.db.models import Exists, F, Max, OuterRef, Sum
+from django.db.models import Count, Exists, F, Max, OuterRef, Sum, Window
 from django.utils import timezone
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -31,6 +31,17 @@ from specimens.queries import group_open_loans, overdue_loans
 from specimens.serializers import SpecimenBriefSerializer
 
 LIMIT = 20  # the workbench shows the most recent items only; full lists live on each page
+
+
+def limited(queryset):
+    """Same snapshot for the visible rows and the total, even for grouped stock balances."""
+    rows = list(queryset.annotate(preview_total=Window(Count("*")))[:LIMIT])
+    return rows, rows[0].preview_total if rows else 0
+
+
+def preview(name, queryset, serializer):
+    rows, total = limited(queryset)
+    return {name: serializer(rows, many=True).data, f"{name}_count": total}
 
 
 def loan_preview(loan, today, include_borrower=False):
@@ -65,54 +76,69 @@ class DashboardView(APIView):
             .prefetch_related("items")
             .annotate(returned=returned_flag())
         )
+        borrowed, borrowed_count = limited(borrowed)
         data = {
             "my": {
-                "borrowed_specimens": [loan_preview(loan, today) for loan in borrowed[:LIMIT]],
-                "borrowed_specimens_count": borrowed.count(),
-                "tasks": WorkbenchTaskSerializer(
+                "borrowed_specimens": [loan_preview(loan, today) for loan in borrowed],
+                "borrowed_specimens_count": borrowed_count,
+                **preview(
+                    "tasks",
                     board_tasks(scope_group(Task.objects.filter(assignee=user), user, "project__group_id"))
-                    .filter(assignee_current=True).exclude(status=Task.Status.DONE).select_related("project")[:LIMIT],
-                    many=True,
-                ).data,
-                "reports_needing_revision": WeeklyReportBriefSerializer(
-                    mine.filter(status=WeeklyReport.Status.NEEDS_REVISION)[:LIMIT], many=True
-                ).data,
-                "draft_experiments": ExperimentBriefSerializer(
-                    Experiment.objects.filter(owner=user, status=RecordStatus.DRAFT).order_by("-updated_at")[:LIMIT], many=True
-                ).data,
-                "draft_runs": RunBriefSerializer(
-                    ProcessingRun.objects.filter(owner=user, status=RecordStatus.DRAFT).order_by("-updated_at")[:LIMIT], many=True
-                ).data,
+                    .filter(assignee_current=True).exclude(status=Task.Status.DONE).select_related("project"),
+                    WorkbenchTaskSerializer,
+                ),
+                **preview(
+                    "reports_needing_revision",
+                    mine.filter(status=WeeklyReport.Status.NEEDS_REVISION),
+                    WeeklyReportBriefSerializer,
+                ),
+                **preview(
+                    "draft_experiments",
+                    Experiment.objects.filter(owner=user, status=RecordStatus.DRAFT).order_by("-updated_at"),
+                    ExperimentBriefSerializer,
+                ),
+                **preview(
+                    "draft_runs",
+                    ProcessingRun.objects.filter(owner=user, status=RecordStatus.DRAFT).order_by("-updated_at"),
+                    RunBriefSerializer,
+                ),
                 # never-submitted drafts; a returned one is listed as 采购被退回
-                "draft_purchases": PurchaseSerializer(
-                    purchases.filter(owner=user, status=PurchaseRequest.Status.DRAFT, returned=False).order_by("-updated_at")[:LIMIT],
-                    many=True,
-                ).data,
+                **preview(
+                    "draft_purchases",
+                    purchases.filter(owner=user, status=PurchaseRequest.Status.DRAFT, returned=False).order_by("-updated_at"),
+                    PurchaseSerializer,
+                ),
                 # still with me (待提交) and nothing to hand in yet: finance needs the invoice
-                "reimbursements_without_invoice": ReimbursementSerializer(
+                **preview(
+                    "reimbursements_without_invoice",
                     scope_group(Reimbursement.objects.filter(owner=user, status=Reimbursement.Status.PENDING), user, "fund__group")
                     .exclude(Exists(Attachment.objects.filter(reimbursement=OuterRef("pk"), kind=Attachment.Kind.INVOICE)))
                     .select_related("owner", "fund", "purchase__owner").prefetch_related("attachments__uploaded_by")
-                    .order_by("occurred_on", "id")[:LIMIT],
-                    many=True,
-                ).data,
+                    .order_by("occurred_on", "id"),
+                    ReimbursementSerializer,
+                ),
                 "current_week_report": WeeklyReportBriefSerializer(current).data if current else None,
                 # current and future bookings, soonest first
-                "upcoming_bookings": BookingSerializer(bookings.filter(end_at__gt=now).order_by("start_at")[:LIMIT], many=True).data,
+                **preview("upcoming_bookings", bookings.filter(end_at__gt=now).order_by("start_at"), BookingSerializer),
                 # use bookings that ended lately and still need a usage report (the bookings list's 待登记 too)
-                "unreported_bookings": BookingSerializer(
-                    awaiting_report(bookings, now).order_by("-start_at")[:LIMIT], many=True
-                ).data,
-                "returned_purchases": PurchaseSerializer(
-                    purchases.filter(owner=user, returned=True).order_by("-updated_at")[:LIMIT], many=True
-                ).data,
+                **preview(
+                    "unreported_bookings",
+                    awaiting_report(bookings, now).order_by("-start_at"),
+                    BookingSerializer,
+                ),
+                **preview(
+                    "returned_purchases",
+                    purchases.filter(owner=user, returned=True).order_by("-updated_at"),
+                    PurchaseSerializer,
+                ),
                 # open action items from group meetings, the most urgent first (no due date last)
-                "action_items": MyActionItemSerializer(
+                **preview(
+                    "action_items",
                     ActionItem.objects.filter(owner=user, done_at__isnull=True, meeting__group_id=user.group_id)
                     .select_related("owner", "meeting")
-                    .order_by(F("due_date").asc(nulls_last=True), "id")[:LIMIT],
-                    many=True,
-                ).data,
+                    .order_by(F("due_date").asc(nulls_last=True), "id"),
+                    MyActionItemSerializer,
+                ),
             },
             "supervisor": None,
             "manager": None,
@@ -122,14 +148,22 @@ class DashboardView(APIView):
             pending = scope_private(WeeklyReport.objects.filter(status=WeeklyReport.Status.SUBMITTED), user)
             data["supervisor"] = {
                 "week_start": week_start,
-                "missing_reports": UserBriefSerializer(missing_students(user, week_start), many=True).data if advising else [],
-                "pending_reviews": WeeklyReportBriefSerializer(
-                    pending.select_related("owner").order_by("submitted_at")[:LIMIT], many=True
-                ).data if advising else [],
+                **preview(
+                    "missing_reports",
+                    missing_students(user, week_start) if advising else User.objects.none(),
+                    UserBriefSerializer,
+                ),
+                **preview(
+                    "pending_reviews",
+                    pending.select_related("owner").order_by("submitted_at") if advising else pending.none(),
+                    WeeklyReportBriefSerializer,
+                ),
                 # managers: waiting for the initial review; approvers: for the final review
-                "purchases_to_review": PurchaseSerializer(
-                    awaiting_review(purchases, user).order_by("submitted_at")[:LIMIT], many=True
-                ).data,
+                **preview(
+                    "purchases_to_review",
+                    awaiting_review(purchases, user).order_by("submitted_at"),
+                    PurchaseSerializer,
+                ),
             }
         if is_supervisor(user):
             # the group's projects, open tasks past their due date (the board shows them in words)
@@ -150,28 +184,42 @@ class DashboardView(APIView):
             expiring_batches = batches_with_balance().filter(
                 consumable__group_id=user.group_id, consumable__tracks_batches=True, stock__gt=0,
                 expires_on__lte=today + timedelta(days=30),
-            ).order_by("expires_on", "id").values("id", "batch_no", "expires_on", "stock", "consumable__name")[:LIMIT]
+            ).annotate(item_name=F("consumable__name")).order_by("expires_on", "id")
+            overdue, overdue_count = limited(overdue)
+            calibration, calibration_count = limited(calibration)
+            expiring_batches, expiring_count = limited(expiring_batches)
             group_purchases = purchases.filter(owner__group_id=user.group_id)
             data["manager"] = {
-                "pending_signups": UserBriefSerializer(
-                    scope_group(User.objects.filter(pending=True), user).order_by("date_joined")[:LIMIT], many=True
-                ).data,
+                **preview(
+                    "pending_signups",
+                    scope_group(User.objects.filter(pending=True), user).order_by("date_joined"),
+                    UserBriefSerializer,
+                ),
                 # approved, not bought yet; bought, not arrived yet
-                "to_purchase": PurchaseSerializer(
-                    group_purchases.filter(status=PurchaseRequest.Status.APPROVED).order_by("updated_at")[:LIMIT], many=True
-                ).data,
-                "to_receive": PurchaseSerializer(
-                    group_purchases.filter(status=PurchaseRequest.Status.PURCHASED).order_by("updated_at")[:LIMIT], many=True
-                ).data,
-                "overdue_loans": [loan_preview(loan, today, include_borrower=True) for loan in overdue[:LIMIT]],
-                "overdue_loans_count": overdue.count(),
+                **preview(
+                    "to_purchase",
+                    group_purchases.filter(status=PurchaseRequest.Status.APPROVED).order_by("updated_at"),
+                    PurchaseSerializer,
+                ),
+                **preview(
+                    "to_receive",
+                    group_purchases.filter(status=PurchaseRequest.Status.PURCHASED).order_by("updated_at"),
+                    PurchaseSerializer,
+                ),
+                "overdue_loans": [loan_preview(loan, today, include_borrower=True) for loan in overdue],
+                "overdue_loans_count": overdue_count,
                 "calibration_due": [
                     {**EquipmentBriefSerializer(device).data, "calibration_due": device.calibration_due}
-                    for device in calibration[:LIMIT]
+                    for device in calibration
                 ],
-                "calibration_due_count": calibration.count(),
-                "expiring_batches": list(expiring_batches),
-                "equipment_to_check": EquipmentBriefSerializer(to_check.order_by("code")[:LIMIT], many=True).data,
-                "low_stock": ConsumableSerializer(low_stock[:LIMIT], many=True).data,
+                "calibration_due_count": calibration_count,
+                "expiring_batches": [
+                    {"id": b.id, "batch_no": b.batch_no, "expires_on": b.expires_on, "stock": b.stock,
+                     "consumable__name": b.item_name}
+                    for b in expiring_batches
+                ],
+                "expiring_batches_count": expiring_count,
+                **preview("equipment_to_check", to_check.order_by("code"), EquipmentBriefSerializer),
+                **preview("low_stock", low_stock, ConsumableSerializer),
             }
         return Response(data)

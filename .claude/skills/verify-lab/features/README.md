@@ -79,6 +79,12 @@
 
 2026-11-23 在 issue #48 B8/U1/U3 分支（`fix/issue-48-b8-u1-u3`）上走过：equipment 的 `mobile`、`booking-link`；achievements `phone-title`；meetings `not-found` 和行动项手机卡片；consumables 到期文字；reports `reports-week-fixed`、`reports-feedback-guard`；system `mail-unsaved`；login `login-wrong`（重开不留红字）、`login-first-change`（连点只发一次）；knowledge 菜单清掉设备筛选；phone `phone-two-tags`；首页图标在 375 / 490px 不出卡片。证据在 `backend/var/verify-evidence/2026-11-23-issue48-b8/`。
 
+### 工作台预览验证
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [workbench.md](./workbench.md) | 超过 20 条的待办和预约、名单人数、角色范围 | 2026-12-14，`feat/workbench-preview-counts`，320、390、1440 宽 |
+
 2026-11-23 在 issue #48 其余提案分支（`feat/issue-48-rest`）上走过：procurement、reimbursements、consumables 的采购到货链（入库、登记为设备、发起报销、低库存发起采购、批量交财务）；consumables 标签扫码领用和流水；equipment 提前结束、预约列表、"登记本次使用"；meetings 导师新建、带入行动项、行动项标签页；reports 提醒未交的人；project-tasks 资产标签页、成员写进展、看板按负责人筛选；datasets 拖入上传（合成 drop 事件）；experiments 关联数据集按编号远程搜索；工作台新待办。证据和没走的部分在 `backend/var/verify-evidence/2026-11-23-issue48-rest/README.md`。
 
 | 文件 | 内容 | 实际走通 |

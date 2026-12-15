@@ -153,3 +153,51 @@ it('reminds a student manager of the weekly report and links new kinds to their 
   expect(wrapper.text()).toContain('组里有 2 个任务已逾期')
   wrapper.unmount()
 })
+
+it.each([
+  [20, '20 件事等你处理', '全部 20 条'],
+  [23, '23 件事等你处理', '全部 23 条'],
+  [undefined, '至少 20 件事等你处理', '查看全部（至少 20 条）'],
+] as const)('shows the actual total when the server sends %s', async (count, summary, more) => {
+  const equipment = Array.from({ length: 20 }, (_, id) => ({
+    id, code: `E-${id}`, name: '测试仪器', status: 'needs_check' as const,
+  }))
+  const { global } = await setup('/', {
+    ...base,
+    manager: {
+      equipment_to_check: equipment, equipment_to_check_count: count, low_stock: [],
+      pending_signups: [], to_purchase: [], to_receive: [], overdue_loans: [], overdue_loans_count: 0,
+      calibration_due: [], calibration_due_count: 0,
+    },
+  })
+  const wrapper = mount(WorkbenchView, { global })
+  await flushPromises()
+  expect(wrapper.text()).toContain(summary)
+  expect(wrapper.get('a[href="/equipment?status=needs_check"]').text()).toContain(more)
+  expect(wrapper.findAll('a[href^="/equipment/"]')).toHaveLength(5)
+  wrapper.unmount()
+})
+
+it('keeps the missing report list as one todo with a visible headcount', async () => {
+  const people = Array.from({ length: 20 }, (_, id) => ({ id, name: `同学${id}` }))
+  const bookings = people.map((user, id) => ({
+    id, user, kind: 'use' as const, purpose: '', report: null, project: null, created_at: '', cancelled_at: null,
+    equipment: { id, code: `E-${id}`, name: '测试仪器', status: 'available' as const },
+    start_at: '2026-11-16T01:00:00Z', end_at: '2026-11-16T02:00:00Z', planned_end_at: null,
+  }))
+  const { global } = await setup('/', {
+    ...base, my: { ...base.my, upcoming_bookings: bookings, upcoming_bookings_count: 24 },
+    supervisor: {
+      week_start: '2026-11-16', pending_reviews: [], purchases_to_review: [],
+      missing_reports: people, missing_reports_count: 22,
+    },
+  })
+  const wrapper = mount(WorkbenchView, { global })
+  await flushPromises()
+  expect(wrapper.text()).toContain('1 件事等你处理 · 接下来 24 个预约')
+  expect(wrapper.text()).toContain('这里只列出最近 20 个预约')
+  const names = wrapper.get('a[href="/reports?tab=missing&week=2026-11-16"]').text()
+  expect(names).toContain('22 人 · 同学0、同学1、同学2等')
+  expect(names).not.toContain('同学3')
+  wrapper.unmount()
+})
