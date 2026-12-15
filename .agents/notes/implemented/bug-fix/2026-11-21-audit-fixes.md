@@ -18,7 +18,7 @@ Status: implemented
   - 对外的 80/443 上 `/admin/` 返回 404。后台和它的静态文件改由 Nginx 的另一个 server（`listen 8081`，`infra/nginx.admin.inc`）提供，HTTP 配置和 HTTPS 模板里都有；Compose 只把它发布在宿主机的 `127.0.0.1:${ADMIN_PORT:-8091}`。运维在服务器上打开，或用 `ssh -L 8091:127.0.0.1:8091` 隧道。后台登录仍保留 Nginx 的限速。
   - 这个端口转给 Django 的 Host 带端口（`$http_host`），Django 按浏览器的 Origin 核对 CSRF；`ALLOWED_HOSTS` 总是加上 `localhost`、`127.0.0.1`。
   - 后台也要求先改初始密码：`admin.site.has_permission` 在 `must_change_password` 时返回假，登录后回到登录页。
-- **磁盘余量**：`core.disk.DiskSpaceGuard` 排在上传处理器第一位，在接收文件之前比较"上传暂存目录和附件目录所在磁盘中较小的剩余空间"减去请求体大小，低于 `MIN_FREE_DISK`（10 GB）就返回 507 `insufficient_storage`"服务器磁盘剩余空间不足，暂时不能上传，请联系运维"。所有上传接口一样。`/api/system/storage-status/` 增加 `disk_free`、`disk_low`，余量不足计入 `attention`，"存储与备份"页显示剩余空间和"不足，已暂停上传"。
+- **磁盘余量**：`core.disk.DiskSpaceGuard` 排在上传处理器第一位，[遇到第一个文件才检查一次](./2026-12-15-disk-guard-multipart.md)，比较"上传暂存目录和附件目录所在磁盘中较小的剩余空间"减去请求体大小，低于 `MIN_FREE_DISK`（10 GB）就返回 507 `insufficient_storage`"服务器磁盘剩余空间不足，暂时不能上传，请联系运维"。所有上传接口一样。`/api/system/storage-status/` 增加 `disk_free`、`disk_low`，余量不足计入 `attention`，"存储与备份"页显示剩余空间和"不足，已暂停上传"。
 - **小问题**：
   - Compose 给 db、backend、web 设 `json-file` 日志，每个容器最多 5 个 10 MB 文件。
   - `update.sh` 在新版本开始启动前收到 HUP 时和 INT、TERM 一样以 129 退出并恢复原站；通过 SSH 且不在 tmux / screen 里运行时，开头提示一次。README 写明要在 tmux / screen 里运行。

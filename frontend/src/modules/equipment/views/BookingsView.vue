@@ -11,6 +11,7 @@ import type { CalendarOptions, DatesSetArg, EventInput, EventSourceFuncArg } fro
 import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import { bookingsApi, equipmentApi } from '../api'
 import { projectsApi } from '@/modules/projects/api'
+import { ApiError } from '@/api/client'
 import type { Booking, Condition } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useAuthStore } from '@/stores/auth'
@@ -255,13 +256,16 @@ async function endNow() {
 async function submitReport() {
   const b = detail.value
   if (!b || reportPhotoBusy.value) return
+  reportErrors.clear()
   busy.value = true
   try {
     detail.value = await bookingsApi.report(b.id, { ...reportForm })
     ElMessage.success(reportForm.condition === 'abnormal' ? '已登记异常，设备转为待检查，管理员会收到提醒' : '已登记')
     refresh()
   } catch (e) {
-    reportErrors.handle(e)
+    if (e instanceof ApiError && e.body.code === 'insufficient_storage' && reportForm.photo) {
+      ElMessage.error('服务器磁盘剩余空间不足，移除照片后仍可登记使用结果')
+    } else reportErrors.handle(e)
   } finally {
     busy.value = false
   }
