@@ -38,6 +38,8 @@ const record = ref<Experiment | null>(null)
 const copiedFrom = ref<Experiment | null>(null)
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
 const loading = ref(false)
+// While a save is out the form is read-only: its answer fills the form again, and text typed meanwhile would be lost
+// (a first upload saves a new record by itself, so the owner may well be typing).
 const saving = ref(false)
 const historyOpen = ref(false)
 const paramsEditor = ref<InstanceType<typeof ParamsEditor>>()
@@ -353,7 +355,7 @@ else prefillFromQuery()
       <el-alert v-if="readonlyHint" :title="readonlyHint" type="info" :closable="false" class="notice" />
       <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
       <template v-if="record || isNew">
-        <el-form class="form-page" :disabled="!editable" label-position="top">
+        <el-form class="form-page" :disabled="!editable || saving" label-position="top">
           <div class="form-grid">
             <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
               <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
@@ -384,7 +386,7 @@ else prefillFromQuery()
             </el-form-item>
           </div>
           <el-form-item label="实验参数" :error="errors.fe('params')">
-            <ParamsEditor ref="paramsEditor" v-model="form.params" :disabled="!editable" />
+            <ParamsEditor ref="paramsEditor" v-model="form.params" :disabled="!editable || saving" />
           </el-form-item>
           <el-form-item label="步骤与现场记录" :error="errors.fe('steps')">
             <el-input v-model="form.steps" type="textarea" :autosize="{ minRows: 6 }" />
@@ -397,6 +399,7 @@ else prefillFromQuery()
           <div class="section-title">现场照片 / 现象附图</div>
           <AttachmentList
             ref="photoList"
+            :hold="submitting"
             :attachments="record?.photos ?? []"
             :upload="editable ? uploadPhoto : undefined"
             :can-delete="() => editable"

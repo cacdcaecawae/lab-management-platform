@@ -3,17 +3,20 @@ included): the record, its files and photos. Drafts and records without a projec
 group's advisors; nobody but the owner writes."""
 
 import datetime
+import io
+import zipfile
 
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from conftest import make_user
+from datasets.versions import pin_versions
 from projects.models import Project
 from reports.models import WeeklyReport
-from research.models import Experiment, ExperimentPhoto, RecordStatus
+from research.models import Experiment, ExperimentPhoto, ProcessingRun, RecordStatus
 
-from .factories import add_file, make_experiment, make_run
+from .factories import add_file, make_dataset, make_experiment, make_run
 
 pytestmark = pytest.mark.django_db
 
@@ -24,22 +27,26 @@ def resource(request):
 
 
 def submitted(record):
-    type(record).objects.filter(pk=record.pk).update(status=RecordStatus.SUBMITTED)
+    """As the submit endpoint leaves a record: submitted, with the versions of the files it cites pinned."""
+    pins = pin_versions(record.cited_datasets(), record.owner)
+    type(record).objects.filter(pk=record.pk).update(status=RecordStatus.SUBMITTED, data_versions=pins)
     return record
-
-
-@pytest.fixture
-def shared(resource, student_a, project):
-    """student_a's submitted record of `project` (members student_a, student_b)."""
-    return submitted((make_experiment if resource == "experiments" else make_run)(student_a, project))
 
 
 def own_files(record):
     return record.dataset if isinstance(record, Experiment) else record.output_dataset
 
 
+@pytest.fixture
+def shared(resource, student_a, project):
+    """student_a's submitted record of `project` (members student_a, student_b), with one file of its own."""
+    record = (make_experiment if resource == "experiments" else make_run)(student_a, project)
+    add_file(own_files(record))
+    return submitted(record)
+
+
 def test_project_members_read_a_submitted_record_and_its_files(api, resource, shared, student_b):
-    data_file = add_file(own_files(shared))
+    data_file = own_files(shared).files.get()
     client = api(student_b)
     assert client.get(f"/api/{resource}/{shared.pk}/").status_code == 200
     assert client.get(f"/api/{resource}/{shared.pk}/history/").status_code == 200
@@ -60,7 +67,7 @@ def test_project_members_do_not_write_it(api, resource, shared, student_b):
     assert client.post(f"{url}submit/").status_code == 403
     assert client.post(f"{url}return/", {"reason": "x"}, format="json").status_code == 403
     dataset = own_files(shared)
-    data_file = add_file(dataset)
+    data_file = dataset.files.get()
     response = client.post(f"/api/datasets/{dataset.pk}/files/", {"file": SimpleUploadedFile("x.csv", b"x")}, format="multipart")
     assert response.status_code == 403
     assert client.delete(f"/api/files/{data_file.pk}/").status_code == 403
@@ -143,3 +150,102 @@ def test_references_list_runs_and_reports_citing_the_experiment(api, student_a, 
     # student_b sees the shared run but not student_a's draft run or weekly report
     refs = api(student_b).get(url).json()
     assert [r["id"] for r in refs["runs"]] == [teammate.pk] and refs["reports"] == []
+
+
+def zip_names(response):
+    return sorted(zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))).namelist())
+
+
+def upload(client, dataset, name):
+    body = {"file": SimpleUploadedFile(name, name.encode())}
+    response = client.post(f"/api/datasets/{dataset.pk}/files/", body, format="multipart")
+    assert response.status_code == 201, response.json()
+    return response.json()[0]["id"]
+
+
+def test_a_file_added_through_a_private_copy_stays_private(api, student_a, student_b, advisor, project):
+    """A copied run shares its source's scripts. What the owner uploads through the copy is in no version that a record
+    shared with the source's project pins, so its members do not read it: list, file, preview, download, ZIP, version."""
+    source = make_run(student_a, project)
+    scripts = source.script_dataset
+    original = add_file(scripts, "original.py", b"print(1)\n")
+    owner, peer = api(student_a), api(student_b)
+    assert owner.post(f"/api/runs/{source.pk}/submit/").status_code == 200
+    body = {"title": "复制", "script_dataset_id": scripts.pk, "experiment_ids": [source.experiments.get().pk], "conclusion": "待定"}
+    copy = owner.post("/api/runs/", body, format="json").json()
+    assert copy["project"] is None and copy["script_dataset"]["id"] == scripts.pk
+    added = upload(owner, scripts, "draft-only.py")
+
+    files = f"/api/datasets/{scripts.pk}/files/"
+    assert peer.get(f"/api/runs/{copy['id']}/").status_code == 404
+    assert [f["id"] for f in peer.get(files).json()] == [original.pk]
+    for url in (f"/api/files/{added}/", f"/api/files/{added}/download/", f"/api/files/{added}/preview/"):
+        assert peer.get(url).status_code == 404, url
+    assert peer.get(f"/api/files/{original.pk}/download/").status_code == 200
+    assert zip_names(peer.get(f"/api/datasets/{scripts.pk}/download-zip/")) == ["original.py"]
+    # the owner and the group's advisor read every file
+    for client in (owner, api(advisor)):
+        assert len(client.get(files).json()) == 2
+        assert client.get(f"/api/files/{added}/download/").status_code == 200
+
+    # submitted without a project, the copy pins a version nobody else is shown
+    assert owner.post(f"/api/runs/{copy['id']}/submit/").status_code == 200
+    private = ProcessingRun.objects.get(pk=copy["id"]).data_versions[str(scripts.pk)]
+    assert len(owner.get(files, {"version": private}).json()) == 2
+    assert peer.get(files, {"version": private}).status_code == 404
+    assert peer.get(f"/api/datasets/{scripts.pk}/download-zip/", {"version": private}).status_code == 404
+    assert [f["id"] for f in peer.get(files).json()] == [original.pk]
+
+
+def test_a_later_submit_in_the_project_shares_what_was_added(api, student_a, student_b, project):
+    source = make_run(student_a, project)
+    scripts = source.script_dataset
+    add_file(scripts, "original.py", b"print(1)\n")
+    owner, peer = api(student_a), api(student_b)
+    assert owner.post(f"/api/runs/{source.pk}/submit/").status_code == 200
+    body = {"title": "复制", "project_id": project.pk, "script_dataset_id": scripts.pk,
+            "experiment_ids": [source.experiments.get().pk], "conclusion": "待定"}
+    copy = owner.post("/api/runs/", body, format="json").json()
+    added = upload(owner, scripts, "second.py")
+    assert peer.get(f"/api/files/{added}/download/").status_code == 404  # the copy is still a draft
+    assert owner.post(f"/api/runs/{copy['id']}/submit/").status_code == 200
+    assert peer.get(f"/api/files/{added}/download/").status_code == 200
+    assert zip_names(peer.get(f"/api/datasets/{scripts.pk}/download-zip/")) == ["original.py", "second.py"]
+
+
+def test_a_dataset_linked_by_older_records_shares_what_the_shared_one_pinned(api, student_a, student_b, project):
+    """Before records held their own files several of them could link one dataset: a file added to it after the
+    project's record was submitted is not that record's."""
+    data = make_dataset(student_a, project)
+    first = add_file(data, "a.csv")
+    final = make_experiment(student_a, project)
+    final.datasets.add(data)
+    make_experiment(student_a, None, title="另一个项目的草稿").datasets.add(data)
+    assert api(student_a).post(f"/api/experiments/{final.pk}/submit/").status_code == 200
+    later = add_file(data, "b.csv")
+    peer = api(student_b)
+    assert [f["id"] for f in peer.get(f"/api/datasets/{data.pk}/files/").json()] == [first.pk]
+    assert peer.get(f"/api/files/{later.pk}/download/").status_code == 404
+    assert len(api(student_a).get(f"/api/datasets/{data.pk}/files/").json()) == 2
+
+
+@pytest.mark.parametrize("in_project", [True, False])
+def test_a_teammates_run_pins_what_was_shared_of_the_data_it_cites(api, student_a, student_b, project, in_project):
+    """student_b cites student_a's shared experiment after student_a added a file to its raw data. The run pins the
+    files student_b reads: pinned whole, the run would hand the later file on to everyone who sees the run."""
+    experiment = make_experiment(student_a, project)
+    data = experiment.dataset
+    first = add_file(data, "a.csv")
+    assert api(student_a).post(f"/api/experiments/{experiment.pk}/submit/").status_code == 200
+    later = add_file(data, "b.csv")
+    peer = api(student_b)
+    body = {"title": "复现", "project_id": project.pk if in_project else None, "experiment_ids": [experiment.pk],
+            "method": "Origin 取峰值", "conclusion": "一致"}
+    run = peer.post("/api/runs/", body, format="json").json()
+    response = peer.post(f"/api/runs/{run['id']}/submit/")
+    assert response.status_code == 200, response.json()
+    pinned = response.json()["experiments"][0]["version"]
+    files = f"/api/datasets/{data.pk}/files/"
+    assert [f["id"] for f in peer.get(files, {"version": pinned}).json()] == [first.pk]  # their own run's version opens
+    assert [f["id"] for f in peer.get(files).json()] == [first.pk]
+    assert peer.get(f"/api/files/{later.pk}/download/").status_code == 404

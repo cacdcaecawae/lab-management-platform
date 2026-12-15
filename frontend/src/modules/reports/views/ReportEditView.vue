@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { replaceSavedEditor } from '@/router/saved-editor'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, useTemplateRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
@@ -33,7 +33,12 @@ const SECTIONS = [
 const record = ref<WeeklyReport | null>(null)
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
 const loading = ref(false)
+// While a save or a submit is out the form is read-only (its answer fills the form again: text typed meanwhile would
+// be lost) and no attachment is added or deleted (a submitted report refuses it).
 const saving = ref(false)
+// An attachment still going up would reach a submitted report and be refused: no submit or deletion until it is in.
+const fileList = useTemplateRef<InstanceType<typeof AttachmentList>>('fileList')
+const filesBusy = computed(() => !!fileList.value?.busy)
 const carrying = ref(false)
 const historyOpen = ref(false)
 const nextPendingId = ref<number | null>(null)
@@ -196,6 +201,7 @@ async function saveDraft() {
 }
 
 async function submit() {
+  if (filesBusy.value) return
   const r = await save()
   if (!r) return
   saving.value = true
@@ -330,9 +336,9 @@ if (route.params.id) load(Number(route.params.id))
           <el-button v-if="canWithdraw" :loading="saving" @click="withdraw">撤回修改</el-button>
           <template v-if="editable">
             <el-button v-if="isNew" :loading="carrying" @click="carryLastPlan">带入上周计划</el-button>
-            <el-button v-if="canDelete" type="danger" plain :loading="saving" @click="removeDraft">删除草稿</el-button>
+            <el-button v-if="canDelete" type="danger" plain :loading="saving" :disabled="filesBusy" @click="removeDraft">删除草稿</el-button>
             <el-button :loading="saving" @click="saveDraft">保存草稿</el-button>
-            <el-button type="primary" :loading="saving" @click="submit">
+            <el-button type="primary" :loading="saving" :disabled="filesBusy" @click="submit">
               {{ record?.status === 'needs_revision' ? '修改后重新提交' : '提交' }}
             </el-button>
           </template>
@@ -351,7 +357,7 @@ if (route.params.id) load(Number(route.params.id))
       </el-alert>
       <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
 
-      <el-form v-if="editable" class="form-page" label-position="top">
+      <el-form v-if="editable" class="form-page" label-position="top" :disabled="saving">
         <el-form-item label="周一日期" :error="errors.fe('week_start')" required>
           <el-date-picker
             v-model="form.week_start"
@@ -413,6 +419,8 @@ if (route.params.id) load(Number(route.params.id))
 
     <el-card v-if="record && (editable || record.files.length)" class="card" header="附图与附件">
       <AttachmentList
+        ref="fileList"
+        :hold="saving"
         :attachments="record.files"
         :with-kinds="false"
         accept=""

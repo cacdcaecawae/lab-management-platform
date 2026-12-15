@@ -6,7 +6,7 @@ import zipfile
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, ProtectedError, Q, Sum
-from django.http import FileResponse
+from django.http import FileResponse, Http404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
@@ -20,7 +20,7 @@ from core.permissions import IsActiveMember, IsOwnerOrReadOnly, scope_private, s
 from core.preview import preview_response
 
 from .models import DataFile, Dataset, DatasetSnapshot
-from .queries import scope_datasets
+from .queries import readable_files, scope_datasets, shared_versions
 from .serializers import DataFileSerializer, DatasetSerializer
 from .versions import lock_datasets, locked_file_ids
 
@@ -146,14 +146,18 @@ class DatasetViewSet(viewsets.ModelViewSet):
             raise Conflict("数据集刚被引用，不能删除", code="invalid_state") from None
 
     def _files_for_version(self, dataset, version_param):
+        """The files the user reads (the list and the ZIP): a project member gets the versions shared with them, and
+        a version not shared with them is as missing as one that does not exist."""
+        shared = shared_versions(self.request.user, dataset)  # None: the owner or an advisor, who read every file
         # Not dataset.files: that reuses the version prefetch, which loads only name + sha256.
-        files = DataFile.objects.filter(dataset=dataset).select_related("uploaded_by")
+        files = readable_files(dataset, shared).select_related("uploaded_by")
         if version_param:
             if "\x00" in version_param:  # PostgreSQL cannot compare it; no digest holds one anyway
                 raise NotFound("没有这个版本")
             # The file list of a version pinned by a submitted record.
-            snapshot = dataset.snapshots.filter(digest=version_param.strip().lower()).first()
-            if snapshot is None:
+            digest = version_param.strip().lower()
+            snapshot = dataset.snapshots.filter(digest=digest).first()
+            if snapshot is None or (shared is not None and digest not in shared):
                 raise NotFound("没有这个版本")
             files = files.filter(snapshots=snapshot)
         return files
@@ -261,6 +265,14 @@ class DataFileViewSet(mixins.RetrieveModelMixin, mixins.DestroyModelMixin, views
     def get_queryset(self):
         files = DataFile.objects.select_related("uploaded_by", "dataset")
         return scope_datasets(files, self.request.user, owner_field="dataset__owner", dataset_field="dataset_id")
+
+    def get_object(self):
+        """A project member opens, previews and downloads only the files of the versions shared with them."""
+        data_file = super().get_object()
+        shared = shared_versions(self.request.user, data_file.dataset)
+        if shared is not None and not data_file.snapshots.filter(digest__in=shared).exists():
+            raise Http404
+        return data_file
 
     def destroy(self, request, *args, **kwargs):
         """The owner takes back a mistaken upload. A file in a version that a submitted record pins stays (409)."""

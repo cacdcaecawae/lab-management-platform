@@ -51,7 +51,7 @@ ResearchGroup 1─* Consumable ─* StockTxn *─1 User (handler)   StockTxn *�
 
 - **外键删除策略**：指向用户、项目、数据集的外键一律 `PROTECT`。成员离组用 `is_active=False`，项目结束用 `status=closed`，科研数据不随人或项目删除。
 - **修改历史**：`django-simple-history`（`HistoricalRecords`）记录每次保存的字段快照和操作者（`HistoryRequestMiddleware` 自动取当前用户）。多对多关联的变化不进入历史快照（限制，见 [修改历史](../.agents/notes/implemented/architecture/2026-11-16-change-history.md)）。
-- **数据版本**：实验、处理记录、周报的 `data_versions` 存 `{数据集 id: 版本码}`，提交时写入，算法见 `datasets/versions.py`。处理记录引用实验时固定的是那条实验的原始数据。非草稿记录固定的版本里的文件不能删除（`versions.locked_file_ids`）。
+- **数据版本**：实验、处理记录、周报的 `data_versions` 存 `{数据集 id: 版本码}`，提交时写入，算法见 `datasets/versions.py`。处理记录引用实验时固定的是那条实验的原始数据和它早期关联的数据集；固定的是提交人读得到的文件（自己的数据集是全部，队友的是已共享的那些）。非草稿记录固定的版本里的文件不能删除（`versions.locked_file_ids`）。项目成员按这些固定的版本读文件（`queries.shared_versions`）。
 - **编号**：`code` 不入库，由 `created_at` 年份 + 主键生成（`EX-2026-0018`、`DS-…`、`RUN-…`）。
 - **数据范围**：个人数据通过 `owner__group_id` 判断所属课题组，不在每张表冗余 group 字段。
 - **实验记录的设备**：`equipment_item` 是指向台账的可空外键，`equipment` 文本保留为"设备说明"，用于台账外的设备和第一期的旧记录；没有做数据迁移。见 [第二期设备与耗材](../.agents/notes/implemented/feature/2026-11-17-phase2-equipment-and-consumables.md)。

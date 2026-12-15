@@ -104,14 +104,16 @@ class ExperimentSerializer(RecordSerializer):
 
 
 class CitedExperimentSerializer(serializers.ModelSerializer):
-    """An experiment a run cites. dataset_id is its raw data, whose version the run pins on submit."""
+    """An experiment a run cites. dataset_id is its raw data; datasets are the ones it linked before records held their
+    own files. The run pins the versions of them all on submit."""
 
     owner = UserBriefSerializer(read_only=True)
     dataset_id = serializers.IntegerField(read_only=True)
+    datasets = DatasetBriefSerializer(many=True, read_only=True)
 
     class Meta:
         model = Experiment
-        fields = ["id", "code", "title", "status", "owner", "dataset_id"]
+        fields = ["id", "code", "title", "status", "owner", "dataset_id", "datasets"]
 
 
 class ProcessingRunSerializer(RecordSerializer):
@@ -136,7 +138,7 @@ class ProcessingRunSerializer(RecordSerializer):
         read_only_fields = ["status", "submitted_at"]
 
     def to_representation(self, run):
-        fields = [("experiments", "dataset_id"), "inputs", "script_dataset", "output_dataset"]
+        fields = [("experiments", "dataset_id"), "experiments.datasets", "inputs", "script_dataset", "output_dataset"]
         return add_pinned_versions(super().to_representation(run), run, fields)
 
     def validate_script_dataset_id(self, dataset):

@@ -73,4 +73,27 @@ describe('ExperimentEditView', () => {
     expect(wrapper.text()).toContain('被引用处')
     expect(wrapper.text()).toContain('暂无引用') // the record itself is not listed as citing its own data
   })
+
+  it('keeps the form read-only while a save is out: its answer fills the form again', async () => {
+    const { wrapper, fetchMock } = await open('/experiments/new')
+    const saved = { ...shared, id: 8, owner: { id: 1, name: '学生甲' }, status: 'draft', submitted_at: null, steps: '第一段' }
+    let answer!: () => void
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') await new Promise<void>((resolve) => { answer = resolve })
+      const page = { count: 0, next: null, previous: null, results: [], experiments: [], runs: [], reports: [] }
+      const body = url.startsWith('/api/experiments/') ? saved : url.includes('/files/') ? [] : page
+      return new Response(JSON.stringify(body), { status: 200 })
+    })
+    const field = (label: string) => wrapper.findAll('.el-form-item').find((item) => item.element.querySelector('label')?.textContent === label)!
+    const steps = () => field('步骤与现场记录').find('textarea')
+    await field('实验名称').find('input').setValue('预紧力 C 组')
+    await steps().setValue('第一段')
+    await wrapper.findAll('button').find((b) => b.text() === '保存草稿')!.trigger('click')
+    await flushPromises() // the save is out (a first upload starts one the same way) and not answered yet
+    expect(steps().attributes('disabled')).toBe('') // nothing typed now could be overwritten by the answer
+    answer()
+    await flushPromises()
+    expect(steps().attributes('disabled')).toBeUndefined()
+    expect((steps().element as HTMLTextAreaElement).value).toBe('第一段')
+  })
 })

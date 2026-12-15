@@ -61,3 +61,23 @@ it('reports a rejected file, continues the batch and releases the controls', asy
   expect((input.element as HTMLInputElement).disabled).toBe(false)
   wrapper.unmount()
 })
+
+it('starts no upload or deletion while the page holds it for a submit', async () => {
+  const upload = vi.fn()
+  const photo = { id: 1, name: '现场.jpg', size: 3, uploaded_by: { id: 1, name: '学生甲' }, url: '/api/experiment-photos/1/file/', created_at: '2026-12-15T10:00:00+08:00' }
+  const wrapper = mount(AttachmentList, {
+    global: { plugins: [ElementPlus] },
+    props: { attachments: [photo], upload, remove: vi.fn(), canDelete: () => true, withKinds: false, hold: true },
+  })
+  const disabled = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)!.attributes('disabled')
+  expect([disabled('上传附件'), disabled('删除')]).toEqual(['', ''])
+  // a picker opened before the submit began returns its files now: they are not sent to a record being submitted
+  const input = wrapper.get('input[type=file]').element as HTMLInputElement
+  Object.defineProperty(input, 'files', { value: [new File([], 'late.jpg')] })
+  input.dispatchEvent(new Event('change'))
+  await flushPromises()
+  expect(upload).not.toHaveBeenCalled()
+  await wrapper.setProps({ hold: false })
+  expect([disabled('上传附件'), disabled('删除')]).toEqual([undefined, undefined])
+  wrapper.unmount()
+})

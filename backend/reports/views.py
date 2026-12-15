@@ -148,7 +148,7 @@ class WeeklyReportViewSet(viewsets.ModelViewSet):
                 raise Conflict("周报已提交，不能重复提交。", code="invalid_state")
             report.status = Status.SUBMITTED
             report.submitted_at = timezone.now()
-            report.data_versions = pin_versions(report.cited_datasets())
+            report.data_versions = pin_versions(report.cited_datasets(), report.owner)
             report.save()
             notify(report.owner.group_id, "有新的周报待反馈", f"/reports/{report.pk}", role="advisor",
                    exclude_ids=[report.owner_id], body=f"{report.owner.display_name} · {report.week_start} 这一周")

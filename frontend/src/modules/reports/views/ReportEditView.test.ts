@@ -5,6 +5,7 @@ import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { reportsApi } from '@/modules/reports/api'
 import type { Me, WeeklyReport } from '@/api/types'
 import ReportEditView from './ReportEditView.vue'
 
@@ -239,6 +240,24 @@ describe('ReportEditView owner tools', () => {
     expect(wrapper.find('form').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('撤回修改')
     confirm.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('holds the submit while an attachment is still going up', async () => {
+    const draft = { ...report, owner: { id: 2, name: '陈同学' }, status: 'draft', submitted_at: null }
+    const { wrapper, fetchMock } = await mountAsOwner('/r/8', (url) => (url === '/api/reports/8/' ? draft : undefined))
+    const upload = vi.spyOn(reportsApi, 'upload').mockReturnValue(new Promise(() => {})) // still going up
+    const input = wrapper.get('input[type=file]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['x'], '曲线.png')] })
+    await input.trigger('change')
+    expect(upload).toHaveBeenCalledOnce()
+    // submitted now, the report would refuse the attachment when it arrives and say 周报已提交 without it
+    const submit = wrapper.findAll('button').find((b) => b.text() === '提交')!
+    expect(submit.attributes('disabled')).toBe('')
+    await submit.trigger('click')
+    await flushPromises()
+    expect(fetchMock.mock.calls.some(([url]) => url.includes('/submit/'))).toBe(false)
+    upload.mockRestore()
     wrapper.unmount()
   })
 })

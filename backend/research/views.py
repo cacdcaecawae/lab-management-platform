@@ -127,7 +127,7 @@ class RecordViewSet(viewsets.ModelViewSet):
                 raise ValidationError(errors)
             obj.status = RecordStatus.SUBMITTED
             obj.submitted_at = timezone.now()
-            obj.data_versions = pin_versions(cited)
+            obj.data_versions = pin_versions(cited, obj.owner)
             obj.save()
         return Response(self.get_serializer(obj).data)
 
@@ -248,7 +248,7 @@ class ProcessingRunViewSet(RecordViewSet):
     code_prefix, ordering_fields = "RUN", ["updated_at"]
     queryset = ProcessingRun.objects.select_related(
         "owner", "project", "script_dataset", "output_dataset"
-    ).prefetch_related("inputs", Prefetch("experiments", Experiment.objects.select_related("owner")))
+    ).prefetch_related("inputs", Prefetch("experiments", Experiment.objects.select_related("owner").prefetch_related("datasets")))
     serializer_class = ProcessingRunSerializer
 
     def perform_create(self, serializer):

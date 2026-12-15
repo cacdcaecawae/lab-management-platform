@@ -42,7 +42,7 @@ Status: implemented
 ### 项目内共享（P1-3）
 
 - `core.permissions.scope_research`：在 `scope_private`（本人 / 本组导师）之外，加上"项目是本组的、自己是当前成员或负责人"的项目里**已提交**的记录。用子查询，避免成员表的连接把一条记录重复成多行。实验、数据处理的列表、详情、历史、照片和"可引用的实验"（`CitableExperimentField`）都用它。
-- `datasets/queries.py` 的 `scope_datasets`：数据集和文件在本人 / 导师之外，持有它的记录（`raw_of`、早期的 `experiments`、`script_of_runs`、`produced_by_runs`、早期的 `used_by_runs`）被共享时也可见。数据集页、文件列表、ZIP、预览、下载、被引用处都用它。
+- `datasets/queries.py` 的 `scope_datasets`：数据集和文件在本人 / 导师之外，持有它的记录（`raw_of`、早期的 `experiments`、`script_of_runs`、`produced_by_runs`、早期的 `used_by_runs`）被共享时也可见。数据集页、文件列表、ZIP、预览、下载、被引用处都用它。看得到数据集的项目成员读哪些文件，2026-12-15 起按"他看得到的已提交记录固定的版本"算（`shared_versions`），见[项目成员只读提交时固定的文件](../bug-fix/2026-12-15-shared-files-and-upload-races.md)。
 - 写操作仍然只有本人，退回仍然只有导师；共享给项目成员的是只读。
 - 一条数据处理引用了别的项目的实验时，能看这条数据处理的人看到被引用实验的编号和名称，打开它仍按那条实验自己的范围。
 - 提交数据处理时，引用的实验必须仍看得到（例如队友的实验被退回后就不能再固定它），提示里写明是哪条。草稿已经引用的实验之后变得看不到时，草稿仍能保存（页面提交前先保存，`CitableExperimentField` 保留已引用的）；新加的引用必须看得到。
@@ -98,7 +98,7 @@ PR #60 的评审意见和合并前复查里确认的问题，都在合并前修�
   - 锁定判断每次删除查 3 张表的 `data_versions`（`has_key`，没有索引）；记录到几万条时给 `data_versions` 加 GIN 索引。
   - 共享看项目当前成员：移出项目就看不到；不跨课题组。
   - 全站搜索、存储用量还没跟上（属于 P5 的 `workbench`）。
-  - 复制的数据处理和原记录共用脚本：在其中一条追加脚本，另一条也看得到。
+  - 复制的数据处理和原记录共用脚本：在其中一条追加脚本，本人在另一条也看得到；项目成员只看到已提交记录固定的那些（见[项目成员只读提交时固定的文件](../bug-fix/2026-12-15-shared-files-and-upload-races.md)）。
 
 ## Verification
 

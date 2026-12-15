@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Upload } from '@element-plus/icons-vue'
 import type { DataFile } from '@/api/types'
@@ -125,11 +125,14 @@ async function upload(picked: DroppedFile[]) {
   if (!id) return
   const names = picked.map(({ file, path }) => path || file.name)
   const earlier = failed.value.filter((q) => !names.includes(q.name)) // a file picked again is a retry
-  queue.value = [...earlier, ...names.map((name): Item => ({ name, progress: 0, status: 'waiting', error: '' }))]
+  // Each file holds its own entry, not a place in the list: dismissing an earlier failure meanwhile shortens the list,
+  // and the batch's last place would then be empty (that file was never sent, and the submit went on without it).
+  const items = names.map((name) => reactive<Item>({ name, progress: 0, status: 'waiting', error: '' }))
+  queue.value = [...earlier, ...items]
   uploading.value = true
   let sent = 0
   for (const [i, { file, path }] of picked.entries()) {
-    const item = queue.value[earlier.length + i]!
+    const item = items[i]!
     step.value = { at: i + 1, of: picked.length }
     item.status = 'uploading'
     try {
