@@ -6,7 +6,6 @@ from django.db.models.functions import TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.utils.dateparse import parse_date
 from django.utils.http import content_disposition_header
 from openpyxl import Workbook
 from rest_framework import mixins, status, viewsets
@@ -23,7 +22,7 @@ from core.files import delete_on_commit, download
 from core.filters import Ordering, Search, equal
 from core.history import serialize_history
 from core.notifications import notify as notify_group
-from core.params import plain_int
+from core.params import day_param, plain_int
 from core.permissions import IsActiveMember, IsFinance, IsManager, is_approver, is_manager, scope_finance, scope_group
 
 from .mail import notify, send_finance_reminder
@@ -438,13 +437,7 @@ def filter_reimbursements(queryset, params):
             raise ValidationError({"month": ["格式为 YYYY-MM"]})
         queryset = queryset.filter(occurred_on__year=int(match[1]), occurred_on__month=int(match[2]))
     for name, lookup in (("from", "occurred_on__gte"), ("to", "occurred_on__lte")):
-        if params.get(name):
-            try:
-                day = parse_date(params[name])
-            except ValueError:
-                day = None
-            if day is None:
-                raise ValidationError({name: ["格式为 YYYY-MM-DD"]})
+        if day := day_param(params, name):
             queryset = queryset.filter(**{lookup: day})
     if params.get("no_invoice") == "1":  # nothing to hand to finance yet
         queryset = queryset.exclude(Exists(Attachment.objects.filter(reimbursement=OuterRef("pk"), kind=Attachment.Kind.INVOICE)))
