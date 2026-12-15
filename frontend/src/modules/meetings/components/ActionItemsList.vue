@@ -22,7 +22,7 @@ const saving = reactive(new Set<number>())
 const members = useOptions(() => membersApi.list({ page_size: 100 }))
 const today = labDate()
 const late = (a: MyActionItem) => !a.done_at && !!a.due_date && a.due_date < today
-const canToggle = (a: MyActionItem) => !a.carried_to && (a.owner.id === auth.user?.id || auth.isManager)
+const canToggle = (a: MyActionItem) => !a.carried_to && (a.owner.id === auth.user?.id || auth.isSupervisor)
 
 async function toggle(a: MyActionItem, done: boolean) {
   if (saving.has(a.id)) return
@@ -39,7 +39,7 @@ async function toggle(a: MyActionItem, done: boolean) {
     }
     await load()
   } catch (e) {
-    if (e instanceof ApiError && e.status === 403) ElMessage.error('只有负责人和管理员可以修改完成状态')
+    if (e instanceof ApiError && e.status === 403) ElMessage.error('只有负责人、导师和管理员可以修改完成状态')
     else showError(e)
   } finally {
     saving.delete(a.id)
