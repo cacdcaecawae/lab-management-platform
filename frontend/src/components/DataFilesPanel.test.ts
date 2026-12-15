@@ -115,3 +115,30 @@ it('is busy from the pick until the whole batch is up, and counts what failed', 
   expect(w.vm.busy).toBe(false)
   expect(w.vm.failed).toBe(1)
 })
+
+it('starts no upload while the page holds it for a submit', async () => {
+  const api = fakeApi([])
+  const w = await render({ datasetId: 5, api, editable: true, hold: true })
+  expect(w.findAll('button').find((b) => b.text() === '上传文件')!.attributes('disabled')).toBeDefined()
+  const input = w.find('input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: [new File(['x'], 'late.csv')] })
+  await input.trigger('change')
+  await flushPromises()
+  expect(api.upload).not.toHaveBeenCalled()
+})
+
+it('drops a slower answer for a version no longer on screen', async () => {
+  const both = [file(1, '01.csv'), file(2, '02.csv')]
+  const api = fakeApi(both)
+  let answerA!: (pinned: DataFile[]) => void
+  api.files.mockImplementation((_id: number, version?: string) =>
+    version === 'a'.repeat(64) ? new Promise<DataFile[]>((resolve) => { answerA = resolve }) : Promise.resolve(both))
+  const w = await render({ datasetId: 5, api, editable: false, version: 'a'.repeat(64) })
+  await w.setProps({ version: 'b'.repeat(64) }) // version b pinned both files
+  await flushPromises()
+  answerA([file(1, '01.csv')]) // version a, late: it pinned 01.csv only
+  await flushPromises()
+  // the rows, not the card's note (which names the tag): no file is marked as added after version b
+  expect(w.findAll('.el-table__body tr').filter((row) => row.text().includes('提交后新增'))).toHaveLength(0)
+  expect(w.findAll('.el-table__body tr').length).toBeGreaterThan(0)
+})

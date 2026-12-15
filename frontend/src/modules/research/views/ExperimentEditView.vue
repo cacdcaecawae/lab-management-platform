@@ -192,18 +192,23 @@ async function saveDraft() {
   if (await save()) ElMessage.success('草稿已保存')
 }
 
+// From the click to the answer the file panels start no upload: the submit pins the files as they are then.
+const submitting = ref(false)
 async function submit() {
-  if (filesBusy.value || !(await confirmFailedUploads(rawFiles.value?.failed ?? 0))) return
-  const r = await save()
-  if (!r) return
-  saving.value = true
+  if (submitting.value || filesBusy.value) return
+  submitting.value = true
   try {
+    if (!(await confirmFailedUploads(rawFiles.value?.failed ?? 0))) return
+    const r = await save()
+    if (!r) return
+    saving.value = true
     fill(await experimentsApi.submit(r.id))
     ElMessage.success('已提交，记录已锁定')
   } catch (e) {
     errors.handle(e)
   } finally {
     saving.value = false
+    submitting.value = false
   }
 }
 
@@ -415,6 +420,7 @@ else prefillFromQuery()
     <el-card v-if="record || isNew" class="card" header="原始数据">
       <DataFilesPanel
         ref="rawFiles"
+        :hold="submitting"
         :dataset-id="record?.dataset?.id ?? null"
         :api="filesApi"
         :editable="isOwner"

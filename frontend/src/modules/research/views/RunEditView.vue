@@ -192,18 +192,23 @@ async function saveDraft() {
   if (await save()) ElMessage.success('草稿已保存')
 }
 
+// From the click to the answer the file panels start no upload: the submit pins the files as they are then.
+const submitting = ref(false)
 async function submit() {
-  if (filesBusy.value || !(await confirmFailedUploads((scriptFiles.value?.failed ?? 0) + (resultFiles.value?.failed ?? 0)))) return
-  const r = await save()
-  if (!r) return
-  saving.value = true
+  if (submitting.value || filesBusy.value) return
+  submitting.value = true
   try {
+    if (!(await confirmFailedUploads((scriptFiles.value?.failed ?? 0) + (resultFiles.value?.failed ?? 0)))) return
+    const r = await save()
+    if (!r) return
+    saving.value = true
     fill(await runsApi.submit(r.id))
     ElMessage.success('已提交，记录已锁定')
   } catch (e) {
     errors.handle(e) // reproducibility check: errors name what is missing
   } finally {
     saving.value = false
+    submitting.value = false
   }
 }
 
@@ -358,6 +363,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <div v-if="scriptError" class="field-error">{{ scriptError }}</div>
       <DataFilesPanel
         ref="scriptFiles"
+        :hold="submitting"
         title="脚本文件"
         :dataset-id="record?.script_dataset?.id ?? null"
         :api="filesApi"
@@ -393,6 +399,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <div v-if="errors.fe('results')" class="field-error">{{ errors.fe('results') }}</div>
       <DataFilesPanel
         ref="resultFiles"
+        :hold="submitting"
         title="结果文件"
         :dataset-id="record?.output_dataset?.id ?? null"
         :api="filesApi"

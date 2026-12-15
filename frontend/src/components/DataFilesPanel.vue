@@ -34,8 +34,10 @@ const props = withDefaults(
     zip?: boolean
     // a record not saved yet: save it first and give its dataset id (null when saving failed)
     prepare?: () => Promise<number | null>
+    // the page is submitting the record: no upload starts meanwhile (the submit pins the files as they are)
+    hold?: boolean
   }>(),
-  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined },
+  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false },
 )
 const emit = defineEmits<{ changed: [count: number] }>()
 
@@ -48,6 +50,7 @@ const addedSince = computed(() => !!pinnedIds.value && files.value.some((f) => !
 
 async function load() {
   const id = props.datasetId
+  const version = props.version
   if (!id) {
     files.value = []
     pinnedIds.value = null
@@ -55,8 +58,8 @@ async function load() {
   }
   loading.value = true
   try {
-    const [all, pinned] = await Promise.all([props.api.files(id), props.version ? props.api.files(id, props.version) : null])
-    if (id !== props.datasetId) return // another record opened meanwhile
+    const [all, pinned] = await Promise.all([props.api.files(id), version ? props.api.files(id, version) : null])
+    if (id !== props.datasetId || version !== props.version) return // another record or version opened meanwhile
     files.value = all
     pinnedIds.value = pinned && new Set(pinned.map((f) => f.id))
   } catch (e) {
@@ -105,7 +108,7 @@ function onDrop(e: DragEvent) {
 }
 
 async function batch(list: () => Promise<DroppedFile[]>) {
-  if (busy.value) return
+  if (busy.value || props.hold) return
   busy.value = true
   try {
     await upload(await list())
@@ -177,7 +180,7 @@ function openPreview(row: DataFile) {
   <section
     class="data-files"
     :class="{ dropping: dragging }"
-    @dragover.prevent="dragging = editable && !busy"
+    @dragover.prevent="dragging = editable && !busy && !hold"
     @dragleave.self="dragging = false"
     @drop.prevent="onDrop"
   >
@@ -196,7 +199,7 @@ function openPreview(row: DataFile) {
       </template>
       <template v-if="editable">
         <input ref="picker" type="file" multiple hidden @change="onPick" />
-        <el-button :icon="Upload" :loading="busy" @click="picker?.click()">上传文件</el-button>
+        <el-button :icon="Upload" :loading="busy" :disabled="hold" @click="picker?.click()">上传文件</el-button>
       </template>
     </div>
     <div v-if="version" class="muted pinned">
