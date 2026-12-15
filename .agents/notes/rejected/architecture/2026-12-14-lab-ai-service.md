@@ -1,8 +1,10 @@
-# Agent Note: 组内 AI 对话、机构采购与按人计量（待确认）
+# Agent Note: 先建站内 AI 对话的备选方案与采购比较
 
-Status: proposed
+Status: rejected — 本轮优先让成员从本机 Codex 使用组内 Magpie，网页对话、周报和知识库留待以后评估。
 
 ## Problem
+
+当前方案见[独立的 Phase 工作间与 Magpie](../../proposed/architecture/2026-12-15-phase-codex-magpie.md)。下文保留原来的[采购比较](#alternatives-considered)和网页场景。这里的直连方式、对话留存和费用算例只针对网页方案，不用于估算本机 Codex 的开销。
 
 课题组希望成员登录 Phase 就能对话、整理自己的材料，老师统一采购并逐人看用量。个人订阅的额度属于服务账号，几个人共用后很难判断是谁花了多少。站点、可选计算节点和成员分处不同地区，还要分别确认机构资格、使用地区和材料能否离开学校批准的范围。
 
