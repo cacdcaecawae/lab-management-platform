@@ -24,12 +24,19 @@ def free_bytes():
 
 
 class DiskSpaceGuard(FileUploadHandler):
-    """First upload handler: refuses a body that would leave less than MIN_FREE_DISK, before any of it is spooled."""
+    """Check the whole request once, before the first file is spooled. Multipart forms can be text only."""
 
     def handle_raw_input(self, input_data, META, content_length, boundary, encoding=None):
+        self.request_size = content_length  # a file part's own Content-Length is optional
+
+    def new_file(self, *args, **kwargs):
+        super().new_file(*args, **kwargs)
+        if self.request_size is None:
+            return
         free = free_bytes()
-        if free is not None and free - content_length < settings.MIN_FREE_DISK:
+        if free is not None and free - self.request_size < settings.MIN_FREE_DISK:
             raise InsufficientStorage()
+        self.request_size = None
 
     def receive_data_chunk(self, raw_data, start):
         return raw_data  # the next handler stores it

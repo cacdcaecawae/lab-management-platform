@@ -35,7 +35,7 @@
 | 409 | `conflict` / `file_exists` / `invalid_state` / `stale_status` / `stale` / `not_configured` | 唯一性冲突、文件已存在、当前状态不允许该操作、设备状态在编辑期间被他人改过、采购申请在审批人打开后变了、财务邮箱或发信邮箱没配置 |
 | 502 | `mail_failed` | 手动发送财务提醒或测试邮件时 SMTP 出错，`message` 带上服务器给的原因 |
 | 413 | `file_too_large` | 超过 `MAX_UPLOAD_SIZE` |
-| 507 | `insufficient_storage` | 上传后服务器剩余空间会低于 10 GB（`MIN_FREE_DISK`），在接收文件之前就拒绝，所有上传接口都一样 |
+| 507 | `insufficient_storage` | 遇到首个文件时，用整批请求大小估算上传后余量，低于 10 GB（`MIN_FREE_DISK`）时拒绝整批。纯文字 multipart 表单不触发，例如不带照片的设备使用登记 |
 | 429 | `throttled` | 登录限速：同一账号从同一来源地址每分钟最多 5 次，不锁定账号（计数不是原子的，同一瞬间的大量并发请求能多过几次）；硬上限是 Nginx 按 IP 每分钟 60 次（非 JSON 响应） |
 
 后端抛 `core.exceptions.Conflict(detail, code=...)` 得到 409。

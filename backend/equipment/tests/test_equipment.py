@@ -285,6 +285,21 @@ def test_abnormal_report_marks_equipment_for_check(api, student_a, manager, scop
     assert [e["code"] for e in dash["manager"]["equipment_to_check"]] == ["UT-001"]
 
 
+def test_low_disk_space_allows_reporting_an_issue_after_removing_the_photo(settings, api, student_a, scope):
+    settings.MIN_FREE_DISK = 10**18
+    booking = book(scope, student_a, -2)
+    client = api(student_a)
+    issue = {"condition": "abnormal", "description": "温控异常"}
+    photo = SimpleUploadedFile("issue.jpg", b"\xff\xd8fake-jpeg", content_type="image/jpeg")
+
+    assert report(client, booking, **issue, photo=photo).status_code == 507
+    assert not UsageReport.objects.filter(booking=booking).exists()
+    assert report(client, booking, **issue).status_code == 201
+    scope.refresh_from_db()
+    assert scope.status == "needs_check"
+    assert api(student_a).post("/api/bookings/", booking_body(scope)).status_code == 409
+
+
 def test_report_rules(api, student_a, student_b, manager, scope):
     future = book(scope, student_a, 2)
     assert report(api(student_a), future).status_code == 409

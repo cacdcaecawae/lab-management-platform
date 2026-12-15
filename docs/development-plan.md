@@ -224,7 +224,7 @@ AI 额度与 Magpie 对接；团队培养与毕业交接；分片上传与断点
   - 全项目审计（[笔记](../.agents/notes/implemented/bug-fix/2026-11-21-audit-fixes.md)）：
     - 更新前做的快照当晚就被清理掉，改为保留 14 天；
     - `/admin/` 在公网端口能打开，改为只开在本机 127.0.0.1:8091，且要先改初始密码；
-    - 磁盘快满时还能上传，改为剩余不到 10 GB 就拒绝；
+    - 上传后余量不足 10 GB 时拒绝整批文件，[没有照片时仍可登记使用结果](../.agents/notes/implemented/bug-fix/2026-12-15-disk-guard-multipart.md)。
     - 容器日志不限大小，改为限量；
     - SSH 断开时 `update.sh` 不清理，改为和 Ctrl-C 一样处理。
 - **v0.1.3**（2026-11-21，界面统一，[笔记](../.agents/notes/implemented/architecture/2026-11-21-frontend-shared-ui.md)）
