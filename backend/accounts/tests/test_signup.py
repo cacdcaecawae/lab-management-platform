@@ -133,7 +133,7 @@ def test_outsiders_cannot_approve_or_open_links(api, manager, advisor, student_a
     assert APIClient().get("/api/members/pending/").status_code == 403
 
 
-def test_pending_cap_and_rate_limit(api, manager):
+def test_pending_cap(api, manager):
     code = open_link(api, manager)
     group = manager.group
     User.objects.bulk_create([
@@ -141,10 +141,19 @@ def test_pending_cap_and_rate_limit(api, manager):
     ])
     r = register(code)
     assert r.status_code == 409 and r.data["code"] == "too_many_pending"
-    User.objects.filter(pending=True).delete()
-    # 10 an hour from one address, whatever happened to them (here: the cap was hit once already).
-    assert [register(code, username=f"n{i}").status_code for i in range(9)] == [201] * 9
-    assert register(code, username="n9").status_code == 429
+
+
+def test_registrations_share_a_campus_address_and_invalid_forms_count(api, manager):
+    code = open_link(api, manager)
+    for i in range(11):
+        assert register(code, username=f"n{i}").status_code == 201
+    for _ in range(48):
+        assert register(code, username="").status_code == 400
+    assert register(code, username="n11").status_code == 201  # request 60
+    denied = register(code, username="n12")
+    assert denied.status_code == 429 and int(denied["Retry-After"]) > 0
+    # Without the shared forwarded address, this request reaches form validation.
+    assert APIClient().post("/api/auth/register/", {}, format="json").status_code == 400
 
 
 def test_ops_sees_applicants_and_switching_one_on_approves_it(api, ops, manager):
