@@ -2,16 +2,17 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElRadioGroup, ElTable, ElTabs } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import type { Me, Reimbursement } from '@/api/types'
 import { routeLocationKey } from 'vue-router'
 import ReimbursementsView from './ReimbursementsView.vue'
 
+const ask = vi.hoisted(() => vi.fn().mockResolvedValue('confirm'))
 vi.mock('element-plus', async (original) => ({
   ...(await original<typeof import('element-plus')>()),
-  ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') },
+  ElMessageBox: { confirm: ask },
 }))
 afterEach(() => vi.unstubAllGlobals())
 
@@ -41,7 +42,7 @@ it('交财务 saves an edit made in the dialog before handing it in', async () =
     const body = url.endsWith('/advance/')
       ? { ...record, status: 'submitted' }
       : init.method === 'PATCH'
-        ? { ...record, description: '耦合剂 3 瓶' }
+        ? { ...record, description: '耦合剂 3 瓶', updated_at: '2026-11-20T12:00:00+08:00' }
         : { count: url.startsWith('/api/reimbursements/') ? 1 : 0, next: null, previous: null, results: url.startsWith('/api/reimbursements/') ? [record] : [] }
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }))
   }))
@@ -62,8 +63,8 @@ it('交财务 saves an edit made in the dialog before handing it in', async () =
   await flushPromises()
 
   expect(sent).toEqual([
-    'PATCH /api/reimbursements/7/ {"description":"耦合剂 3 瓶"}',
-    'POST /api/reimbursements/7/advance/ {"status":"submitted"}',
+    'PATCH /api/reimbursements/7/ {"description":"耦合剂 3 瓶","updated_at_seen":"2026-11-20T10:00:00+08:00"}',
+    'POST /api/reimbursements/7/advance/ {"status":"submitted","updated_at_seen":"2026-11-20T12:00:00+08:00"}',
   ])
   wrapper.unmount()
 })
@@ -219,4 +220,90 @@ it('keeps the last reimbursement selected in search when the first request finis
   expect(document.querySelector('.el-dialog__title')?.textContent).toBe(`报销 ${other.code}`)
   wrapper.unmount()
   document.body.innerHTML = ''
+})
+
+// The amount in the confirmation and the rows sent must come from the same selection.
+it('confirms batch totals, honours cancel and keeps the selection and versions being confirmed', async () => {
+  const other = { ...record, id: 8, amount: '0.10', code: 'RB-2026-0008', attachments: [], updated_at: '2026-11-21T10:00:00+08:00' }
+  const sent: unknown[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+    if (url.endsWith('batch-advance/')) {
+      sent.push(JSON.parse(String(init.body)))
+      return Promise.resolve(Response.json({ done: [7, 8], failed: [] }))
+    }
+    const results = url.startsWith('/api/reimbursements/') ? [record, other] : []
+    return Promise.resolve(Response.json({ count: results.length, results, next: null, previous: null }))
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { ...me, role: 'student', is_manager: false } as Me
+  const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] } })
+  await flushPromises()
+  const table = wrapper.getComponent(ElTable)
+  table.vm.$emit('selection-change', [record, other])
+  await flushPromises()
+  const submit = () => wrapper.get('.state button').trigger('click')
+  ask.mockRejectedValueOnce('cancel')
+  await submit()
+  await flushPromises()
+  expect(ask).toHaveBeenLastCalledWith(
+    expect.stringMatching(/2 笔.*120\.10.*1 笔缺发票/), '批量交财务', expect.any(Object),
+  )
+  expect(sent).toEqual([])
+  let confirm!: () => void
+  ask.mockReturnValueOnce(new Promise<void>((resolve) => { confirm = resolve }))
+  await submit()
+  table.vm.$emit('selection-change', [other])
+  confirm()
+  await flushPromises()
+  expect(sent).toEqual([{ ids: [7, 8], status: 'submitted', updated_at_seen: { 7: record.updated_at, 8: other.updated_at } }])
+  wrapper.unmount()
+})
+
+it('opens the missing invoice directly and hides batch actions for another person’s read-only record', async () => {
+  const rows = [{ ...record, attachments: [] }]
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    const results = url.startsWith('/api/reimbursements/') ? rows : []
+    return Promise.resolve(Response.json({ count: results.length, results, next: null, previous: null }))
+  }))
+  for (const owner of [true, false]) {
+    const pinia = createPinia()
+    useAuthStore(pinia).user = { ...me, id: owner ? me.id : 99, is_approver: !owner } as Me
+    const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] }, attachTo: document.body })
+    await flushPromises()
+    expect(wrapper.find('.el-table-column--selection').exists()).toBe(owner)
+    const add = wrapper.findAll('button').find((b) => b.text() === '补发票')
+    expect(!!add).toBe(owner)
+    if (add) {
+      await add.trigger('click')
+      await flushPromises()
+      expect(document.querySelector('.el-dialog__title')!.textContent).toBe(`报销 ${record.code}`)
+      expect(document.querySelector('.attachments .el-select')!.textContent).toContain('发票')
+    }
+    wrapper.unmount()
+    document.body.innerHTML = ''
+  }
+})
+
+it('keeps statistics aligned with the selected grouping even if an earlier query arrives last', async () => {
+  let finish!: (response: Response) => void
+  const stats = (by: string, label: string) =>
+    Response.json({ by, count: 1, total: '120.00', rows: [{ key: by, label, count: 1, total: '120.00' }] })
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.includes('/stats/') && url.includes('by=category')) return new Promise<Response>((resolve) => { finish = resolve })
+    if (url.includes('/stats/') && url.includes('by=owner')) return Promise.resolve(stats('owner', '报销人甲'))
+    return Promise.resolve(Response.json({ count: 0, results: [], next: null, previous: null }))
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { ...me, is_manager: true } as Me
+  const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] } })
+  await flushPromises()
+  wrapper.getComponent(ElTabs).vm.$emit('update:modelValue', 'stats')
+  await flushPromises()
+  wrapper.getComponent(ElRadioGroup).vm.$emit('update:modelValue', 'owner')
+  await flushPromises()
+  finish(stats('category', '耗材'))
+  await flushPromises()
+  const tables = wrapper.findAllComponents(ElTable)
+  expect(tables[1].text()).toContain('报销人甲')
+  wrapper.unmount()
 })

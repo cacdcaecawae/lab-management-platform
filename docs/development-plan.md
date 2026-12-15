@@ -43,6 +43,11 @@
 
 未在浏览器验证：真实 SMTP 发信（只有自动化测试，用的是内存邮箱和故意报错的后端）。
 
+## 报销交接和核对（2026-12-14）
+
+- [版本和金额核对](../.agents/notes/implemented/bug-fix/2026-12-14-reimbursement-version-and-handoff.md)覆盖编辑、单笔流转和批量确认。批量逐笔返回失败原因，不改变谁能操作。
+- 缺票时从列表直接补发票，财务能同时看报销人和操作。统计仅显示当前分组的数据，读取失败可原地重试。
+
 ## 第三期：采购与报销（完成，2026-11-17）
 
 方案与已确认的规则见 [第三期采购与报销](../.agents/notes/implemented/feature/2026-11-17-phase3-procurement-and-reimbursement.md)。

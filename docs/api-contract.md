@@ -450,6 +450,8 @@
 `category`: `equipment` 设备 | `consumable` 耗材 | `travel` 差旅 | `ai_tool` AI 工具 | `other` 其他
 `status`: `pending` 待提交 | `submitted` 已交财务 | `paid` 已到账
 
+网页在修改单据、单笔和批量流转时都带上打开单据或加载列表时的版本，服务端锁行后再核对。为兼容旧客户端，省略 `updated_at_seen` 时沿用原校验。附件增删不改变报销字段版本，交财务仍须有发票。
+
 列表、统计、导出共用这些过滤参数：`status`、`category`、`fund`、`owner`、`month`（`YYYY-MM`）、`from` / `to`（`YYYY-MM-DD`，按发生日期）、`no_invoice=1`（还没有发票类附件）。非法值 400。
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -457,9 +459,9 @@
 | GET | `/api/reimbursements/?…` | 个人数据范围 | 分页；另有 `search`（说明、报销人姓名或编号），统计和导出也认它；可排序：`occurred_on`、`amount` |
 | POST | `/api/reimbursements/` | 本组全员 | `{fund_id, category, amount, occurred_on, description?, purchase_id?}`；`amount` 大于 0；`purchase_id` 只能是报销人自己的采购申请 |
 | GET | `/api/reimbursements/{id}/` | 个人数据范围 | |
-| PATCH / DELETE | `/api/reimbursements/{id}/` | 本人或管理员 | 只有待提交可以改、删，否则 409 |
-| POST | `/api/reimbursements/batch-advance/` | 本人或管理员 | `{ids: [1–100 个], status: submitted \| paid}`：几笔一起交财务或标到账（标到账只限管理员，否则 403）。每笔单独锁行、单独检查（发票、状态、是不是自己的），做不了的不影响其他笔 → `{done: [id], failed: [{id, code, reason}]}`；看不到的那笔 `reason` 是"不存在或无权查看" |
-| POST | `/api/reimbursements/{id}/advance/` | 本人或管理员 | `{status}`：待提交 → 已交财务（必须已有发票类附件，400 `errors.attachments`）→ 已到账；已交财务 → 待提交只限管理员（403），修改历史记下退回人。其他变化 409 |
+| PATCH / DELETE | `/api/reimbursements/{id}/` | 本人或管理员 | 只有待提交可以改、删，否则 409。PATCH 可以带 `updated_at_seen`（页面打开时的 `updated_at` 原文），不一致返回 409 `stale`。使用返回的 `updated_at` 做下一步操作 |
+| POST | `/api/reimbursements/batch-advance/` | 本人或管理员 | `{ids: [1–100 个], status: submitted \| paid}`，可以另带 `updated_at_seen` 对象，键为每个 ID 的十进制字符串，值为各自的 `updated_at`。提供时键必须和去重后的 IDs 完全对应，缺项、多项或时间格式错误返回 400。版本不符的单据列入 `failed`。几笔一起交财务或标到账（标到账只限管理员，否则 403）。每笔单独锁行、单独检查（发票、状态、是不是自己的），做不了的不影响其他笔 → `{done: [id], failed: [{id, code, reason}]}`；看不到的那笔 `reason` 是"不存在或无权查看" |
+| POST | `/api/reimbursements/{id}/advance/` | 本人或管理员 | `{status}`，可以另带 `updated_at_seen`，不一致时返回 409 `stale`，需要重新核对。待提交 → 已交财务（必须已有发票类附件，400 `errors.attachments`）→ 已到账；已交财务 → 待提交只限管理员（403），修改历史记下退回人。其他变化 409 |
 | POST | `/api/reimbursements/{id}/attachments/` | 本人或管理员 | 同采购申请；只有待提交可以上传，否则 409 `invalid_state` |
 | GET | `/api/reimbursements/{id}/history/` | 个人数据范围 | |
 | GET | `/api/reimbursements/stats/?by=&…` | 管理员、终审人 | `by`: `fund` \| `category`（默认）\| `owner` \| `month`。→ `{by, rows: [{key, label, count, total}], count, total}`，合计由数据库按同样条件求和 |

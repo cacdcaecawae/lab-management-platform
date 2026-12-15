@@ -56,17 +56,23 @@ export const reimbursementsApi = {
   list: (q?: ListQuery) => api.get<Page<Reimbursement>>('/api/reimbursements/', q),
   get: (id: number) => api.get<Reimbursement>(`/api/reimbursements/${id}/`),
   create: (body: ReimbursementWrite) => api.post<Reimbursement>('/api/reimbursements/', body),
-  update: (id: number, body: Partial<ReimbursementWrite>) => api.patch<Reimbursement>(`/api/reimbursements/${id}/`, body),
+  update: (r: Reimbursement, body: Partial<ReimbursementWrite>) =>
+    api.patch<Reimbursement>(`/api/reimbursements/${r.id}/`, { ...body, updated_at_seen: r.updated_at }),
   remove: (id: number) => api.delete(`/api/reimbursements/${id}/`),
-  advance: (id: number, status: ReimbursementStatus) => api.post<Reimbursement>(`/api/reimbursements/${id}/advance/`, { status }),
+  advance: (r: Reimbursement, status: ReimbursementStatus) =>
+    api.post<Reimbursement>(`/api/reimbursements/${r.id}/advance/`, { status, updated_at_seen: r.updated_at }),
   upload: (id: number, file: File, kind: AttachmentKind) => upload(`/api/reimbursements/${id}/attachments/`, file, kind),
   history: (id: number) => api.get<HistoryEntry[]>(`/api/reimbursements/${id}/history/`),
   stats: (q: ListQuery) => api.get<ReimbursementStats>('/api/reimbursements/stats/', q),
   // a plain link: the browser downloads the .xlsx with the session cookie
   exportUrl: (q: ListQuery) => withQuery('/api/reimbursements/export/', q),
   // several at once; each moves on its own and the ones that cannot are listed with the reason
-  batchAdvance: (ids: number[], status: 'submitted' | 'paid') =>
-    api.post<{ done: number[]; failed: { id: number; code: string; reason: string }[] }>('/api/reimbursements/batch-advance/', { ids, status }),
+  batchAdvance: (rows: Reimbursement[], status: 'submitted' | 'paid') =>
+    api.post<{ done: number[]; failed: { id: number; code: string; reason: string }[] }>('/api/reimbursements/batch-advance/', {
+      ids: rows.map((r) => r.id),
+      status,
+      updated_at_seen: Object.fromEntries(rows.map((r) => [r.id, r.updated_at])),
+    }),
   remindFinance: () => api.post<{ sent: number; to: string }>('/api/reimbursements/remind-finance/'),
   financeEmail: () => api.get<{ finance_email: string }>('/api/reimbursements/finance-email/'),
   setFinanceEmail: (finance_email: string) =>
