@@ -2,6 +2,12 @@
 
 这里是在浏览器里验证用户可见行为的维护来源。驱动前先读本页，再按对应的功能文件操作。
 
+## 跨模块复查
+
+| 文件 | 内容 | 实际走通 |
+|---|---|---|
+| [module-walkthrough.md](./module-walkthrough.md) | 按业务路径查找相关 PR、复现条件和现场待验项 | 2026-12-14，`test/module-walkthrough` 汇总 `ff4395a` 上的独立分支和临时组合副本。区分原有科研流程与待审改动，下面的历史记录保留当时的范围 |
+
 ## 基线前提
 
 - 已运行 `bash .claude/skills/verify-lab/scripts/launch.sh`，并且 `doctor.sh` 全部为 ok。
