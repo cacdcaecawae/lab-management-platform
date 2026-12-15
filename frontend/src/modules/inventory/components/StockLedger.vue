@@ -9,6 +9,7 @@ import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useAuthStore } from '@/stores/auth'
 import { TXN_KIND_LABELS, formatTime } from '@/utils/format'
+import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 import IconButton from '@/components/IconButton.vue'
 
@@ -49,7 +50,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     <el-select v-model="filters.project" placeholder="全部项目" aria-label="项目" clearable filterable>
       <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
     </el-select>
-    <el-date-picker v-model="dates" type="daterange" value-format="YYYY-MM-DD" start-placeholder="日期从" end-placeholder="到" />
+    <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="日期从" end-placeholder="到" />
     <template #actions>
       <IconButton :icon="Download" label="导出 Excel" tag="a" :href="consumablesApi.ledgerExportUrl(filters)" />
     </template>

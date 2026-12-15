@@ -488,6 +488,20 @@ a:focus-visible {
 .pager {
   margin-top: 16px;
   justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.pager .el-pager {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: 100%;
+}
+.pager .el-pager li {
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+.pager .el-pager li.is-active {
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
 }
 .card + .card {
   margin-top: 16px;
@@ -610,6 +624,35 @@ a:focus-visible {
   }
   .page-toolbar:not(.filters-open):has(.filters-toggle.lonely) .page-toolbar-filters {
     display: none;
+  }
+  .page-toolbar:has(.filter-summary) .page-toolbar-filters {
+    flex-basis: 100%;
+  }
+  .page-toolbar .filters-toggle.filter-summary {
+    max-width: 100%;
+    margin-left: 0;
+    background: var(--lab-selected-bg);
+    color: var(--lab-selected-fg);
+    border-radius: 999px;
+  }
+  .filter-summary > span {
+    min-width: 0;
+  }
+  .filter-values {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A single calendar still has a fixed 322px panel and 292px grid in Element Plus. */
+  .el-date-picker.el-picker-panel,
+  .el-date-range-picker.single-panel {
+    max-width: calc(100vw - 20px);
+  }
+  .el-date-range-picker.single-panel .el-picker-panel__body {
+    min-width: 0;
+  }
+  .el-date-picker.el-picker-panel .el-picker-panel__content,
+  .el-date-range-picker.single-panel .el-picker-panel__content {
+    width: auto;
   }
   /* a toolbar that keeps its buttons (a second one on the page, one in a dialog): they go on their own line */
   .page-toolbar > .page-toolbar-actions {
@@ -817,6 +860,47 @@ a:focus-visible {
   .el-dialog.is-fullscreen .el-dialog__body {
     flex: 1;
     overflow-y: auto;
+  }
+}
+
+/* Keep the arrows in a stable position even on a middle page with both jump controls. */
+@media (max-width: 520px) {
+  .el-pagination.pager {
+    justify-content: space-between;
+    row-gap: 6px;
+    border-top: 1px solid var(--lab-border);
+    padding-top: 12px;
+  }
+  .el-pagination.pager .el-pagination__total {
+    margin: 0;
+    color: var(--lab-text-3);
+  }
+  .el-pagination.pager .btn-prev,
+  .el-pagination.pager .btn-next {
+    margin: 0;
+    width: 44px;
+    height: 40px;
+    border-radius: 999px;
+    background: var(--lab-bg);
+    color: var(--lab-link);
+  }
+  .el-pagination.pager button:disabled {
+    color: var(--lab-text-3);
+    opacity: 0.55;
+  }
+  .pager .btn-prev {
+    order: -1;
+  }
+  .pager .el-pager {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .pager .el-pager li {
+    flex: 1 0 auto;
+    min-width: 28px;
+    max-width: 44px;
+    height: 36px;
+    padding-inline: 3px;
   }
 }
 
