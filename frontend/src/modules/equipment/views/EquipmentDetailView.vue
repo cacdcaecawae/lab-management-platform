@@ -118,8 +118,8 @@ load()
       <ul v-if="docs.length" class="docs">
         <li v-for="d in docs" :key="d.id">
           <el-tag size="small" disable-transitions>{{ DOC_CATEGORY_LABELS[d.category] }}</el-tag>
-          <RouterLink :to="{ name: 'knowledge', query: { equipment: id, doc: d.id } }">{{ d.title }}</RouterLink>
-          <a v-if="d.latest" :href="d.latest.url" target="_blank" rel="noopener" class="muted">{{ d.latest.name }}（第 {{ d.latest.number }} 版）</a>
+          <RouterLink :to="{ name: 'knowledge', query: { equipment: id, doc: d.id } }" class="file-link">{{ d.title }}</RouterLink>
+          <a v-if="d.latest" :href="d.latest.url" target="_blank" rel="noopener" class="file-link muted">{{ d.latest.name }}（第 {{ d.latest.number }} 版）</a>
         </li>
       </ul>
       <p v-else class="muted">知识库里还没有这台设备的资料</p>

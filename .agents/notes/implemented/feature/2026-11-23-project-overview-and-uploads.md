@@ -35,3 +35,5 @@ Status: implemented
 - 项目页一次发五个请求，网络差时会慢一点；各块独立显示失败，与 B8 / U3 的"副接口失败不白屏"一致。
 - 借用接口多了 `specimen` 字段（单个试件的借用列表也有），只是编号和名称。
 - verify-lab 的 `project-tasks.md`、`datasets.md` 已更新；拖放在 chrome-devtools 里要用脚本派发 `drop` 事件代替。
+
+窄卡片要保留资产名称和日期，见[项目资产和附件名称](../bug-fix/2026-12-14-detail-card-wrap.md)。

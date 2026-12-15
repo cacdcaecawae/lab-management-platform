@@ -117,8 +117,8 @@ async function remove(a: FileItem) {
           fit="cover"
           :alt="a.name"
         />
-        <el-button v-if="previewKindOf(a.name)" link type="primary" class="name" @click="openPreview(a)">{{ a.name }}</el-button>
-        <a v-else :href="a.url" target="_blank" rel="noopener" class="name">{{ a.name }}</a>
+        <el-button v-if="previewKindOf(a.name)" link type="primary" class="file-link" @click="openPreview(a)">{{ a.name }}</el-button>
+        <a v-else :href="a.url" target="_blank" rel="noopener" class="file-link">{{ a.name }}</a>
         <span class="meta">{{ formatSize(a.size) }} · {{ a.uploaded_by.name }} · {{ formatTime(a.created_at) }}</span>
         <a v-if="previewKindOf(a.name)" :href="a.url" :download="a.name" class="meta">下载</a>
         <el-button v-if="canDelete(a)" link type="danger" :disabled="busy" @click="remove(a)">删除</el-button>
@@ -156,10 +156,6 @@ async function remove(a: FileItem) {
 }
 .files li:last-child {
   border-bottom: none;
-}
-.name {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .meta {
   color: var(--el-text-color-secondary);

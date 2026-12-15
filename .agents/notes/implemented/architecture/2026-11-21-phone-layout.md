@@ -13,6 +13,8 @@ Status: implemented
 
 ## Decision
 
+长标题、编号和附件开始换行时的操作布局见[项目资产和附件名称](../bug-fix/2026-12-14-detail-card-wrap.md)。
+
 只在宽 ≤ 768px 时生效，电脑上不变。断点写在两处，必须一致：`layouts/phone.ts`（`matchMedia`）和 `theme.css`。
 
 - **底部标签栏**（`layouts/PhoneTabBar.vue`）：

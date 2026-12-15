@@ -135,6 +135,10 @@
 
 方案见[模块边界](../.agents/notes/implemented/architecture/2026-11-17-module-boundaries.md)。`core` 不再引用业务模块，工作台、系统管理拆成 `workbench`、`system`；前端试点按模块分目录（设备、知识库）；`scripts/check_module_deps.py` 检查依赖方向，由后端测试运行。
 
+## 详情页的长标题和文件名（2026-12-14）
+
+在项目资产、详情页头、知识库、设备资料和组会附件用连续的英文编号验收换行。保留标题、编号和扩展名，核对从不同入口打开的记录和下载内容。[决策和验证范围](../.agents/notes/implemented/bug-fix/2026-12-14-detail-card-wrap.md)。
+
 ## 发版、更新与备份（2026-11-18）
 
 方案见[发版、更新与备份](../.agents/notes/implemented/process/2026-11-18-release-update-backup.md)。
