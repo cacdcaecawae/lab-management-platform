@@ -221,7 +221,7 @@
 `kind`: `raw` 原始数据 | `script` 脚本 | `result` 处理结果 | `other`
 `DataFile = {id, dataset_id, name, size, sha256, uploaded_by: UserBrief, uploaded_at, download_url, preview_url, preview_kind, locked}`（`download_url` = `/api/files/{id}/download/`，`preview_url` = `/api/files/{id}/preview/`，`preview_kind`: `image` | `pdf` | `text` | `other`；`locked`：文件在某条已提交记录固定的版本里，不能再删，只在数据集的文件列表里给出，其余为 `false`）
 
-下表的"数据范围"：本人 + 本组导师；数据集所属的实验或处理记录关联了项目并已提交时，该项目的当前成员（含负责人）也可读（`datasets/queries.py`）。
+下表的"数据范围"：本人 + 本组导师；数据集所属的实验或处理记录关联了项目并已提交时，该项目的当前成员（含负责人）也可读（`datasets/queries.py`）。本人和导师读全部文件；项目成员只读他看得到的已提交记录固定的版本里的文件，其余文件（提交后追加的、通过另一条草稿传进共用文件夹的）和没共享给他的版本码都是 404。
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
@@ -280,7 +280,7 @@
 ## 数据处理 `/api/runs/`（Agent B）
 
 `ProcessingRun = {id, code, project: {id,name} | null, owner: UserBrief, title, experiments: [CitedExperiment], inputs: [DatasetBrief], script_dataset: DatasetBrief, script_repo, script_commit, script_path, method, method_version, params: object, environment, output_dataset: DatasetBrief, conclusion, status, submitted_at, created_at, updated_at}`
-- `experiments`：引用的原始数据，`CitedExperiment = {id, code, title, status, owner: UserBrief, dataset_id, version, changed}`（`version` / `changed` 指那条实验的原始数据，提交时固定）。
+- `experiments`：引用的原始数据，`CitedExperiment = {id, code, title, status, owner: UserBrief, dataset_id, datasets: DatasetBrief[], version, changed}`（`version` / `changed` 指那条实验的原始数据，提交时固定；`datasets` 是那条实验早期关联的数据集，各带这条处理记录固定的 `version` / `changed`）。
 - `inputs`：早期引用的输入数据集，只读展示（`input_ids` 仍可写，页面不再使用）。
 - `script_dataset` / `output_dataset`：这条记录的脚本文件和结果文件，创建时一起建好，在本页上传。
 - `method`：软件/方法说明（用 Origin、Excel、仪器软件处理时写清楚做了什么）。

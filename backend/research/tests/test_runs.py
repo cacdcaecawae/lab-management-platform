@@ -31,7 +31,7 @@ def test_create_run_cites_experiments_and_gets_its_own_files(api, student_a, pro
     assert data["status"] == "draft"
     assert data["experiments"] == [{
         "id": experiment.pk, "code": experiment.code, "title": experiment.title, "status": "draft",
-        "owner": {"id": student_a.pk, "name": student_a.name}, "dataset_id": experiment.dataset_id,
+        "owner": {"id": student_a.pk, "name": student_a.name}, "dataset_id": experiment.dataset_id, "datasets": [],
         "version": None, "changed": False,
     }]
     run = ProcessingRun.objects.get(pk=data["id"])
@@ -45,6 +45,27 @@ def test_create_run_cites_experiments_and_gets_its_own_files(api, student_a, pro
     assert response.status_code == 200, response.json()
     pinned = response.json()["experiments"][0]["version"]
     assert pinned and ProcessingRun.objects.get(pk=run.pk).data_versions[str(experiment.dataset_id)] == pinned
+
+
+def test_a_run_shows_every_version_it_pinned_of_an_older_experiment(api, student_a, project):
+    """An experiment from before records held their own files keeps the datasets it linked, and its own raw data is
+    empty: the run pins them all, and its page must lead to the versions with the files, not only to the empty one."""
+    experiment = make_experiment(student_a, project)
+    linked = [make_dataset(student_a, project, name=name) for name in ("通道 1", "通道 2")]
+    for dataset in linked:
+        add_file(dataset)
+        experiment.datasets.add(dataset)
+    run = make_run(student_a, project)
+    run.experiments.set([experiment])
+    response = api(student_a).post(f"{URL}{run.pk}/submit/")
+    assert response.status_code == 200, response.json()
+    pins = ProcessingRun.objects.get(pk=run.pk).data_versions
+    cited = response.json()["experiments"][0]
+    assert cited["version"] == pins[str(experiment.dataset_id)]
+    assert {d["id"]: d["version"] for d in cited["datasets"]} == {d.pk: pins[str(d.pk)] for d in linked}
+    add_file(linked[0], "补测.csv")
+    cited = api(student_a).get(f"{URL}{run.pk}/").json()["experiments"][0]
+    assert {d["id"]: d["changed"] for d in cited["datasets"]} == {linked[0].pk: True, linked[1].pk: False}
 
 
 def test_a_copy_shares_its_sources_scripts(api, student_a, project):
@@ -154,6 +175,6 @@ def test_list_has_no_n_plus_1(api, student_a, project, django_assert_max_num_que
     for _ in range(5):
         make_run(student_a, project)
     client = api(student_a)
-    # session + user + count + page (with joined datasets) + inputs prefetch + experiments prefetch
-    with django_assert_max_num_queries(6):
+    # session + user + count + page (with joined datasets) + inputs prefetch + experiments prefetch + their older datasets
+    with django_assert_max_num_queries(7):
         assert client.get(URL).json()["count"] == 5

@@ -274,10 +274,12 @@ export interface ExperimentBrief {
   status: RecordStatus
 }
 
-// An experiment a run cites: its raw data (dataset_id) is pinned when the run is submitted.
+// An experiment a run cites: its raw data (dataset_id) is pinned when the run is submitted, and so is each dataset a
+// record from before records held their own files linked (datasets, each with its own version).
 export interface CitedExperiment extends ExperimentBrief {
   owner: UserBrief
   dataset_id: number | null
+  datasets: DatasetBrief[]
   version?: string | null
   changed?: boolean
 }

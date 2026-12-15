@@ -15,6 +15,7 @@ from collections import defaultdict
 from django.apps import apps
 
 from .models import DataFile, Dataset, DatasetSnapshot
+from .queries import readable_files, shared_versions
 
 # The records that pin versions on submit, named rather than imported (they sit above datasets). Their pins hold while
 # the record is not a draft: a returned record clears its pins and pins again on its next submit.
@@ -48,13 +49,16 @@ def lock_datasets(dataset_ids):
     list(Dataset.objects.select_for_update(no_key=True).filter(pk__in=dataset_ids).order_by("pk").values_list("pk"))
 
 
-def pin_versions(datasets):
-    """Snapshot each dataset as it is now; returns {dataset id (str, a JSON key): version code}."""
+def pin_versions(datasets, reader):
+    """Snapshot each dataset as `reader`, the owner of the record being submitted, reads it now; returns
+    {dataset id (str, a JSON key): version code}. One's own dataset is pinned whole. A teammate's, cited through a
+    shared experiment, is pinned as far as it is shared with the reader: whoever sees the record reads the files it
+    pins (queries.shared_versions), so it must not pin what the teammate added since and keeps private."""
     lock_datasets([dataset.pk for dataset in datasets])
     pins = {}
     for dataset in datasets:
         # One read: the code and the stored file list come from the same rows even if an upload is running.
-        files = list(DataFile.objects.filter(dataset=dataset))
+        files = list(readable_files(dataset, shared_versions(reader, dataset)))
         digest = digest_of((f.name, f.sha256) for f in files)
         snapshot, created = DatasetSnapshot.objects.get_or_create(dataset=dataset, digest=digest)
         if created:
@@ -79,18 +83,26 @@ def locked_file_ids(dataset_id):
     return set(DataFile.objects.filter(dataset_id=dataset_id, snapshots__in=snapshots).values_list("pk", flat=True))
 
 
+def embedded(data, path):
+    """The objects at a dotted path into a serialized record, through lists ("experiments.datasets")."""
+    items = [data]
+    for name in path.split("."):
+        values = [item.get(name) for item in items]
+        items = [v for value in values for v in (value if isinstance(value, list) else [value]) if v]
+    return items
+
+
 def add_pinned_versions(data, record, fields):
     """Datasets embedded in `fields` get "version" (the code pinned when the record was submitted; None for
     drafts and records submitted before versions existed) and "changed" (files were added since).
-    A field may be (name, key): the embedded objects carry their dataset's id under `key` (a cited experiment's
-    "dataset_id").
+    A field may be a dotted path (the datasets of a run's cited experiments), or (name, key): the embedded objects
+    carry their dataset's id under `key` (a cited experiment's "dataset_id").
     shortcut: one query per submitted record, so list pages pay one query per row; fine at page size 20."""
     pins = record.data_versions or {}
     current = current_versions([int(pk) for pk in pins]) if pins else {}
     for field in fields:
         field, key = field if isinstance(field, tuple) else (field, "id")
-        value = data.get(field)
-        for item in value if isinstance(value, list) else [value] if value else []:
+        for item in embedded(data, field):
             pinned = pins.get(str(item[key]))
             item["version"] = pinned
             item["changed"] = pinned is not None and current.get(item[key]) != pinned

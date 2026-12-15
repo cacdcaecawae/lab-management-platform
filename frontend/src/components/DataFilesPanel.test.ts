@@ -142,3 +142,27 @@ it('drops a slower answer for a version no longer on screen', async () => {
   expect(w.findAll('.el-table__body tr').filter((row) => row.text().includes('提交后新增'))).toHaveLength(0)
   expect(w.findAll('.el-table__body tr').length).toBeGreaterThan(0)
 })
+
+it('sends every file of a batch although an earlier failure is dismissed meanwhile', async () => {
+  const api = fakeApi([])
+  let finishFirst!: () => void
+  api.upload
+    .mockImplementationOnce(() => Promise.reject(new Error('offline'))) // old.csv: stays listed as failed
+    .mockImplementationOnce(() => new Promise<never[]>((resolve) => { finishFirst = () => resolve([]) }))
+  const w = await render({ datasetId: 5, api, editable: true })
+  const pick = async (names: string[]) => {
+    const input = w.find('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: names.map((name) => new File(['x'], name)), configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+  }
+  await pick(['old.csv'])
+  await pick(['1.csv', '2.csv', '3.csv']) // 1.csv is going up
+  await w.find('.el-alert__close-btn').trigger('click') // the owner closes old.csv's failure: the list gets shorter
+  finishFirst()
+  await flushPromises()
+  const sent = (api.upload.mock.calls as unknown as [number, File][]).map(([, uploaded]) => uploaded.name)
+  expect(sent).toEqual(['old.csv', '1.csv', '2.csv', '3.csv']) // 3.csv used to be skipped, and the page let a submit through
+  expect(w.vm.busy).toBe(false)
+  expect(w.vm.failed).toBe(0)
+})

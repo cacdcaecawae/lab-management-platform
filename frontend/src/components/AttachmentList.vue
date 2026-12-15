@@ -23,6 +23,8 @@ const props = withDefaults(
     remove: (id: number) => Promise<unknown>
     accept?: string
     hint?: string
+    // the page is submitting the record: no upload or deletion starts meanwhile (the server would refuse it afterwards)
+    hold?: boolean
   }>(),
   {
     defaultKind: undefined,
@@ -30,6 +32,7 @@ const props = withDefaults(
     withKinds: true,
     accept: '.pdf,.jpg,.jpeg,.png',
     hint: 'PDF、JPG、PNG，单个不超过 20 MB',
+    hold: false,
   },
 )
 const emit = defineEmits<{ changed: [] }>()
@@ -60,7 +63,7 @@ async function onPick(e: Event) {
   // A batch belongs to the record and kind chosen when the picker returned.
   const upload = props.upload
   const selectedKind = kind.value
-  if (busy.value || !files.length || !upload) return
+  if (busy.value || props.hold || !files.length || !upload) return
   try {
     for (const [index, file] of files.entries()) {
       if (disposed) break // the user chose to leave while the previous request was in flight
@@ -84,13 +87,13 @@ async function onPick(e: Event) {
 }
 
 async function remove(a: FileItem) {
-  if (busy.value) return
+  if (busy.value || props.hold) return
   try {
     await ElMessageBox.confirm(`删除附件“${a.name}”？`, '删除附件', { type: 'warning' })
   } catch {
     return
   }
-  if (disposed || busy.value) return
+  if (disposed || busy.value || props.hold) return
   deleting.value = true
   try {
     await props.remove(a.id)
@@ -121,7 +124,7 @@ async function remove(a: FileItem) {
         <a v-else :href="a.url" target="_blank" rel="noopener" class="file-link">{{ a.name }}</a>
         <span class="meta">{{ formatSize(a.size) }} · {{ a.uploaded_by.name }} · {{ formatTime(a.created_at) }}</span>
         <a v-if="previewKindOf(a.name)" :href="a.url" :download="a.name" class="meta">下载</a>
-        <el-button v-if="canDelete(a)" link type="danger" :disabled="busy" @click="remove(a)">删除</el-button>
+        <el-button v-if="canDelete(a)" link type="danger" :disabled="busy || hold" @click="remove(a)">删除</el-button>
       </li>
     </ul>
     <p v-else class="empty">暂无附件</p>
@@ -129,11 +132,11 @@ async function remove(a: FileItem) {
       <el-select v-if="withKinds" v-model="kind" class="kind" aria-label="附件类型" :disabled="busy">
         <el-option v-for="(label, k) in ATTACHMENT_KIND_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
-      <el-button :icon="Upload" :loading="!!uploading" :disabled="busy" @click="picker?.click()">
+      <el-button :icon="Upload" :loading="!!uploading" :disabled="busy || hold" @click="picker?.click()">
         {{ uploading || '上传附件' }}
       </el-button>
       <span class="meta">{{ hint }}</span>
-      <input ref="picker" type="file" :accept="accept" multiple hidden :disabled="busy" @change="onPick" />
+      <input ref="picker" type="file" :accept="accept" multiple hidden :disabled="busy || hold" @change="onPick" />
       <el-progress v-if="busy && percent !== null" class="progress" :percentage="percent" />
     </div>
     <FilePreviewDialog v-model="previewOpen" :target="previewTarget" />

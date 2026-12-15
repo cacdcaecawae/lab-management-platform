@@ -33,6 +33,8 @@ const record = ref<ProcessingRun | null>(null)
 const copiedFrom = ref<ProcessingRun | null>(null)
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
 const loading = ref(false)
+// While a save is out the form is read-only: its answer fills the form again, and text typed meanwhile would be lost
+// (a first upload saves a new record by itself, so the owner may well be typing).
 const saving = ref(false)
 const historyOpen = ref(false)
 const paramsEditor = ref<InstanceType<typeof ParamsEditor>>()
@@ -91,6 +93,12 @@ const experimentOptions = computed(() =>
 const legacyInputs = computed(() => record.value?.inputs ?? (form.input_ids?.length ? copiedFrom.value?.inputs : undefined) ?? [])
 const label = (e: Experiment | CitedExperiment) =>
   `${e.code} ${e.title}${e.owner.id === auth.user?.id ? '' : `（${e.owner.name}）`}`
+// What a submitted run pinned of a cited experiment: its raw data and, for a record from before records held their own
+// files, each dataset it linked then (its own raw data is empty, so that link alone would lead to no files).
+const pinnedData = (e: CitedExperiment) =>
+  [{ id: e.dataset_id, code: '', version: e.version }, ...e.datasets].filter(
+    (d): d is { id: number; code: string; version: string } => !!d.id && !!d.version,
+  )
 
 function fill(r: ProcessingRun) {
   record.value = r
@@ -308,7 +316,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
     <el-alert v-if="readonlyHint" :title="readonlyHint" type="info" :closable="false" class="notice" />
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
     <div v-if="record || isNew" class="form-page">
-      <el-form :disabled="!editable" label-position="top">
+      <el-form :disabled="!editable || saving" label-position="top">
         <div class="form-grid">
           <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
             <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
@@ -338,12 +346,13 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
               <span v-if="e.owner.id !== auth.user?.id" class="muted">{{ e.owner.name }}</span>
               <!-- the files this run pinned; the experiment page shows the version the experiment pinned -->
               <RouterLink
-                v-if="e.version && e.dataset_id"
-                :to="{ name: 'dataset-detail', params: { id: e.dataset_id }, query: { version: e.version } }"
+                v-for="d in pinnedData(e)"
+                :key="d.id"
+                :to="{ name: 'dataset-detail', params: { id: d.id }, query: { version: d.version } }"
                 class="mono"
-                :aria-label="`${e.code} 在这次处理里固定的数据版本 ${e.version.slice(0, 12)}`"
-              >@ {{ e.version.slice(0, 12) }}</RouterLink>
-              <el-tag v-if="e.changed" size="small" type="warning" disable-transitions>提交后有新增</el-tag>
+                :aria-label="`${e.code}${d.code ? ` 早期关联的 ${d.code}` : ''} 在这次处理里固定的数据版本 ${d.version.slice(0, 12)}`"
+              >{{ d.code }} @ {{ d.version.slice(0, 12) }}</RouterLink>
+              <el-tag v-if="e.changed || e.datasets.some((d) => d.changed)" size="small" type="warning" disable-transitions>提交后有新增</el-tag>
             </div>
             <span v-if="!record?.experiments.length" class="muted">无</span>
           </div>
@@ -371,7 +380,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
         :version="record?.script_dataset?.version ?? null"
         :prepare="prepareScripts"
       />
-      <el-form :disabled="!editable" label-position="top" class="after-files">
+      <el-form :disabled="!editable || saving" label-position="top" class="after-files">
         <el-form-item label="git 仓库">
           <div class="script-ref">
             <el-input v-model="form.script_repo" placeholder="仓库地址" aria-label="git 仓库地址" />
@@ -391,7 +400,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
           </el-form-item>
         </div>
         <el-form-item label="处理参数" :error="errors.fe('params')">
-          <ParamsEditor ref="paramsEditor" v-model="form.params" :disabled="!editable" />
+          <ParamsEditor ref="paramsEditor" v-model="form.params" :disabled="!editable || saving" />
         </el-form-item>
       </el-form>
 
@@ -408,7 +417,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
         :prepare="prepareResults"
         thumbnails
       />
-      <el-form :disabled="!editable" label-position="top" class="after-files">
+      <el-form :disabled="!editable || saving" label-position="top" class="after-files">
         <el-form-item label="结论" :error="errors.fe('conclusion')">
           <el-input v-model="form.conclusion" type="textarea" :autosize="{ minRows: 4 }" />
         </el-form-item>
