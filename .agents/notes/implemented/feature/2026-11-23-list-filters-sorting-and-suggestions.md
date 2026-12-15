@@ -51,7 +51,7 @@ Status: implemented
 - `usePagedList` 多给一个 `sort`：表格 `@sort-change="sort"`，列的 `prop` 就是服务器的排序名，`sortable="custom"`。
 - `useRemoteOptions(fetch)`：下拉打开时列最近 20 条，输入时按 `?search=` 去服务器查（el-select 自带 300 ms 等待）。从早先搜索里选中的项记在一张表里，换了搜索词标签名也不丢。替换了实验、处理、周报里选数据集、记录、试件的下拉，以及报销、设备、入库里选采购申请的下拉；选成员、项目、经费的下拉不换（一个组不会超过 100）。
 - 联想：表单里的自由文本框换成 `el-autocomplete :fetch-suggestions="suggest(字段)"`，知识库标签的 `allow-create` 下拉列出候选；筛选下拉用 `useSuggestions(字段)`，写成 `filterable remote`。运维的账号页不提示（运维不属于任何课题组）。
-- 附件：`AttachmentList` 上传中用 `useUnsavedGuard` 拦离开；上传函数报告进度时显示进度条。组会附件改走数据集的 `uploadForm`（XMLHttpRequest），所以有进度。
+- 附件：`AttachmentList` 上传中用 `useUnsavedGuard` 拦离开；上传函数报告进度时显示进度条。组会附件改走数据集的 `uploadForm`（XMLHttpRequest），所以有进度。 [同批附件固定单据和类型](../bug-fix/2026-12-14-attachment-batch-target.md)，关报销弹窗时单独检查上传和删除是否结束。
 - 任务看板加"负责人""里程碑"下拉，"只看我的"优先。
 
 ## Alternatives considered

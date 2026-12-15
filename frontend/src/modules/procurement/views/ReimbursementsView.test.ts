@@ -105,6 +105,49 @@ it('a save answering after another record was opened leaves that record on scree
   wrapper.unmount()
 })
 
+it('keeps a batch on its reimbursement and prevents closing or handing in during the upload', async () => {
+  const other = { ...record, id: 8, code: 'RB-2026-0008' }
+  const sent: string[] = []
+  let finish!: (r: Response) => void
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+    if (init.method === 'POST') {
+      sent.push(url)
+      return new Promise<Response>((resolve) => { finish = resolve })
+    }
+    const results = url.startsWith('/api/reimbursements/') ? [record, other] : []
+    return Promise.resolve(Response.json({ count: results.length, results, next: null, previous: null }))
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { ...me, role: 'student', is_supervisor: false } as Me
+  const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] }, attachTo: document.body })
+  const open = async (code: string) => {
+    await wrapper.findAll('button').find((b) => b.text() === code)!.trigger('click')
+    await flushPromises()
+  }
+  const button = (text: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('.el-dialog button')].find((b) => b.textContent?.trim() === text)!
+  await flushPromises()
+  await open(record.code)
+  const input = document.querySelector<HTMLInputElement>('.el-dialog input[type=file]')!
+  Object.defineProperty(input, 'files', { value: [new File([], 'a.pdf'), new File([], 'b.pdf')] })
+  input.dispatchEvent(new Event('change'))
+  await flushPromises()
+  for (const label of ['保存', '删除报销', '交财务']) expect(button(label).disabled).toBe(true)
+  button('取消').click()
+  await flushPromises()
+  expect(document.querySelector<HTMLElement>('.el-overlay')!.style.display).not.toBe('none')
+
+  // Simulate a record change even with the modal open, e.g. a link from site search.
+  await open(other.code)
+  finish(Response.json({}))
+  await flushPromises()
+  expect(sent).toEqual(['/api/reimbursements/7/attachments/'])
+  expect(document.querySelector('.el-dialog__title')!.textContent).toBe(`报销 ${other.code}`)
+  expect(button('保存').disabled).toBe(false)
+  wrapper.unmount()
+  document.body.innerHTML = ''
+})
+
 it('发起报销 from a purchase request opens a new one linked to it and filled in', async () => {
   const purchase = { id: 5, code: 'PR-2026-0005', owner: me, purpose: '探头', status: 'arrived', total: '2400.00', items: [],
     fund: { id: 2, code: 'HX-002', name: '横向', active: true } }

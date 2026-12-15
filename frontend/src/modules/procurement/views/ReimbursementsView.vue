@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive, ref, watch } from 'vue'
+import { computed, inject, reactive, ref, useTemplateRef, watch } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { membersApi } from '@/modules/members/api'
@@ -70,6 +70,12 @@ const form = reactive<FormState>(blank())
 let opened: FormState = blank()
 const errors = useFieldErrors(Object.keys(blank()))
 const current = ref<Reimbursement | null>(null)
+const attachments = useTemplateRef<InstanceType<typeof AttachmentList>>('attachments')
+const filesBusy = computed(() => !!attachments.value?.busy)
+function closeAfterFiles(done: () => void) {
+  if (filesBusy.value) ElMessage.warning('正在处理附件，请稍后再关闭')
+  else done()
+}
 const dialogOpen = ref(false)
 const saving = ref(false)
 const editable = computed(() => !current.value || (current.value.status === 'pending' && writer(current.value)))
@@ -453,7 +459,10 @@ async function editFinanceEmail() {
     </el-tabs>
   </el-card>
 
-  <FormDialog v-model="dialogOpen" :title="current ? `报销 ${current.code}` : '登记报销'" :readonly="!editable" :loading="saving" @submit="save">
+  <FormDialog
+    v-model="dialogOpen" :title="current ? `报销 ${current.code}` : '登记报销'" :readonly="!editable"
+    :loading="saving" :disabled="filesBusy" :before-close="closeAfterFiles" @submit="save"
+  >
     <template #before>
       <template v-if="current">
         <div class="state">
@@ -502,23 +511,25 @@ async function editFinanceEmail() {
       <template v-if="current">
         <div class="section-title">发票和附件</div>
         <AttachmentList
+          :key="current.id"
+          ref="attachments"
           :remove="attachmentsApi.remove"
           :attachments="current.attachments"
           default-kind="invoice"
-          :upload="writer(current) && current.status === 'pending' ? (file, kind) => reimbursementsApi.upload(current!.id, file, kind) : undefined"
-          :can-delete="(a) => current!.status === 'pending' && (a.uploaded_by.id === auth.user?.id || auth.isManager)"
+          :upload="!saving && writer(current) && current.status === 'pending' ? reimbursementsApi.upload.bind(null, current.id) : undefined"
+          :can-delete="(a) => !saving && current!.status === 'pending' && (a.uploaded_by.id === auth.user?.id || auth.isManager)"
           @changed="refreshCurrent"
         />
       </template>
     </template>
     <template #extra>
-      <el-button v-if="current && editable" type="danger" text @click="remove(current)">删除报销</el-button>
+      <el-button v-if="current && editable" type="danger" text :disabled="filesBusy" @click="remove(current)">删除报销</el-button>
     </template>
     <template #actions>
       <!-- not blue: one main button per dialog (DESIGN.md), and that is 保存 -->
       <el-button
         v-if="current && writer(current) && current.status === 'pending'"
-        :disabled="!hasInvoice(current) || saving"
+        :disabled="!hasInvoice(current) || saving || filesBusy"
         @click="advance(current, 'submitted', NEXT.pending.confirm, true)"
       >
         交财务
