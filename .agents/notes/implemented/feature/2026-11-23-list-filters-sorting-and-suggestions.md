@@ -72,6 +72,6 @@ Status: implemented
   - `core/tests/test_odd_input.py` 加了新参数的非法值；探测脚本把新参数也试了一遍，没有 500。
   - 前端 `useLiveSearch.test.ts`：停手 300 ms 才生效、离开页面丢弃；远程下拉保留早先选中项的标签。
 - 浏览器验证清单：`.claude/skills/verify-lab/features/lists.md`。
-- 搜索即时生效会让请求变多：停手才发，`usePagedList` 只用最后一次的结果。
+- 搜索即时生效会让请求变多：停手才发，`usePagedList` 只用最后一次的结果。 [查询失败清空旧勾选，保留条件重试](../bug-fix/2026-12-14-paged-list-recovery.md)。
 - 排序在手机上不可用（手机上表格是卡片，没有表头）。
 - 设备表单（`EquipmentFormDialog.vue`）只是把两个输入框换成联想框、采购申请下拉换成远程搜索，打开时记值、只提交改了的字段、带 `status_seen` 都没变；设备模型检查的同步点随后更新。

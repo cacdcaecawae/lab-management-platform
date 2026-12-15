@@ -406,7 +406,7 @@ async function editFinanceEmail() {
 
     <el-tabs v-model="tab">
       <el-tab-pane label="报销记录" name="records">
-        <div v-if="picked.length" class="state">
+        <div v-if="picked.length && !loading" class="state">
           <span>已选 {{ picked.length }} 笔</span>
           <el-button v-if="toHandIn.length" :disabled="loading || batching" @click="batch('submitted')">
             交财务{{ toPay.length ? `（${toHandIn.length} 笔）` : '' }}
