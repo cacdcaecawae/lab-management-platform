@@ -137,7 +137,7 @@
 | GET | `/api/notifications/?unread=1&module=` | 可分页；默认 20、最多 100；最新在前；省略 unread 返回全部。`module` 按链接分组：`projects` 项目、`research` 科研记录（实验、处理、数据集）、`reports` 周报组会、`lab` 设备耗材（设备、预约、试件、耗材）、`money` 采购经费、`members` 成员；不认识的值返回空列表 |
 | GET | `/api/notifications/unread-count/` | `{count}` |
 | POST | `/api/notifications/{id}/read/` | 幂等，返回更新后的通知 |
-| POST | `/api/notifications/read-all/` | 标记当前范围内未读通知，返回 `{updated}` |
+| POST | `/api/notifications/read-all/?module=…` | 标记当前用户在该模块所有页的未读通知，返回 `{updated}`。模块与列表相同。省略参数表示全部模块，传空值、重复或未知的模块均更新 0 条。全站角标仍计所有可见模块 |
 
 ---
 
