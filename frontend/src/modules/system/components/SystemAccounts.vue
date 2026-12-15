@@ -2,8 +2,9 @@
 import { reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
-import type { Account, Identity, Role, SystemGroup } from '@/api/types'
+import type { Account, Identity, Role } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
+import { useDirectory } from '@/composables/useOptions'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, formatTime, renamedMessage, roleText } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
@@ -14,15 +15,7 @@ const filters = reactive({ search: '', group: '' as number | '', role: '', flag:
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load } = usePagedList(systemApi.accounts, filters)
 
-const groups = ref<SystemGroup[]>([])
-async function loadGroups() {
-  try {
-    groups.value = (await systemApi.groups({ page_size: 100 })).results
-  } catch (e) {
-    showError(e)
-  }
-}
-loadGroups()
+const { list: groups, reload: loadGroups } = useDirectory(() => systemApi.groups({ page_size: 100 }))
 
 // ---- create / edit ----
 const dialog = ref(false)
@@ -124,7 +117,7 @@ async function doReset() {
 <template>
   <PageToolbar>
     <el-input v-model="keyword" placeholder="搜索姓名、学号、邮箱" clearable @change="filters.search = keyword" />
-    <el-select v-model="filters.group" placeholder="全部课题组" aria-label="课题组" clearable>
+    <el-select v-model="filters.group" placeholder="全部课题组" aria-label="课题组" clearable filterable>
       <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
     </el-select>
     <el-select v-model="filters.role" placeholder="全部角色" aria-label="角色" clearable>
@@ -187,7 +180,7 @@ async function doReset() {
       <!-- fixed once created: moving someone changes who can see their records (done in /admin/ if ever needed) -->
       <el-form-item label="课题组" :error="formErrors.fe('group_id')" required>
         <span v-if="editing">{{ editing.group?.name ?? '（未分配）' }}</span>
-        <el-select v-else v-model="form.group_id" placeholder="选择课题组">
+        <el-select v-else v-model="form.group_id" placeholder="选择课题组" filterable>
           <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
         </el-select>
       </el-form-item>

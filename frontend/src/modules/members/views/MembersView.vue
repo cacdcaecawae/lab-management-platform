@@ -3,7 +3,7 @@ import { computed, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { membersApi } from '@/modules/members/api'
 import type { Identity, MemberListItem, MemberStatus } from '@/api/types'
-import { useOptions } from '@/composables/useOptions'
+import { useDirectory } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { suggest } from '@/api/suggestions'
@@ -27,8 +27,11 @@ const isManager = computed(() => auth.isManager)
 const filters = reactive({ search: '', role: '', identity: '', flag: '', tag: '', year: '' as number | '', status: 'active' })
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(membersApi.list, filters)
-// shortcut: the 词条 and years offered come from the first 100 members; a group has fewer.
-const everyone = useOptions(() => membersApi.list({ page_size: 100 }))
+const { list: everyone, reload: reloadDirectory } = useDirectory(() => membersApi.list({ page_size: 100 }))
+function refreshMembers() {
+  load()
+  reloadDirectory() // a new year or tag may have appeared outside the visible page
+}
 const tagOptions = computed(() => [...new Set(everyone.value.flatMap((m) => m.tags))].sort())
 const yearOptions = computed(() => [...new Set(everyone.value.map((m) => m.enrollment_year).filter((y) => y))].sort().reverse())
 // A plain student: the accounts a manager may edit (with their own); others are managed in 系统管理.
@@ -66,7 +69,7 @@ async function save() {
     ElMessage.success(renamedMessage(before?.username, username))
     if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
     dialog.value = false
-    load()
+    refreshMembers()
   } catch (e) {
     formErrors.handle(e)
   } finally {
@@ -144,7 +147,7 @@ async function doReset() {
 </script>
 
 <template>
-  <MemberSignups v-if="isManager" @approved="load" />
+  <MemberSignups v-if="isManager" @approved="refreshMembers" />
   <el-card class="card">
     <PageToolbar>
       <el-input v-model="keyword" :placeholder="auth.isSupervisor ? '搜索姓名、学号、研究方向' : '搜索姓名、研究方向'" clearable @change="filters.search = keyword" />
@@ -164,7 +167,7 @@ async function doReset() {
       <el-select v-model="filters.year" aria-label="年级" placeholder="全部年级" clearable>
         <el-option v-for="y in yearOptions" :key="y!" :label="`${y}级`" :value="y!" />
       </el-select>
-      <el-select v-if="tagOptions.length" v-model="filters.tag" aria-label="词条" placeholder="全部词条" clearable filterable>
+      <el-select v-if="tagOptions.length || filters.tag" v-model="filters.tag" aria-label="词条" placeholder="全部词条" clearable filterable>
         <el-option v-for="t in tagOptions" :key="t" :label="t" :value="t" />
       </el-select>
       <template #actions>

@@ -32,7 +32,6 @@ const tags = useSuggestions('doc.tags')
 watch(() => route.query.equipment, () => (filters.equipment = routeEquipment()))
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(docsApi.list, filters)
-// shortcut: the first 100 devices; switch to remote search if the ledger grows past that.
 const devices = useOptions(() => equipmentApi.list({ page_size: 100 }))
 const previewOpen = ref(false)
 const previewTarget = ref<PreviewTarget | null>(null)
