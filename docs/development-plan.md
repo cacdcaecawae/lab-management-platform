@@ -352,3 +352,11 @@ AI 额度与 Magpie 对接；团队培养与毕业交接；分片上传与断点
     - 数据集文件大小、设备统计的时长可以排序。
 - **v0.1.9**（2026-12-04）
   - 同一台服务器上挂别的静态网站（[笔记](../.agents/notes/implemented/process/2026-12-04-extra-static-sites.md)）：HTTPS 部署的 web 容器只读挂载宿主 `/srv/lab-sites`，include 其中的 `*.conf`；没有这个目录时本站照旧。第一个是 UNDT Sim 的 `undt.phasework.cn`。证书把站点域名加进本站那一张；改站点配置先 `nginx -t` 再重载（README"同一台服务器上的其他站点"）。
+- **v0.1.10**（2026-12-15，全站审查后的补丁版）
+  - Django 从 5.2.19 升到 5.2.20，装上官方已公开的安全修复。
+  - 磁盘剩余空间低时，不带照片的设备使用登记也被拒绝，设备异常登记不上（[笔记](../.agents/notes/implemented/bug-fix/2026-12-15-disk-guard-multipart.md)）。现在遇到文件才检查余量，纯文字的登记照常保存。
+  - 服务器在云上时全校共用一个出口地址，一小时只能注册 10 次，集中注册会被挡（[笔记](../.agents/notes/implemented/bug-fix/2026-12-15-campus-signup-rate.md)）。改为每小时 60 次，每组待审核人数的上限不变。
+  - 成果"连同全文导出"没有大小上限，还重复压缩 PDF（[笔记](../.agents/notes/implemented/bug-fix/2026-12-15-achievement-zip-limit.md)）。现在不再压缩，单次打包默认上限 200 MB，超限时提示缩小筛选范围或只导出 Excel。
+  - 报销一次上传多张发票时换了一张单，后面的文件会传到新打开的单上（[笔记](../.agents/notes/implemented/bug-fix/2026-12-14-attachment-batch-target.md)）。现在一批文件固定传到选文件时的那张单，处理附件期间不能关窗、保存或交财务。
+  - 报销单被别人改过后，还能按旧页面保存或交财务（[笔记](../.agents/notes/implemented/bug-fix/2026-12-14-reimbursement-version-and-handoff.md)）。现在保存、单笔和批量流转都核对打开时的版本，不一致返回 409，重新打开核对后再操作；缺发票的报销在列表里直接"补发票"。
+  - 还剩：其余已提交的界面和流程修复、科研记录合并（P1）、项目周报组会（P4）留到 v0.2.0；P1 的评审意见处理完之前不合并。
