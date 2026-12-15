@@ -13,6 +13,7 @@ export const membersApi = {
   pending: () => api.get<PendingMember[]>('/api/members/pending/'),
   approve: (ids: number[]) => api.post<{ count: number }>('/api/members/approve/', { ids }),
   reject: (ids: number[]) => api.post<{ count: number }>('/api/members/reject/', { ids }),
-  signup: () => api.get<{ code: string }>('/api/members/signup/'),
-  setSignup: (open: boolean) => api.post<{ code: string }>('/api/members/signup/', { open }),
+  signup: () => api.get<{ code: string; version: string }>('/api/members/signup/'),
+  setSignup: (open: boolean, version_seen: string) =>
+    api.post<{ code: string; version: string }>('/api/members/signup/', { open, version_seen }),
 }

@@ -32,8 +32,8 @@ describe('members', () => {
   it('reads the registration link and decides on applications', async () => {
     await membersApi.signup()
     expect(lastCall()).toEqual({ url: '/api/members/signup/', method: 'GET', body: undefined })
-    await membersApi.setSignup(false)
-    expect(lastCall()).toEqual({ url: '/api/members/signup/', method: 'POST', body: { open: false } })
+    await membersApi.setSignup(false, 'previous')
+    expect(lastCall()).toEqual({ url: '/api/members/signup/', method: 'POST', body: { open: false, version_seen: 'previous' } })
     await membersApi.pending()
     expect(lastCall()).toEqual({ url: '/api/members/pending/', method: 'GET', body: undefined })
     await membersApi.approve([4, 5])

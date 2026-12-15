@@ -157,8 +157,8 @@
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
 | POST | `/api/members/{id}/manager/` | 终审人 | `{is_manager: bool}` → `MemberDetail`；本组任何成员（运维账号 404） |
 | GET | `/api/members/export/?<同列表筛选>` | 导师、管理员 | 花名册 `.xlsx`（姓名、学号 / 工号、基础角色、管理员、终审人、身份、入学年份、状态、词条、邮箱、电话、研究方向），与列表筛选一致 |
-| GET | `/api/members/signup/` | 管理员 | 本组注册链接的码 `{code}`，空串表示关闭 |
-| POST | `/api/members/signup/` | 管理员 | `{open: true}` 生成新码（旧码失效），`{open: false}` 关闭 → `{code}` |
+| GET | `/api/members/signup/` | 管理员 | 返回本组的 `{code, version}`。码为空串表示关闭，版本只供比较本组链接状态 |
+| POST | `/api/members/signup/` | 管理员 | `{open, version_seen}` → `{code, version}`。开启会生成新码并使旧码失效，关闭会清空码。带上读取时的版本，状态已变化返回 409 `signup_link_changed`，重新读取后再确认。兼容省略版本的旧客户端，省略时按原规则更新 |
 | GET | `/api/members/pending/` | 管理员 | 本组待审核的申请 `[{id, username, name, email, date_joined}]`，不分页 |
 | POST | `/api/members/approve/` | 管理员 | `{ids}`（1–100 个）→ `{count}`；只处理本组待审核的账号，其他编号忽略；通过后 `is_active=true`、`pending=false` |
 | POST | `/api/members/reject/` | 管理员 | `{ids}` → `{count}`；锁住仍待审核的那几行再删除（从未登录过，没有数据），同时被别人通过的不删；同一学号可以重新申请 |

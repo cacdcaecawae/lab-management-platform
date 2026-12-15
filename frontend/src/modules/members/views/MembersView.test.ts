@@ -29,7 +29,7 @@ const advisor = person(3, '导师甲', { role: 'advisor', is_approver: true })
 async function show(me: Partial<Me>) {
   vi.mocked(membersApi.list).mockResolvedValue({ count: 2, next: null, previous: null, results: [student, advisor] })
   vi.mocked(membersApi.pending).mockResolvedValue([])
-  vi.mocked(membersApi.signup).mockResolvedValue({ code: '' })
+  vi.mocked(membersApi.signup).mockResolvedValue({ code: '', version: 'closed' })
   const pinia = createPinia()
   useAuthStore(pinia).user = { id: 9, name: '我', role: 'student', is_manager: false, is_approver: false, is_supervisor: false, ...me } as Me
   const wrapper = mount(MembersView, { global: { plugins: [ElementPlus, pinia] }, attachTo: document.body })

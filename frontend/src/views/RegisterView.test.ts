@@ -41,6 +41,37 @@ describe('RegisterView', () => {
     expect(wrapper.text()).toContain('已提交，等待课题组管理员审核')
   })
 
+  it('keeps the form on network errors and distinguishes a missing receipt from an unsent request', async () => {
+    const wrapper = show('current')
+    vi.mocked(authApi.csrf).mockRejectedValueOnce(new TypeError('offline'))
+    await fill(wrapper)
+    expect(wrapper.text()).toContain('申请还未发出')
+    expect(authApi.register).not.toHaveBeenCalled()
+    vi.mocked(authApi.register).mockRejectedValueOnce(new TypeError('offline'))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.text()).toContain('没有收到申请结果')
+    expect(authApi.register).toHaveBeenCalledOnce()
+    expect(wrapper.get('input').element.value).not.toBe('')
+    expect(wrapper.get('input').element.disabled).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('allows only one in-flight application', async () => {
+    const wrapper = show('current')
+    let resume!: () => void
+    vi.mocked(authApi.csrf).mockImplementationOnce(() => new Promise<void>((resolve) => { resume = resolve }))
+    vi.mocked(authApi.register).mockResolvedValueOnce(undefined)
+    await fill(wrapper)
+    expect(wrapper.get('input').element.disabled).toBe(true)
+    await wrapper.get('form').trigger('submit')
+    resume()
+    await flushPromises()
+    expect(authApi.register).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('已提交')
+    wrapper.unmount()
+  })
+
   it('checks the repeated password and shows what the server rejected', async () => {
     const wrapper = show('abc123def456')
     await fill(wrapper, 'Signup-2026!', 'other')
