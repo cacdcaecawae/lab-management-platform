@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { api, ApiError, withQuery } from './client'
+import { api, ApiError, downloadAttachment, withQuery } from './client'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -50,5 +50,37 @@ describe('auth expiry', () => {
     await api.get('/api/auth/me/').catch(() => {})
     expect(handler).not.toHaveBeenCalled()
     authRequired.handler = undefined
+  })
+})
+
+describe('bounded exports', () => {
+  it('surfaces the server hint without trying to download an error', async () => {
+    const body = { code: 'too_large_for_zip', message: '请缩小筛选范围或只导出 Excel。' }
+    stubFetch(413, body)
+    await expect(downloadAttachment('/api/export/', '清单.zip')).rejects.toMatchObject({ status: 413, body })
+  })
+
+  it('rejects a successful HTML response without an attachment', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html></html>')))
+    await expect(downloadAttachment('/api/export/', '清单.zip')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('keeps the dated file name and releases the temporary download URL', async () => {
+    const name = '成果清单与全文-20261215.zip'
+    const headers = { 'Content-Disposition': "attachment; filename*=utf-8''" + encodeURIComponent(name) }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('zip', { headers })))
+    const revokeObjectURL = vi.fn()
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:archive', revokeObjectURL })
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    vi.useFakeTimers()
+    try {
+      await downloadAttachment('/api/export/', '清单.zip')
+      expect(click.mock.instances[0]).toMatchObject({ download: name, href: 'blob:archive' })
+      vi.runAllTimers()
+      expect(revokeObjectURL).toHaveBeenCalledWith('blob:archive')
+    } finally {
+      click.mockRestore()
+      vi.useRealTimers()
+    }
   })
 })
