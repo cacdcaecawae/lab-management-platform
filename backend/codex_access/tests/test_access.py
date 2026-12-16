@@ -10,7 +10,8 @@ from threading import Event
 import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connections
+from django.db import connection, connections
+from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from codex_access import magpie
@@ -514,6 +515,22 @@ def test_delayed_disable_cannot_hit_a_replacement_key(api, advisor, student_a, g
     call_command("hold_codex", "--confirm")
     assert set_limit(teacher, student_a, 100).data["synced"]
     assert check(api(), issue(student).data["key"]) == 204 and not gateway[0]["off"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_legacy_grants_start_on_hold_after_migration(advisor, student_a):
+    executor = MigrationExecutor(connection)
+    leaves = executor.loader.graph.leaf_nodes()
+    previous = [("codex_access", "0002_quota_recovery")]
+    try:
+        state = executor.migrate(previous)
+        old = state.apps.get_model("codex_access", "CodexGrant")
+        for member, tokens in ((advisor, 0), (student_a, 400)):
+            old.objects.create(member_id=member.pk, group_id=member.group_id, changed_by_id=advisor.pk, monthly_tokens=tokens)
+    finally:
+        MigrationExecutor(connection).migrate(leaves)
+    assert list(CodexGrant.objects.values_list("unconfirmed_tokens", flat=True)) == [0, 0]
+    assert CodexGrant().unconfirmed_tokens is None
 
 
 def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gateway, tmp_path, settings):

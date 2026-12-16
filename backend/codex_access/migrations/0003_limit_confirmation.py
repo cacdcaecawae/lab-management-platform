@@ -13,6 +13,8 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='codexgrant',
             name='unconfirmed_tokens',
-            field=models.PositiveBigIntegerField(null=True),
+            # Older snapshots lack the operator hold, even for a paused caller with a pending write.
+            field=models.PositiveBigIntegerField(default=0, null=True),
+            preserve_default=False,
         ),
     ]
