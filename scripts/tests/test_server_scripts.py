@@ -65,6 +65,9 @@ if 'pg_dump' in command:
     sys.exit(1 if mode == 'dump-fails' else 0)
 if args[-2:] == ['config', '--quiet'] and mode == 'bad-compose':
     sys.exit(1)
+if 'psql' in command and '-d "$NEW"' in command:
+    (root / 'codex_sql').write_text(sys.stdin.read())
+    sys.exit(1 if mode == 'quota-reset-fails' else 0)
 if '--single-transaction' in command and 'psql' in command:
     (root / 'rename_sql').write_text(sys.stdin.read())
     sys.exit(1 if mode in ('swap-fails', 'swap-ambiguous') else 0)
@@ -503,6 +506,16 @@ class ServerScripts(unittest.TestCase):
         self.assertIn('"$OLD"', calls[-1])
         self.assertTrue(any('nc' in c for c in calls[:-1]))
         self.assertFalse(any('IF EXISTS' in c or '--if-exists' in c for c in calls))  # never drop a kept database
+        sql = (self.root / 'codex_sql').read_text()
+        self.assertIn('ticket_digest = NULL', sql)
+        self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
+
+    def test_failed_quota_reset_only_drops_the_staging_database(self):
+        r = self.run_script('restore.sh', A, '--db-only', '--yes', mode='quota-reset-fails')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('本地 Codex', r.stderr)
+        self.assertFalse(any('stop' in c for c in self.calls()))
+        self.assertIn('dropdb -U "$POSTGRES_USER" "$NEW"', ' '.join(self.calls()[-1]))
 
     def test_failed_database_restore_never_stops_site(self):
         r = self.run_script('restore.sh', A, '--yes', mode='pg-restore-fails')

@@ -69,6 +69,29 @@ in_db 'createdb -U "$POSTGRES_USER" "$NEW"'
 in_db 'pg_restore -U "$POSTGRES_USER" -d "$NEW" --exit-on-error --single-transaction' <"$tmp/lab.dump" ||
   { in_db 'dropdb -U "$POSTGRES_USER" "$NEW"' || true; die "数据库没有恢复成功，当前的数据没有变化"; }
 
+# A Phase snapshot does not restore the private gateway. Never resume old credentials or unchecked limits.
+if ! in_db 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$NEW" -f -' <<'CODEX_SQL'
+DO $restore$
+BEGIN
+  IF to_regclass('public.codex_access_codexgrant') IS NOT NULL THEN
+    UPDATE public.codex_access_codexgrant
+       SET digest = NULL, suffix = '', ticket_digest = NULL, ticket_until = NULL;
+    IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
+               AND table_name = 'codex_access_codexgrant' AND column_name = 'sync_pending') THEN
+      UPDATE public.codex_access_codexgrant SET sync_pending = (monthly_tokens > 0);
+    ELSE
+      UPDATE public.codex_access_codexgrant SET monthly_tokens = 0;
+    END IF;
+    RAISE NOTICE '本地 Codex 凭证已作废，请导师核对并重新保存成员额度，成员再领取密钥。';
+  END IF;
+END
+$restore$;
+CODEX_SQL
+then
+  in_db 'dropdb -U "$POSTGRES_USER" "$NEW"' || true
+  die "无法在临时库暂停本地 Codex，当前的数据没有变化"
+fi
+
 echo "== 停止网站，换上恢复的数据库"
 dc stop backend web
 # Both names change in one transaction. The psql variables quote identifiers, not SQL literals.

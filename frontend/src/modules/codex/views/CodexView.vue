@@ -31,6 +31,12 @@ function status(row: Grant) {
   if (row.needs_refresh) return '待刷新'
   return row.issued ? '已领密钥' : '待领取'
 }
+function tone(row: Grant) {
+  if (!row.active) return 'info'
+  if (row.missing || row.sync_pending) return 'danger'
+  if (!row.monthly_tokens) return 'info'
+  return row.issued && !row.needs_refresh ? 'success' : 'warning'
+}
 const formatted = (v?: number) => v == null ? '—' : v.toLocaleString('zh-CN')
 const ratio = computed(() => {
   const row = own.value
@@ -200,9 +206,9 @@ model = "{{ models[0] }}"</pre>
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">
           <el-table-column prop="name" label="成员" min-width="104" />
-          <el-table-column label="本地使用" min-width="100">
+          <el-table-column label="本地使用" min-width="120">
             <template #default="{ row }">
-              {{ status(row as Grant) }}
+              <el-tag class="status-tag" :type="tone(row as Grant)" disable-transitions>{{ status(row as Grant) }}</el-tag>
             </template>
           </el-table-column>
           <el-table-column label="本月请求" min-width="100">

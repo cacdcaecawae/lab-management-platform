@@ -279,6 +279,19 @@ def test_recover_missing_caller_requires_explicit_advisor_and_confirmed_absence(
     assert state()["reset_at"] == row["reset_at"]
 
 
+def test_two_enabled_advisors_only_see_own_group(api, advisor, student_a, other_advisor, other_manager, gateway, settings):
+    settings.PHASE_CODEX_GROUPS.append(str(other_advisor.group_id))
+    pairs = [(advisor, student_a), (other_advisor, other_manager)]
+    for index, (teacher, member) in enumerate(pairs, start=1):
+        assert set_limit(api(teacher), member, 1000).status_code == 200
+        assert issue(api(member)).status_code == 201
+        gateway[-1]["spend"]["month"]["tokens"] = 123 * index
+    for index, (teacher, member) in enumerate(pairs, start=1):
+        rows = api(teacher).get(BASE + "overview/", secure=True).data["members"]
+        assert {r["id"] for r in rows} == set(teacher.group.members.filter(pending=False).values_list("pk", flat=True))
+        assert [(r["id"], r["usage"]["month"]["tokens"]) for r in rows if r["usage"]] == [(member.pk, 123 * index)]
+
+
 def test_two_members_keep_separate_gateway_totals(api, advisor, student_a, student_b, gateway):
     for student in (student_a, student_b):
         set_limit(api(advisor), student, 4000)
