@@ -44,7 +44,7 @@ export function pairing(text) {
 export function task(cwd, rpc, reply) {
   let threadId, turnId, approval, partial, subscribed = false, needsInput = false
   const approvals = new Map()
-  const view = { state: 'waiting', question: '', answer: '', revision: nonce(), receipt: '', note: '', approvals: 0 }
+  const view = { state: 'waiting', question: '', answer: '', turn: '', revision: nonce(), receipt: '', note: '', approvals: 0 }
   function change(state) {
     Object.assign(view, { state, revision: nonce() })
   }
@@ -70,6 +70,9 @@ export function task(cwd, rpc, reply) {
     if (method === 'thread/status/changed') {
       needsInput = !!p.status.activeFlags?.some(f => f === 'waitingOnApproval' || f === 'waitingOnUserInput')
     }
+    if (method === 'item/started' && p.item.type === 'agentMessage') {
+      partial = { id: p.item.id, turnId: p.turnId, text: clip(p.item.text ?? '') }
+    }
     if (method === 'item/agentMessage/delta') {
       if (partial?.id !== p.itemId || partial?.turnId !== p.turnId) partial = { id: p.itemId, turnId: p.turnId, text: '' }
       partial.text = clip(partial.text + p.delta)
@@ -94,12 +97,19 @@ export function task(cwd, rpc, reply) {
       if (session.modelProvider !== 'phase' || session.cwd !== cwd) return change('detached')
       subscribed = true
     }
-    const { data } = await rpc('thread/turns/list', { threadId, limit: 1, itemsView: 'full', sortDirection: 'desc' })
+    const list = itemsView => rpc('thread/turns/list', { threadId, limit: 1, itemsView, sortDirection: 'desc' })
+    const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
+    if (Object.values(finished).includes(view.state)) {
+      const { data } = await list('notLoaded')
+      if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
+    }
+    const { data } = await list('full')
     if (view.state === 'detached' || !data.length) return
     const turn = data[0]
+    if (turn.id !== turnId) view.turn = nonce()
     if (turn.status === 'inProgress') running(turn.id)
     else {
-      const status = turn.status === 'completed' ? 'done' : turn.status === 'interrupted' ? 'stopped' : 'failed'
+      const status = finished[turn.status] ?? 'failed'
       if (turn.id !== turnId || view.state !== status) change(status)
       turnId = turn.id
       for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)

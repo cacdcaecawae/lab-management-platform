@@ -1,6 +1,6 @@
 type State = 'waiting' | 'running' | 'command' | 'file' | 'attention' | 'done' | 'stopped' | 'failed'
 export type Task = {
-  state: State; revision: string; receipt: string; note: string; question: string; answer: string; approvals: number
+  state: State; turn?: string; revision: string; receipt: string; note: string; question: string; answer: string; approvals: number
 }
 export type Action = 'steer' | 'stop' | 'decline'
 const utf8 = new TextEncoder()
@@ -20,7 +20,10 @@ export function acceptHandoff() {
   if (location.pathname !== '/codex' || !location.hash.startsWith('#phase=')) return
   const match = /^#phase=([a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})\.([\w-]{43})$/.exec(location.hash)
   history.replaceState(history.state, '', location.pathname)
-  if (match) link = { id: match[1]!, secret: match[2]! }
+  if (match) {
+    link = { id: match[1]!, secret: match[2]! }
+    window.dispatchEvent(new Event('phase-handoff'))
+  }
 }
 export function takeHandoff() {
   const incoming = link

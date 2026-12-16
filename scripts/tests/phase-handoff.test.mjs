@@ -27,6 +27,7 @@ test('only the matching device and direction can read each encrypted packet', as
 
 function mock() {
   const calls = []
+  const views = []
   const thread = { id: 'local', cwd: 'project', modelProvider: 'phase', path: 'rollout', preview: '', status: { type: 'idle' } }
   const turn = {
     id: 'current', status: 'inProgress',
@@ -39,7 +40,10 @@ function mock() {
   async function rpc(method, params) {
     if (method === 'thread/read') return { thread }
     if (method === 'thread/resume') { assert.ok(thread.preview); return thread }
-    if (method === 'thread/turns/list') return { data: [turn] }
+    if (method === 'thread/turns/list') {
+      views.push(params.itemsView)
+      return { data: [params.itemsView === 'notLoaded' ? { ...turn, items: [] } : turn] }
+    }
     calls.push({ method, params })
   }
   const client = task('project', rpc, reply => calls.push(reply))
@@ -48,7 +52,7 @@ function mock() {
   })
   const start = t => client.observe({ method: 'thread/started', params: { thread: t } })
   start(thread)
-  return { ...client, send, start, calls, turn, thread }
+  return { ...client, send, start, calls, turn, thread, views }
 }
 
 test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
@@ -161,6 +165,29 @@ test('a failed turn is distinct from an interrupted one and clears previous appr
   c.turn.status = 'interrupted'
   await c.refresh()
   assert.equal(c.view.state, 'stopped')
+})
+
+test('resume keeps the start of a streamed reply and idle polls omit items until the next turn', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  const info = { threadId: 'local', turnId: 'current' }
+  c.observe({ method: 'item/started', params: { ...info, item: { type: 'agentMessage', id: 'a', text: '暂不' } } })
+  c.observe({ method: 'item/agentMessage/delta', params: { ...info, itemId: 'a', delta: '通过' } })
+  await c.refresh()
+  assert.equal(c.view.answer, '测量值\n暂不通过')
+  const turn = c.view.turn
+  c.turn.items.push({ type: 'agentMessage', id: 'a', text: '暂不通过' })
+  c.turn.status = 'completed'
+  await c.refresh()
+  await c.refresh()
+  assert.equal(c.views.at(-1), 'notLoaded')
+  assert.equal(c.view.answer, '测量值\n暂不通过')
+  assert.equal(c.view.turn, turn)
+  c.turn.id = 'later'
+  c.turn.status = 'inProgress'
+  await c.refresh()
+  assert.deepEqual(c.views.slice(-2), ['notLoaded', 'full'])
+  assert.notEqual(c.view.turn, turn)
 })
 
 test('another thread, directory or personal provider ends control', async () => {

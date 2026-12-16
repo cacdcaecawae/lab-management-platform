@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Cellphone, CopyDocument, Download, Plus, Refresh } from '@element-plus/icons-vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -10,15 +10,22 @@ import { showActionError } from '@/utils/errors'
 import { codex, handoffs, type Device } from './api'
 import { command, readTask, secret, takeHandoff, type Action, type Task } from './handoff'
 
-const incoming = takeHandoff()
+const initial = takeHandoff()
+const incoming = ref(!!initial)
 const devices = ref<Device[]>([])
-const selected = ref(incoming?.id ?? '')
+const selected = ref(initial?.id ?? '')
 const current = computed(() => devices.value.find(d => d.id === selected.value))
 const keyring = new Map<string, string>()
-if (incoming) keyring.set(incoming.id, incoming.secret)
+if (initial) keyring.set(initial.id, initial.secret)
 const task = ref<Task>()
 const log = ref<HTMLElement>()
 const question = ref('')
+const turn = computed(() => task.value?.turn ?? task.value?.revision)
+let draftTurn: string | undefined
+watch(question, text => {
+  if (!text.trim()) draftTurn = undefined
+  else draftTurn ??= turn.value
+}, { flush: 'sync' })
 const label = ref('')
 const adding = ref(false)
 const saving = ref(false)
@@ -28,7 +35,7 @@ const showQR = ref(false)
 const error = ref('')
 const states = { waiting: '等待提问', running: '正在处理', command: '等待审批', file: '等待审批', attention: '等待确认', done: '已完成', stopped: '已中断', failed: '任务失败' }
 const approval = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
-const pending = ref<{ id: string; until: number; text: string }>()
+const pending = ref<{ id: string; until: number; text: string; request: AbortController }>()
 const status = computed(() => {
   if (error.value) return '连接异常'
   if (!current.value?.paired) return '等待配对'
@@ -41,6 +48,22 @@ let active = true
 let version = ''
 useUnsavedGuard({}, () => true, () => !!question.value.trim() || !!pending.value)
 
+function scanned() {
+  const link = takeHandoff()
+  if (!link) return
+  if (saving.value || pending.value) return ElMessage.info('请在当前操作结束后重新扫码')
+  keyring.set(link.id, link.secret)
+  incoming.value = true
+  if (link.id === selected.value) void refresh()
+  else if (question.value.trim()) void choose(link.id)
+  else select(link.id)
+}
+
+function clearPending() {
+  pending.value?.request.abort()
+  pending.value = undefined
+}
+
 async function choose(id: string) {
   if (question.value.trim() && !await ElMessageBox.confirm('切换电脑将清除未发送的补充要求。', '切换电脑', {
     confirmButtonText: '切换', cancelButtonText: '留下',
@@ -49,7 +72,8 @@ async function choose(id: string) {
 }
 
 function select(id: string) {
-  task.value = pending.value = undefined
+  task.value = undefined
+  clearPending()
   question.value = pairCode.value = qr.value = ''
   showQR.value = false
   selected.value = id
@@ -88,7 +112,7 @@ async function refresh() {
       if (pending.value && pending.value.id === view.receipt) {
         if (view.note === '已补充到当前任务' && pending.value.text === question.value.trim()) question.value = ''
         ElMessage.info(view.note)
-        pending.value = undefined
+        clearPending()
       }
     }
   } catch {
@@ -99,7 +123,7 @@ async function refresh() {
   } finally {
     if (!signal.aborted) {
       if (pending.value && Date.now() > pending.value.until) {
-        pending.value = undefined
+        clearPending()
         ElMessage.warning('电脑尚未确认，请先核对任务再操作')
       }
       if (devices.value.length && !document.hidden) timer = window.setTimeout(refresh, 2000)
@@ -109,6 +133,7 @@ async function refresh() {
 function onVisible() { if (!document.hidden) void refresh() }
 onMounted(() => {
   document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('phase-handoff', scanned)
   void refresh()
 })
 onBeforeUnmount(() => {
@@ -116,6 +141,8 @@ onBeforeUnmount(() => {
   controller?.abort()
   clearTimeout(timer)
   document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('phase-handoff', scanned)
+  clearPending()
   keyring.clear()
 })
 
@@ -166,6 +193,10 @@ async function displayQR() {
 async function act(kind: Action | 'disconnect') {
   const id = selected.value
   const revision = task.value?.revision
+  if (kind === 'steer' && draftTurn !== turn.value && !await ElMessageBox.confirm(
+    '这段补充写于上一轮。要发送到电脑当前的任务吗？', '电脑已开始新任务',
+    { type: 'warning', confirmButtonText: '发送到当前任务', cancelButtonText: '保留草稿' },
+  ).then(() => true, () => false)) return
   if (kind !== 'steer') {
     const heading = { disconnect: '断开这台电脑', stop: '停止当前任务', decline: '拒绝本次请求' }[kind]
     const hint = kind === 'disconnect' ? '手机将停止接收内容，电脑上的任务可以继续。' :
@@ -192,13 +223,14 @@ async function act(kind: Action | 'disconnect') {
     const op = { id: crypto.randomUUID(), kind, revision, text }
     const packet = await command(key, id, op)
     if (active && id === selected.value && revision === task.value?.revision) {
-      pending.value = { id: op.id, until: Date.now() + 14000, text }
+      const request = new AbortController()
+      pending.value = { id: op.id, until: Date.now() + 14000, text, request }
       try {
-        await codex.send(id, packet)
+        await codex.send(id, packet, request.signal)
       } catch (err) {
         if (!active || pending.value?.id !== op.id) return
         if (err instanceof ApiError && err.status < 500) {
-          pending.value = undefined
+          clearPending()
           throw err
         }
         ElMessage.warning('未收到提交结果，正在等待电脑确认，请勿重复发送')
@@ -229,7 +261,7 @@ async function act(kind: Action | 'disconnect') {
           <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving || !!pending" @change="choose">
             <el-option v-for="d in devices" :key="d.id" :value="d.id" :label="d.label" />
           </el-select>
-          <el-tag :type="current.online && !error ? 'success' : 'info'" role="status">{{ status }}</el-tag>
+          <el-tag class="status-tag" :type="current.online && !error ? 'success' : 'info'" role="status">{{ status }}</el-tag>
         </div>
         <template v-if="pairCode">
           <p>在电脑运行连接程序，按提示粘贴配对码。核对电脑上显示的本人账号和目录，确认后再发起任务。</p>

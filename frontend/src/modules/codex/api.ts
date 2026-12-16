@@ -33,6 +33,6 @@ export const codex = {
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
   devices: (device: string, since: string, signal: AbortSignal) => api.get<Device[]>(handoffs, { device, since }, signal),
   pair: (label: string) => api.post<{ id: string; ticket: string; expires_at: string }>(handoffs, { label }),
-  send: (id: string, command: string) => api.post(handoffs + id + '/', { command }),
+  send: (id: string, command: string, signal: AbortSignal) => api.post(handoffs + id + '/', { command }, signal),
   disconnect: (id: string) => api.delete(handoffs + id + '/'),
 }
