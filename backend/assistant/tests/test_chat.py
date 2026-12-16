@@ -200,6 +200,36 @@ def text_upload(client):
     return result.data["id"]
 
 
+@pytest.mark.parametrize("status", ["interrupted", "failed"])
+def test_retry_uses_original_files_only_in_their_own_chat(api, grant, student_a, provider, status):
+    client = api(student_a)
+    ids = [client.post(BASE + "files/", {"file": SimpleUploadedFile(n, n.encode())}).data["id"]
+           for n in ["one.txt", "two.txt", "three.txt"]]
+    first = consume(client.post(BASE + "send/", prompt(files=ids[:2]), format="json"))[0]
+    chat = first["conversation"]["id"]
+    follow = {"conversation_id": chat, "last_turn_id": first["turn"]["id"]}
+    order = [ids[1], ids[2], ids[0]]
+    assert client.post(BASE + "send/", prompt(**follow, files=order), format="json").status_code == 404
+    Usage.objects.update(state=status)
+    assert client.post(BASE + "send/", prompt(files=order), format="json").status_code == 404
+    other = consume(client.post(BASE + "send/", prompt(), format="json"))[0]
+    bad = prompt(conversation_id=other["conversation"]["id"], last_turn_id=other["turn"]["id"], files=order)
+    assert client.post(BASE + "send/", bad, format="json").status_code == 404
+    retry = consume(client.post(BASE + "send/", prompt(**follow, files=order), format="json"))[0]
+    assert [part["text"].splitlines()[-1] for part in provider[-1]["input"][0]["content"][:-1]] == [
+        "two.txt", "three.txt", "one.txt",
+    ]
+    saved = client.get(f"{BASE}conversations/{chat}/").data["turns"]
+    assert [[f["id"] for f in turn["files"]] for turn in saved] == [ids[:2], order]
+    assert retry["turn"]["files"] == saved[1]["files"]
+    assert Attachment.objects.count() == 3
+    follow["last_turn_id"] = retry["turn"]["id"]
+    consume(client.post(BASE + "send/", prompt(**follow), format="json"))
+    assert provider[-1]["input"][0] == provider[-2]["input"][0]
+    assert client.delete(f"{BASE}conversations/{chat}/").status_code == 204
+    assert not Attachment.objects.exists()
+
+
 def test_chat_and_attachment_privacy(api, grant, student_a, student_b, manager, advisor, other_advisor, provider):
     owner = api(student_a)
     file = text_upload(owner)

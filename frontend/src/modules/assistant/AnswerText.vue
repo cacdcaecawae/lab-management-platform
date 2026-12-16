@@ -22,9 +22,14 @@ const blocks = (props: { value: string }) => {
   const nodes: VNode[] = []
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    if (line.startsWith('```')) {
+    const fence = line.trimStart().match(/^(`{3,}|~{3,})/)?.[1]
+    if (fence) {
       const begin = ++i
-      while (i < lines.length && !lines[i].startsWith('```')) i++
+      while (i < lines.length) {
+        const close = lines[i].trim()
+        if (close.startsWith(fence) && /^(`+|~+)$/.test(close)) break
+        i++
+      }
       nodes.push(h('pre', lines.slice(begin, i).join('\n')))
     } else if (/^\|.*\|\s*$/.test(line) && /^\|[-: |]+\|\s*$/.test(lines[i + 1] ?? '')) {
       const row = (s: string, tag: string) => h('tr', cells(s).map(c => h(tag, inline(c.trim()))))

@@ -123,7 +123,7 @@ class ConversationDetail(PrivateView):
     def get(self, request, pk):
         obj = get_object_or_404(conversations(request.user), pk=pk)
         ledger.expire_running()
-        turns = obj.turns.select_related("usage").prefetch_related("files")
+        turns = obj.turns.select_related("usage").prefetch_related("files", "reused__file")
         return Response({**ConversationInfo(obj).data, "turns": TurnInfo(turns, many=True).data})
 
     @transaction.atomic

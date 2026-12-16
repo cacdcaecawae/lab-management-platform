@@ -62,7 +62,7 @@ def post(url, data, content_type, key=None):
 
 def messages(turn):
     content = []
-    for doc in turn.files.all():
+    for doc in turn.input_files:
         if doc.text:
             content.append({"type": "input_text", "text": f"附件《{doc.name}》\n{doc.text}"})
         else:
@@ -76,11 +76,13 @@ def messages(turn):
 
 def payload(turn):
     # Include complete pairs only. Never fetch context by a caller-supplied array of IDs.
-    prior = turn.conversation.turns.filter(id__lt=turn.id, usage__state="done").order_by("-id").prefetch_related("files")[:8]
+    prior = turn.conversation.turns.filter(id__lt=turn.id, usage__state="done").order_by("-id").prefetch_related(
+        "files", "reused__file",
+    )[:8]
     recent, size, image_bytes = [], 0, 0
     for earlier in prior:
-        size += len(earlier.question) + len(earlier.answer) + sum(len(f.text) for f in earlier.files.all())
-        image_bytes += sum(f.size for f in earlier.files.all() if not f.text)
+        size += len(earlier.question) + len(earlier.answer) + sum(len(f.text) for f in earlier.input_files)
+        image_bytes += sum(f.size for f in earlier.input_files if not f.text)
         if size > 80000 or image_bytes > 8 * 1024**2:
             break
         recent.append(earlier)

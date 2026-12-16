@@ -140,6 +140,56 @@ it('reloads a stale transcript without resending and restarts history pagination
   wrapper.unmount()
 })
 
+it('matches closing fences and keeps short inner examples in code', () => {
+  for (const fence of ['````', '~~~~']) {
+    const text = fence + 'md\n```ts\n# example\n```\n' + fence + '\n# end'
+    const wrapper = mount(AnswerText, { props: { text } })
+    expect(wrapper.get('pre').text()).toBe('```ts\n# example\n```')
+    expect(wrapper.get('h3').text()).toBe('end')
+    wrapper.unmount()
+  }
+})
+
+it('reads the canonical answer after a lost final frame and recovers files without overwriting edits', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const file = { id: 44, name: '试件.docx', pages: 2, size: 600, truncated: false }
+  const conversation = { id: 1, title: '测试', updated_at: '' }
+  const turn = { id: 5, question: '问题', answer: '', files: [file], model: 'test', effort: 'high', sources: [] }
+  const send = vi.spyOn(assistant, 'send').mockImplementation(async (_, __, receive) => {
+    receive({ conversation, turn: { ...turn, state: 'running' } })
+    receive({ delta: '一半' })
+    throw new Error('lost final')
+  })
+  vi.spyOn(assistant, 'open').mockResolvedValue({
+    ...conversation, turns: [{ ...turn, answer: '全部回答', state: 'done' }],
+  })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '问题'
+  await chat.send()
+  expect(chat.turns.value[0]).toMatchObject({ state: 'done', answer: '全部回答' })
+  const interrupted = { ...turn, state: 'interrupted' as const }
+  chat.prompt.value = '未发送的草稿'
+  chat.recover(interrupted)
+  expect(chat.prompt.value).toBe('未发送的草稿')
+  chat.prompt.value = ''
+  chat.recover(interrupted)
+  expect([chat.prompt.value, chat.files.value, chat.effort.value]).toEqual(['问题', [file], 'high'])
+  expect(send).toHaveBeenCalledTimes(1)
+  const fresh = { ...file, id: 45 }
+  chat.files.value.push(fresh)
+  vi.spyOn(assistant, 'remove').mockResolvedValue(undefined)
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  await chat.remove(conversation)
+  expect(chat.files.value).toEqual([fresh])
+  expect(chat.prompt.value).toBe('问题')
+  wrapper.unmount()
+})
+
 it('confirms cancellation with Phase before aborting the stream', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
     configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],

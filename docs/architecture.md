@@ -15,7 +15,7 @@
 
 开发环境：PostgreSQL 用 Docker 启动；Django（`runserver`）和 Vite 在本机运行；Vite 把 `/api`、`/admin` 代理到 Django，浏览器只看到一个源，Session 和 CSRF Cookie 的行为与生产环境一致。
 
-Phase AI 延续[第一期的边界](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)，Magpie 单独部署。现在可以按组试用[网页对话](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)。浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。Word / PDF 预览交给可选的隔离容器，它没有模型凭证、共享文件卷或外网。
+AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)的决定已经调整，试用功能默认关闭，按组单独开通。
 
 ## 后端 Django Apps
 
@@ -90,6 +90,10 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 - 配置：环境变量（`.env`，不入库）。
 - 备份：`scripts/backup.sh` 把 `pg_dump` 的导出和上传文件写进同一个 restic 快照（restic 跑在 Compose 的 `restic` 服务里，profile `ops`），每天一份留 30 天、每月一份留 12 个月；`scripts/restore.sh` 恢复。
 - 发版与更新：推送 `vX.Y.Z` 标签后，GitHub Actions 检查通过再把 backend、web 镜像推到 ghcr.io；服务器 `.env` 的 `APP_VERSION` 选用镜像，`scripts/update.sh` 拉取、备份、切换、检查，失败后仅在迁移记录未变时自动退回；有变化或无法核对时停站保留数据。"系统管理 → 版本"只提示，不在网页里更新。方案见[发版、更新与备份](../.agents/notes/implemented/process/2026-11-18-release-update-backup.md)。
+
+## [网页对话](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)
+
+浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。Word / PDF 预览交给可选的隔离容器，它没有模型凭证、共享文件卷或外网。
 
 ## 前端
 

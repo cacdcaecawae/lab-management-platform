@@ -113,6 +113,8 @@ export function useChat(scroll: (force?: boolean) => void) {
     try {
       await assistant.remove(chat.id)
       if (chat.id === current.value?.id) {
+        const deleted = new Set(turns.value.flatMap(turn => turn.files.map(file => file.id)))
+        files.value = files.value.filter(file => !deleted.has(file.id))
         turns.value = []
         preview.value = undefined
         current.value = undefined
@@ -191,6 +193,21 @@ export function useChat(scroll: (force?: boolean) => void) {
     historyOpen.value = false
   }
 
+  function recover(turn: Turn) {
+    if (locked.value) return
+    if (prompt.value.trim() || files.value.length || failed.value.length) {
+      ElMessage.info('请先处理输入框中的内容，再取回原问题')
+      return
+    }
+    prompt.value = turn.question
+    files.value = [...turn.files]
+    if (overview.value?.models.includes(turn.model)) model.value = turn.model
+    effort.value = turn.effort
+    preview.value = undefined
+    scroll(true)
+    return true
+  }
+
   async function stop() {
     if (stopping.value || runningId.value === undefined) return
     const request = controller
@@ -244,8 +261,12 @@ export function useChat(scroll: (force?: boolean) => void) {
       })
     } catch (e) {
       stale = e instanceof ApiError && e.body.code === 'stale_conversation'
-      if (received) received.state = 'interrupted'
-      if (active && !controller.signal.aborted) showActionError(e)
+      if (received && controller.signal.aborted) received.state = 'interrupted'
+      else if (received) {
+        // Missing the final frame doesn't tell us whether the server saved a full answer.
+        stale = true
+        if (active) ElMessage.warning('连接中断，正在核对已保存的回答')
+      } else if (active && !controller.signal.aborted) showActionError(e)
     } finally {
       runningId.value = undefined
       controller = undefined
@@ -265,6 +286,6 @@ export function useChat(scroll: (force?: boolean) => void) {
   return {
     overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
     historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-    upload, files, detach, discard, restore, preview, send, stop, runningId, stopping,
+    upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
   }
 }

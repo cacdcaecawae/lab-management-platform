@@ -18,7 +18,7 @@ class FileInfo(serializers.ModelSerializer):
 
 
 class TurnInfo(serializers.ModelSerializer):
-    files = FileInfo(many=True)
+    files = FileInfo(source="input_files", many=True)
     state = serializers.CharField(source="usage.state")
     model = serializers.CharField(source="usage.model")
 

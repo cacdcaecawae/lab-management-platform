@@ -28,7 +28,7 @@ const depths: Record<string, string> = { '': '默认', low: '轻量', medium: '�
 const {
   overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
   historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-  upload, files, detach, discard, restore, preview, send, stop, runningId, stopping,
+  upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
 const usage = computed(() => overview.value?.usage)
@@ -137,7 +137,9 @@ function suggest(text: string) {
             </div>
             <div v-else-if="turn.state !== 'done'" class="warning">
               {{ turn.state === 'failed' ? '未收到回答' : '回答已中断' }}
-              <el-button link type="primary" @click="suggest(turn.question)">取回问题</el-button>
+              <el-button v-if="ready" link type="primary" :disabled="locked" @click="recover(turn) && input?.focus()">
+                {{ turn.files.length ? '取回问题和附件' : '取回问题' }}
+              </el-button>
             </div>
             <div v-if="turn.sources.length" class="sources">
               <a v-for="(source, i) in turn.sources" :key="source.url" :href="source.url" target="_blank" rel="noreferrer noopener">
@@ -165,7 +167,8 @@ function suggest(text: string) {
             未上传 {{ failed.join('、') }} <IconButton :icon="Close" label="忽略失败的附件" @click="failed = []" />
           </div>
           <div v-if="files.length" class="muted">发送后，模型将收到附件文字或图片。请确认可以分享这些内容。</div>
-          <textarea ref="input" v-model="prompt" aria-label="问题" :placeholder="phone ? '输入问题，或添加附件…' : '输入问题，或拖入文件…'" rows="2"
+          <textarea ref="input" v-model="prompt" aria-label="问题" rows="2"
+                    :placeholder="overview?.documents ? '输入问题，或添加 Word、含文字的 PDF、图片…' : phone ? '输入问题，或添加附件…' : '输入问题，或拖入文件…'"
                     maxlength="12000" :readonly="generating || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />

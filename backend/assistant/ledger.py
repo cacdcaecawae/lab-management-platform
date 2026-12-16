@@ -10,7 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, Val
 
 from core.exceptions import Conflict
 
-from .models import Access, Attachment, Conversation, Turn, Usage
+from .models import Access, Attachment, Conversation, ReusedFile, Turn, Usage
 
 
 def month_start():
@@ -89,14 +89,20 @@ def reserve(user, prompt):
     ).count() >= access.monthly_requests:
         raise Throttled(detail="本月网页请求次数已用完")
     ids = prompt["files"]
-    files = Attachment.objects.select_for_update().filter(access=access, turn=None, pk__in=ids, created_at__gte=draft_since())
+    allowed = Q(turn=None, created_at__gte=draft_since())
+    if "conversation_id" in prompt:
+        # Deletion locks the conversation before its attachments, too.
+        conversation = get_object_or_404(Conversation.objects.select_for_update(), access=access,
+                                         pk=prompt["conversation_id"], updated_at__gte=conversation_since())
+        allowed |= Q(turn__conversation=conversation, turn__usage__state__in=[
+            Usage.State.FAILED, Usage.State.INTERRUPTED,
+        ])
+    files = Attachment.objects.select_for_update(of=("self",)).filter(allowed, access=access, pk__in=ids)
     if len(files) != len(ids):
         raise NotFound("附件已使用、已过期或不存在")
     if sum(len(f.text) for f in files) > 80000:
         raise ValidationError({"files": "附件文字合计超过 80000 字，请分开发送"})
     if "conversation_id" in prompt:
-        conversation = get_object_or_404(Conversation.objects.select_for_update(), access=access,
-                                         pk=prompt["conversation_id"], updated_at__gte=conversation_since())
         if conversation.turns.values_list("pk", flat=True).last() != prompt.get("last_turn_id"):
             raise Conflict("其他窗口更新了这条对话，请核对新内容后再发送", code="stale_conversation")
         if conversation.turns.count() >= 100:
@@ -106,10 +112,16 @@ def reserve(user, prompt):
         conversation = Conversation.objects.create(access=access, title=" ".join(prompt["question"].split())[:48])
     request = Usage.objects.create(access=access, model=prompt["model"], request_id=prompt["request_id"])
     turn = Turn.objects.create(conversation=conversation, usage=request, question=prompt["question"], effort=prompt["effort"])
+    new, reused = [], []
     for file in files:
-        file.turn = turn
-        file.position = ids.index(file.pk)
-    Attachment.objects.bulk_update(files, ["turn", "position"])
+        pos = ids.index(file.pk)
+        if file.turn_id:
+            reused.append(ReusedFile(turn=turn, file=file, position=pos))
+        else:
+            file.turn, file.position = turn, pos
+            new.append(file)
+    Attachment.objects.bulk_update(new, ["turn", "position"])
+    ReusedFile.objects.bulk_create(reused)
     return turn
 
 

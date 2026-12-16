@@ -61,6 +61,12 @@ class Turn(models.Model):
     answer = models.TextField(blank=True)
     sources = models.JSONField(default=list)
 
+    @property
+    def input_files(self):
+        ordered = [(item.position, item) for item in self.files.all()]
+        ordered.extend((link.position, link.file) for link in self.reused.all())
+        return [file for _, file in sorted(ordered, key=lambda pair: pair[0])]
+
     class Meta:
         ordering = ["id"]
 
@@ -85,6 +91,13 @@ class Attachment(models.Model):
 
     class Meta:
         ordering = ["position", "id"]
+
+
+class ReusedFile(models.Model):
+    """An interrupted turn retains the original. A retry in the same chat only records its position."""
+    turn = models.ForeignKey(Turn, on_delete=models.CASCADE, related_name="reused")
+    file = models.ForeignKey(Attachment, on_delete=models.CASCADE)
+    position = models.PositiveSmallIntegerField()
 
 
 @receiver(post_delete, sender=Attachment)
