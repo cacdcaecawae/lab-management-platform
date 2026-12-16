@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.IO;
-using System.Net;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -17,7 +16,6 @@ namespace PhaseCodex
             if (args.Length != 0) return 1;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             try
             {
                 var data = Activation.Load(Path.Combine(source, "setup.json"));

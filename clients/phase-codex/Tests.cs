@@ -38,6 +38,8 @@ namespace PhaseCodex
         {
             var app = System.Reflection.Assembly.ReflectionOnlyLoadFrom(binary);
             Check(!app.GetReferencedAssemblies().Any(a => a.Name == "Tomlyn"), "external parser binding");
+            Check(app.GetCustomAttributesData().Any(a => a.AttributeType == typeof(System.Runtime.Versioning.TargetFrameworkAttribute) &&
+                (string)a.ConstructorArguments[0].Value == ".NETFramework,Version=v4.8"), "missing TLS defaults");
             var folder = Path.Combine(root, "测试 用户", "App");
             var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
             var config = Path.Combine(home, "config.toml");
@@ -103,7 +105,18 @@ namespace PhaseCodex
             Check(calls == 0, "redeemed before validation");
             before += "\r\n# Phase Codex begin\r\n";
             File.WriteAllText(config, before);
-            Refused(() => Install.Apply(home, folder, binary, data, () => { throw new InvalidDataException(); }));
+            bool staged = false;
+            Refused(() => Install.Apply(home, folder, binary, data, () => {
+                var appStage = Directory.GetFiles(folder, Install.ProgramName + ".*.tmp").Single();
+                var configStage = Directory.GetFiles(home, "config.toml.*.tmp").Single();
+                using (var appData = new BinaryReader(File.Open(appStage, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                using (var text = new StreamReader(File.Open(configStage, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
+                    staged = appData.ReadBytes((int)appData.BaseStream.Length).SequenceEqual(File.ReadAllBytes(binary)) &&
+                        text.ReadToEnd().Contains("phase.invalid/codex/v1");
+                throw new InvalidDataException();
+            }));
+            Check(staged && !Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories).Any(),
+                "missing preflight data or leaked staging files");
             Check(File.ReadAllText(config) == before && !File.Exists(profile), "changed files on failure");
             install();
             var after = File.ReadAllText(config);
@@ -158,6 +171,11 @@ namespace PhaseCodex
 
             var file = new Edit(home, "config.toml");
             var saved = config + ".recovery";
+            File.WriteAllText(saved, "writer still open");
+            using (new FileStream(saved, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+                Refused(() => file.VerifyReplaced(saved, file.Before, file.Before));
+            Check(File.ReadAllText(config) == "writer still open", "lost unreadable displaced file");
+            File.WriteAllBytes(config, file.Before);
             File.WriteAllText(saved, "edit between read and replace");
             Refused(() => file.VerifyReplaced(saved, file.Before, file.Before));
             Check(File.ReadAllText(config) == "edit between read and replace", "lost displaced edit");

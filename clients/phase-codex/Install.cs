@@ -17,6 +17,7 @@ namespace PhaseCodex
         public readonly string Path;
         public readonly byte[] Before;
         public byte[] After;
+        FileStream staged;
 
         public Edit(string folder, string name)
         {
@@ -46,6 +47,12 @@ namespace PhaseCodex
                 // Check the longest rollback path before activation invalidates the old key.
                 using (new FileStream(TempPath() + ".recovery.second", FileMode.CreateNew,
                     FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+                if (After != null)
+                {
+                    staged = new FileStream(TempPath(), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    staged.Write(After, 0, After.Length);
+                    staged.Flush(true);
+                }
             }
             catch (PathTooLongException)
             {
@@ -54,8 +61,16 @@ namespace PhaseCodex
             catch (Exception e)
             {
                 if (!(e is IOException || e is UnauthorizedAccessException)) throw;
-                throw new InvalidDataException("文件被占用或没有替换权限，请检查 " + System.IO.Path.GetFileName(Path) + "。未激活。");
+                throw new InvalidDataException("请检查磁盘空间、文件占用和替换权限：" + System.IO.Path.GetFileName(Path) + "。未激活。");
             }
+        }
+
+        public void DiscardStage()
+        {
+            if (staged == null) return;
+            var temp = staged.Name;
+            staged.Dispose();
+            File.Delete(temp);
         }
 
         public void Write(byte[] expected, byte[] value)
@@ -64,10 +79,15 @@ namespace PhaseCodex
                 !File.Exists(Path) || !expected.SequenceEqual(File.ReadAllBytes(Path)))
                 throw new InvalidDataException("配置刚被其他程序修改，已停止。请在 Phase 核对密钥状态。");
             if (expected != null && value != null && expected.SequenceEqual(value)) return;
-            string temp = TempPath();
+            string temp = staged == null ? TempPath() : staged.Name;
             try
             {
-                if (value != null) File.WriteAllBytes(temp, value);
+                if (staged != null)
+                {
+                    staged.Dispose();
+                    staged = null;
+                }
+                else if (value != null) File.WriteAllBytes(temp, value);
                 if (expected == null) { File.Move(temp, Path); return; }
                 var saved = temp + ".recovery";
                 if (value == null) File.Move(Path, saved);
@@ -95,13 +115,24 @@ namespace PhaseCodex
 
         internal void VerifyReplaced(string saved, byte[] expected, byte[] written)
         {
-            if (expected.SequenceEqual(File.ReadAllBytes(saved))) { File.Delete(saved); return; }
+            try
+            {
+                if (expected.SequenceEqual(File.ReadAllBytes(saved))) { File.Delete(saved); return; }
+            }
+            catch (Exception error)
+            {
+                // A writer can share delete access (replacement succeeds) but still prevent verification.
+                if (!(error is IOException || error is UnauthorizedAccessException)) throw;
+            }
             // Restore the file actually displaced. If another edit wins again, keep both versions.
             if (!File.Exists(Path)) File.Move(saved, Path);
             else if (written != null && written.SequenceEqual(File.ReadAllBytes(Path)))
             {
                 var second = saved + ".second";
-                Replace(saved, second);
+                // ReplaceFile requires exclusive access to its source. A rename permits an open writer.
+                File.Move(Path, second);
+                try { File.Move(saved, Path); }
+                catch { RestoreMissing(second); throw; }
                 if (written.SequenceEqual(File.ReadAllBytes(second))) File.Delete(second);
             }
             throw new InvalidDataException("保存期间另有改动。请检查旁边的 .recovery 文件。");
@@ -222,23 +253,25 @@ namespace PhaseCodex
                     throw new InvalidDataException("已有自己的 phase.config.toml，未激活。请先保留或改名。");
                 app.After = File.ReadAllBytes(binary);
                 var edits = new[] { app, config, profile, key };
-                foreach (var edit in edits) edit.CheckReplace();
-                var access = redeem();
-                var model = access.ClientModel();
-                profile.After = Utf8.GetBytes(prefix + model + "\"\n");
-                key.After = ProtectedData.Protect(Utf8.GetBytes(access.key), null, DataProtectionScope.CurrentUser);
-
                 var applied = new Stack<Edit>();
+                Access access = null;
                 try
                 {
+                    foreach (var edit in edits) edit.CheckReplace();
+                    access = redeem();
+                    var model = access.ClientModel();
+                    profile.After = Utf8.GetBytes(prefix + model + "\"\n");
+                    key.After = ProtectedData.Protect(Utf8.GetBytes(access.key), null, DataProtectionScope.CurrentUser);
                     foreach (var edit in edits)
                     {
                         edit.Write(edit.Before, edit.After);
                         applied.Push(edit);
                     }
+                    return model;
                 }
                 catch
                 {
+                    if (access == null) throw;
                     bool restored = true;
                     foreach (var edit in applied)
                     {
@@ -249,7 +282,10 @@ namespace PhaseCodex
                         ? "密钥已刷新，但写入失败。请检查权限和配置旁的 .recovery 文件，重新下载配置。"
                         : "密钥已刷新，配置未全部恢复。请在 Phase 撤销密钥，检查原文件和 .recovery 备份。");
                 }
-                return model;
+                finally
+                {
+                    foreach (var edit in edits) edit.DiscardStage();
+                }
             }
         }
     }
