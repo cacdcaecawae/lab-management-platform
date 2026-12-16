@@ -258,7 +258,7 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 | `PHASE_CODEX_GROUPS` | 明确允许的课题组数字编号，逗号分隔 |
 | `PHASE_CODEX_HANDOFF_GROUPS` | 另行试用[手机接续](docs/codex-handoff.md)的组编号，逗号分隔。留空即关闭。须同时开通本地 Codex |
 | `PHASE_CODEX_MODELS` | 逗号分隔的准确模型 ID，格式 `提供商/模型`，首项用于配置助手，不能用通配符。使用客户端内置的模型名称，先测试网关按名称能准确路由，避免同名歧义 |
-| `PHASE_CODEX_POOL` | 可选，已有 Magpie 账号组名，不带 @。省略时可用指定模型对应的全部网关账号，建议只在专用实例省略 |
+| `PHASE_CODEX_POOL` | 可选，已有 Magpie 账号组的名称或编号，不带 @。省略时可用指定模型对应的全部网关账号，建议只在专用实例省略。账号组只限制它列有账号的提供商：`PHASE_CODEX_MODELS` 里的每个提供商都要在组里至少有一个账号，否则那个提供商的全部账号都能用。名称写错时成员领不到密钥，页面提示无法确认网关状态 |
 | `PHASE_CODEX_ADMIN_KEY` | [私网管理凭证](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/docs/reference.md#L1153-L1160)。上面的 Docker 网络中 Django 和 Magpie 分属不同容器，管理模式需选 `any`，`local` 只能在网关本机管理。仅在隔离网络允许后端访问管理接口。只交给后端。禁止给学生、打包到镜像、写进仓库或发给浏览器 |
 
 网关统计按其本地时区，月额度不包含缓存命中的输入。[Magpie 在请求开始前预留估算的用量](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/docs/reference.md#L723-L732)，完成后按实际使用量结算。正在处理的回答可能使总量超过上限。服务商计费口径可能不同，费用硬上限要在供应商侧另设。站点不保存本地会话。每个请求由 Nginx 先传密钥给 Phase 检查当前成员权限，再直接转发给 Magpie。只转发 Responses，不转发管理、模型枚举、WebSocket 或其他协议。使用专用的获准 API，按实际流量核对模型价格、隐私及预算。
@@ -266,6 +266,8 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 **额度和用量异常**
 
 开通前在后端容器运行 `python manage.py shell -c 'from codex_access import magpie; print(len(magpie.request()["keys"]))'`。只输出条数。出现权限或连通错误先排查管理模式和私有网络。禁止把管理端口发布到公网。
+
+用量来自网关给每个调用方返回的 `spend`（今日、本月、累计）。上面链接的 2026-11-27 版本 `8f76b45` 还没有这个字段：额度照常生效，但页面上的用量一直是横线。导师保存第一笔额度后，把上面命令里的 `print(...)` 换成 `print(all("spend" in k for k in magpie.request()["keys"]))`，输出 `True` 才能让导师按页面看用量；否则先升级 Magpie。
 
 只能由 Phase 写入这些调用方的额度。首次设置正额度即在网关创建只读记录，网关离线时不可开通。成员确认领取或激活后才有可用的个人密钥。网关超时后，本站暂停，先等网关读回上次目标额度，再由导师重新保存。期间仍可暂停，不能靠暂停再开通绕过检查。若额度始终未生效，或创建、停用、更新网关授权后一直显示「待运维核对」，先关闭本地入口、等在途请求结束、停止 Magpie 并确认没有待处理写入。仅处理超时请求时，在后端容器执行 `python manage.py hold_codex --pending-only --confirm`，其他成员的配置保留。再启动原网关，由导师核对并保存额度，受影响的成员重领。恢复备份时请按下方完整流程处理所有成员。
 
