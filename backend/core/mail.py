@@ -3,6 +3,7 @@ while mail is off nothing is sent and alerts only show on the workbench. Callers
 out as that text and as the same text in the site's dress (html())."""
 
 import logging
+import os
 import re
 import smtplib
 import socket
@@ -11,6 +12,7 @@ from email.mime.image import MIMEImage
 from email.utils import formataddr
 from functools import cache
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.core import mail as django_mail
 from django.utils import timezone
@@ -45,19 +47,56 @@ CODE = (
 )
 
 
+BUTTON = (
+    '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:20px;"><tr>'
+    '<td style="background:#0071e3;border-radius:8px;">'
+    f'<a href="%s" style="display:inline-block;padding:9px 22px;font:600 14px/20px {FONT};color:#ffffff;'
+    f'text-decoration:none;">打开 {SITE}</a></td></tr></table>'
+)
+
+
+def site_origin():
+    """The site's own address for links in mail, from SITE_URL ("https://lab.example.edu.cn"; install.sh writes it).
+    "" when it is not set; ValueError when it is not a bare HTTP(S) address, since a link built on it would lead
+    somewhere else."""
+    setting = os.environ.get("SITE_URL", "").strip()
+    if not setting:
+        return ""
+    url = urlsplit(setting)
+    if (
+        url.scheme not in ("https", "http") or not url.hostname or url.username or url.password
+        or url.query or url.fragment or url.path not in ("", "/")
+        or chr(92) in setting or any(c.isspace() for c in setting)
+    ):
+        raise ValueError("SITE_URL 必须是站点 HTTP(S) 地址（不含账号、路径、查询或片段）")
+    return setting.rstrip("/")
+
+
+def _page_url(path):
+    """Where a message's button leads: the page of the site at `path`, or "" (no path, no SITE_URL, or one that is no
+    site address: the message then goes out without the button)."""
+    try:
+        origin = site_origin()
+    except ValueError:
+        return ""
+    return f"{origin}{path}" if origin and path else ""
+
+
 @cache
 def _logo():
     return (Path(__file__).parent / "mail_logo.png").read_bytes()
 
 
-def html(body, highlight=""):
+def html(body, highlight="", url=""):
     """The message in the site's dress: the mark above, `body` as written (escaped, its line breaks and its runs of
     spaces kept), a line of small print below. `highlight`: a code in the body the reader has to type in, set large on
-    a line of its own."""
+    a line of its own. `url`: the page to act on, as a button under the text."""
     text = escape(body).replace("  ", " &nbsp;").replace("\n", "<br>")
     if highlight:
         text = text.replace(escape(highlight), CODE % escape(highlight), 1)
         text = re.sub(r"(</div>)(?:<br>)+", r"\1", text)  # the block ends its line and keeps its own distance
+    if url:
+        text += BUTTON % escape(url)
     return PAGE.replace("<!--body-->", text)
 
 
@@ -120,11 +159,12 @@ def hint(exc):
     return ""
 
 
-def send(subject, body, recipients, *, test=False, bcc=False, highlight=""):
+def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link=""):
     """Send one message; False (nothing sent) while mail is off or there is no recipient. A test mail is sent even
     while mail is off, so the account can be tried before switching it on. SMTP errors are recorded as the last
     failure (shown in 系统管理) and raised. bcc: the recipients do not see each other's addresses. highlight: see
-    html()."""
+    html(). link: the path of the page the reader acts on ("/purchases/reviews"); with SITE_URL set the message ends
+    with its address, and shows it as a button."""
     config = _config()
     recipients = list(recipients)
     if not recipients or config is None or not (config.mail_enabled or test):
@@ -139,11 +179,12 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight=""):
         timeout=TIMEOUT,
     )
     try:
+        url = _page_url(link)
         message = django_mail.EmailMultiAlternatives(
-            subject, body, formataddr((SITE, config.sender)), [] if bcc else recipients,
+            subject, f"{body}\n\n{url}" if url else body, formataddr((SITE, config.sender)), [] if bcc else recipients,
             bcc=recipients if bcc else None, connection=connection,
         )
-        message.attach_alternative(html(body, highlight), "text/html")
+        message.attach_alternative(html(body, highlight, url), "text/html")
         message.mixed_subtype = "related"  # the mark is part of the HTML, not a file attached to the message
         logo = MIMEImage(_logo(), "png")
         logo.add_header("Content-ID", "<phase-logo>")
@@ -159,11 +200,11 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight=""):
     return bool(sent)
 
 
-def send_quietly(subject, body, recipients, what, *, bcc=False, highlight=""):
+def send_quietly(subject, body, recipients, what, *, bcc=False, highlight="", link=""):
     """For notifications after a commit: a failure is logged and recorded, never raised, so it cannot undo the
     change that triggered it."""
     try:
-        return send(subject, body, recipients, bcc=bcc, highlight=highlight)
+        return send(subject, body, recipients, bcc=bcc, highlight=highlight, link=link)
     except Exception:  # SMTP, DNS, timeouts: any of them must not turn a saved change into a 500
         logger.exception("%s邮件发送失败：%s", what, subject)
         return False

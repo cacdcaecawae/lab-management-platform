@@ -61,7 +61,8 @@ def notify_managers(report):
         f"{booking.user.display_name} 使用 {equipment.code} {equipment.name} 后登记了异常：\n\n"
         f"{report.description}\n\n设备当前状态：{equipment.get_status_display()}。请登录 Phase 处理。"
     )
-    mail.send_quietly(f"[设备异常] {equipment.code} {equipment.name}", body, recipients, "设备异常通知")
+    link = f"/equipment/{equipment.pk}"
+    mail.send_quietly(f"[设备异常] {equipment.code} {equipment.name}", body, recipients, "设备异常通知", link=link)
 
 
 class EquipmentViewSet(

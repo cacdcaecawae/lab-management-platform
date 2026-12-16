@@ -27,6 +27,22 @@ def test_a_message_carries_its_text_and_the_same_text_in_the_sites_dress(mailout
     assert message.message().get_content_type() == "multipart/related"
 
 
+def test_a_message_ends_with_a_button_to_its_page_when_the_site_knows_its_address(mailoutbox, monkeypatch):
+    enable_mail()
+    monkeypatch.setenv("SITE_URL", "https://lab.example.test/")
+    mail.send("[采购待初审] PR-2026-0012", "请处理", ["mgr@example.edu"], link="/purchases/reviews")
+    mail.send("[Phase] 注册验证码", "验证码：482915", ["new@example.edu"], highlight="482915")  # nothing to open
+    for unusable in ("", "https://lab.example.test/path?key=x", "ftp://lab.example.test"):  # unset, or no site address
+        monkeypatch.setenv("SITE_URL", unusable)
+        mail.send("[采购待初审] PR-2026-0012", "请处理", ["mgr@example.edu"], link="/purchases/reviews")
+    linked, code, *plain = mailoutbox
+    assert linked.body == "请处理\n\nhttps://lab.example.test/purchases/reviews"
+    assert 'href="https://lab.example.test/purchases/reviews"' in linked.alternatives[0][0] and "打开 Phase</a>" in linked.alternatives[0][0]
+    for message in (code, *plain):
+        assert "<a " not in message.alternatives[0][0] and "http" not in message.body
+    assert len(plain) == 3 and plain[0].body == "请处理"
+
+
 def test_a_message_without_a_code_is_dressed_the_same_way(mailoutbox):
     enable_mail()
     mail.send("[采购待初审] PR-2026-0012", "第一行\n\n第二行", ["mgr@example.edu"])

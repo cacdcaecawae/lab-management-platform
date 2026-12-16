@@ -1,9 +1,7 @@
 """Send a single daily digest per eligible account, with a durable pre-send claim."""
 
-import os
 import smtplib
 from datetime import date, timedelta
-from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from django.core.management.base import BaseCommand, CommandError
@@ -22,20 +20,10 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 
 
 def site_origin():
-    setting = os.environ.get("SITE_URL", "").strip()
-    if not setting:
-        return ""
     try:
-        url = urlsplit(setting)
-        if (
-            url.scheme not in ("https", "http") or not url.hostname or url.username or url.password
-            or url.query or url.fragment or url.path not in ("", "/")
-            or chr(92) in setting or any(c.isspace() for c in setting)
-        ):
-            raise ValueError
-    except ValueError:
-        raise CommandError("SITE_URL 必须是站点 HTTP(S) 地址（不含账号、路径、查询或片段）") from None
-    return setting.rstrip("/")
+        return mail.site_origin()
+    except ValueError as exc:  # the command says so and sends nothing; a web request just leaves the button out
+        raise CommandError(str(exc)) from None
 
 
 def claim(recipient, day):
@@ -109,7 +97,7 @@ class Command(BaseCommand):
                 outcomes["skipped" if state == State.SENT else state] += 1
                 continue
             try:
-                state = State.SENT if mail.send(subject, body, [address.strip()]) else State.RETRYABLE
+                state = State.SENT if mail.send(subject, body, [address.strip()], link="/") else State.RETRYABLE
             except Exception as exc:  # transport errors for one user do not stop the others
                 state = failure_state(exc)
             if state == State.RETRYABLE and row.attempts >= MAX_ATTEMPTS:

@@ -253,7 +253,7 @@ class WeeklyReportViewSet(viewsets.ModelViewSet):
             notify(request.user.group_id, title, "/reports", recipient_ids=[user.pk for user in fresh])
         emails = [user.email for user in fresh if user.email]
         body = f"{request.user.display_name} 提醒你提交 {week_start} 这一周的周报。请登录 Phase，在“周报”里填写并提交。"
-        mail.send_quietly(f"[周报] {title}", body, emails, "周报催交", bcc=True)
+        mail.send_quietly(f"[周报] {title}", body, emails, "周报催交", bcc=True, link="/reports")
         return Response({"reminded": len(fresh), "already": len(reminded)})
 
     def _digest_data(self, request):
