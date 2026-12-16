@@ -105,7 +105,7 @@ describe('SystemStorage', () => {
       ],
     })
     const headers = wrapper.findAll('th').map((th) => th.text())
-    expect(headers).toEqual(expect.arrayContaining(['课题组', '原始数据', '设备使用照片', '合计', '2026-10']))
+    expect(headers).toEqual(expect.arrayContaining(['课题组', '原始数据', '设备使用照片', 'AI 附件与预览', '合计', '2026-10']))
     expect(headers).not.toContain('2026-09')
     expect(wrapper.text()).toContain('甲组')
     expect(wrapper.text()).toContain('另 2 个大小未知')

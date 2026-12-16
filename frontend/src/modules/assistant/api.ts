@@ -68,7 +68,7 @@ export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 
 export const assistant = {
   overview: () => api.get<Overview>(base + 'overview/'),
-  usage: (month: string, signal?: AbortSignal) => api.get<{ members: Member[] }>(base + 'usage/', { month }, signal),
+  usage: (month: string, signal?: AbortSignal) => api.get<{ month: string; members: Member[] }>(base + 'usage/', { month }, signal),
   change: (id: number, enabled: boolean, monthly_requests: number) =>
     api.patch(base + 'members/' + id + '/', { enabled, monthly_requests }),
   history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),

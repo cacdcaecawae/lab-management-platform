@@ -52,9 +52,8 @@ defineEmits<{ open: []; remove: [] }>()
 .open strong, small {
   display: block;
   max-width: 176px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .open strong { font-weight: 500; }
 img, .icon {

@@ -8,6 +8,15 @@ const inline = (line: string) => line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((pie
   if (index % 2 === 0) return piece
   return piece.startsWith('*') ? h('strong', piece.slice(2, -2)) : h('code', piece.slice(1, -1))
 })
+function cells(line: string) {
+  const result = ['']
+  for (const token of line.trim().slice(1, -1).match(/\\[|\\]|[^\\|]+|./g) ?? []) {
+    if (token === '|') result.push('')
+    else result[result.length - 1] += token.startsWith('\\') && token.length === 2 ? token.slice(1) : token
+  }
+  return result
+}
+
 const blocks = (props: { value: string }) => {
   const lines = props.value.split(/\r?\n/)
   const nodes: VNode[] = []
@@ -18,7 +27,7 @@ const blocks = (props: { value: string }) => {
       while (i < lines.length && !lines[i].startsWith('```')) i++
       nodes.push(h('pre', lines.slice(begin, i).join('\n')))
     } else if (/^\|.*\|\s*$/.test(line) && /^\|[-: |]+\|\s*$/.test(lines[i + 1] ?? '')) {
-      const row = (s: string, tag: string) => h('tr', s.trim().slice(1, -1).split('|').map(c => h(tag, inline(c.trim()))))
+      const row = (s: string, tag: string) => h('tr', cells(s).map(c => h(tag, inline(c.trim()))))
       const rows: VNode[] = []
       i++
       while (/^\|.*\|\s*$/.test(lines[i + 1] ?? '')) rows.push(row(lines[++i], 'td'))

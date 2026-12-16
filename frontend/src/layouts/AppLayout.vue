@@ -29,7 +29,7 @@ const dot = (t: OpenedTab) => {
 }
 // Closing the page on screen leaves it first; if "有未保存的修改" keeps you there, its tab stays too.
 async function close(t: OpenedTab) {
-  if (t.path === route.path && (await router.push(neighborTab(t.path)?.full ?? { name: 'workbench' }))) return
+  if (t.path === route.path && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: 'workbench' }))) return
   closeTab(t.path)
 }
 async function closeAll() {

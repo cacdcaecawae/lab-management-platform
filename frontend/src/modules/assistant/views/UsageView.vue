@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import dayjs from 'dayjs'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { assistant, type Member } from '../api'
 
-const month = ref(dayjs().format('YYYY-MM'))
+const month = ref('')
 const auth = useAuthStore()
 const members = ref<Member[]>([])
 const loading = ref(false)
@@ -19,14 +18,17 @@ const limit = ref(0)
 const revision = ref(0)
 const number = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
 
-watch([month, revision], async (_, __, cleanup) => {
+watch(revision, async (_, __, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   loading.value = true
   members.value = []
   try {
     const data = await assistant.usage(month.value, controller.signal)
-    if (!controller.signal.aborted) members.value = data.members
+    if (!controller.signal.aborted) {
+      month.value = data.month
+      members.value = data.members
+    }
   } catch (e) {
     if (!controller.signal.aborted) showError(e)
   } finally {
@@ -59,14 +61,18 @@ async function save() {
 <template>
   <el-card shadow="never" v-loading="loading">
     <PageToolbar :foldable="false">
-      <el-date-picker v-model="month" type="month" format="YYYY 年 M 月" value-format="YYYY-MM" :clearable="false" aria-label="用量月份" />
+      <el-date-picker v-model="month" type="month" format="YYYY 年 M 月" value-format="YYYY-MM" :clearable="false" aria-label="用量月份" @change="revision++" />
       <span class="unit">网页对话 · 用量单位为 token，缓存已计入输入</span>
       <el-button v-if="auth.showModule('codex') && $router.hasRoute('codex')" @click="$router.push({ name: 'codex' })">本地 Codex 用量</el-button>
     </PageToolbar>
     <el-table :data="members" empty-text="暂无成员">
       <el-table-column label="成员" prop="name" min-width="108" />
       <el-table-column label="网页权限" min-width="96">
-        <template #default="{ row }">{{ !row.active ? '已停用' : row.enabled ? '已开通' : '未开通' }}</template>
+        <template #default="{ row }">
+          <el-tag class="status-tag" :type="row.active && row.enabled ? 'success' : 'info'">
+            {{ !row.active ? '已停用' : row.enabled ? '已开通' : '未开通' }}
+          </el-tag>
+        </template>
       </el-table-column>
       <el-table-column label="已请求 / 月上限" min-width="132">
         <template #default="{ row }">{{ number(row.usage?.requests) }} / {{ row.monthly_requests || '不限' }}</template>

@@ -77,6 +77,7 @@ class Attachment(models.Model):
     size = models.PositiveIntegerField()
     original = models.FileField(upload_to=upload_path)
     preview = models.FileField(upload_to=upload_path, blank=True)
+    preview_size = models.PositiveIntegerField(null=True)
     pages = models.PositiveSmallIntegerField(default=0)
     text = models.TextField(blank=True)
     truncated = models.BooleanField(default=False)

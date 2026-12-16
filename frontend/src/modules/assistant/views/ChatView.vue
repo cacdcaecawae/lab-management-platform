@@ -27,7 +27,7 @@ const depths: Record<string, string> = { '': '默认', low: '轻量', medium: '�
 const {
   overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
   historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-  upload, files, discard, restore, preview, send, stop, runningId, stopping,
+  upload, files, detach, discard, restore, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
 const usage = computed(() => overview.value?.usage)
@@ -73,6 +73,7 @@ async function copy(text: string) {
   }
 }
 function suggest(text: string) {
+  if (busy.value || generating.value) return
   if (!prompt.value.trim()) prompt.value = text
   input.value?.focus()
 }
@@ -156,7 +157,7 @@ function suggest(text: string) {
       <div v-if="ready" class="editor-wrap">
         <div class="editor" @paste="paste">
           <div class="attachments" v-if="files.length || sendingFiles">
-            <AttachmentCard v-for="file in files" :key="file.id" :file="file" :removable="!locked" @open="preview = file" @remove="discard(file)" />
+            <AttachmentCard v-for="file in files" :key="file.id" :file="file" :removable="!locked" @open="preview = file" @remove="detach(file)" />
             <span class="muted processing" v-if="sendingFiles" role="status">正在处理 {{ sendingFiles }}…</span>
           </div>
           <div v-if="failed.length" class="warning" role="alert">
@@ -164,7 +165,7 @@ function suggest(text: string) {
           </div>
           <div v-if="files.length" class="muted">发送后，模型将收到附件文字或图片。请确认可以分享这些内容。</div>
           <textarea ref="input" v-model="prompt" aria-label="问题" :placeholder="phone ? '输入问题，或添加附件…' : '输入问题，或拖入文件…'" rows="2"
-                    maxlength="12000" :readonly="generating" @keydown="key" />
+                    maxlength="12000" :readonly="generating || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />
             <IconButton :icon="Paperclip" label="添加附件" :disabled="locked || files.length >= 3" @click="picker?.click()" />
@@ -203,9 +204,9 @@ function suggest(text: string) {
     <div v-loading="busy">
       <template v-if="overview?.drafts.length">
         <h3>未发送的附件</h3>
-        <div v-for="file in overview.drafts" :key="file.id" class="history-row">
+        <div v-for="file in overview.drafts" :key="file.id" class="history-row draft">
           <button type="button" :title="file.name" @click="restore(file)">添加 {{ file.name }}</button>
-          <IconButton :icon="Delete" label="删除未发送附件" @click="discard(file)" />
+          <IconButton :icon="Delete" :label="'删除未发送附件 ' + file.name" @click="discard(file)" />
         </div>
         <el-divider />
       </template>
@@ -342,6 +343,7 @@ function suggest(text: string) {
 .sources a { color: var(--lab-link); }
 .history-row { border-radius: 12px; margin-bottom: 4px; }
 .history-row > button:first-child { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.history-row.draft > button:first-child { white-space: normal; overflow-wrap: anywhere; }
 .history-row small { display: block; margin-top: 4px; }
 .drop-zone {
   position: absolute;

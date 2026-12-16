@@ -70,7 +70,7 @@ def provider(monkeypatch, settings):
             ]}]}],
         }
         stream = BytesIO(b": keepalive\n\n" + event("response.output_text.delta", delta="# 对比\n")
-                         + event("response.output_text.delta", delta="|试件|强度|\n|---|---|\n|A|42|")
+                         + event("response.output_text.delta", delta="|试件|强度|\n|---|---|\n|A\\|B|42|\n|C\\\\|28|")
                          + event("response.completed", response=final))
         stream.status = 200
         yield stream
@@ -123,6 +123,9 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert len(detail["turns"]) == 2
     word = client.get(f"{BASE}turns/{item['turn']['id']}/word/")
     out = Document(BytesIO(b"".join(word.streaming_content)))
+    assert len(out.tables) == 1 and len(out.tables[0].columns) == 2
+    assert out.tables[0].cell(1, 0).text == "A|B"
+    assert out.tables[0].cell(2, 0).text == "C\\"
     assert out.tables[0].cell(1, 1).text == "42"
     assert any("来源" in p.text for p in out.paragraphs)
     assert client.delete(f"{BASE}conversations/{pk}/").status_code == 204
@@ -214,6 +217,8 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     file = client.post(BASE + "files/", {"file": SimpleUploadedFile("test.docx", b"example")}).data
     url = f"{BASE}files/{file['id']}/"
     assert not provider and file["pages"] == 2
+    stored = Attachment.objects.get(pk=file["id"])
+    assert stored.preview_size == stored.preview.size > 0
     assert client.get(url + "pages/1/").content == b"first"
     assert client.get(url + "pages/2/").content == b"second"
     assert client.get(url + "pages/3/").status_code == 404

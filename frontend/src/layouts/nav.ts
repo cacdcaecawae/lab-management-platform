@@ -118,9 +118,9 @@ export function setTabTitle(path: string, title: string) {
 }
 
 // Where to go when the tab on screen is closed: the tab after it, else the one before.
-export function neighborTab(path: string): OpenedTab | undefined {
-  const i = opened.tabs.findIndex((t) => t.path === path)
-  return opened.tabs[i + 1] ?? opened.tabs[i - 1]
+export function neighborTab(path: string, tabs: OpenedTab[]): OpenedTab | undefined {
+  const i = tabs.findIndex((t) => t.path === path)
+  return tabs[i + 1] ?? tabs[i - 1]
 }
 
 export function closeTab(path: string) {

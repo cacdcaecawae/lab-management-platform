@@ -107,6 +107,7 @@ def upload(request, access):
             file.original.save(name, ContentFile(data), save=False)
             if bundle:
                 file.preview.save("preview.zip", ContentFile(bundle), save=False)
+                file.preview_size = len(bundle)
             file.save()
         except Exception:
             for f in (file.original, file.preview):
@@ -127,6 +128,18 @@ def page_image(file, page):
     response = HttpResponse(image, content_type="image/jpeg")
     response["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return response
+
+
+def table_cells(line):
+    cells = [""]
+    for token in re.findall(r"\\[|\\]|[^\\|]+|.", line[1:-1]):
+        if token == "|":
+            if len(cells) == 16:
+                return []
+            cells.append("")
+        else:
+            cells[-1] += token[1:] if token.startswith("\\") and len(token) == 2 else token
+    return [cell.strip() for cell in cells]
 
 
 def word_file(turn):
@@ -160,8 +173,7 @@ def word_file(turn):
         if not line:
             table = None
             continue
-        if line.startswith("|") and line.endswith("|") and 2 <= line.count("|") <= 17:
-            cells = [s.strip() for s in line[1:-1].split("|")]
+        if len(line) >= 2 and line.startswith("|") and line.endswith("|") and (cells := table_cells(line)):
             if all(re.fullmatch(r":?-+:?", s) for s in cells):
                 continue
             if table is None or len(table.columns) != len(cells):

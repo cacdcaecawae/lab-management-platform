@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { assistant, type Attachment, type Question } from './api'
 import AnswerText from './AnswerText.vue'
@@ -39,11 +40,11 @@ it('decodes a split Chinese character and requires a final status before closing
 })
 
 it('renders text and tables without loading model-supplied images or HTML', () => {
-  const wrapper = mount(AnswerText, { props: { text: '# 试件\n<img src=x> **对比**\n|编号|值|\n|---|---|\n|A|52|' } })
+  const wrapper = mount(AnswerText, { props: { text: '# 试件\n<img src=x> **对比**\n|编号|值|\n|---|---|\n|A\\|B|52|\n|C\\\\|28|' } })
   expect(wrapper.find('img').exists()).toBe(false)
   expect(wrapper.text()).toContain('<img src=x>')
   expect(wrapper.get('strong').text()).toBe('对比')
-  expect(wrapper.findAll('td').map(cell => cell.text())).toEqual(['A', '52'])
+  expect(wrapper.findAll('td').map(cell => cell.text())).toEqual(['A|B', '52', 'C\\', '28'])
   wrapper.unmount()
 })
 
@@ -80,9 +81,28 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   expect(chat.files.value).toEqual([file])
   await chat.send()
   expect(send.mock.calls[1]![0].request_id).toBe(send.mock.calls[0]![0].request_id)
-  vi.spyOn(assistant, 'discard').mockRejectedValue(new ApiError(404, { code: 'not_found', message: '已删除' }))
+  const remove = vi.spyOn(assistant, 'discard').mockRejectedValue(new ApiError(404, { code: 'not_found', message: '已删除' }))
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
   chat.preview.value = file
+  const current = { id: 9, title: '原对话', updated_at: '' }
+  chat.current.value = current
+  vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [
+    { id: 3, question: '旧问题', answer: '新回答', state: 'done', files: [], effort: '', sources: [], model: 'test' },
+  ] })
+  await chat.open(current)
+  expect(chat.turns.value[0]?.answer).toBe('新回答')
+  expect(chat.files.value).toEqual([file])
+  expect(chat.preview.value).toEqual(file)
+  expect(chat.prompt.value).toBe('问题')
+  expect(confirm).not.toHaveBeenCalled()
+  chat.detach(file)
+  expect(chat.files.value).toHaveLength(0)
+  chat.restore(file)
   await chat.discard(file)
+  expect(remove).not.toHaveBeenCalled()
+  expect(chat.files.value).toEqual([file])
+  await chat.discard(file)
+  expect(remove).toHaveBeenCalledWith(file.id)
   expect(chat.preview.value).toBeUndefined()
   expect(chat.files.value).toHaveLength(0)
   expect(chat.prompt.value).toBe('问题')

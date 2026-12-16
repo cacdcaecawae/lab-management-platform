@@ -76,7 +76,8 @@ export function useChat(scroll: (force?: boolean) => void) {
 
   async function open(chat?: Chat) {
     if (locked.value) return
-    if ((prompt.value.trim() || files.value.length) && !await ElMessageBox.confirm(
+    const same = chat && chat.id === current.value?.id
+    if (!same && (prompt.value.trim() || files.value.length) && !await ElMessageBox.confirm(
       '切换对话会清空未发送的文字，附件可在最近对话里找回。', '切换对话',
       { confirmButtonText: '切换', cancelButtonText: '留下' },
     ).then(() => true, () => false)) return
@@ -84,9 +85,13 @@ export function useChat(scroll: (force?: boolean) => void) {
     try {
       const data = chat && await assistant.open(chat.id)
       current.value = chat
-      unconfirmed = undefined
       turns.value = data?.turns ?? []
       historyOpen.value = false
+      if (same) {
+        scroll()
+        return
+      }
+      unconfirmed = undefined
       prompt.value = ''
       files.value = []
       preview.value = undefined
@@ -150,16 +155,22 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
   }
 
+  function detach(file: Attachment) {
+    files.value = files.value.filter(f => f.id !== file.id)
+    if (preview.value?.id === file.id) preview.value = undefined
+  }
+
   async function discard(file: Attachment) {
-    if (locked.value) return
+    if (locked.value || !await ElMessageBox.confirm(`将永久删除未发送的「${file.name}」，无法找回。`, '删除附件', {
+      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+    }).then(() => true, () => false)) return
     busy.value = true
     try {
       await assistant.discard(file.id).catch(e => {
         if (!(e instanceof ApiError && e.status === 404)) throw e
       })
-      files.value = files.value.filter(f => f.id !== file.id)
+      detach(file)
       if (overview.value) overview.value.drafts = overview.value.drafts.filter(f => f.id !== file.id)
-      if (preview.value?.id === file.id) preview.value = undefined
     } catch (e) {
       showError(e)
     } finally {
@@ -247,6 +258,6 @@ export function useChat(scroll: (force?: boolean) => void) {
   return {
     overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
     historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-    upload, files, discard, restore, preview, send, stop, runningId, stopping,
+    upload, files, detach, discard, restore, preview, send, stop, runningId, stopping,
   }
 }
