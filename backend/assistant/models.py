@@ -96,6 +96,12 @@ class Attachment(models.Model):
     class Meta:
         ordering = ["position", "id"]
 
+    def queue_deletions(self):
+        for field in (self.original, self.preview):
+            if field:
+                pending = PendingFileDeletion.objects.create(path=field.name)
+                transaction.on_commit(pending.remove, robust=True)
+
 
 class ReusedFile(models.Model):
     """An interrupted turn retains the original. A retry in the same chat only records its position."""
@@ -115,7 +121,4 @@ class PendingFileDeletion(models.Model):
 
 @receiver(post_delete, sender=Attachment)
 def remove_files(sender, instance, **kwargs):
-    for field in (instance.original, instance.preview):
-        if field:
-            pending = PendingFileDeletion.objects.create(path=field.name)
-            transaction.on_commit(pending.remove, robust=True)
+    instance.queue_deletions()

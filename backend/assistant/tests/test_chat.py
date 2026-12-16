@@ -8,12 +8,13 @@ from contextlib import contextmanager
 from datetime import timedelta
 from io import BytesIO
 from threading import Barrier, Event
+from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import connections, transaction
+from django.db import DatabaseError, connections, transaction
 from django.utils import timezone
 from docx import Document
 from PIL import Image
@@ -149,6 +150,15 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert next(m for m in result.data["members"] if m["id"] == student_a.id)["usage"] == stats
     assert "对比" not in result.content.decode()
     assert settings.PHASE_AI_API_KEY not in result.content.decode()
+
+
+def test_late_connection_never_sends_the_request(monkeypatch):
+    clock = iter([0, gateway.RESPONSE_DEADLINE + 1])
+    monkeypatch.setattr(gateway, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    monkeypatch.setattr(gateway.HTTPConnection, "connect", lambda _: None)
+    monkeypatch.setattr(gateway.HTTPConnection, "request", lambda *_: pytest.fail("sent after deadline"))
+    with pytest.raises(gateway.Unavailable), gateway.post("http://example.invalid/", b"{}", "application/json"):
+        pytest.fail("unexpected response")
 
 
 def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkeypatch):
@@ -408,6 +418,50 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     assert all(not f.storage.exists(f.name) for f in blobs)
     assert not Attachment.objects.exists()
     assert Usage.objects.count() == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_attachment_insert_still_deletes_when_queue_unavailable(grant, monkeypatch):
+    stored = []
+
+    def fail_insert(file):
+        stored.append(file.original)
+        raise DatabaseError("insert failed")
+
+    def fail_queue(file):
+        raise DatabaseError("queue offline")
+
+    monkeypatch.setattr(Attachment, "save", fail_insert)
+    monkeypatch.setattr(Attachment, "queue_deletions", fail_queue)
+    request = SimpleNamespace(FILES={"file": SimpleUploadedFile("data.txt", b"original")})
+    with pytest.raises(DatabaseError, match="insert failed"):
+        documents.upload(request, grant)
+    assert len(stored) == 1 and not stored[0].storage.exists(stored[0].name)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_failed_preview_write_retries_original_cleanup(api, grant, student_a, monkeypatch):
+    storage = Attachment._meta.get_field("original").storage
+    save = storage._save
+
+    def save_original_only(name, data):
+        if name.endswith(".zip"):
+            raise StorageUnavailable()
+        return save(name, data)
+
+    def offline(*_):
+        raise StorageUnavailable()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(documents, "render", lambda *_: (b"preview", 1, "text"))
+        patch.setattr(storage, "_save", save_original_only)
+        patch.setattr(storage, "delete", offline)
+        result = api(student_a).post(BASE + "files/", {"file": SimpleUploadedFile("paper.pdf", b"original")})
+        assert result.status_code == 503 and not Attachment.objects.exists()
+    path = PendingFileDeletion.objects.get().path
+    assert path.endswith(".pdf") and storage.exists(path)
+    call_command("prune_ai")
+    assert not PendingFileDeletion.objects.exists() and not storage.exists(path)
 
 
 @pytest.mark.django_db(transaction=True)

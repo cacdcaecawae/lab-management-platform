@@ -7,7 +7,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.http import FileResponse, HttpResponse
 from docx import Document
 from docx.oxml.ns import qn
@@ -16,7 +16,7 @@ from PIL import Image
 from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 
 from core.disk import check_write_space
-from core.files import checked_upload, open_stored
+from core.files import checked_upload, delete_on_commit, open_stored
 
 from .gateway import Unavailable, clean_text, post
 from .ledger import draft_since
@@ -117,22 +117,25 @@ def upload(request, access):
     file.text = text[:TEXT_LIMIT]
     file.truncated = len(text) > TEXT_LIMIT
     # Bound pending drafts even when the user closes the browser without sending.
-    with transaction.atomic():
-        grant = Access.objects.select_for_update().get(pk=access.pk)
-        check_drafts(grant)
-        if bundle:
-            check_write_space(len(data) + len(bundle))
-        try:
+    try:
+        with transaction.atomic():
+            grant = Access.objects.select_for_update().get(pk=access.pk)
+            check_drafts(grant)
+            if bundle:
+                check_write_space(len(data) + len(bundle))
             file.original.save(name, ContentFile(data), save=False)
             if bundle:
                 file.preview.save("preview.zip", ContentFile(bundle), save=False)
                 file.preview_size = len(bundle)
             file.save()
-        except Exception:
-            for f in (file.original, file.preview):
-                if f:
-                    f.delete(save=False)
-            raise
+    except Exception:
+        # Queue after rollback. A lost commit reply could still leave a live row with this pk.
+        if file.pk is None and file.original:
+            try:
+                file.queue_deletions()
+            except DatabaseError:
+                delete_on_commit([file.original, file.preview])
+        raise
     return file
 
 

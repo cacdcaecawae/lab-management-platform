@@ -33,13 +33,17 @@ def post(url, data, content_type, key=None):
             or target.query or target.fragment):
         raise Unavailable
     connection = HTTPSConnection if target.scheme == "https" else HTTPConnection
-    client = connection(target.hostname, target.port, timeout=45)
+    deadline = time.monotonic() + RESPONSE_DEADLINE
+    client = connection(target.hostname, target.port, timeout=min(45, RESPONSE_DEADLINE))
     headers = {"Content-Type": content_type}
     if key:
         headers["Authorization"] = f"Bearer {key}"
         headers["Accept"] = "text/event-stream"
     try:
         client.connect()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise Unavailable
         transport = client.sock
 
         def interrupt():
@@ -47,7 +51,7 @@ def post(url, data, content_type, key=None):
             with suppress(OSError):
                 transport.shutdown(socket.SHUT_RDWR)
 
-        timer = Timer(RESPONSE_DEADLINE, interrupt)
+        timer = Timer(remaining, interrupt)
         timer.daemon = True
         timer.start()
         try:
