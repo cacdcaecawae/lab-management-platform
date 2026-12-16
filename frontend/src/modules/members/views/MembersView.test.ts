@@ -1,7 +1,7 @@
 // The members page by tag: a 终审人 gives the 管理员 tag; a 管理员 edits plain students (and themselves) only.
 import { beforeEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElFormItem, ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { membersApi } from '@/modules/members/api'
@@ -75,6 +75,16 @@ it('lets the 终审人 give the 管理员 tag', async () => {
   await flushPromises()
   expect(membersApi.setManager).toHaveBeenCalledWith(2, true)
   expect(row('学生乙').findAll('button').some((b) => b.text() === '编辑')).toBe(false) // not a manager
+  wrapper.unmount()
+})
+
+it('offers a student the identities a student can have', async () => {
+  const { wrapper, row } = await show({ is_manager: true, is_supervisor: true })
+  await row('学生乙').findAll('button').find((b) => b.text() === '编辑')!.trigger('click')
+  await flushPromises()
+  const identity = wrapper.findAllComponents(ElFormItem).find((i) => i.props('label') === '身份')!
+  expect(identity.findAllComponents(ElOption).map((o) => o.props('label'))).toEqual(['博士后', '博士生', '硕士生', '本科生', '科研助理'])
+  expect(identity.getComponent(ElSelect).props('modelValue')).toBe('phd')
   wrapper.unmount()
 })
 

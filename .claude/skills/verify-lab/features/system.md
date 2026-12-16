@@ -16,6 +16,7 @@
 - `mail-history`：button "修改历史" 打开抽屉，按时间列出谁改了哪些字段；改授权码的那次只显示"原因：修改了授权码"，看不到授权码。
 - `groups`：menuitem "课题组" 列出名称、财务邮箱、在籍成员数；新建同名课题组出现"已有同名的课题组"。
 - `accounts-create`：menuitem "账号" 列出所有课题组的成员（没有运维账号）；新建导师账号后提示"已新建，对方首次登录时需修改密码"，状态一栏只有一个标签"未改初始密码"（改过密码的是"在籍"）；该账号登录后被带到"修改密码"页。
+- `accounts-identity`：新建账号时"身份"只列当前基础角色能有的：学生是博士后、博士生、硕士生、本科生、科研助理（没有教师），导师是教师、博士后、科研助理。选了"博士生"再把基础角色改成"导师"，身份变回"未填"；选了"博士后"再换基础角色，身份不变。
 - `accounts-deactivate`：对某账号点 "停用" → 确定，状态变"已停用"；该账号已经打开的页面刷新后回到登录页。
 - `not-for-others`：`mgr` 打开 `/system` 回到工作台，菜单里没有"系统管理"，`/api/system/mail/` 和 `/api/system/accounts/` 都是 403。
 - `finance-email`：`mgr` 在"报销与统计 → 统计"点 "财务邮箱"，填无效地址出现"请输入有效的邮箱地址"；填 `finance@example.edu` 保存后提示"财务邮箱已设为 finance@example.edu"。没设财务邮箱时点 "发送财务提醒" 提示"课题组还没有设置财务邮箱，请先点“财务邮箱”填写"。
@@ -53,6 +54,7 @@
 - **课题组。** 点 menuitem "课题组"，点 "新建课题组"，名称填 `外组` → "保存"，`wait_for` "已有同名的课题组"；改成 `相控阵课题组`，财务邮箱填 `finance-pa@example.edu`，保存后列表多一行，在籍成员 0。
 - **新建账号。** 点 menuitem "账号"，确认没有 `ops`。点 "新建账号"：`t_new` / `新导师`，课题组选"相控阵课题组"，基础角色选"导师"，初始密码 `Init-2026-pass!`，点 "保存"，`wait_for` "已新建，对方首次登录时需修改密码"。截图。新开 `isolatedContext: "t_new"` 用这个账号登录，页面跳到 `/password`，显示"首次登录，请先修改初始密码。"
 - **停用。** 回到 `ops`，在"新导师"那一行点 "停用" → 确定，`wait_for` "已停用"。刷新 `t_new` 的页面，回到登录页。
+- **身份跟着基础角色。** 点 "新建账号"，基础角色是"学生"时点开 combobox "身份"，选项里没有"教师"；选"博士生"，再把基础角色改成"导师"，"身份"显示"未填"，选项是"教师""博士后""科研助理"。用 `evaluate_script` 以运维身份 POST `/api/system/accounts/`（带 `X-CSRFToken`），`role: "student"`、`identity: "teacher"`，返回 400，`errors.identity` 是"基础角色是学生，身份不能是教师"。
 - **存储状态。** 在隔离实例点「存储与备份」，默认应显示「服务器本地卷」；启用合成 NAS 后检查身份，替换测试标识后刷新，应显示「不可用」。同时核对普通成员请求 `/api/system/storage-status/` 得到 403。
 - **备份状态。** 刚启动的实例：menuitem 是"存储与备份 需处理"，`wait_for` "尚无成功备份"。在后端目录运行 `manage.py record_ops_run backup ok --snapshot abcdef12 --detail "标签 daily"`，点 "重新检查"，`wait_for` "快照 abcdef12"，菜单项后面的"需处理"随即消失。再记 `backup failed --detail "导出数据库失败（标签 daily，退出码 1）"`，重新检查，失败那一行是红色，菜单又标"需处理"。再记 `drill ok --snapshot abcdef12 --detail "附件校验：3 项"`，演练一行显示"通过"。每一步截图，用 query.sh 读回 `system.models.OpsRun`。"逾期"要等真实时间过去，只有自动化测试覆盖；真实的 `backup.sh` 和恢复演练由脚本测试和整套环境验收覆盖。
 - **其他人进不来。** 以 `mgr` 登录，打开 `/system` 和 `/system/accounts`，都回到 `/`；`evaluate_script` 读菜单文字和 `fetch('/api/system/mail/')`、`fetch('/api/system/accounts/')` 的状态码：菜单没有"系统管理"，两个都是 403。
