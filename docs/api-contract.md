@@ -593,7 +593,7 @@
 | 方法 | 相对路径 | 约定 |
 |---|---|---|
 | POST | 根路径 | `{label}` 1 至 32 字，返回 201 和 `{id, ticket, expires_at}`。最多四条，两分钟内配对 |
-| GET | 根路径 | 返回 `[{id, label, paired, online, expires_at, snapshot}]`。只对查询参数 `device` 指定的编号返回最新密文 |
+| GET | 根路径 | 返回 `[{id, label, paired, online, expires_at, version, snapshot}]`。只对查询参数 `device` 指定的编号返回最新密文。`since` 等于已解密的 `version` 时仅返回状态，`snapshot` 为空串 |
 | POST | `{id}/` | `{command}` 加密操作，202 只表示等待电脑领取。十秒过期，至多一条，离线或已有操作返回 409 |
 | DELETE | `{id}/` | 断开并删除本站的连接记录，204。已被电脑接收的操作可能继续 |
 | POST | `{id}/agent/` | 不用登录 Cookie。以 Bearer 一次性配对码发送 `{claim:true}`，换取 `{token, member, label, model}`。之后用 Bearer 连接凭证提交 `{snapshot?}`，取回 `{command}`，只取一次。发送 `{close:true}` 结束。未授权或已过期返回 403 |

@@ -58,11 +58,18 @@ class Devices(Owner):
     def get(self, request):
         now = timezone.now()
         rows = devices(now).filter(grant__member=request.user).order_by("expires_at")
-        return Response([{
-            "id": row.pk, "label": row.label, "expires_at": row.expires_at,
-            "paired": bool(row.seen_at), "online": bool(row.seen_at and row.seen_at > now - ONLINE),
-            "snapshot": row.snapshot if str(row.pk) == request.query_params.get("device") else "",
-        } for row in rows])
+        selected = request.query_params.get("device")
+        since = request.query_params.get("since")
+        result = []
+        for row in rows:
+            snapshot = row.snapshot if str(row.pk) == selected else ""
+            version = digest(snapshot)[:24] if snapshot else ""
+            result.append({
+                "id": row.pk, "label": row.label, "expires_at": row.expires_at,
+                "paired": bool(row.seen_at), "online": bool(row.seen_at and row.seen_at > now - ONLINE),
+                "version": version, "snapshot": snapshot if version != since else "",
+            })
+        return Response(result)
 
     @transaction.atomic
     def post(self, request):

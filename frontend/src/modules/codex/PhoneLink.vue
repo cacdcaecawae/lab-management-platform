@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Cellphone, CopyDocument, Download, Plus, Refresh } from '@element-plus/icons-vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
+import { ApiError } from '@/api/client'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { showActionError } from '@/utils/errors'
 import { codex, handoffs, type Device } from './api'
 import { command, readTask, secret, takeHandoff, type Action, type Task } from './handoff'
@@ -15,6 +17,7 @@ const current = computed(() => devices.value.find(d => d.id === selected.value))
 const keyring = new Map<string, string>()
 if (incoming) keyring.set(incoming.id, incoming.secret)
 const task = ref<Task>()
+const log = ref<HTMLElement>()
 const question = ref('')
 const label = ref('')
 const adding = ref(false)
@@ -23,7 +26,7 @@ const pairCode = ref('')
 const qr = ref('')
 const showQR = ref(false)
 const error = ref('')
-const states = { waiting: '等待提问', running: '正在处理', command: '等待审批', file: '等待审批', attention: '等待确认', done: '已完成', stopped: '已中断' }
+const states = { waiting: '等待提问', running: '正在处理', command: '等待审批', file: '等待审批', attention: '等待确认', done: '已完成', stopped: '已中断', failed: '任务失败' }
 const approval = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
 const pending = ref<{ id: string; until: number; text: string }>()
 const status = computed(() => {
@@ -35,6 +38,15 @@ const status = computed(() => {
 let controller: AbortController | undefined
 let timer: number | undefined
 let active = true
+let version = ''
+useUnsavedGuard({}, () => true, () => !!question.value.trim() || !!pending.value)
+
+async function choose(id: string) {
+  if (question.value.trim() && !await ElMessageBox.confirm('切换电脑将清除未发送的补充要求。', '切换电脑', {
+    confirmButtonText: '切换', cancelButtonText: '留下',
+  }).then(() => true, () => false)) return
+  if (active && !pending.value && devices.value.some(d => d.id === id)) select(id)
+}
 
 function select(id: string) {
   task.value = pending.value = undefined
@@ -52,7 +64,8 @@ async function refresh() {
   const { signal } = controller
   const id = selected.value
   try {
-    const rows = await codex.devices(id, signal)
+    const key = keyring.get(id)
+    const rows = await codex.devices(key ? id : '', task.value ? version : '', signal)
     if (signal.aborted) return
     devices.value = rows
     error.value = ''
@@ -63,13 +76,17 @@ async function refresh() {
     if (!current.value && (id || rows.length)) return select(rows[0]?.id ?? '')
     if (current.value?.paired) pairCode.value = ''
     const packet = current.value?.snapshot
-    const key = keyring.get(id)
     if (packet && key) {
       const view = await readTask(key, id, packet)
       if (signal.aborted) return
+      version = current.value!.version
+      const el = log.value
       task.value = view
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
+        void nextTick(() => { el.scrollTop = el.scrollHeight })
+      }
       if (pending.value && pending.value.id === view.receipt) {
-        if (view.note === '已补充到当前任务' && pending.value.text === question.value) question.value = ''
+        if (view.note === '已补充到当前任务' && pending.value.text === question.value.trim()) question.value = ''
         ElMessage.info(view.note)
         pending.value = undefined
       }
@@ -174,9 +191,18 @@ async function act(kind: Action | 'disconnect') {
     }
     const op = { id: crypto.randomUUID(), kind, revision, text }
     const packet = await command(key, id, op)
-    if (active && id === selected.value) {
-      await codex.send(id, packet)
-      if (selected.value === id) pending.value = { id: op.id, until: Date.now() + 14000, text }
+    if (active && id === selected.value && revision === task.value?.revision) {
+      pending.value = { id: op.id, until: Date.now() + 14000, text }
+      try {
+        await codex.send(id, packet)
+      } catch (err) {
+        if (!active || pending.value?.id !== op.id) return
+        if (err instanceof ApiError && err.status < 500) {
+          pending.value = undefined
+          throw err
+        }
+        ElMessage.warning('未收到提交结果，正在等待电脑确认，请勿重复发送')
+      }
     }
   } catch (err) {
     showActionError(err)
@@ -194,13 +220,13 @@ async function act(kind: Action | 'disconnect') {
         <el-icon class="mark"><Cellphone /></el-icon>
         <h2>手机接续</h2>
         <IconButton :icon="Refresh" label="刷新连接" @click="refresh" />
-        <el-button v-if="!incoming" :icon="Plus" :disabled="devices.length >= 4" @click="adding = true">连接电脑</el-button>
+        <el-button v-if="!incoming" :icon="Plus" :disabled="devices.length >= 4 || !!pending || !!question.trim()" @click="adding = true">连接电脑</el-button>
       </div>
       <el-alert v-if="error" type="warning" :title="error" :closable="false" />
       <p v-else-if="!current">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
       <template v-if="current">
         <div class="bar narrow">
-          <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving" @change="select">
+          <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving || !!pending" @change="choose">
             <el-option v-for="d in devices" :key="d.id" :value="d.id" :label="d.label" />
           </el-select>
           <el-tag :type="current.online && !error ? 'success' : 'info'" role="status">{{ status }}</el-tag>
@@ -214,16 +240,16 @@ async function act(kind: Action | 'disconnect') {
         <p v-else-if="!current.online">等待电脑重新连接。超过一分钟未恢复，本次共享将结束。</p>
         <p v-else-if="!task || task.state === 'waiting'">等待电脑发出第一条消息。请保持这次打开的 Codex 命令行运行。</p>
         <template v-else>
-          <div class="thread" role="log" aria-label="当前任务">
+          <div ref="log" class="thread" role="log" aria-label="当前任务">
             <div v-if="task.question" class="bubble">{{ task.question }}</div>
             <div class="answer">{{ task.answer || (task.state === 'running' ? '正在处理…' : '') }}</div>
           </div>
           <el-alert v-if="approval" type="warning" show-icon :closable="false"
             :title="task.state === 'file' ? '电脑上有文件修改请求' : '电脑上有命令执行请求'"
-            description="请在电脑核对内容并批准。手机只能拒绝。" />
+            :description="(task.approvals > 1 ? '共 ' + task.approvals + ' 项，当前为第一项。' : '') + '请在电脑核对内容并批准。手机只能拒绝。'" />
           <el-alert v-else-if="task.state === 'attention'" type="warning" show-icon :closable="false"
             title="Codex 需要你在电脑上确认或回答问题" />
-          <el-input v-else-if="task.state === 'running'" v-model="question" type="textarea" aria-label="补充要求"
+          <el-input v-else-if="task.state === 'running' || question" v-model="question" type="textarea" aria-label="补充要求"
             :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="800" placeholder="给当前任务补充要求…" />
           <div v-if="approval || task.state === 'attention' || task.state === 'running'" class="bar actions">
             <el-button text type="danger" :disabled="!!pending || saving" @click="act('stop')">停止任务</el-button>
@@ -231,6 +257,7 @@ async function act(kind: Action | 'disconnect') {
             <el-button v-else-if="approval" :disabled="saving" @click="act('decline')">拒绝请求</el-button>
             <el-button v-else-if="task.state === 'running'" type="primary" :disabled="!question.trim() || saving" @click="act('steer')">发送补充</el-button>
           </div>
+          <el-alert v-else-if="task.state === 'failed'" type="error" :closable="false" title="任务失败，请在电脑上查看原因。" />
           <p v-else>显示最近一轮的文字节选。请在电脑上开始下一轮。</p>
         </template>
         <div class="bar actions">

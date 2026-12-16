@@ -43,9 +43,19 @@ export function pairing(text) {
 // Bind to the first local, top-level Phase thread. Never accept an RPC method, directory or target from the relay.
 export function task(cwd, rpc, reply) {
   let threadId, turnId, approval, partial, subscribed = false, needsInput = false
-  const view = { state: 'waiting', question: '', answer: '', revision: nonce(), receipt: '', note: '' }
+  const approvals = new Map()
+  const view = { state: 'waiting', question: '', answer: '', revision: nonce(), receipt: '', note: '', approvals: 0 }
   function change(state) {
     Object.assign(view, { state, revision: nonce() })
+  }
+  function running(id) {
+    const requests = [...approvals.values()].filter(request => request.turnId === id)
+    const first = requests[0]
+    const state = first?.kind ?? (needsInput ? 'attention' : 'running')
+    if (id !== turnId || state !== view.state || first !== approval) change(state)
+    turnId = id
+    approval = first
+    view.approvals = requests.length
   }
   function observe(message) {
     const { method, params: p, id } = message
@@ -65,13 +75,12 @@ export function task(cwd, rpc, reply) {
       partial.text = clip(partial.text + p.delta)
     }
     if (method === 'item/completed' && partial?.id === p.item.id) partial = undefined
-    if (method === 'serverRequest/resolved' && approval?.id === p.requestId) {
-      approval = undefined
-      change('running')
+    if (method === 'serverRequest/resolved' && approvals.delete(p.requestId)) {
+      if (turnId && approval) running(turnId)
     }
     if (id != null && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
-      approval = { id, turnId: p.turnId, kind: method.includes('fileChange') ? 'file' : 'command' }
-      if (turnId === p.turnId) change(approval.kind)
+      approvals.set(id, { id, turnId: p.turnId, kind: method.includes('fileChange') ? 'file' : 'command' })
+      if (turnId === p.turnId && ['running', 'file', 'command', 'attention'].includes(view.state)) running(turnId)
     }
   }
   async function refresh() {
@@ -88,11 +97,16 @@ export function task(cwd, rpc, reply) {
     const { data } = await rpc('thread/turns/list', { threadId, limit: 1, itemsView: 'full', sortDirection: 'desc' })
     if (view.state === 'detached' || !data.length) return
     const turn = data[0]
-    const status = turn.status === 'inProgress'
-      ? (approval?.turnId === turn.id ? approval.kind : needsInput ? 'attention' : 'running')
-      : turn.status === 'completed' ? 'done' : 'stopped'
-    if (turn.id !== turnId || view.state !== status) change(status)
-    turnId = turn.id
+    if (turn.status === 'inProgress') running(turn.id)
+    else {
+      const status = turn.status === 'completed' ? 'done' : turn.status === 'interrupted' ? 'stopped' : 'failed'
+      if (turn.id !== turnId || view.state !== status) change(status)
+      turnId = turn.id
+      for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)
+      approval = undefined
+      view.approvals = 0
+      needsInput = false
+    }
     view.question = clip(turn.items.filter(i => i.type === 'userMessage')
       .flatMap(i => i.content.filter(c => c.type === 'text').map(c => c.text)).join('\n'))
     const answers = turn.items.filter(i => i.type === 'agentMessage')
@@ -118,6 +132,8 @@ export function task(cwd, rpc, reply) {
       view.note = '已请求停止'
     } else if (action.kind === 'decline' && approval?.turnId === turnId && approval.kind === view.state) {
       reply({ id: approval.id, result: { decision: 'decline' } })
+      approvals.delete(approval.id)
+      running(turnId)
       view.note = '已发送拒绝请求'
     }
   }
@@ -234,6 +250,9 @@ async function main() {
   const link = pairing(await ask('粘贴配对码并按回车（不显示） ', true))
   console.log('站点', link.url.origin, '\n工作目录', process.cwd())
   const { member, label, token, model } = await exchange(link.url, link.ticket, { claim: true })
+  const keep = setInterval(() => {
+    void exchange(link.url, token, {}).catch(() => clearInterval(keep))
+  }, 7500).unref()
   let server
   const close = () => exchange(link.url, token, { close: true }).catch(() => {})
   try {
@@ -253,6 +272,8 @@ async function main() {
       local.config.model_providers?.phase?.base_url?.replace(/\/$/, '') !== link.url.origin + '/codex/v1') {
       throw Error('请先配置同站点的 Phase 提供商')
     }
+    clearInterval(keep)
+    await exchange(link.url, token, {})
     const tui = spawn(exe, ['--remote', local.url, '--remote-auth-token-env', 'PHASE_LOCAL_SOCKET'],
       { stdio: 'inherit', env: { ...process.env, PHASE_LOCAL_SOCKET: secret } })
     const completed = new Promise((resolve, reject) => { tui.once('exit', resolve); tui.once('error', reject) })
@@ -260,6 +281,7 @@ async function main() {
     void sync(link, token, local).finally(() => { local.ws.close(); return close() })
     await completed
   } finally {
+    clearInterval(keep)
     server?.kill()
     await close()
   }

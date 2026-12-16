@@ -18,7 +18,7 @@ export type Grant = {
 }
 export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
 export type Device = {
-  id: string; label: string; paired: boolean; online: boolean; expires_at: string; snapshot: string
+  id: string; label: string; paired: boolean; online: boolean; expires_at: string; snapshot: string; version: string
 }
 const base = '/api/codex/'
 export const handoffs = base + 'handoffs/'
@@ -31,7 +31,7 @@ export const codex = {
   setup: (replace: boolean) => downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace }),
   cancelSetup: () => api.delete<void>(base + 'setup/'),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
-  devices: (device: string, signal: AbortSignal) => api.get<Device[]>(handoffs, { device }, signal),
+  devices: (device: string, since: string, signal: AbortSignal) => api.get<Device[]>(handoffs, { device, since }, signal),
   pair: (label: string) => api.post<{ id: string; ticket: string; expires_at: string }>(handoffs, { label }),
   send: (id: string, command: string) => api.post(handoffs + id + '/', { command }),
   disconnect: (id: string) => api.delete(handoffs + id + '/'),

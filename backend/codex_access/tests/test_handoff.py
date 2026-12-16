@@ -55,6 +55,14 @@ def test_only_owner_and_paired_computer_can_read_or_send(owner, api, advisor, ma
     assert image not in owner.get(BASE, secure=True).content.decode()
     result = owner.get(url, secure=True)
     assert image in result.content.decode() and token not in result.content.decode()
+    selected = next(row for row in result.data if str(row["id"]) == pk)
+    same = url + "&since=" + selected["version"]
+    unchanged = owner.get(same, secure=True)
+    assert selected["version"] and image not in unchanged.content.decode()
+    assert next(row for row in unchanged.data if str(row["id"]) == pk)["online"]
+    updated = secrets.token_urlsafe(90)
+    assert poll(api, path, token, snapshot=updated).status_code == 200
+    assert updated in owner.get(same, secure=True).content.decode()
     for user in (advisor, manager, student_b, other_advisor):
         client = api(user)
         assert image not in client.get(url, secure=True).content.decode()

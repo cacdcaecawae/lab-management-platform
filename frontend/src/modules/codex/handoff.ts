@@ -1,6 +1,6 @@
-type State = 'waiting' | 'running' | 'command' | 'file' | 'attention' | 'done' | 'stopped'
+type State = 'waiting' | 'running' | 'command' | 'file' | 'attention' | 'done' | 'stopped' | 'failed'
 export type Task = {
-  state: State; revision: string; receipt: string; note: string; question: string; answer: string
+  state: State; revision: string; receipt: string; note: string; question: string; answer: string; approvals: number
 }
 export type Action = 'steer' | 'stop' | 'decline'
 const utf8 = new TextEncoder()

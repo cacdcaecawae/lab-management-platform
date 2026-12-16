@@ -119,6 +119,50 @@ test('in-flight answer and requests requiring local input remain visible without
   assert.equal(c.view.answer, '测量值')
 })
 
+test('each approval has a stable target and stale replies cannot decline the next one', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  await c.refresh()
+  const request = id => c.observe({
+    method: 'item/fileChange/requestApproval', id, params: { threadId: 'local', turnId: 'current' },
+  })
+  const resolve = requestId => c.observe({ method: 'serverRequest/resolved', params: { threadId: 'local', requestId } })
+  request(1)
+  request(2)
+  await c.refresh()
+  assert.equal(c.view.approvals, 2)
+  resolve(2)
+  await c.refresh()
+  assert.equal(c.view.state, 'file')
+  assert.equal(c.view.approvals, 1)
+  request(3)
+  const old = c.view.revision
+  resolve(1)
+  await c.send('decline', old)
+  assert.equal(c.calls.length, 0)
+  await c.send('decline')
+  assert.deepEqual(c.calls, [{ id: 3, result: { decision: 'decline' } }])
+  assert.equal(c.view.approvals, 0)
+})
+
+test('a failed turn is distinct from an interrupted one and clears previous approvals', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  c.observe({ method: 'item/fileChange/requestApproval', id: 4, params: { threadId: 'local', turnId: 'current' } })
+  await c.refresh()
+  const before = c.view.revision
+  c.turn.status = 'failed'
+  await c.refresh()
+  assert.equal(c.view.state, 'failed')
+  assert.equal(c.view.approvals, 0)
+  await c.send('decline', before)
+  await c.send('steer')
+  assert.deepEqual(c.calls, [])
+  c.turn.status = 'interrupted'
+  await c.refresh()
+  assert.equal(c.view.state, 'stopped')
+})
+
 test('another thread, directory or personal provider ends control', async () => {
   for (const change of [{ cwd: 'elsewhere' }, { id: 'unrelated' }, { modelProvider: 'other' }]) {
     const c = mock()
