@@ -575,8 +575,8 @@
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
-| GET | `/api/codex/overview/` | `{available, windows, models, members}`。导师可看本组在册成员，其余人仅看本人。行含 id、name、active、monthly_tokens、issued、needs_refresh、usage。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 tokens |
-| PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停，需运维核实网关 |
+| GET | `/api/codex/overview/` | `{available, windows, models, members}`。导师可看本组在册成员，其余人仅看本人。行含 id、name、active、monthly_tokens、issued、needs_refresh、usage、sync_pending、missing、reset_at。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 tokens。重建后仅统计 reset_at 之后的用量 |
+| PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens, recover?}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停。目标额度待同步时请重新保存。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
 | POST | `/api/codex/key/` | 本人领取，替换时须提交 `{replace:true}`。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份 |
 | DELETE | `/api/codex/key/` | 本人撤销，后续可以重新领取。返回 `{synced}` |
 | POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效 |

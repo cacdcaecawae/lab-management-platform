@@ -56,6 +56,10 @@ def request(action="", **body):
     return result
 
 
+def missing(grant, keys):
+    return bool(grant.caller) and not any(k["id"] == grant.caller or k.get("name") == grant.label for k in keys)
+
+
 def owned(grant, result):
     matches = [k for k in result["keys"] if k.get("name") == grant.label]
     if len(matches) != 1:
@@ -76,6 +80,18 @@ def set_limit(grant):
     # Like spend.month, exclude cached input from the monthly limit.
     row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
     check_limit(grant, row)
+
+
+def sync_limit(grant):
+    try:
+        set_limit(grant)
+    except Unavailable:
+        # The write may have succeeded. Verify the intended value before allowing further requests.
+        try:
+            check_limit(grant, owned(grant, request()))
+        except Unavailable:
+            return False
+    return True
 
 
 def check_limit(grant, row):

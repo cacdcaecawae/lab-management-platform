@@ -8,6 +8,9 @@ export type Grant = {
   monthly_tokens: number
   issued: boolean
   needs_refresh: boolean
+  sync_pending: boolean
+  missing: boolean
+  reset_at: string | null
   suffix?: string
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
@@ -17,8 +20,8 @@ const base = '/api/codex/'
 
 export const codex = {
   overview: () => api.get<Overview>(base + 'overview/'),
-  change: (id: number, monthly_tokens: number) =>
-    api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens }),
+  change: (id: number, monthly_tokens: number, recover: boolean) =>
+    api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens, recover }),
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
   setup: (replace: boolean) => downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace }),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),

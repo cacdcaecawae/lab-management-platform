@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import secrets
+import uuid
 import zipfile
 from datetime import timedelta
 from io import BytesIO
@@ -38,7 +39,7 @@ def check(request):
     if not token or not magpie.configured():
         return HttpResponse(status=401)
     grant = CodexGrant.objects.select_related("member").filter(
-        digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0,
+        digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0, sync_pending=False,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
     return HttpResponse(status=204 if grant and grant.member.codex_enabled else 401)
@@ -87,6 +88,9 @@ class Overview(PerGroup):
                 "id": member.pk, "name": member.display_name, "active": member.is_active,
                 "monthly_tokens": grant.monthly_tokens if grant else 0, "issued": issued,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
+                "sync_pending": bool(grant and grant.sync_pending),
+                "missing": bool(grant and available and magpie.missing(grant, keys.values())),
+                "reset_at": grant.reset_at if grant else None,
             }
             if member.pk == user.pk:
                 row["suffix"] = grant.suffix if issued else ""
@@ -128,21 +132,39 @@ class SetLimit(PerGroup):
         )
         grant.changed_by = request.user
         grant.monthly_tokens = amount
+        grant.sync_pending = False
         if not amount:
             return Response({"synced": revoke(grant)})
         if not magpie.configured():
             raise magpie.Unavailable()
-        if grant.caller:
-            magpie.owned(grant, magpie.request())
-            magpie.set_limit(grant)
+        if request.data.get("recover") is True:
+            if not magpie.missing(grant, magpie.request()["keys"]):
+                raise Conflict("网关记录已变化，请刷新后核对")
+            grant.identity = uuid.uuid4()
+            grant.caller = grant.policy = grant.suffix = ""
+            grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
+            grant.reset_at = timezone.now()
+        elif grant.caller:
+            snapshot = magpie.request()
+            if magpie.missing(grant, snapshot["keys"]):
+                raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
+            magpie.owned(grant, snapshot)
+            grant.sync_pending = not magpie.sync_limit(grant)
+            if grant.sync_pending:
+                grant.ticket_digest = grant.ticket_until = None
         grant.save()
-        return Response({"synced": True})
+        return Response({"synced": not grant.sync_pending})
 
 
 def personal_grant(request):
-    grant = CodexGrant.objects.select_for_update().filter(member=request.user, group=request.user.group).first()
+    grant = CodexGrant.objects.select_for_update(of=("self",)).filter(
+        member=request.user, group=request.user.group, member__group_id=F("group_id"),
+        member__is_active=True, member__must_change_password=False,
+    ).first()
     if not grant or not grant.monthly_tokens:
         raise PermissionDenied("请先由导师开通本地 Codex")
+    if grant.sync_pending:
+        raise Conflict("额度待同步，请导师重新保存额度")
     if grant.digest and (not isinstance(request.data, dict) or request.data.get("replace") is not True):
         raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
     return grant
@@ -202,7 +224,7 @@ class Activate(APIView):
         if not match:
             raise PermissionDenied("激活码无效")
         grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
-            ticket_digest=digest(match[1]), ticket_until__gt=timezone.now(), monthly_tokens__gt=0,
+            ticket_digest=digest(match[1]), ticket_until__gt=timezone.now(), monthly_tokens__gt=0, sync_pending=False,
             group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
         ).first()
         if not grant or not grant.member.codex_enabled:

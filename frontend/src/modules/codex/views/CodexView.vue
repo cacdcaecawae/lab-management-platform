@@ -21,7 +21,16 @@ const secret = ref('')
 const reveal = ref(false)
 const downloaded = ref(false)
 const base = window.location.origin + '/codex/v1'
-const models = computed(() => overview.value?.models ?? [])
+const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
+const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending)
+function status(row: Grant) {
+  if (!row.active) return '已停用'
+  if (row.missing) return '记录缺失'
+  if (row.sync_pending) return '额度待同步'
+  if (!row.monthly_tokens) return '未开通'
+  if (row.needs_refresh) return '待刷新'
+  return row.issued ? '已领密钥' : '待领取'
+}
 const formatted = (v?: number) => v == null ? '—' : v.toLocaleString('zh-CN')
 const ratio = computed(() => {
   const row = own.value
@@ -68,9 +77,15 @@ async function save() {
   if (!member.value || busy.value) return
   busy.value = true
   try {
-    const result = await codex.change(member.value.id, limit.value)
-    syncMessage(result.synced)
-    if (member.value.id === own.value?.id && !limit.value) forget()
+    const recover = member.value.missing && limit.value > 0
+    if (recover && !await ElMessageBox.confirm(
+      '重建会作废旧密钥，原用量不会计入新额度。请按本月剩余量设置，并在下月恢复正常上限。',
+      '确认重建网关记录', { type: 'warning', confirmButtonText: '重建', cancelButtonText: '取消' },
+    ).then(() => true, () => false)) return
+    const result = await codex.change(member.value.id, limit.value, recover)
+    if (!result.synced && limit.value) ElMessage.warning('无法确认网关额度，已暂停使用。请在网关恢复后重新保存额度。')
+    else syncMessage(result.synced)
+    if (member.value.id === own.value?.id && (!limit.value || recover)) forget()
     visible.value = false
     await load()
   } catch (err) {
@@ -133,7 +148,10 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
         </div>
         <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
                   title="网关尚未就绪，用量暂时无法查询" />
+        <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由导师核对用量后重建。" />
+        <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请导师重新保存额度。" />
         <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
+        <p v-if="own.reset_at">网关记录已重建，仅统计 {{ new Date(own.reset_at).toLocaleDateString('zh-CN') }} 重建后的用量。</p>
         <div v-if="own.monthly_tokens" class="personal">
           <section class="meter">
             <p>本月用量 · token</p>
@@ -152,8 +170,8 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
               <code>{{ own.issued ? '•••• •••• ' + own.suffix : own.issued_at ? '已撤销' : '未领取' }}</code>
             </div>
             <div class="actions">
-              <el-button v-if="overview.windows" type="primary" :disabled="!overview.available" :loading="busy" @click="changeKey('setup')">配置 Windows</el-button>
-              <el-button :type="overview.windows ? 'default' : 'primary'" :disabled="!overview.available || busy" @click="changeKey('issue')">
+              <el-button v-if="overview.windows" type="primary" :disabled="!canIssue" :loading="busy" @click="changeKey('setup')">配置 Windows</el-button>
+              <el-button :type="overview.windows ? 'default' : 'primary'" :disabled="!canIssue || busy" @click="changeKey('issue')">
                 {{ own.issued ? '刷新密钥' : '领取密钥' }}
               </el-button>
               <el-button v-if="own.issued" text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
@@ -170,10 +188,10 @@ name = "Phase"
 base_url = "{{ base }}"
 env_key = "PHASE_CODEX_KEY"
 wire_api = "responses"</pre>
-            <p>命令行使用新版 Codex 时，另存以下内容到同一目录的 phase.config.toml。</p>
+            <p>命令行使用 Codex 0.134 或更高版本时，另存以下内容到同一目录的 phase.config.toml。</p>
             <pre>model_provider = "phase"
 model = "{{ models[0] }}"</pre>
-            <p>命令行使用 <code>codex --profile phase</code>。支持提供商选择的桌面版本重启后选择 Phase。回到个人使用时选回原来的提供商。</p>
+            <p>命令行使用 <code>codex --profile phase</code>。桌面版重启后在「设置 → 模型提供商」切换到 Phase，新建对话时选择下方模型。回到个人使用时选回原来的提供商。</p>
             <p>可用模型 {{ models.join('、') }}</p>
           </el-collapse-item>
         </el-collapse>
@@ -184,7 +202,7 @@ model = "{{ models[0] }}"</pre>
           <el-table-column prop="name" label="成员" min-width="104" />
           <el-table-column label="本地使用" min-width="100">
             <template #default="{ row }">
-              {{ !row.active ? '已停用' : !row.monthly_tokens ? '未开通' : row.needs_refresh ? '待刷新' : row.issued ? '已领密钥' : '待领取' }}
+              {{ status(row as Grant) }}
             </template>
           </el-table-column>
           <el-table-column label="本月请求" min-width="100">
@@ -194,7 +212,10 @@ model = "{{ models[0] }}"</pre>
             <template #default="{ row }">{{ formatted(row.usage?.month.tokens) }} / {{ formatted(row.monthly_tokens) }}</template>
           </el-table-column>
           <el-table-column label="累计 token" min-width="120">
-            <template #default="{ row }">{{ formatted(row.usage?.total.tokens) }}</template>
+            <template #default="{ row }">
+              {{ formatted(row.usage?.total.tokens) }}
+              <div v-if="row.reset_at">仅含 {{ new Date(row.reset_at).toLocaleDateString('zh-CN') }} 重建后</div>
+            </template>
           </el-table-column>
           <el-table-column fixed="right" label="操作" width="108">
             <template #default="{ row }">
@@ -207,6 +228,8 @@ model = "{{ models[0] }}"</pre>
     </template>
   </div>
   <FormDialog v-model="visible" :title="'本地额度 · ' + member?.name" size="sm" :loading="busy" @submit="save">
+    <p v-if="member?.missing">原网关记录缺失。先核对网关是否正确。设为正数并确认后重建，原用量不能自动恢复。</p>
+    <p v-else-if="member?.sync_pending">上次同步结果未知。请核对目标上限，重新保存后再使用。</p>
     <el-form-item label="每月 token 上限">
       <el-input-number v-model="limit" :min="0" :max="10000000000" :precision="0" :value-on-clear="0" />
     </el-form-item>

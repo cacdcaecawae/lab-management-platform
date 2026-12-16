@@ -82,6 +82,8 @@ def test_only_owner_receives_key_and_limit_survives_rotation(api, advisor, stude
     assert issue(client).status_code == 409
     assert issue(client, True).status_code == 429
     assert issue(api(student_b), True).status_code == 403
+    assert api(student_b).delete(BASE + "key/", secure=True).status_code == 404
+    assert check(api(), old) == 204
     assert issue(teacher, True).status_code == 403
     assert len(gateway) == 1
     row = CodexGrant.objects.get()
@@ -191,6 +193,12 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     first, second = ticket(), ticket()
     assert not gateway
     assert activate(first).status_code == 403
+    student_a.is_active = False
+    student_a.save(update_fields=["is_active"])
+    student_a.is_active = True
+    student_a.save(update_fields=["is_active"])
+    assert activate(second).status_code == 403
+    second = ticket()
     CodexGrant.objects.update(ticket_until=timezone.now() - timedelta(seconds=1))
     assert activate(second).status_code == 403
     active = ticket()
@@ -202,6 +210,73 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     assert check(api(), response.data["key"]) == 204
     set_limit(teacher, student_a, 0)
     assert activate(new).status_code == 403 and not CodexGrant.objects.get().ticket_digest
+
+
+@pytest.mark.parametrize("readable", [True, False])
+def test_ambiguous_limit_change_is_confirmed_or_blocked(api, advisor, student_a, gateway, monkeypatch, readable):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 250)
+    key = issue(student).data["key"]
+    request = magpie.request
+    lost = False
+
+    def lost_response(action="", **kwargs):
+        nonlocal lost
+        if lost and not readable:
+            raise magpie.Unavailable()
+        result = request(action, **kwargs)
+        if action == "limit-key":
+            lost = True
+            raise magpie.Unavailable()
+        return result
+
+    monkeypatch.setattr(magpie, "request", lost_response)
+    assert set_limit(teacher, student_a, 400).data["synced"] is readable
+    assert gateway[0]["limit"]["tokens"] == 400
+    grant = CodexGrant.objects.get()
+    assert grant.monthly_tokens == 400 and grant.sync_pending is not readable
+    assert check(api(), key) == (204 if readable else 401)
+    if not readable:
+        assert issue(student, True).status_code == 409
+        assert student.post(BASE + "setup/", {"replace": True}, format="json", secure=True).status_code == 409
+    monkeypatch.setattr(magpie, "request", request)
+    assert set_limit(teacher, student_a, 400).data["synced"]
+    assert check(api(), key) == 204
+
+
+def test_recover_missing_caller_requires_explicit_advisor_and_confirmed_absence(
+        api, advisor, student_a, other_advisor, gateway, monkeypatch):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 500)
+    key = issue(student).data["key"]
+    before = CodexGrant.objects.get()
+    path = f"{BASE}members/{student_a.pk}/"
+    body = {"monthly_tokens": 120, "recover": True}
+
+    def recover(client):
+        return client.patch(path, body, secure=True, format="json").status_code
+
+    def state():
+        return student.get(BASE + "overview/", secure=True).data["members"][0]
+
+    assert recover(teacher) == 409
+    with monkeypatch.context() as offline:
+        def unavailable():
+            raise magpie.Unavailable()
+        offline.setattr(magpie, "request", unavailable)
+        assert not state()["missing"] and recover(teacher) == 503
+    assert check(api(), key) == 204
+    gateway.clear()
+    assert state()["missing"]
+    assert set_limit(teacher, student_a, 120).status_code == 409
+    assert recover(student) == 403 and recover(api(other_advisor)) == 404
+    assert recover(teacher) == 200
+    row = state()
+    assert row["reset_at"] and not row["issued"] and not row["missing"] and not row["usage"]
+    assert check(api(), key) == 401 and recover(teacher) == 409
+    assert issue(student).status_code == 201
+    assert gateway[0]["limit"]["tokens"] == 120 and gateway[0]["name"] != before.label
+    assert state()["reset_at"] == row["reset_at"]
 
 
 def test_two_members_keep_separate_gateway_totals(api, advisor, student_a, student_b, gateway):
