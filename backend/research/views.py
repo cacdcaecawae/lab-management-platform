@@ -12,7 +12,7 @@ from core.files import checked_upload, delete_on_commit, download
 from core.filters import Ordering, Search
 from core.history import serialize_history
 from core.notifications import notify
-from core.permissions import IsActiveMember, IsAdvisor, IsOwnerOrReadOnly, scope_research
+from core.permissions import IsActiveMember, IsAdvisor, IsOwnerOrReadOnly, private_flag, scope_research
 from datasets.models import DataFile, Dataset
 from datasets.versions import lock_datasets, locked_file_ids, pin_versions
 
@@ -166,6 +166,10 @@ class ExperimentViewSet(RecordViewSet):
         .order_by("-date", "-id")  # Meta.ordering does not apply to an aggregated (GROUP BY) queryset
     )
     serializer_class = ExperimentSerializer
+
+    def get_queryset(self):
+        # reads_all: the viewer reads every raw data file (the owner, an advisor), so file_count is theirs (serializer).
+        return super().get_queryset().annotate(reads_all=private_flag(self.request.user, "dataset__owner"))
 
     def perform_create(self, serializer):
         user, data = self.request.user, serializer.validated_data

@@ -1,3 +1,4 @@
+from django.db import models
 from django.urls import reverse
 from rest_framework import serializers
 
@@ -8,7 +9,7 @@ from projects.models import Project
 from projects.serializers import ProjectBriefSerializer
 
 from .models import DataFile, Dataset
-from .versions import current_version
+from .versions import current_version, read_now, version_read
 
 
 class DatasetBriefSerializer(serializers.ModelSerializer):
@@ -19,13 +20,25 @@ class DatasetBriefSerializer(serializers.ModelSerializer):
         fields = ["id", "code", "name", "kind"]
 
 
+class PageOfRecords(serializers.ListSerializer):
+    """A list page of datasets, or of records pinning dataset versions. What the viewer reads of every dataset the rows
+    show is asked once for the page, before the rows ask one by one (versions.read_now), so the page costs the same
+    queries however many rows. The row serializer names the datasets: datasets_shown(row)."""
+
+    def to_representation(self, data):
+        rows = list(data.all() if isinstance(data, models.Manager) else data)
+        read_now(self.context, {pk for row in rows for pk in self.child.datasets_shown(row)})
+        return super().to_representation(rows)
+
+
 class DatasetSerializer(serializers.ModelSerializer):
     project = ProjectBriefSerializer(read_only=True)
     project_id = serializers.PrimaryKeyRelatedField(
         source="project", queryset=Project.objects.none(), write_only=True, required=False, allow_null=True
     )
     owner = UserBriefSerializer(read_only=True)
-    # Filled by the viewset's annotate(); instances must come from DatasetViewSet.get_queryset().
+    # Filled by the viewset's annotate(); instances must come from DatasetViewSet.get_queryset(). The three numbers are
+    # those of the files the viewer reads: to_representation().
     file_count = serializers.IntegerField(read_only=True)
     total_size = serializers.IntegerField(read_only=True)
     version = serializers.SerializerMethodField()
@@ -36,9 +49,23 @@ class DatasetSerializer(serializers.ModelSerializer):
             "id", "code", "project", "project_id", "owner", "name", "kind", "description",
             "file_count", "total_size", "version", "created_at", "updated_at",
         ]
+        list_serializer_class = PageOfRecords
 
     def get_version(self, dataset):
         return current_version(dataset)
+
+    def datasets_shown(self, dataset):
+        """For PageOfRecords: a dataset whose numbers are not the annotated ones (to_representation)."""
+        return [] if getattr(dataset, "reads_all", False) else [dataset.pk]
+
+    def to_representation(self, dataset):
+        data = super().to_representation(dataset)
+        if not getattr(dataset, "reads_all", False):  # annotated by the viewset: the owner and the advisors read every file
+            # A project member gets the numbers of the files they read, not of all the dataset holds.
+            files = read_now(self.context, [dataset.pk])[dataset.pk]
+            data["file_count"], data["total_size"] = len(files), sum(size for _, _, size in files)
+            data["version"] = version_read(self.context, dataset.pk)
+        return data
 
     def get_fields(self):
         fields = super().get_fields()

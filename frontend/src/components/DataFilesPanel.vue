@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Upload } from '@element-plus/icons-vue'
 import type { DataFile } from '@/api/types'
@@ -36,8 +36,11 @@ const props = withDefaults(
     prepare?: () => Promise<number | null>
     // the page is submitting the record: no upload starts meanwhile (the submit pins the files as they are)
     hold?: boolean
+    // asked before a file is deleted: the other records holding this folder (a copied run shares its source's scripts),
+    // where the file will be gone too. '': none; null: the page could not find out
+    alsoIn?: () => Promise<string | null>
   }>(),
-  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false },
+  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false, alsoIn: undefined },
 )
 const emit = defineEmits<{ changed: [count: number] }>()
 
@@ -88,7 +91,10 @@ const step = ref({ at: 0, of: 0 }) // the file going up now, within this batch
 // uploading something else must not hide that an earlier file is still missing.
 const failed = computed(() => queue.value.filter((q) => q.status === 'error'))
 const dismiss = (item: Item) => (queue.value = queue.value.filter((q) => q !== item))
-defineExpose({ reload: load, busy, failed: computed(() => failed.value.length) })
+// A deletion finding out where else its file is held (alsoIn): the page holds its submit for that moment too, or the
+// question would be about a file the submit has just pinned.
+const asking = ref(false)
+defineExpose({ reload: load, busy: computed(() => busy.value || asking.value), failed: computed(() => failed.value.length) })
 useUnsavedGuard({}, () => uploading.value, () => uploading.value) // leaving now would drop the files not sent yet
 
 const picker = ref<HTMLInputElement>()
@@ -151,9 +157,24 @@ async function upload(picked: DroppedFile[]) {
   emit('changed', files.value.length)
 }
 
+let gone = false
+onBeforeUnmount(() => (gone = true))
 async function remove(row: DataFile) {
+  if (asking.value || props.hold) return // one question at a time, and none while the page submits the record
+  let others: string | null = ''
+  if (props.alsoIn) {
+    asking.value = true
+    try {
+      others = await props.alsoIn()
+    } finally {
+      asking.value = false
+    }
+  }
+  if (gone) return // the page was left while that was asked: no question over the next one
   try {
-    await ElMessageBox.confirm(`删除文件“${row.name}”？删除后无法恢复。`, '删除文件', {
+    const elsewhere = others ? `${others} 里也不再有它，`
+      : others === null ? '如果有别的记录共用这个文件夹，那里也不再有它，' : ''
+    await ElMessageBox.confirm(`删除文件“${row.name}”？${elsewhere}删除后无法恢复。`, '删除文件', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',

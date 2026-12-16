@@ -4,8 +4,8 @@ from rest_framework import serializers
 from accounts.serializers import UserBriefSerializer
 from core.permissions import scope_research
 from datasets.models import Dataset
-from datasets.serializers import DatasetBriefSerializer
-from datasets.versions import add_pinned_versions
+from datasets.serializers import DatasetBriefSerializer, PageOfRecords
+from datasets.versions import add_pinned_versions, pinned_ids, read_now
 from equipment.serializers import EquipmentBriefSerializer, GroupEquipmentField
 from projects.serializers import GroupProjectField, ProjectBriefSerializer
 from specimens.serializers import GroupSpecimenField, SpecimenBriefSerializer
@@ -60,6 +60,10 @@ class RecordSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("必须是 JSON 对象")
         return value
 
+    def datasets_shown(self, record):
+        """For PageOfRecords (Meta.list_serializer_class): the datasets whose versions the row compares."""
+        return pinned_ids(record)
+
 
 class ExperimentPhotoSerializer(serializers.ModelSerializer):
     uploaded_by = UserBriefSerializer(read_only=True)
@@ -93,14 +97,29 @@ class ExperimentSerializer(RecordSerializer):
             "status", "submitted_at", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at"]
+        list_serializer_class = PageOfRecords
+
+    def counts_itself(self, experiment):
+        """The viewset annotated the count of all the raw data files and that the viewer reads them all."""
+        return getattr(experiment, "reads_all", False)
+
+    def datasets_shown(self, experiment):
+        own = [experiment.dataset_id] if experiment.dataset_id and not self.counts_itself(experiment) else []
+        return [*own, *pinned_ids(experiment)]
 
     def get_file_count(self, experiment):
-        if hasattr(experiment, "file_count"):  # annotated by the viewset's queryset
+        """The raw data files the viewer reads: all of them for the owner and the advisors, else those of the versions
+        shared with them (datasets.versions.files_read)."""
+        if not experiment.dataset_id:
+            return 0
+        if self.counts_itself(experiment):
             return experiment.file_count
-        return experiment.dataset.files.count() if experiment.dataset_id else 0  # a record just saved
+        if experiment.dataset.owner_id == self.context["request"].user.id:  # a record its owner just saved: all of them
+            return experiment.dataset.files.count()
+        return len(read_now(self.context, [experiment.dataset_id])[experiment.dataset_id])
 
     def to_representation(self, experiment):
-        return add_pinned_versions(super().to_representation(experiment), experiment, ["dataset", "datasets"])
+        return add_pinned_versions(super().to_representation(experiment), experiment, ["dataset", "datasets"], self.context)
 
 
 class CitedExperimentSerializer(serializers.ModelSerializer):
@@ -136,10 +155,11 @@ class ProcessingRunSerializer(RecordSerializer):
             "conclusion", "status", "submitted_at", "created_at", "updated_at",
         ]
         read_only_fields = ["status", "submitted_at"]
+        list_serializer_class = PageOfRecords
 
     def to_representation(self, run):
         fields = [("experiments", "dataset_id"), "experiments.datasets", "inputs", "script_dataset", "output_dataset"]
-        return add_pinned_versions(super().to_representation(run), run, fields)
+        return add_pinned_versions(super().to_representation(run), run, fields, self.context)
 
     def validate_script_dataset_id(self, dataset):
         if dataset.kind != Dataset.Kind.SCRIPT:

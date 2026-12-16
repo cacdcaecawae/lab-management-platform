@@ -10,12 +10,13 @@ for every dataset it cites, and a DatasetSnapshot keeps that version's exact fil
 """
 
 import hashlib
-from collections import defaultdict
 
 from django.apps import apps
 
+from core.permissions import private_flag
+
 from .models import DataFile, Dataset, DatasetSnapshot
-from .queries import readable_files, shared_versions
+from .queries import readable_files, shared_versions, versions_shared_with
 
 # The records that pin versions on submit, named rather than imported (they sit above datasets). Their pins hold while
 # the record is not a draft: a returned record clears its pins and pins again on its next submit.
@@ -34,13 +35,54 @@ def current_version(dataset):
     return digest_of((f.name, f.sha256) for f in dataset.files.all())  # .all() reuses a prefetched file list
 
 
-def current_versions(dataset_ids):
-    """{dataset id: current version code}, in one query."""
-    files = defaultdict(list)
-    rows = DataFile.objects.filter(dataset_id__in=dataset_ids).values_list("dataset_id", "name", "sha256")
-    for dataset_id, name, sha256 in rows:
-        files[dataset_id].append((name, sha256))
-    return {pk: digest_of(files[pk]) for pk in dataset_ids}
+def files_read(reader, dataset_ids):
+    """{dataset id: {(name, sha256, size)}}: the files `reader` reads in each dataset now. Every file of a dataset they
+    read as its owner or as an advisor; of the others the files of the versions shared with them
+    (queries.shared_versions), so that the numbers a project member is shown (file count, size, current version,
+    "changed") tell nothing of files they cannot open. Two queries, and four more when some are read through a
+    project, however many datasets; a file is fetched once, and not at all when the reader is not shown it."""
+    files = {pk: set() for pk in dataset_ids}
+    whole = [pk for pk, private in Dataset.objects.filter(pk__in=list(files)).values_list("pk", private_flag(reader)) if private]
+    read = [DataFile.objects.filter(dataset_id__in=whole)]
+    partly = set(files) - set(whole)
+    if partly:
+        shared = versions_shared_with(reader, partly)
+        snapshots = DatasetSnapshot.objects.filter(dataset_id__in=partly, digest__in=set().union(*shared.values()))
+        # by pairs: the same code can be another dataset's version too
+        ids = [pk for pk, dataset_id, digest in snapshots.values_list("pk", "dataset_id", "digest") if digest in shared[dataset_id]]
+        read.append(DataFile.objects.filter(snapshots__in=ids).distinct())  # once, though in several of the versions
+    for rows in read:
+        for dataset_id, *file in rows.values_list("dataset_id", "name", "sha256", "size"):
+            files[dataset_id].add(tuple(file))
+    return files
+
+
+def read_now(context, dataset_ids):
+    """files_read() for a serializer, kept in its `context` for the rest of the response: a list page asks for all its
+    rows at once (serializers.PageOfRecords), a single record for what its fields need, each dataset once."""
+    known = context.setdefault("files_read", {})
+    missing = [pk for pk in dataset_ids if pk not in known]
+    if missing:
+        known.update(files_read(context["request"].user, missing))
+    return known
+
+
+def version_of(files):
+    """The version code of files_read() entries."""
+    return digest_of((name, sha256) for name, sha256, _ in files)
+
+
+def version_read(context, dataset_id):
+    """The version code of what the viewer reads of a dataset now, worked out once per response (a page's rows, or a
+    run's cited experiments, can show the same dataset many times)."""
+    known = context.setdefault("versions_read", {})
+    if dataset_id not in known:
+        known[dataset_id] = version_of(read_now(context, [dataset_id])[dataset_id])
+    return known[dataset_id]
+
+
+def pinned_ids(record):
+    return [int(pk) for pk in record.data_versions or {}]
 
 
 def lock_datasets(dataset_ids):
@@ -92,18 +134,18 @@ def embedded(data, path):
     return items
 
 
-def add_pinned_versions(data, record, fields):
+def add_pinned_versions(data, record, fields, context):
     """Datasets embedded in `fields` get "version" (the code pinned when the record was submitted; None for
-    drafts and records submitted before versions existed) and "changed" (files were added since).
+    drafts and records submitted before versions existed) and "changed" (whoever is looking at the record reads files
+    added since: version_read with the serializer's `context`).
     A field may be a dotted path (the datasets of a run's cited experiments), or (name, key): the embedded objects
-    carry their dataset's id under `key` (a cited experiment's "dataset_id").
-    shortcut: one query per submitted record, so list pages pay one query per row; fine at page size 20."""
+    carry their dataset's id under `key` (a cited experiment's "dataset_id")."""
     pins = record.data_versions or {}
-    current = current_versions([int(pk) for pk in pins]) if pins else {}
+    read_now(context, pinned_ids(record))  # all the record pins in one go, not dataset by dataset
     for field in fields:
         field, key = field if isinstance(field, tuple) else (field, "id")
         for item in embedded(data, field):
             pinned = pins.get(str(item[key]))
             item["version"] = pinned
-            item["changed"] = pinned is not None and current.get(item[key]) != pinned
+            item["changed"] = pinned is not None and version_read(context, item[key]) != pinned
     return data

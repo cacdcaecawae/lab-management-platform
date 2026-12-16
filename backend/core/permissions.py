@@ -11,7 +11,7 @@ Who may do what: the base role (student / advisor) and two tags (管理员 is_ma
 .agents/notes/implemented/architecture/2026-11-23-roles-and-identity.md.
 """
 
-from django.db.models import Q
+from django.db.models import BooleanField, ExpressionWrapper, Q
 from rest_framework import permissions
 from rest_framework.exceptions import PermissionDenied
 
@@ -52,6 +52,12 @@ def private_q(user, owner_field="owner"):
     if user.role == "advisor":
         return Q(**{f"{owner_field}__group_id": user.group_id})
     return Q(**{owner_field: user})
+
+
+def private_flag(user, owner_field="owner"):
+    """private_q as a boolean column to annotate or select: true on the rows the user reads as their owner or as an
+    advisor of the owner's group (call with a member)."""
+    return ExpressionWrapper(private_q(user, owner_field), output_field=BooleanField())
 
 
 def scope_private(queryset, user, owner_field="owner"):
