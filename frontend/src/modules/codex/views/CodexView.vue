@@ -5,9 +5,11 @@ import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
+import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import { codex, type Grant, type Overview } from '../api'
+import PhoneLink from '../PhoneLink.vue'
 
 const auth = useAuthStore()
 const overview = ref<Overview>()
@@ -53,10 +55,18 @@ onBeforeUnmount(() => { active = false; forget() })
 async function load() {
   pending.value = true
   try {
-    overview.value = await codex.overview()
+    const next = await codex.overview()
+    if (!Array.isArray(next?.members) || !Array.isArray(next.models)) throw new Error('用量数据不完整')
+    overview.value = next
   } catch (e) {
-    overview.value = undefined
-    if (active) showError(e)
+    if (!active) return
+    // A transient refresh failure must not unmount the paired phone. After a change the old grant is unsafe.
+    if (own.value && !busy.value && !(e instanceof ApiError && e.status < 500)) {
+      ElMessage.warning('刷新失败，仍显示上次的用量。请稍后重试。')
+    } else {
+      overview.value = undefined
+      showError(e)
+    }
   } finally {
     pending.value = false
   }
@@ -232,6 +242,7 @@ model = "{{ models[0] }}"</pre>
           </el-collapse-item>
         </el-collapse>
       </el-card>
+      <PhoneLink v-if="overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh" />
       <el-card v-if="auth.isAdvisor" shadow="never">
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">

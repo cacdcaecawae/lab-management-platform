@@ -31,6 +31,7 @@ CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 # The local client only knows the site's public Responses route.
 PHASE_CODEX_GROUPS = env_list("PHASE_CODEX_GROUPS")
+PHASE_CODEX_HANDOFF_GROUPS = env_list("PHASE_CODEX_HANDOFF_GROUPS")
 PHASE_CODEX_MODELS = env_list("PHASE_CODEX_MODELS")
 PHASE_CODEX_ADMIN_KEY = os.environ.get("PHASE_CODEX_ADMIN_KEY", "")
 PHASE_CODEX_GATEWAY = os.environ.get("PHASE_CODEX_GATEWAY", "").rstrip("/")

@@ -10,6 +10,7 @@ for s in verify-agent-note-tree verify-agent-note-format verify-archived-agent-n
   node ".claude/skills/write-notes-like-deepseek/scripts/$s.ts"
 done
 
+node --test scripts/tests/phase-handoff.test.mjs
 (cd backend && "$PYTHON" manage.py makemigrations --check --dry-run && "$PYTHON" -m pytest)
 (cd frontend && npm test && npm run build)
 echo "ALL CHECKS PASSED"

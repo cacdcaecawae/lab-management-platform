@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import handoff, views
 
 urlpatterns = [
     path("overview/", views.Overview.as_view()),
@@ -9,4 +9,7 @@ urlpatterns = [
     path("setup/", views.Setup.as_view()),
     path("activate/", views.Activate.as_view()),
     path("check/", views.check),
+    path("handoffs/", handoff.Devices.as_view()),
+    path("handoffs/<uuid:pk>/", handoff.Device.as_view()),
+    path("handoffs/<uuid:pk>/agent/", handoff.Connector.as_view()),
 ]
