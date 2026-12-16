@@ -249,3 +249,41 @@ def test_a_teammates_run_pins_what_was_shared_of_the_data_it_cites(api, student_
     assert [f["id"] for f in peer.get(files, {"version": pinned}).json()] == [first.pk]  # their own run's version opens
     assert [f["id"] for f in peer.get(files).json()] == [first.pk]
     assert peer.get(f"/api/files/{later.pk}/download/").status_code == 404
+    # nothing student_b reads was added since: the later file is the owner's, who is told when the run is shared
+    assert response.json()["experiments"][0]["changed"] is False
+    if in_project:
+        assert api(student_a).get(f"/api/runs/{run['id']}/").json()["experiments"][0]["changed"] is True
+
+
+def test_a_project_member_gets_the_numbers_of_the_files_they_read(api, student_a, student_b, advisor, project):
+    """File count, size, current version and "changed" describe the files the viewer reads: a project member is not
+    told that the owner added a file after the submit."""
+    experiment = make_experiment(student_a, project)
+    data = experiment.dataset
+    add_file(data, "a.csv", b"12345")
+    assert api(student_a).post(f"/api/experiments/{experiment.pk}/submit/").status_code == 200
+    pinned = Experiment.objects.get(pk=experiment.pk).data_versions[str(data.pk)]
+    add_file(data, "b.csv", b"1234567")
+
+    def numbers(user):
+        client = api(user)
+        dataset = client.get(f"/api/datasets/{data.pk}/").json()
+        listed = client.get("/api/datasets/").json()["results"][0]
+        record = client.get(f"/api/experiments/{experiment.pk}/").json()
+        row = client.get("/api/experiments/").json()["results"][0]
+        assert (listed["file_count"], listed["total_size"], listed["version"]) == (dataset["file_count"], dataset["total_size"], dataset["version"])
+        return dataset["file_count"], dataset["total_size"], dataset["version"] == pinned, record["file_count"], row["file_count"], record["dataset"]["changed"]
+
+    assert numbers(student_b) == (1, 5, True, 1, 1, False)
+    for reader in (student_a, advisor):
+        assert numbers(reader) == (2, 12, False, 2, 2, True)
+
+
+def test_the_owners_lists_pay_no_query_per_row_for_these_numbers(api, student_a, project, django_assert_max_num_queries):
+    for _ in range(4):
+        add_file(make_experiment(student_a, project).dataset)
+    client = api(student_a)
+    with django_assert_max_num_queries(7):  # as research/tests/test_experiments.py counts them
+        assert [row["file_count"] for row in client.get("/api/experiments/").json()["results"]] == [1, 1, 1, 1]
+    with django_assert_max_num_queries(5):  # session + user + count + page + files prefetch
+        assert [row["file_count"] for row in client.get("/api/datasets/").json()["results"]] == [1, 1, 1, 1]

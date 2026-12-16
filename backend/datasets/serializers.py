@@ -8,7 +8,8 @@ from projects.models import Project
 from projects.serializers import ProjectBriefSerializer
 
 from .models import DataFile, Dataset
-from .versions import current_version
+from .queries import readable_files, shared_versions
+from .versions import current_version, digest_of
 
 
 class DatasetBriefSerializer(serializers.ModelSerializer):
@@ -25,7 +26,8 @@ class DatasetSerializer(serializers.ModelSerializer):
         source="project", queryset=Project.objects.none(), write_only=True, required=False, allow_null=True
     )
     owner = UserBriefSerializer(read_only=True)
-    # Filled by the viewset's annotate(); instances must come from DatasetViewSet.get_queryset().
+    # Filled by the viewset's annotate(); instances must come from DatasetViewSet.get_queryset(). The three numbers are
+    # those of the files the viewer reads: to_representation().
     file_count = serializers.IntegerField(read_only=True)
     total_size = serializers.IntegerField(read_only=True)
     version = serializers.SerializerMethodField()
@@ -39,6 +41,17 @@ class DatasetSerializer(serializers.ModelSerializer):
 
     def get_version(self, dataset):
         return current_version(dataset)
+
+    def to_representation(self, dataset):
+        data = super().to_representation(dataset)
+        if not getattr(dataset, "reads_all", False):  # annotated by the viewset: the owner and the advisors read every file
+            # A project member gets the numbers of the files they read, not of all the dataset holds (shared_versions).
+            # shortcut: four queries per such dataset on a list; no page lists datasets, batch them if one does again.
+            shared = shared_versions(self.context["request"].user, dataset)
+            files = list(readable_files(dataset, shared).values_list("name", "sha256", "size"))
+            data["file_count"], data["total_size"] = len(files), sum(size for _, _, size in files)
+            data["version"] = digest_of((name, sha256) for name, sha256, _ in files)
+        return data
 
     def get_fields(self):
         fields = super().get_fields()

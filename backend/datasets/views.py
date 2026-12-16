@@ -16,7 +16,7 @@ from rest_framework.response import Response
 from core.exceptions import Conflict
 from core.files import FileTooLarge, clean_file_name, delete_on_commit, open_stored, sha256_of
 from core.filters import Ordering, Search
-from core.permissions import IsActiveMember, IsOwnerOrReadOnly, scope_private, scope_research
+from core.permissions import IsActiveMember, IsOwnerOrReadOnly, private_flag, scope_private, scope_research
 from core.preview import preview_response
 
 from .models import DataFile, Dataset, DatasetSnapshot
@@ -101,7 +101,11 @@ class DatasetViewSet(viewsets.ModelViewSet):
         # Explicit order_by: Django drops Meta.ordering on aggregated (GROUP BY) querysets.
         queryset = (
             scope_datasets(Dataset.objects.select_related("project", "owner"), self.request.user)
-            .annotate(file_count=Count("files"), total_size=Sum("files__size", default=0))
+            # reads_all: the viewer reads every file (the owner, an advisor), so these numbers are theirs (serializer).
+            .annotate(
+                file_count=Count("files"), total_size=Sum("files__size", default=0),
+                reads_all=private_flag(self.request.user),
+            )
             # name + sha256 of every file, for the current version code.
             # shortcut: list pages load these for every dataset on the page; store the version on Dataset if datasets reach many thousands of files.
             .prefetch_related(Prefetch("files", queryset=DataFile.objects.only("dataset", "name", "sha256")))

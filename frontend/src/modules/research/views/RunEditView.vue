@@ -7,7 +7,7 @@ import { datasetsApi } from '@/modules/datasets/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi, runsApi } from '@/modules/research/api'
 import { confirmFailedUploads } from '@/modules/research/uploads'
-import type { CitedExperiment, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
+import type { CitedExperiment, DatasetRunRef, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { useAuthStore } from '@/stores/auth'
@@ -222,8 +222,12 @@ async function submit() {
 
 async function removeDraft() {
   if (!record.value) return
+  // The server deletes the files this run alone holds: a script folder other runs hold stays.
+  const goes = sharers.value?.length
+    ? `结果文件会一起删除，无法恢复；脚本文件与 ${sharedCodes.value} 共用，会保留。`
+    : sharers.value ? '它的脚本和结果文件会一起删除，无法恢复。' : '只属于它的脚本和结果文件会一起删除，无法恢复。'
   try {
-    await ElMessageBox.confirm('确定删除这条记录？它的脚本和结果文件会一起删除，无法恢复。', '删除记录', {
+    await ElMessageBox.confirm(`确定删除这条记录？${goes}`, '删除记录', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',
@@ -273,6 +277,29 @@ const filesApi: DataFilesApi = {
 }
 const prepareScripts = async () => (await save())?.script_dataset?.id ?? null
 const prepareResults = async () => (await save())?.output_dataset?.id ?? null
+
+// The other runs holding this run's script folder (a copy shares its source's): a script added or deleted here is added
+// or deleted there too, and deleting this run leaves the folder. Asked for the owner, who is the one writing.
+// null: not known (not asked yet, or the request failed).
+const holders = ref<DatasetRunRef[] | null>(null) // every run holding the folder, this one included once it is saved
+// Without this run, whichever it is now: following the link to the other run keeps the page and the folder.
+const sharers = computed(() => holders.value?.filter((r) => r.id !== record.value?.id) ?? null)
+const sharedCodes = computed(() => (sharers.value ?? []).map((r) => r.code).join('、'))
+const scriptFolder = computed(() => (isOwner.value ? (record.value?.script_dataset?.id ?? form.script_dataset_id) : undefined))
+watch(
+  scriptFolder,
+  async (folder) => {
+    holders.value = null
+    if (!folder) return
+    try {
+      const { runs } = await datasetsApi.references(folder)
+      if (folder === scriptFolder.value) holders.value = runs
+    } catch (e) {
+      showError(e)
+    }
+  },
+  { immediate: true },
+)
 
 watch(
   () => [route.params.id, route.query.copy] as const,
@@ -370,9 +397,17 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
 
       <div class="section-title">处理算法</div>
       <div v-if="scriptError" class="field-error">{{ scriptError }}</div>
+      <div v-if="sharers?.length" class="actions shared">
+        <span>脚本文件与</span>
+        <RouterLink v-for="r in sharers" :key="r.id" :to="{ name: 'run-edit', params: { id: r.id } }">
+          <span class="code">{{ r.code }}</span> {{ r.title }}
+        </RouterLink>
+        <span>共用</span>
+      </div>
       <DataFilesPanel
         ref="scriptFiles"
         :hold="submitting"
+        :also-in="sharedCodes"
         title="脚本文件"
         :dataset-id="record?.script_dataset?.id ?? null"
         :api="filesApi"
@@ -442,6 +477,9 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
   margin-bottom: 8px;
   color: var(--el-color-danger);
   font-size: var(--el-font-size-small);
+}
+.shared {
+  margin-bottom: 8px;
 }
 .after-files {
   margin-top: 12px;

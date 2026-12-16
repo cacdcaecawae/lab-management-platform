@@ -4,6 +4,7 @@ from rest_framework import serializers
 from accounts.serializers import UserBriefSerializer
 from core.permissions import scope_research
 from datasets.models import Dataset
+from datasets.queries import readable_files, shared_versions
 from datasets.serializers import DatasetBriefSerializer
 from datasets.versions import add_pinned_versions
 from equipment.serializers import EquipmentBriefSerializer, GroupEquipmentField
@@ -95,12 +96,20 @@ class ExperimentSerializer(RecordSerializer):
         read_only_fields = ["status", "submitted_at"]
 
     def get_file_count(self, experiment):
-        if hasattr(experiment, "file_count"):  # annotated by the viewset's queryset
+        """The raw data files the viewer reads: all of them for the owner and the advisors, else those of the versions
+        shared with them (datasets.queries.shared_versions)."""
+        if not experiment.dataset_id:
+            return 0
+        if getattr(experiment, "reads_all", False):  # annotated by the viewset next to file_count: no query per row
             return experiment.file_count
-        return experiment.dataset.files.count() if experiment.dataset_id else 0  # a record just saved
+        # shortcut: four queries per record a project member sees through a project (two for a record just saved); fine
+        # at page size 20.
+        dataset = experiment.dataset
+        return readable_files(dataset, shared_versions(self.context["request"].user, dataset)).count()
 
     def to_representation(self, experiment):
-        return add_pinned_versions(super().to_representation(experiment), experiment, ["dataset", "datasets"])
+        fields, reader = ["dataset", "datasets"], self.context["request"].user
+        return add_pinned_versions(super().to_representation(experiment), experiment, fields, reader)
 
 
 class CitedExperimentSerializer(serializers.ModelSerializer):
@@ -139,7 +148,7 @@ class ProcessingRunSerializer(RecordSerializer):
 
     def to_representation(self, run):
         fields = [("experiments", "dataset_id"), "experiments.datasets", "inputs", "script_dataset", "output_dataset"]
-        return add_pinned_versions(super().to_representation(run), run, fields)
+        return add_pinned_versions(super().to_representation(run), run, fields, self.context["request"].user)
 
     def validate_script_dataset_id(self, dataset):
         if dataset.kind != Dataset.Kind.SCRIPT:

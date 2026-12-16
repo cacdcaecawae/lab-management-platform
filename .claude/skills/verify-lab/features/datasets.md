@@ -9,6 +9,7 @@
 - `datasets-references`：实验原始数据的数据集页，"被引用处"列出那条实验，以及引用它的数据处理（标"引用"）和周报。
 - `datasets-download`：下载链接返回的内容 SHA256 与页面显示、本地文件一致。
 - `datasets-isolation`：别人草稿的数据集地址，看到"记录不存在或无权查看"；接口和下载链接都返回 404。
+- `datasets-member-numbers`：学生甲的实验提交后又传了一个文件。学生乙（项目成员）打开它的数据集页，"文件"写的是提交时的个数和大小，"当前版本"是提交时的版本码，文件表里没有后传的文件；学生甲和导师看到的是全部文件的数字。学生甲提交时还没有文件、之后才传的实验，学生乙看到"0 个，共 0 B"，没有"打包下载 ZIP"按钮。
 
 ## How to get to it (user POV)
 
@@ -26,6 +27,7 @@
 - **被引用处。** 同一页"被引用处"列出"实验与原始数据（1）"那条实验；按 `runs.md` 建过引用它的数据处理后，"数据处理"一组里有它，标"引用"。
 - **下载比对。** 用 `evaluate_script` 执行 `async () => { const r = await fetch('/api/files/1/download/'); const b = await r.arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); return { status: r.status, sha256: [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join('') } }`，`status` 为 200，`sha256` 与页面显示一致。
 - **隔离。** `s_a` 新建一条草稿并上传一个文件，`s_b` 打开它的数据集地址，看到"记录不存在或无权查看"，页面上有 button "返回实验与原始数据"；`evaluate_script` 请求 `/api/datasets/<id>/` 和那个文件的下载地址，都是 404。
+- **项目成员看到的数字。** 新开 `isolatedContext` 为 `s_b` 的页面登录，打开 `/datasets/<id>`（不带 `version`）。"文件"一行写"1 个，共 …"，"当前版本"是前提里查出的版本码的前 12 位，文件表只有 `wave_001.csv`。`s_a` 打开同一地址是"2 个"，版本码不同，`wave_002.csv` 标"提交后新增"。两边各截一张图。
 
 ## Gotchas
 

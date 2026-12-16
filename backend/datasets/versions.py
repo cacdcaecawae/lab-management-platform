@@ -14,6 +14,8 @@ from collections import defaultdict
 
 from django.apps import apps
 
+from core.permissions import private_flag
+
 from .models import DataFile, Dataset, DatasetSnapshot
 from .queries import readable_files, shared_versions
 
@@ -34,12 +36,22 @@ def current_version(dataset):
     return digest_of((f.name, f.sha256) for f in dataset.files.all())  # .all() reuses a prefetched file list
 
 
-def current_versions(dataset_ids):
-    """{dataset id: current version code}, in one query."""
-    files = defaultdict(list)
-    rows = DataFile.objects.filter(dataset_id__in=dataset_ids).values_list("dataset_id", "name", "sha256")
-    for dataset_id, name, sha256 in rows:
-        files[dataset_id].append((name, sha256))
+def current_versions(dataset_ids, reader):
+    """{dataset id: version code of the files `reader` reads now}: every file of a dataset they read as its owner or
+    as an advisor, in one query for all of those; else the files of the versions shared with them
+    (queries.shared_versions), so a project member is not told of files they cannot open.
+    shortcut: one more query, and four per such dataset; fine while a page shows a handful of them."""
+    files, partly = defaultdict(list), set()
+    rows = DataFile.objects.filter(dataset_id__in=dataset_ids).values_list(
+        "dataset_id", "name", "sha256", private_flag(reader, "dataset__owner")
+    )
+    for dataset_id, name, sha256, private in rows:
+        if private:
+            files[dataset_id].append((name, sha256))
+        else:
+            partly.add(dataset_id)
+    for dataset in Dataset.objects.filter(pk__in=partly):
+        files[dataset.pk] = list(readable_files(dataset, shared_versions(reader, dataset)).values_list("name", "sha256"))
     return {pk: digest_of(files[pk]) for pk in dataset_ids}
 
 
@@ -92,14 +104,15 @@ def embedded(data, path):
     return items
 
 
-def add_pinned_versions(data, record, fields):
+def add_pinned_versions(data, record, fields, reader):
     """Datasets embedded in `fields` get "version" (the code pinned when the record was submitted; None for
-    drafts and records submitted before versions existed) and "changed" (files were added since).
+    drafts and records submitted before versions existed) and "changed" (`reader`, who is looking at the record, reads
+    files added since: current_versions).
     A field may be a dotted path (the datasets of a run's cited experiments), or (name, key): the embedded objects
     carry their dataset's id under `key` (a cited experiment's "dataset_id").
     shortcut: one query per submitted record, so list pages pay one query per row; fine at page size 20."""
     pins = record.data_versions or {}
-    current = current_versions([int(pk) for pk in pins]) if pins else {}
+    current = current_versions([int(pk) for pk in pins], reader) if pins else {}
     for field in fields:
         field, key = field if isinstance(field, tuple) else (field, "id")
         for item in embedded(data, field):

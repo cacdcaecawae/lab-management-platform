@@ -82,7 +82,7 @@ class WeeklyReportSerializer(serializers.ModelSerializer):
         validators = []  # a duplicate week is a 409 raised by the view, not DRF's unique-together 400
 
     def to_representation(self, report):
-        return add_pinned_versions(super().to_representation(report), report, ["datasets"])
+        return add_pinned_versions(super().to_representation(report), report, ["datasets"], self.context["request"].user)
 
     def validate_week_start(self, value):
         validate_monday(value)

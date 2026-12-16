@@ -36,8 +36,10 @@ const props = withDefaults(
     prepare?: () => Promise<number | null>
     // the page is submitting the record: no upload starts meanwhile (the submit pins the files as they are)
     hold?: boolean
+    // the other records holding this folder (a copied run shares its source's scripts): a file deleted here goes from them too
+    alsoIn?: string
   }>(),
-  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false },
+  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false, alsoIn: '' },
 )
 const emit = defineEmits<{ changed: [count: number] }>()
 
@@ -153,7 +155,8 @@ async function upload(picked: DroppedFile[]) {
 
 async function remove(row: DataFile) {
   try {
-    await ElMessageBox.confirm(`删除文件“${row.name}”？删除后无法恢复。`, '删除文件', {
+    const elsewhere = props.alsoIn ? `${props.alsoIn} 里也不再有它，` : ''
+    await ElMessageBox.confirm(`删除文件“${row.name}”？${elsewhere}删除后无法恢复。`, '删除文件', {
       type: 'warning',
       confirmButtonText: '删除',
       cancelButtonText: '取消',

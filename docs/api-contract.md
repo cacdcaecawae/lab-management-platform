@@ -221,7 +221,7 @@
 `kind`: `raw` 原始数据 | `script` 脚本 | `result` 处理结果 | `other`
 `DataFile = {id, dataset_id, name, size, sha256, uploaded_by: UserBrief, uploaded_at, download_url, preview_url, preview_kind, locked}`（`download_url` = `/api/files/{id}/download/`，`preview_url` = `/api/files/{id}/preview/`，`preview_kind`: `image` | `pdf` | `text` | `other`；`locked`：文件在某条已提交记录固定的版本里，不能再删，只在数据集的文件列表里给出，其余为 `false`）
 
-下表的"数据范围"：本人 + 本组导师；数据集所属的实验或处理记录关联了项目并已提交时，该项目的当前成员（含负责人）也可读（`datasets/queries.py`）。本人和导师读全部文件；项目成员只读他看得到的已提交记录固定的版本里的文件，其余文件（提交后追加的、通过另一条草稿传进共用文件夹的）和没共享给他的版本码都是 404。
+下表的"数据范围"：本人 + 本组导师；数据集所属的实验或处理记录关联了项目并已提交时，该项目的当前成员（含负责人）也可读（`datasets/queries.py`）。本人和导师读全部文件；项目成员只读他看得到的已提交记录固定的版本里的文件，其余文件（提交后追加的、通过另一条草稿传进共用文件夹的）和没共享给他的版本码都是 404。`file_count`、`total_size`、`version` 也是看的人读得到的那些文件的数字，所以项目成员和本人看到的可能不同。
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
@@ -252,9 +252,9 @@
 一条记录是一次采集：背景（项目、设备、试件、参数、步骤、现场照片）加这次的原始数据文件。
 
 `Experiment = {id, code, project: {id,name} | null, owner: UserBrief, title, date, equipment_item: EquipmentBrief | null, equipment, specimen, specimen_items: [SpecimenBrief], params: object, steps, anomalies, dataset: DatasetBrief, datasets: [DatasetBrief], photos: [ExperimentPhoto], file_count, status, submitted_at, created_at, updated_at}`
-- `dataset`：这条记录自己的原始数据，创建记录时一起建好；文件用上面的数据集接口上传、列出、删除。`file_count` 是它的文件数。
+- `dataset`：这条记录自己的原始数据，创建记录时一起建好；文件用上面的数据集接口上传、列出、删除。`file_count` 是它的文件里看的人读得到的个数（本人和导师是全部）。
 - `datasets`：早期关联的数据集，只读展示（`dataset_ids` 仍可写，页面不再使用）。
-- `DatasetBrief = {id, code, name, kind}`；内嵌在实验、处理记录、周报里的数据集另有 `version`（提交时记下的版本码，草稿和旧记录为 `null`）和 `changed`（提交后是否追加过文件）。
+- `DatasetBrief = {id, code, name, kind}`；内嵌在实验、处理记录、周报里的数据集另有 `version`（提交时记下的版本码，草稿和旧记录为 `null`）和 `changed`（看的人读得到提交之后追加的文件；项目成员读不到的追加不算）。
 - `ExperimentPhoto = {id, name, size, uploaded_by: UserBrief, url, created_at}`（`url` = `/api/experiment-photos/{id}/file/`，图片内联打开，带 `sandbox` CSP）。
 
 `status`: `draft` | `submitted`
