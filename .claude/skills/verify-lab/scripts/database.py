@@ -27,6 +27,14 @@ with connection.cursor() as cursor:
     cursor.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", [name])
     if not cursor.fetchone()[0]:
         raise SystemExit("Database operation still in progress. Retry when it finishes.")
+    # A different cluster can reuse the same endpoint, database name and OID.
+    cursor.execute("SELECT has_function_privilege('pg_catalog.pg_control_system()', 'EXECUTE')")
+    if cursor.fetchone()[0]:
+        cursor.execute("SELECT system_identifier FROM pg_catalog.pg_control_system()")
+        target.append(f"cluster:{cursor.fetchone()[0]}")
+    else:
+        cursor.execute("SELECT extract(epoch FROM pg_postmaster_start_time())")
+        target.append(f"started:{cursor.fetchone()[0]}")
     if action == "create":
         if marker.exists():
             raise SystemExit("Verification database state already exists")
@@ -37,12 +45,12 @@ with connection.cursor() as cursor:
     saved = json.loads(marker.read_text(encoding="utf-8"))
     if action == "create" and row:
         record(row[0], "ready")
-    elif saved[:4] != target:
-        raise SystemExit("Check the original verification DB settings.")
+    elif saved[:-2] != target:
+        raise SystemExit("Check the original verification DB settings and PostgreSQL instance.")
     elif not row:
         if action not in ("cleanup", "drop") or saved[-1] not in ("creating", "dropping"):
             raise SystemExit("Verification database not found on this server")
-    elif saved[4] != row[0]:
+    elif saved[-2] != row[0]:
         raise SystemExit("Cannot verify database ownership. Keep the run state and check its OID.")
     elif action == "drop":
         record(row[0], "dropping")

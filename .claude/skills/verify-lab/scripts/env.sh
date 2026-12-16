@@ -42,6 +42,19 @@ lock_run() {
   trap 'rmdir -- "$STATE.lock"' EXIT
 }
 
+create_run() {
+  [[ ! -e "$STATE" && ! -L "$STATE" ]] || { echo "Existing run state. No instance started. Do not run cleanup." >&2; return 1; }
+  "$PY" -c 'import secrets, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+run = secrets.token_hex(8)
+temp = state.with_suffix("." + run)
+temp.mkdir()
+for flag in ("run", "preparing"):
+    (temp / flag).write_bytes((run + "\n").encode("ascii"))
+temp.rename(state)' "$STATE_W"
+}
+
 load_run() {
   local id
   if [[ -L "$STATE" || ! -f "$STATE/run" ]] || ! read -r id <"$STATE/run" || [[ ! $id =~ ^[0-9a-f]{16}$ ]]; then

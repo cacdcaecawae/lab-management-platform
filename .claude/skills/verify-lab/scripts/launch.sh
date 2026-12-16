@@ -17,14 +17,11 @@ for port in $BACKEND_PORT $VITE_PORT $CHROME_PORT; do
 done
 
 check_state_path
-run=$("$PY" -c 'import secrets; print(secrets.token_hex(8))' | tr -d '\r')
 mkdir -p "$EVIDENCE"
 lock_run
 [[ ! -e "$STATE.finished" ]] || { echo "Previous cleanup incomplete. No instance started." >&2; exit 1; }
-mkdir "$STATE" || { echo "Existing run state. No instance started. Do not run cleanup." >&2; exit 1; }
-echo "$run" >"$STATE/run"
+create_run
 load_run
-echo "$VERIFY_RUN" >"$STATE/preparing"
 echo "Cleanup for this run only: bash .claude/skills/verify-lab/scripts/cleanup.sh $VERIFY_RUN"
 mkdir "$STATE/data" "$STATE/files"
 

@@ -20,6 +20,25 @@ def git_bash():
 
 class CleanupTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
+    def test_run_published_with_both_markers_despite_an_interrupted_start(self):
+        with tempfile.TemporaryDirectory() as root:
+            scripts = Path(root) / ".claude/skills/verify-lab/scripts"
+            scripts.mkdir(parents=True)
+            shutil.copy(SCRIPT.parent / "env.sh", scripts)
+            state = Path(root) / "backend/var/verify"
+            abandoned = state.with_suffix("." + RUN)
+            abandoned.mkdir(parents=True)
+            command = [git_bash(), "-c", "source env.sh && check_state_path && create_run && load_run"]
+            env = dict(os.environ, PYTHON=sys.executable)
+            subprocess.run(command, cwd=scripts, env=env, capture_output=True, check=True)
+            run = (state / "run").read_bytes()
+            self.assertEqual((state / "preparing").read_bytes(), run)
+            self.assertRegex(run, rb"^[a-f0-9]{16}\n$")
+            self.assertNotEqual(subprocess.run(command, cwd=scripts, env=env, capture_output=True).returncode, 0)
+            self.assertEqual((state / "run").read_bytes(), run)
+            self.assertTrue(abandoned.exists())
+
+    @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_redirected_var_is_rejected_before_writing(self):
         bash = git_bash()
         with tempfile.TemporaryDirectory() as root:
@@ -117,7 +136,19 @@ class VerificationDatabaseTests(unittest.TestCase):
         self.db.connection.settings_dict = self.settings
         self.cursor = self.db.connection.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.return_value = (123,)
-        self.cursor.fetchone.side_effect = lambda: (True,) if "pg_try_advisory_lock" in self.cursor.execute.call_args.args[0] else DEFAULT
+        self.cluster = 12345
+        self.monitor = True
+        self.cursor.fetchone.side_effect = self.reply
+
+    def reply(self):
+        sql = self.cursor.execute.call_args.args[0]
+        if "pg_try_advisory_lock" in sql:
+            return (True,)
+        if "has_function_privilege" in sql:
+            return (self.monitor,)
+        if "system_identifier" in sql or "pg_postmaster_start_time" in sql:
+            return (self.cluster,)
+        return DEFAULT
 
     def run_script(self, action, run=RUN):
         env = {"VERIFY_STATE": str(self.state), "VERIFY_ACTION": action, "VERIFY_RUN": run}
@@ -141,7 +172,7 @@ class VerificationDatabaseTests(unittest.TestCase):
             self.run_script("drop")
 
     def test_unknown_create_result_preserves_state_and_never_drops_an_unverified_database(self):
-        with patch.object(self.cursor, "fetchone", side_effect=[(True,), ConnectionError]):
+        with patch.object(self.cursor, "fetchone", side_effect=[(True,), (True,), (self.cluster,), ConnectionError]):
             with self.assertRaises(ConnectionError):
                 self.run_script("create")
         with patch.object(self.cursor, "fetchone", return_value=(False,)):
@@ -163,6 +194,21 @@ class VerificationDatabaseTests(unittest.TestCase):
         self.cursor.fetchone.return_value = None
         with self.assertRaises(SystemExit):
             self.run_script("cleanup")
+
+    def test_different_postgres_at_same_endpoint_cannot_finish_or_repeat_a_drop(self):
+        for self.monitor in (True, False):
+            self.cursor.fetchone.return_value = (123,)
+            self.run_script("create")
+            self.run_script("drop")
+            self.cluster += 1
+            for row in (None, (123,)):
+                self.cursor.fetchone.return_value = row
+                with self.assertRaisesRegex(SystemExit, "PostgreSQL instance"):
+                    self.run_script("drop")
+            self.assertEqual(sum("DROP" in c.args[0] for c in self.cursor.execute.call_args_list), 1)
+            self.assertEqual(json.loads((self.state / "database.json").read_text())[-1], "dropping")
+            (self.state / "database.json").unlink()
+            self.cursor.reset_mock()
 
     def test_failed_launch_changed_database_and_stale_run_never_drop(self):
         with self.assertRaises(FileNotFoundError):
