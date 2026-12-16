@@ -111,6 +111,15 @@ describe('route guard', () => {
     expect(router.currentRoute.value.fullPath).toBe(target)
   })
 
+  it('only opens local Codex for selected groups', async () => {
+    me.mockResolvedValue({ ...student })
+    await router.push('/codex')
+    expect(router.currentRoute.value.name).toBe('workbench')
+    useAuthStore().user = { ...student, codex_enabled: true }
+    await router.push('/codex')
+    expect(router.currentRoute.value.name).toBe('codex')
+  })
+
   it('retains the open equipment route when the API requests a password change', async () => {
     me.mockResolvedValue({ ...student })
     await router.push('/equipment/21')

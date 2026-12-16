@@ -1,0 +1,43 @@
+import uuid
+
+from django.db import models
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from django.utils import timezone
+
+
+class CodexGrant(models.Model):
+    member = models.ForeignKey("accounts.User", on_delete=models.PROTECT)
+    group = models.ForeignKey("accounts.ResearchGroup", on_delete=models.PROTECT)
+    changed_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
+    monthly_tokens = models.PositiveBigIntegerField(default=0)  # zero pauses access
+    sync_pending = models.BooleanField(default=False)
+    # Positive = outstanding quota, zero = a key change or restore requires confirmation.
+    unconfirmed_tokens = models.PositiveBigIntegerField(null=True)
+    reset_at = models.DateTimeField(null=True)
+    identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    caller = models.CharField(max_length=128, blank=True)
+    digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    policy = models.CharField(max_length=64, blank=True, editable=False)
+    ticket_digest = models.CharField(max_length=64, null=True, unique=True, editable=False)
+    ticket_until = models.DateTimeField(null=True)
+    suffix = models.CharField(max_length=4, blank=True)
+    issued_at = models.DateTimeField(null=True)
+    changed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=("group", "member"), name="codex_grant_once")]
+
+    @property
+    def label(self):
+        return f"Phase-{self.identity.hex}"
+
+
+@receiver(post_save, sender="accounts.User")
+def invalidate_credentials(sender, instance, created, raw, update_fields, **kwargs):
+    if created or raw or (update_fields and not {"is_active", "group", "group_id", "must_change_password"} & update_fields):
+        return
+    grants = CodexGrant.objects.filter(member_id=instance.pk)
+    if instance.is_active and not instance.must_change_password:
+        grants = grants.exclude(group_id=instance.group_id)
+    grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None, changed_at=timezone.now())

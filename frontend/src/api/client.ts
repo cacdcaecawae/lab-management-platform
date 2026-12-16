@@ -77,8 +77,13 @@ export async function checkedFetch(path: string, init: RequestInit, query?: Quer
 }
 
 // Only for size-limited exports. An ordinary download would replace the page with a JSON error.
-export async function downloadAttachment(path: string, fallbackName: string, signal?: AbortSignal) {
-  const res = await checkedFetch(path, { credentials: 'same-origin', signal })
+export async function downloadAttachment(path: string, fallbackName: string, signal?: AbortSignal, post?: object) {
+  const res = await checkedFetch(path, {
+    credentials: 'same-origin', signal,
+    ...(post && {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() }, body: JSON.stringify(post),
+    }),
+  })
   const disposition = res.headers.get('Content-Disposition') ?? ''
   if (!/^attachment\b/i.test(disposition)) {
     throw new ApiError(res.status, { code: 'missing_attachment', message: '没有收到导出文件，请重试' })
@@ -101,5 +106,5 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body: unknown) => request<T>('PUT', path, body),
   patch: <T>(path: string, body: unknown) => request<T>('PATCH', path, body),
-  delete: (path: string) => request<void>('DELETE', path),
+  delete: <T = void>(path: string) => request<T>('DELETE', path),
 }

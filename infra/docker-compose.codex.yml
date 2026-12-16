@@ -1,0 +1,25 @@
+# Add to the site's existing stack, including HTTPS. Magpie has the private alias "magpie" on this network.
+services:
+  backend:
+    networks: [default, codex]
+    volumes:
+      - ../run/codex:/app/var/codex:ro
+    environment:
+      PHASE_CODEX_GROUPS: ${PHASE_CODEX_GROUPS:?select groups for Codex}
+      PHASE_CODEX_MODELS: ${PHASE_CODEX_MODELS:?select models for Codex}
+      PHASE_CODEX_ADMIN_KEY: ${PHASE_CODEX_ADMIN_KEY:?configure private gateway management}
+      PHASE_CODEX_POOL: ${PHASE_CODEX_POOL:-}
+      PHASE_CODEX_GATEWAY: http://magpie:3425/v1
+  web:
+    networks: [default, codex]
+    volumes:
+      - type: bind
+        source: ./nginx.codex.inc
+        target: /etc/nginx/lab/codex/access.inc
+        read_only: true
+        bind:
+          create_host_path: false
+networks:
+  codex:
+    external: true
+    name: ${PHASE_CODEX_NETWORK:?private network for Magpie}

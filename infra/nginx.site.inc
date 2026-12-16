@@ -9,6 +9,7 @@
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "same-origin" always;
+    include /etc/nginx/lab/codex/*.inc;
 
     location /api/ {
         proxy_pass http://backend:8000;

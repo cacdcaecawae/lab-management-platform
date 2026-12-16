@@ -116,6 +116,10 @@ class User(AbstractUser):
         return "active" if self.is_active else "graduated" if self.graduated else "disabled"
 
     @property
+    def codex_enabled(self):
+        return bool(self.group_id and str(self.group_id) in settings.PHASE_CODEX_GROUPS)
+
+    @property
     def audiences(self):
         """Notifications sent to a role or tag (core.notifications.AUDIENCES) that this user reads."""
         return ["", *(["advisor"] if self.is_advisor else []), *(["manager"] if self.is_manager else []),

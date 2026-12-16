@@ -29,6 +29,7 @@ class MeSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
+            "codex_enabled",
             "id", "username", "name", "role", "is_manager", "is_approver", "is_supervisor", "is_superuser", "group",
             "email", "phone", "wechat", "research_direction", "must_change_password", "avatar_url", "ai_mode",
         ]

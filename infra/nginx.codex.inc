@@ -1,0 +1,34 @@
+# Body-free access check. Only a validated caller key can reach the private gateway.
+location = /api/codex/check/ {
+    internal;
+    proxy_pass http://backend:8000;
+    proxy_method GET;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Content-Length "";
+    proxy_set_header Host $host;
+    proxy_set_header Authorization $http_authorization;
+}
+
+location = /codex/v1/responses {
+    if ($scheme != https) { return 403; }
+    if ($request_method != POST) { return 405; }
+    client_max_body_size 32m;
+    auth_request /api/codex/check/;
+    # Resolve the separate container at request time. Gateway downtime must not prevent the site starting.
+    resolver 127.0.0.11 valid=20s ipv6=off;
+    set $gateway http://magpie:3425;
+    proxy_pass $gateway/v1/responses;
+    proxy_http_version 1.1;
+    proxy_pass_request_headers off;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Content-Type application/json;
+    proxy_set_header Accept text/event-stream;
+    proxy_set_header Connection "";
+    proxy_hide_header Set-Cookie;
+    proxy_ignore_headers X-Accel-Redirect;
+    proxy_buffering off;
+    proxy_read_timeout 600s;
+    proxy_next_upstream off;
+}
+location ^~ /codex/v1/ { return 404; }
