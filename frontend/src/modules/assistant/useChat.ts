@@ -64,7 +64,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     busy.value = true
     try {
       const n = append ? page.value + 1 : 1
-      const result = await assistant.history(n)
+      const [result] = await Promise.all([assistant.history(n), show && !append ? refresh() : undefined])
       chats.value = append ? chats.value.concat(result.results) : result.results
       more.value = !!result.next
       page.value = n

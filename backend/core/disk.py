@@ -23,6 +23,12 @@ def free_bytes():
     return min(free, default=None)
 
 
+def check_write_space(size):
+    free = free_bytes()
+    if free is not None and free - size < settings.MIN_FREE_DISK:
+        raise InsufficientStorage()
+
+
 class DiskSpaceGuard(FileUploadHandler):
     """Check the whole request once, before the first file is spooled. Multipart forms can be text only."""
 
@@ -33,9 +39,7 @@ class DiskSpaceGuard(FileUploadHandler):
         super().new_file(*args, **kwargs)
         if self.request_size is None:
             return
-        free = free_bytes()
-        if free is not None and free - self.request_size < settings.MIN_FREE_DISK:
-            raise InsufficientStorage()
+        check_write_space(self.request_size)
         self.request_size = None
 
     def receive_data_chunk(self, raw_data, start):

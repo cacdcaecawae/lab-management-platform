@@ -285,9 +285,9 @@ CRON_TZ=Asia/Shanghai
 
 导师进「AI 用量 → 设置权限」按成员开通和设置每月网页请求上限。月度次数包含中断和失败，未知的 token 单列。正式费用以服务商账单为准。导师看不到个人对话或文件。发送只包含当前问题、所选附件和最近至多 8 轮完整问答。过长的上文会省略。模型连接失败时先查看最近对话，避免重复消费。
 
-**文档预览**可以单独启用。默认支持 UTF-8 文本、Markdown、CSV、PNG 和 JPEG。需要 Word 和 PDF 时，在现有 Compose 文件列表末尾追加 `-f infra/docker-compose.ai.yml`，保留原来的项目名和所有覆盖文件。首次或升级预览程序时先 `build ai-preview`，再 `up -d ai-preview backend`。预览镜像从仓库构建。独立容器只连接内部网络，未发布端口，使用只读根文件系统和临时目录。开发环境也可由后端 `PHASE_AI_PREVIEW_URL` 指向受保护的转换服务。
+**文档预览**可以单独启用。默认支持 UTF-8 文本、Markdown、CSV、PNG 和 JPEG。需要 Word 和 PDF 时，在现有 Compose 文件列表末尾追加 `-f infra/docker-compose.ai.yml`，保留原来的项目名和所有覆盖文件。首次或升级预览程序时先 `build ai-preview`，再 `up -d ai-preview backend`，随后 `restart web` 让 Nginx 重新解析后端地址。检查站点和登录页，确认通过网站请求 `/api/auth/csrf/` 返回 204，再用测试文档验证预览。预览镜像从仓库构建。独立容器只连接内部网络，未发布端口，使用只读根文件系统和临时目录。开发环境也可由后端 `PHASE_AI_PREVIEW_URL` 指向受保护的转换服务。
 
-一次最多 3 份，每份至多 8 MiB。DOC、DOCX、PDF 最多展示前 12 页。正文从整份文档提取，每份最多送出 48000 字，单次合计最多 80000 字。预览不调用模型。字体差异可能改变分页，内嵌图表不做图像识别，纯扫描件可改传图片。
+一次最多 3 份，每份至多 8 MiB。静态 PNG、JPEG 至多 1600 万像素。DOC、DOCX、PDF 最多展示前 12 页。正文从整份文档提取，每份最多送出 48000 字，单次合计最多 80000 字。预览不调用模型。字体差异可能改变分页，内嵌图表不做图像识别，纯扫描件可改传图片。
 
 **开通前设置每日清理。** 在安装目录用原站点的 Compose 配置先手动执行一次 `exec -T backend python manage.py prune_ai`，再把同一命令加入部署用户的定时任务并检查执行结果。可用下面的 crontab 示例，把目录和 Docker 所在的 PATH 换成实际配置。现有备份任务不会执行它。
 

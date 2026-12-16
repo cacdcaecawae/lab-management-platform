@@ -12,8 +12,10 @@ from django.http import FileResponse, HttpResponse
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
+from PIL import Image
 from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 
+from core.disk import check_write_space
 from core.files import checked_upload, open_stored
 
 from .gateway import Unavailable, clean_text, post
@@ -23,7 +25,7 @@ from .models import Access, Attachment
 MB = 1024 * 1024
 TEXT_LIMIT = 48000
 PAPERS = {".doc", ".docx", ".pdf"}
-IMAGES = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n"}
+IMAGES = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG"}
 TEXT = {".md", ".txt", ".csv"}
 
 
@@ -76,6 +78,21 @@ def check_drafts(access):
         raise ValidationError({"file": "请确认已开通并清理未发送的附件"})
 
 
+def check_image(data, ext):
+    try:
+        formats = [IMAGES[ext]]
+        with Image.open(BytesIO(data), formats=formats) as image:
+            if image.width * image.height > 16_000_000 or getattr(image, "is_animated", False):
+                raise ValidationError({"file": "请上传不超过 1600 万像素的静态图片"})
+            image.load()
+        if ext == ".png":
+            # PNG decoding alone can succeed with truncated chunks or missing checksums.
+            with Image.open(BytesIO(data), formats=formats) as image:
+                image.verify()
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
+        raise ValidationError({"file": "图片损坏或格式与扩展名不符，请重新导出为 PNG 或 JPEG"}) from None
+
+
 def upload(request, access):
     check_drafts(access)
     uploaded, name = checked_upload(request, max_size=8 * MB, types=PAPERS | TEXT | set(IMAGES))
@@ -95,14 +112,16 @@ def upload(request, access):
             text = ""
         if not text or "\x00" in text:
             raise ValidationError({"file": "请上传有内容的 UTF-8 文本文件"})
-    elif not data.startswith(IMAGES[ext]):
-        raise ValidationError({"file": "图片格式与扩展名不符"})
+    else:
+        check_image(data, ext)
     file.text = text[:TEXT_LIMIT]
     file.truncated = len(text) > TEXT_LIMIT
     # Bound pending drafts even when the user closes the browser without sending.
     with transaction.atomic():
         grant = Access.objects.select_for_update().get(pk=access.pk)
         check_drafts(grant)
+        if bundle:
+            check_write_space(len(data) + len(bundle))
         try:
             file.original.save(name, ContentFile(data), save=False)
             if bundle:

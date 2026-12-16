@@ -157,6 +157,27 @@ it('reloads a stale transcript without resending and restarts history pagination
   wrapper.unmount()
 })
 
+it('refreshes drafts from other tabs without replacing the composer when opening history', async () => {
+  const initial = {
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  }
+  const local = { id: 1, name: '甲.txt', size: 1, pages: 0, truncated: false }
+  const other = { ...local, id: 2, name: '乙.txt' }
+  vi.spyOn(assistant, 'overview').mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, drafts: [other, local] })
+  vi.spyOn(assistant, 'history').mockResolvedValue({ results: [], count: 0, next: null, previous: null })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '未发问题'
+  chat.files.value = [local]
+  await chat.history()
+  expect(chat.overview.value?.drafts).toEqual([other, local])
+  expect(chat.files.value).toEqual([local])
+  expect(chat.prompt.value).toBe('未发问题')
+  wrapper.unmount()
+})
+
 it('matches closing fences and keeps short inner examples in code', () => {
   for (const fence of ['````', '~~~~']) {
     const text = fence + 'md\n```ts\n# example\n```\n' + fence + '\n# end'

@@ -15,6 +15,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.utils import timezone
 from docx import Document
+from PIL import Image
 from rest_framework.test import APIClient
 
 from assistant import documents, gateway
@@ -214,9 +215,35 @@ def test_large_multipart_rejected_before_session_csrf_reads_files(grant, student
     assert response.status_code == 413
 
 
+def picture(fmt, size=(24, 24)):
+    data = BytesIO()
+    Image.new("1", size).save(data, format=fmt)
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("ext,fmt", [("png", "PNG"), ("jpg", "JPEG")])
+def test_image_must_decode_before_it_becomes_a_draft(api, grant, student_a, ext, fmt):
+    client = api(student_a)
+    data = picture(fmt)
+    for bad in (data[:-24], picture("PNG" if fmt == "JPEG" else "JPEG")):
+        result = client.post(BASE + "files/", {"file": SimpleUploadedFile("图." + ext, bad)})
+        assert result.status_code == 400
+    assert not Attachment.objects.exists()
+    result = client.post(BASE + "files/", {"file": SimpleUploadedFile("图." + ext, data)})
+    assert result.status_code == 201
+    assert Attachment.objects.get().original.read() == data
+
+
+def test_small_compressed_image_has_a_pixel_limit(api, grant, student_a):
+    image = SimpleUploadedFile("large.png", picture("PNG", (4001, 4000)))
+    result = api(student_a).post(BASE + "files/", {"file": image})
+    assert result.status_code == 400 and "1600" in str(result.data)
+    assert not Attachment.objects.exists()
+
+
 def test_missing_image_does_not_charge_for_follow_up(api, grant, student_a, provider):
     client = api(student_a)
-    image = SimpleUploadedFile("缺失.png", documents.IMAGES[".png"] + b"sample")
+    image = SimpleUploadedFile("缺失.png", picture("PNG"))
     file = client.post(BASE + "files/", {"file": image}).data
     first = consume(client.post(BASE + "send/", prompt(files=[file["id"]]), format="json"))[0]
     parts = provider[0]["input"][0]["content"]
@@ -322,6 +349,16 @@ def test_inline_preview_and_explicit_original_download(api, grant, student_a, na
         result = client.get(url + query)
         assert result["Content-Disposition"].startswith(mode + ";")
         assert b"".join(result.streaming_content) == b"abc"
+
+
+def test_preview_and_original_must_fit_before_either_is_saved(api, grant, student_a, monkeypatch, settings):
+    settings.MIN_FREE_DISK = 1024
+    monkeypatch.setattr("core.disk.free_bytes", lambda: settings.MIN_FREE_DISK + 4096)
+    monkeypatch.setattr(documents, "render", lambda *_: (b"x" * 4096, 1, "文档"))
+    monkeypatch.setattr(documents, "ContentFile", lambda *_: pytest.fail("started writing"))
+    result = api(student_a).post(BASE + "files/", {"file": SimpleUploadedFile("paper.pdf", b"original")})
+    assert result.status_code == 507
+    assert not Attachment.objects.exists()
 
 
 def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, settings, provider, django_capture_on_commit_callbacks):

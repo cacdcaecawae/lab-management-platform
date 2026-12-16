@@ -82,7 +82,7 @@
 | PATCH | `members/{id}/` | 导师修改 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
 | GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
-| POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。AI 请求体上限为 9 MiB，超出返回 413。文档预览未配置或不可用时返回 503 |
+| POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。AI 请求体上限为 9 MiB，超出返回 413。只收可解码且不超过 1600 万像素的静态 PNG 或 JPEG 图片。图片无效返回 400，原件和预览合计会使磁盘余量过低时返回 507。文档预览未配置或不可用时返回 503 |
 | GET / DELETE | `files/{id}/` | 取原件，`?download=1` 强制下载，`?text=1` 取 `{text}`。仅未发附件能单独删除 |
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
 | GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
