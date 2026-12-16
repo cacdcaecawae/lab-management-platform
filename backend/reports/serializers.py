@@ -2,8 +2,8 @@ from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
 from datasets.models import Dataset
-from datasets.serializers import DatasetBriefSerializer
-from datasets.versions import add_pinned_versions
+from datasets.serializers import DatasetBriefSerializer, PageOfRecords
+from datasets.versions import add_pinned_versions, pinned_ids
 from research.models import Experiment, ProcessingRun
 from research.serializers import ExperimentBriefSerializer, RunBriefSerializer
 
@@ -80,9 +80,13 @@ class WeeklyReportSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["status", "submitted_at", "created_at", "updated_at"]
         validators = []  # a duplicate week is a 409 raised by the view, not DRF's unique-together 400
+        list_serializer_class = PageOfRecords
+
+    def datasets_shown(self, report):
+        return pinned_ids(report)  # for PageOfRecords
 
     def to_representation(self, report):
-        return add_pinned_versions(super().to_representation(report), report, ["datasets"], self.context["request"].user)
+        return add_pinned_versions(super().to_representation(report), report, ["datasets"], self.context)
 
     def validate_week_start(self, value):
         validate_monday(value)

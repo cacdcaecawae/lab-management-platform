@@ -43,7 +43,7 @@ const script = {
 // respond(url): the body for a request, or a status to fail it with; undefined falls back to an empty page / list.
 async function open(record: ProcessingRun, respond: (url: string) => unknown = () => undefined) {
   const fetchMock = vi.fn(async (url: string) => {
-    const answer = url === '/api/runs/5/' ? record : respond(url)
+    const answer = url === '/api/runs/5/' ? record : await respond(url) // respond may hold a request back
     if (typeof answer === 'number') return new Response('oops', { status: answer })
     const body = answer ?? (url.includes('/files/') ? [] : { count: 0, next: null, previous: null, results: [] })
     return new Response(JSON.stringify(body), { status: 200 })
@@ -70,7 +70,7 @@ async function open(record: ProcessingRun, respond: (url: string) => unknown = (
     await flushPromises()
     return confirm.mock.lastCall![0]
   }
-  return { wrapper, fetchMock, asks, router }
+  return { wrapper, fetchMock, asks, router, confirm }
 }
 
 it('links every version a submitted run pinned of an older experiment, not only its empty raw data', async () => {
@@ -117,6 +117,23 @@ it('asks again who shares the scripts before promising to keep them', async () =
   wrapper.unmount()
 })
 
+it('drops the delete question when the owner has left for another page before it could be asked', async () => {
+  const refs = { experiments: [], runs: [source], reports: [] }
+  let answer: ((body: unknown) => void) | null = null
+  let held = false
+  const { wrapper, router, confirm } = await open(copy, (url) =>
+    url !== '/api/datasets/50/references/' ? undefined
+      : held ? new Promise((resolve) => { answer = resolve }) : refs)
+  held = true // the lookup before the question is still out ...
+  await wrapper.findAll('button').find((b) => b.text() === '删除记录')!.trigger('click')
+  await flushPromises()
+  await router.push('/runs') // ... when the owner leaves
+  answer!(refs)
+  await flushPromises()
+  expect(confirm).not.toHaveBeenCalled()
+  wrapper.unmount()
+})
+
 it('says the plain thing for a run holding its scripts alone, and promises nothing when that is not known', async () => {
   const alone = await open(copy, (url) =>
     url === '/api/datasets/50/references/' ? { experiments: [], runs: [{ ...source, id: 5 }], reports: [] }
@@ -125,7 +142,9 @@ it('says the plain thing for a run holding its scripts alone, and promises nothi
   expect(await alone.asks('删除')).toBe('删除文件“draft-only.py”？删除后无法恢复。')
   expect(await alone.asks('删除记录')).toBe('确定删除这条记录？它的脚本和结果文件会一起删除，无法恢复。')
   alone.wrapper.unmount()
-  const unknown = await open(copy, (url) => (url === '/api/datasets/50/references/' ? 500 : undefined))
+  const unknown = await open(copy, (url) =>
+    url === '/api/datasets/50/references/' ? 500 : url.startsWith('/api/datasets/50/files/') ? [script] : undefined)
+  expect(await unknown.asks('删除')).toBe('删除文件“draft-only.py”？如果有别的记录共用这个文件夹，那里也不再有它，删除后无法恢复。')
   expect(await unknown.asks('删除记录')).toBe('确定删除这条记录？只属于它的脚本和结果文件会一起删除，无法恢复。')
   unknown.wrapper.unmount()
 })

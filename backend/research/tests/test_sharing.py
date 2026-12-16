@@ -299,6 +299,36 @@ def test_a_run_citing_more_of_a_teammates_experiments_costs_no_more_queries(api,
     assert queries_for(4) == queries_for(1)
 
 
+@pytest.mark.parametrize("viewer", ["student_a", "student_b", "advisor"])
+def test_lists_cost_the_same_queries_however_many_submitted_rows(api, request, student_a, student_b, project, viewer):
+    """The owner, a project member and an advisor: what each reads of the page's datasets is asked once for the page."""
+    reader = request.getfixturevalue(viewer)
+    urls = ("/api/experiments/", "/api/runs/", "/api/datasets/")
+
+    def one_more():  # student_a's shared experiment with a file added since, cited by a run of student_b
+        experiment = make_experiment(student_a, project, title="共享")
+        add_file(experiment.dataset, "a.csv")
+        submitted(experiment)
+        add_file(experiment.dataset, "b.csv", b"later")
+        run = make_run(student_b, project)
+        run.experiments.set([experiment])
+        submitted(run)
+
+    def queries():
+        client, counts = api(reader), []
+        for url in urls:
+            with CaptureQueriesContext(connection) as captured:
+                assert client.get(url).status_code == 200
+            counts.append(len(captured))
+        return counts
+
+    one_more()
+    few = queries()
+    for _ in range(3):
+        one_more()
+    assert queries() == few
+
+
 def test_the_owners_lists_pay_no_query_per_row_for_these_numbers(api, student_a, project, django_assert_max_num_queries):
     for _ in range(4):
         add_file(make_experiment(student_a, project).dataset)
