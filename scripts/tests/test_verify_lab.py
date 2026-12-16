@@ -43,11 +43,11 @@ class CleanupTests(unittest.TestCase):
             scripts = Path(root) / ".claude/skills/verify-lab/scripts"
             scripts.mkdir(parents=True)
             self.enterContext(patch.dict(os.environ, {"PYTHON": sys.executable}))
-            for name in ("cleanup.sh", "env.sh"):
+            for name in ("cleanup.sh", "env.sh", "owner.ps1"):
                 shutil.copy(SCRIPT.parent / name, scripts)
             state = Path(root) / "backend/var/verify"
             state.mkdir(parents=True)
-            (state / "run").write_text(RUN + "\n")
+            (state / "run").write_text(RUN + "\n", newline="\n")
             state.with_suffix(".lock").mkdir()
             result = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
@@ -57,7 +57,7 @@ class CleanupTests(unittest.TestCase):
 
             # A partial cleanup can lose its inner run file while an open profile blocks removal.
             state.with_suffix(".lock").rmdir()
-            state.with_suffix(".finished").write_text(RUN + "\n")
+            state.with_suffix(".finished").write_text(RUN + "\n", newline="\n")
             (state / "run").unlink()
             (state / "profile").touch()
             stale = subprocess.run([bash, "cleanup.sh", "0" * 16], cwd=scripts, capture_output=True)

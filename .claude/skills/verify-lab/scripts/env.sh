@@ -27,6 +27,16 @@ if path != Path(sys.argv[2]).resolve() / "backend/var/verify":
     sys.exit("Verification directory resolves outside this checkout. Nothing changed.")' "$STATE_W" "$REPO_W"
 }
 
+# All worktrees use the same ports. Keep the coprocess pipe open through the handoff.
+reserve_ports() {
+  local ready
+  coproc OWNER { powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 launch; }
+  if ! read -r -t 15 ready <&"${OWNER[0]}" || [[ ${ready%$'\r'} != ready ]]; then
+    echo "Could not reserve verification ports or check process ownership. Retry later." >&2
+    return 1
+  fi
+}
+
 lock_run() {
   mkdir "$STATE.lock" 2>/dev/null || { echo "Verification state is busy. Nothing changed." >&2; return 1; }
   trap 'rmdir -- "$STATE.lock"' EXIT

@@ -34,6 +34,7 @@ elif [[ -f "$STATE/preparing" ]]; then
   [[ $(cat "$STATE/preparing") == "$VERIFY_RUN" ]] || exit 1
   if compgen -G "$STATE/*.winpid" >/dev/null || compgen -G "$STATE/*.port-pid" >/dev/null; then exit 1; fi
 else
+  reserve_ports
   # Check all three before stopping any. Recheck immediately before each stop.
   for action in check stop; do
     for pair in chrome:$CHROME_PORT vite:$VITE_PORT backend:$BACKEND_PORT; do

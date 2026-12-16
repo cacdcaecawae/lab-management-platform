@@ -6,12 +6,7 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
-# All worktrees use the same ports. Test the PowerShell helper before allocating anything.
-coproc OWNER { powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 launch; }
-if ! read -r -t 15 ready <&"${OWNER[0]}" || [[ ${ready%$'\r'} != ready ]]; then
-  echo "Could not reserve verification ports or check process ownership. No instance started." >&2
-  exit 1
-fi
+reserve_ports
 
 for port in $BACKEND_PORT $VITE_PORT $CHROME_PORT; do
   owner=$(port_owner "$port")
@@ -55,6 +50,7 @@ printf 'PK slides\n' >"$STATE/files/slides.pptx"
 # shell's stdout pipe on Windows, and the caller (e.g. an agent's Bash tool) would never return.
 # Records the Windows PID of the process-tree root; cleanup.sh kills that tree.
 spawn() {
+  MSYS2_ENV_CONV_EXCL="VERIFY_ARGS;${MSYS2_ENV_CONV_EXCL:-}" \
   VERIFY_PID_FILE="$STATE_W/$1.winpid" VERIFY_PROGRAM="$3" VERIFY_WORKDIR="$2" VERIFY_ARGS="$4" \
     powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 spawn
 }
