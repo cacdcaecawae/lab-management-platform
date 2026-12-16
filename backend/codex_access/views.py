@@ -133,6 +133,9 @@ def sync_revocation(grant):
                 return True
             if current.unconfirmed_tokens is not None or current.sync_pending:
                 return False
+            # Recheck under lock if another revocation could have made this snapshot stale.
+            if current.changed_at != grant.changed_at:
+                row = magpie.owned(current, magpie.request())
             if row.get("off") is True:
                 return True
             # A delayed disable would affect the next key on this same caller.
@@ -218,42 +221,69 @@ def personal_grant(request):
     ).first()
     if not grant or not grant.monthly_tokens:
         raise PermissionDenied("请先由导师开通本地 Codex")
+    if grant.unconfirmed_tokens == 0:
+        raise Conflict("请联系运维核对网关，再由导师保存额度。")
     if grant.sync_pending or grant.unconfirmed_tokens is not None:
         raise Conflict("额度待同步，请导师重新保存额度")
-    if grant.digest and (not isinstance(request.data, dict) or request.data.get("replace") is not True):
+    data = request.data if isinstance(request.data, dict) else {}
+    if grant.digest and data.get("replace") is not True:
         raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
+    if grant.ticket_digest and grant.ticket_until and grant.ticket_until > timezone.now() and data.get("replace_setup") is not True:
+        raise Conflict("已有未激活的配置包，请刷新页面并确认将其作废")
     return grant
 
 
-def issue(grant):
-    if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
-        raise Throttled(detail="密钥刚刚刷新，请稍后再试")
-    accounts = magpie.prepare(grant)
-    if accounts is None:
+def activation_grant(ticket):
+    grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
+        ticket_digest=digest(ticket), ticket_until__gt=timezone.now(), monthly_tokens__gt=0, sync_pending=False,
+        unconfirmed_tokens__isnull=True,
+        group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
+    ).first()
+    if not grant or not grant.member.codex_enabled:
+        raise PermissionDenied("激活码已失效，请重新下载")
+    return grant
+
+
+def issue(request, ticket=None):
+    with transaction.atomic(durable=True):
+        grant = activation_grant(ticket) if ticket else personal_grant(request)
+        if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
+            raise Throttled(detail="密钥刚刚刷新，请稍后再试")
+        accounts = magpie.prepare(grant)
         grant.sync_pending = True
-        grant.ticket_digest = grant.ticket_until = None
-        grant.save()
-        return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
+        if accounts is None:
+            grant.ticket_digest = grant.ticket_until = None
+            grant.save()
+            return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
+        # A delayed rotation would invalidate a replacement, even if this worker dies before saving the result.
+        grant.unconfirmed_tokens = 0
+        revoke(grant)
     try:
         key = magpie.rotate(grant, accounts)
     except magpie.Unavailable:
-        # The gateway may already have rotated it. Return an error without rolling back the local block.
-        revoke(grant)
         return Response({"code": "rotation_unconfirmed",
-                         "message": "未能确认密钥刷新，旧配置已停用。请重新领取密钥或下载配置包。"}, status=503)
-    grant.digest = digest(key)
-    grant.policy = magpie.policy()
-    grant.suffix = key[-4:]
-    grant.issued_at = timezone.now()
-    grant.ticket_digest = grant.ticket_until = None
-    grant.save()
+                         "message": "未能确认密钥刷新，旧配置已停用。请联系运维核对网关。"}, status=503)
+    with transaction.atomic():
+        current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
+        if current.identity != grant.identity or current.unconfirmed_tokens != 0:
+            raise Conflict("授权已变化，请刷新后核对")
+        current.unconfirmed_tokens = None
+        current.sync_pending = False
+        if current.changed_at != grant.changed_at:
+            # Revoked, paused or deactivated while rotating. The key was never delivered.
+            current.save()
+            return Response({"message": "授权已变化，请刷新后核对"}, status=409)
+        current.digest = digest(key)
+        current.policy = magpie.policy()
+        current.suffix = key[-4:]
+        current.issued_at = timezone.now()
+        current.save()
     return Response({"key": key, "model": settings.PHASE_CODEX_MODELS[0]}, status=201)
 
 
 class Key(PerGroup):
-    @transaction.atomic
     def post(self, request):
-        return issue(personal_grant(request))
+        return issue(request)
 
     def delete(self, request):
         with transaction.atomic():
@@ -300,19 +330,11 @@ class Activate(APIView):
     authentication_classes = []
     permission_classes = [AllowAny]
 
-    @transaction.atomic
     def post(self, request):
         require_secure(request)
         match = re.fullmatch(r"Bearer ([\w-]{43})", request.headers.get("Authorization", ""), re.ASCII)
         if not match:
             raise PermissionDenied("激活码无效")
-        grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
-            ticket_digest=digest(match[1]), ticket_until__gt=timezone.now(), monthly_tokens__gt=0, sync_pending=False,
-            unconfirmed_tokens__isnull=True,
-            group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
-        ).first()
-        if not grant or not grant.member.codex_enabled:
-            raise PermissionDenied("激活码已失效，请重新下载")
-        response = issue(grant)
+        response = issue(request, match[1])
         response["Cache-Control"] = "private, no-store"
         return response

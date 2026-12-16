@@ -24,8 +24,9 @@ export const codex = {
   overview: () => api.get<Overview>(base + 'overview/'),
   change: (id: number, monthly_tokens: number, recover: boolean) =>
     api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens, recover }),
-  issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
-  setup: (replace: boolean) => downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace }),
+  issue: (replace: boolean, replace_setup: boolean) => api.post<{ key: string }>(base + 'key/', { replace, replace_setup }),
+  setup: (replace: boolean, replace_setup: boolean) =>
+    downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace, replace_setup }),
   cancelSetup: () => api.delete<void>(base + 'setup/'),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
 }

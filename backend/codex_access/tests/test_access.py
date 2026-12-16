@@ -2,6 +2,7 @@ import json
 import secrets
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
 from datetime import timedelta
 from io import BytesIO
 from threading import Event
@@ -192,6 +193,25 @@ def test_phase_blocks_old_key_before_gateway_reply(api, advisor, student_a, gate
         assert not gateway[0].get("off") and check(api(), new) == 204
 
 
+def test_overlapping_revocations_do_not_send_a_second_disable(api, advisor, student_a, gateway, monkeypatch):
+    student = api(student_a)
+    set_limit(api(advisor), student_a, 500)
+    issue(student)
+    request = magpie.request
+    actions = []
+
+    def overlap(action="", **kwargs):
+        snapshot = deepcopy(request(action, **kwargs))
+        actions.append(action)
+        if len(actions) == 1:
+            assert api(student_a).delete(BASE + "key/", secure=True).data["synced"]
+        return snapshot
+
+    monkeypatch.setattr(magpie, "request", overlap)
+    assert student.delete(BASE + "key/", secure=True).data["synced"]
+    assert gateway[0]["off"] and actions.count("off-key") == 1
+
+
 def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_a, gateway, monkeypatch):
     set_limit(api(advisor), student_a, 500)
     original = magpie.request
@@ -209,7 +229,8 @@ def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_
     assert len(gateway) == 1
 
 
-def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, student_a, gateway, monkeypatch):
+@pytest.mark.parametrize("late", [True, False])
+def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, student_a, gateway, monkeypatch, late):
     student = api(student_a)
     set_limit(api(advisor), student_a, 1000)
     old = issue(student).data["key"]
@@ -217,6 +238,8 @@ def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, stud
     original = magpie.request
 
     def drop_reply(action="", **kwargs):
+        if late and action == failure:
+            raise magpie.Unavailable()
         result = original(action, **kwargs)
         if action == failure:
             raise magpie.Unavailable()
@@ -231,9 +254,64 @@ def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, stud
     assert lost.status_code == 503 and lost.data["code"] == "rotation_unconfirmed"
     assert check(api(), old) == 401
     row = student.get(BASE + "overview/", secure=True).data["members"][0]
-    assert not row["issued"] and not row["suffix"]
+    assert not row["issued"] and not row["suffix"] and row["operator_required"]
     monkeypatch.setattr(magpie, "request", original)
+    assert issue(student).status_code == 409 and set_limit(api(advisor), student_a, 900).status_code == 409
+    if late:
+        original("rotate-key", key=gateway[0]["id"])
+    assert issue(student).status_code == 409
+    call_command("hold_codex", "--confirm")
+    assert set_limit(api(advisor), student_a, 1000).data["synced"]
     assert check(api(), issue(student).data["key"]) == 204 and len(gateway) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_worker_exit_during_rotation_leaves_a_committed_hold(api, advisor, student_a, gateway, monkeypatch):
+    set_limit(api(advisor), student_a, 300)
+
+    def crash(grant, accounts):
+        raise RuntimeError("worker stopped")
+
+    monkeypatch.setattr(magpie, "rotate", crash)
+    with pytest.raises(RuntimeError, match="worker stopped"):
+        issue(api(student_a))
+    assert CodexGrant.objects.get().unconfirmed_tokens == 0 and issue(api(student_a)).status_code == 409
+
+
+@pytest.mark.parametrize("change", ["pause", "disable", "revoke"])
+def test_revoke_during_rotation_never_delivers_a_new_key(api, advisor, student_a, gateway, monkeypatch, change):
+    set_limit(api(advisor), student_a, 300)
+    rotate = magpie.rotate
+
+    def concurrent(grant, accounts):
+        if change == "pause":
+            set_limit(api(advisor), student_a, 0)
+        elif change == "disable":
+            student_a.is_active = False
+            student_a.save(update_fields=["is_active"])
+        else:
+            api(student_a).delete(BASE + "key/", secure=True)
+        return rotate(grant, accounts)
+
+    monkeypatch.setattr(magpie, "rotate", concurrent)
+    response = issue(api(student_a))
+    assert response.status_code == 409 and "key" not in response.data
+    row = CodexGrant.objects.get()
+    assert row.digest is None and row.unconfirmed_tokens is None
+
+
+def test_offline_reconciliation_of_uncertain_keys_preserves_other_members(api, advisor, student_a, student_b, gateway):
+    for student in [student_a, student_b]:
+        set_limit(api(advisor), student, 100)
+    other = issue(api(student_b)).data["key"]
+    CodexGrant.objects.filter(member=student_a).update(unconfirmed_tokens=0, sync_pending=True)
+    with pytest.raises(CommandError):
+        call_command("hold_codex", "--pending-only")
+    call_command("hold_codex", "--pending-only", "--confirm")
+    assert issue(api(student_a)).status_code == 409
+    assert set_limit(api(advisor), student_a, 90).data["synced"]
+    assert check(api(), issue(api(student_a)).data["key"]) == 204
+    assert check(api(), other) == 204
 
 
 def test_gateway_only_restore_requires_reconciliation(api, advisor, student_a, gateway):
@@ -270,7 +348,7 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     assert api(student_b).post(BASE + "setup/", secure=True).status_code == 403
 
     def ticket():
-        result = client.post(BASE + "setup/", {"replace": True}, format="json", secure=True)
+        result = client.post(BASE + "setup/", {"replace": True, "replace_setup": True}, format="json", secure=True)
         assert result["Cache-Control"] == "private, no-store"
         with zipfile.ZipFile(BytesIO(b"".join(result.streaming_content))) as bundle:
             assert bundle.namelist() == ["PhaseCodex.exe", "setup.json"]
@@ -284,6 +362,8 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
         return api().post(BASE + "activate/", secure=True, HTTP_AUTHORIZATION="Bearer " + code)
 
     canceled = ticket()
+    assert issue(client).status_code == 409
+    assert client.post(BASE + "setup/", secure=True).status_code == 409
     assert client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
     assert all("setup_pending" not in m for m in teacher.get(BASE + "overview/", secure=True).data["members"]
                if m["id"] == student_a.id)

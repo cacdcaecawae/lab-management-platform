@@ -127,23 +127,25 @@ async function cancelSetup() {
 async function changeKey(action: 'issue' | 'revoke' | 'setup') {
   if (busy.value || !own.value) return
   const replace = own.value.issued
+  const replaceSetup = !!own.value.setup_pending
   const revoke = action === 'revoke'
   const setup = action === 'setup'
-  const label = revoke ? '撤销密钥' : setup ? '下载配置助手' : '刷新密钥'
-  if ((replace || revoke) && !await ElMessageBox.confirm(
-    revoke ? '所有已配置的设备都将无法继续使用这把密钥，未激活的配置包也会失效。' :
-      (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本月额度不会重置。',
+  const label = revoke ? '撤销密钥' : setup ? '下载配置助手' : replace ? '刷新密钥' : '领取密钥'
+  let warning = replaceSetup ? '上次下载的配置包将立即失效。' : ''
+  if (revoke) warning = '所有已配置的设备都将无法继续使用这把密钥，未激活的配置包也会失效。'
+  else if (replace) warning += (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本月额度不会重置。'
+  if (warning && !await ElMessageBox.confirm(warning,
     label, { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' },
   ).then(() => true, () => false)) return
   busy.value = true
   forget()
   try {
     if (setup) {
-      await codex.setup(replace)
+      await codex.setup(replace, replaceSetup)
     } else if (revoke) {
       syncMessage((await codex.revoke()).synced)
     } else {
-      const result = await codex.issue(replace)
+      const result = await codex.issue(replace, replaceSetup)
       if (active) {
         secret.value = result.key
         reveal.value = true
@@ -161,7 +163,10 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
 <template>
   <div v-loading="pending" class="local">
     <el-result v-if="!pending && !own" icon="warning" title="无法加载本地 Codex">
-      <template #extra><el-button @click="load">重试</el-button></template>
+      <template #extra>
+        <el-button @click="$router.push({ name: 'workbench' })">返回工作台</el-button>
+        <el-button type="primary" @click="load">重试</el-button>
+      </template>
     </el-result>
     <template v-if="overview && own">
       <el-card shadow="never">

@@ -3,6 +3,7 @@ import uuid
 from django.db import models
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+from django.utils import timezone
 
 
 class CodexGrant(models.Model):
@@ -11,7 +12,7 @@ class CodexGrant(models.Model):
     changed_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
     monthly_tokens = models.PositiveBigIntegerField(default=0)  # zero pauses access
     sync_pending = models.BooleanField(default=False)
-    # Positive = outstanding quota, zero = a disable or restore requires confirmation offline.
+    # Positive = outstanding quota, zero = a key change or restore requires confirmation.
     unconfirmed_tokens = models.PositiveBigIntegerField(null=True)
     reset_at = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
@@ -39,4 +40,4 @@ def invalidate_credentials(sender, instance, created, raw, update_fields, **kwar
     grants = CodexGrant.objects.filter(member_id=instance.pk)
     if instance.is_active and not instance.must_change_password:
         grants = grants.exclude(group_id=instance.group_id)
-    grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None)
+    grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None, changed_at=timezone.now())
