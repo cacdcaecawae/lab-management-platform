@@ -1,0 +1,284 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
+import { ElMessageBox } from 'element-plus'
+import { api, ApiError } from '@/api/client'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { assistant, type Attachment, type Question } from './api'
+import AnswerText from './AnswerText.vue'
+import { useChat } from './useChat'
+
+vi.mock('@/composables/useUnsavedGuard', () => ({ useUnsavedGuard: vi.fn() }))
+vi.mock('@/utils/errors', () => ({ showActionError: vi.fn(), showError: vi.fn() }))
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+const question: Question = {
+  question: '试件', request_id: crypto.randomUUID(), files: [], model: 'test', effort: '',
+}
+
+it('decodes a split Chinese character and requires a final status before closing the stream', async () => {
+  const bytes = new TextEncoder().encode('{"delta":"试件"}\n{"state":"done","error":"","sources":[]}\n')
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, 11))
+        controller.enqueue(bytes.slice(11))
+        controller.close()
+      },
+    })))
+    .mockResolvedValueOnce(new Response('{"delta":"半句"}\n'))
+  vi.stubGlobal('fetch', fetch)
+  const receive = vi.fn()
+  const signal = new AbortController().signal
+  await assistant.send(question, signal, receive)
+  expect(receive.mock.calls.map(([frame]) => frame)).toEqual([{ delta: '试件' }, { state: 'done', error: '', sources: [] }])
+  await expect(assistant.send(question, signal, receive)).rejects.toThrow('连接中断')
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('sends only edited member settings so a quota change cannot reverse a pause', async () => {
+  const patch = vi.spyOn(api, 'patch').mockResolvedValue(undefined)
+  const member = { id: 4, enabled: true, monthly_requests: 20, active: true, name: '同学', usage: null }
+  await assistant.change(member, true, 0)
+  await assistant.change(member, false, 20)
+  await assistant.change(member, true, 20)
+  expect(patch.mock.calls).toEqual([
+    ['/api/ai/members/4/', { monthly_requests: 0 }],
+    ['/api/ai/members/4/', { enabled: false }],
+  ])
+})
+
+it('renders text and tables without loading model-supplied images or HTML', () => {
+  const wrapper = mount(AnswerText, { props: { text: '# 试件\n<img src=x> **对比**\n|编号|值|\n|---|---|\n|A\\|B|52|\n|C\\\\|28|' } })
+  expect(wrapper.find('img').exists()).toBe(false)
+  expect(wrapper.text()).toContain('<img src=x>')
+  expect(wrapper.get('strong').text()).toBe('对比')
+  expect(wrapper.findAll('td').map(cell => cell.text())).toEqual(['A|B', '52', 'C\\', '28'])
+  wrapper.unmount()
+})
+
+it('waits for all files and keeps a failed upload visible until the user dismisses it', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const file = { id: 7, name: '报告.docx', size: 128, pages: 2, truncated: false }
+  let finish!: (item: Attachment) => void
+  vi.spyOn(assistant, 'upload')
+    .mockRejectedValueOnce(new Error('无法打开文档'))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const send = vi.spyOn(assistant, 'send').mockRejectedValue(new Error('额度已用完'))
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({
+    setup() { chat = useChat(vi.fn()); return () => null },
+  }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '问题'
+  const uploading = chat.upload([new File([], '损坏.docx'), new File([], file.name)])
+  await flushPromises()
+  expect(chat.locked.value).toBe(true)
+  await chat.send()
+  finish(file)
+  await uploading
+  expect(chat.failed.value).toEqual(['损坏.docx'])
+  await chat.send()
+  expect(send).not.toHaveBeenCalled()
+  chat.failed.value = []
+  chat.prompt.value = ''
+  const unsaved = vi.mocked(useUnsavedGuard).mock.lastCall![2]!
+  expect(unsaved()).toBe(true)
+  chat.prompt.value = '问题'
+  await chat.send()
+  expect(send.mock.calls[0]![0]).toMatchObject({ files: [7], question: '问题' })
+  expect(chat.prompt.value).toBe('问题')
+  expect(chat.files.value).toEqual([file])
+  await chat.send()
+  expect(send.mock.calls[1]![0].request_id).toBe(send.mock.calls[0]![0].request_id)
+  const remove = vi.spyOn(assistant, 'discard').mockRejectedValue(new ApiError(404, { code: 'not_found', message: '已删除' }))
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
+  chat.preview.value = file
+  const current = { id: 9, title: '原对话', updated_at: '' }
+  chat.current.value = current
+  vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [
+    { id: 3, question: '旧问题', answer: '新回答', state: 'done', files: [], effort: '', sources: [], model: 'test' },
+  ] })
+  await chat.open(current)
+  expect(chat.turns.value[0]?.answer).toBe('新回答')
+  expect(chat.files.value).toEqual([file])
+  expect(chat.preview.value).toEqual(file)
+  expect(chat.prompt.value).toBe('问题')
+  expect(confirm).not.toHaveBeenCalled()
+  chat.detach(file)
+  expect(chat.files.value).toHaveLength(0)
+  chat.restore(file)
+  await chat.discard(file)
+  expect(remove).not.toHaveBeenCalled()
+  expect(chat.files.value).toEqual([file])
+  await chat.discard(file)
+  expect(remove).toHaveBeenCalledWith(file.id)
+  expect(chat.preview.value).toBeUndefined()
+  expect(chat.files.value).toHaveLength(0)
+  expect(chat.prompt.value).toBe('问题')
+  await chat.send()
+  expect(send.mock.calls[2]![0].request_id).not.toBe(send.mock.calls[1]![0].request_id)
+  wrapper.unmount()
+})
+
+it('reloads a stale transcript without resending and restarts history pagination after deletion', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const current = { id: 9, title: '当前', updated_at: '' }
+  const prior = { id: 12, question: '原问题', answer: '回答', state: 'done' as const, files: [], effort: '', sources: [], model: 'test' }
+  vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [prior, { ...prior, id: 13 }] })
+  const send = vi.spyOn(assistant, 'send').mockRejectedValue(new ApiError(409, { code: 'stale_conversation', message: '有新内容' }))
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.current.value = current
+  chat.turns.value = [prior]
+  chat.prompt.value = '追问'
+  await chat.send()
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0]![0].last_turn_id).toBe(12)
+  expect(chat.turns.value.at(-1)?.id).toBe(13)
+  expect(chat.prompt.value).toBe('追问')
+  const history = vi.spyOn(assistant, 'history').mockResolvedValue({ results: [current], count: 21, next: '2', previous: null })
+  vi.spyOn(assistant, 'remove').mockResolvedValue(undefined)
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  await chat.history()
+  await chat.remove(current)
+  expect(history.mock.calls).toEqual([[1], [1]])
+  wrapper.unmount()
+})
+
+it('refreshes drafts from other tabs without replacing the composer when opening history', async () => {
+  const initial = {
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  }
+  const local = { id: 1, name: '甲.txt', size: 1, pages: 0, truncated: false }
+  const other = { ...local, id: 2, name: '乙.txt' }
+  vi.spyOn(assistant, 'overview').mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, drafts: [other, local] })
+  vi.spyOn(assistant, 'history').mockResolvedValue({ results: [], count: 0, next: null, previous: null })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '未发问题'
+  chat.files.value = [local]
+  await chat.history()
+  expect(chat.overview.value?.drafts).toEqual([other, local])
+  expect(chat.files.value).toEqual([local])
+  expect(chat.prompt.value).toBe('未发问题')
+  wrapper.unmount()
+})
+
+it('matches closing fences and keeps short inner examples in code', () => {
+  for (const fence of ['````', '~~~~']) {
+    const text = fence + 'md\n```ts\n# example\n```\n' + fence + '\n# end'
+    const wrapper = mount(AnswerText, { props: { text } })
+    expect(wrapper.get('pre').text()).toBe('```ts\n# example\n```')
+    expect(wrapper.get('h3').text()).toBe('end')
+    wrapper.unmount()
+  }
+})
+
+it('reads the canonical answer after a lost final frame and recovers files without overwriting edits', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const file = { id: 44, name: '试件.docx', pages: 2, size: 600, truncated: false }
+  const conversation = { id: 1, title: '测试', updated_at: '' }
+  const turn = { id: 5, question: '问题', answer: '', files: [file], model: 'test', effort: 'high', sources: [] }
+  const send = vi.spyOn(assistant, 'send').mockImplementation(async (_, __, receive) => {
+    receive({ conversation, turn: { ...turn, state: 'running' } })
+    receive({ delta: '一半' })
+    throw new Error('lost final')
+  })
+  vi.spyOn(assistant, 'open').mockResolvedValue({
+    ...conversation, turns: [{ ...turn, answer: '全部回答', state: 'done' }],
+  })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '问题'
+  await chat.send()
+  expect(chat.turns.value[0]).toMatchObject({ state: 'done', answer: '全部回答' })
+  const interrupted = { ...turn, state: 'interrupted' as const }
+  chat.prompt.value = '未发送的草稿'
+  chat.recover(interrupted)
+  expect(chat.prompt.value).toBe('未发送的草稿')
+  chat.prompt.value = ''
+  chat.recover(interrupted)
+  expect([chat.prompt.value, chat.files.value, chat.effort.value]).toEqual(['问题', [file], 'high'])
+  expect(send).toHaveBeenCalledTimes(1)
+  const fresh = { ...file, id: 45 }
+  chat.files.value.push(fresh)
+  vi.spyOn(assistant, 'remove').mockResolvedValue(undefined)
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  await chat.remove(conversation)
+  expect(chat.files.value).toEqual([fresh])
+  expect(chat.prompt.value).toBe('问题')
+  wrapper.unmount()
+})
+
+it('keeps the turn locked after Stop until the server settles it', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  let signal!: AbortSignal
+  let settle!: () => void
+  vi.spyOn(assistant, 'send').mockImplementation((_draft, request, receive) => new Promise(resolve => {
+    signal = request
+    receive({
+      conversation: { id: 1, title: '测试', updated_at: '' },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+    })
+    settle = () => {
+      receive({ state: 'interrupted', error: '', sources: [] })
+      resolve()
+    }
+  }))
+  const stop = vi.spyOn(assistant, 'stop').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ stopped: true })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({
+    setup() { chat = useChat(vi.fn()); return () => null },
+  }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '问题'
+  const sent = chat.send()
+  await chat.stop()
+  expect(signal.aborted).toBe(false)
+  await chat.stop()
+  expect(stop).toHaveBeenCalledWith(5)
+  expect(signal.aborted).toBe(false)
+  expect(chat.turns.value[0]?.state).toBe('stopping')
+  expect(chat.stopping.value).toBe(true)
+  chat.prompt.value = '再试'
+  expect(chat.canSend.value).toBe(false)
+  await chat.stop()
+  expect(stop).toHaveBeenCalledTimes(2)
+  settle()
+  await sent
+  expect(chat.canSend.value).toBe(true)
+  expect(chat.stopping.value).toBe(false)
+  expect(chat.turns.value[0]?.state).toBe('interrupted')
+  const saved = chat.turns.value[0]!
+  const refresh = vi.spyOn(assistant, 'open').mockResolvedValue({ ...chat.current.value!, turns: [{ ...saved }] })
+  saved.state = 'running'
+  chat.prompt.value = '在另一个窗口写到一半'
+  await chat.stop()
+  expect(stop).toHaveBeenCalledTimes(3)
+  expect(refresh).toHaveBeenCalledWith(1)
+  expect(chat.turns.value[0]?.state).toBe('interrupted')
+  expect(chat.prompt.value).toBe('在另一个窗口写到一半')
+  expect(chat.canSend.value).toBe(true)
+  wrapper.unmount()
+})

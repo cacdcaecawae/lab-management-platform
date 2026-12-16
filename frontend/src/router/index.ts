@@ -9,6 +9,7 @@ import * as knowledge from '@/modules/knowledge'
 import * as specimens from '@/modules/specimens'
 import * as notifications from '@/modules/notifications'
 import * as workbench from '@/modules/workbench'
+import * as assistant from '@/modules/assistant'
 import * as members from '@/modules/members'
 import * as projects from '@/modules/projects'
 import * as research from '@/modules/research'
@@ -27,6 +28,7 @@ import * as system from '@/modules/system'
 // (UI only — the API enforces it).
 export const appRoutes: RouteRecordRaw[] = [
   ...workbench.routes,
+  ...assistant.routes,
   ...members.routes,
   ...projects.routes,
   ...research.routes,
@@ -98,5 +100,8 @@ router.beforeEach(async (to) => {
   if (to.meta.superuser && !auth.isSuperuser) return { name: 'workbench' }
   // the ops account has no group, so every business page would only say "no group"; the password page comes first
   if (auth.isSuperuser && !auth.user.group && !to.meta.superuser && to.name !== 'password') return { name: 'system' }
+  if (!to.meta.superuser && to.name !== 'password' && !auth.showModule(String(to.meta.menu ?? to.name), String(to.name))) {
+    return { name: auth.focused ? 'ai' : 'workbench' }
+  }
   return true
 })

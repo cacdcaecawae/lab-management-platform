@@ -64,9 +64,9 @@ def open_stored(field_file):
         raise NotFound("服务器上找不到这个文件") from None
 
 
-def download(field_file, name):
+def download(field_file, name, *, as_attachment=False):
     ext = Path(name).suffix.lower()
-    response = FileResponse(open_stored(field_file), as_attachment=ext not in INLINE_TYPES, filename=name)
+    response = FileResponse(open_stored(field_file), as_attachment=as_attachment or ext not in INLINE_TYPES, filename=name)
     response["Cache-Control"] = "private"  # members' files: never kept by a shared cache
     if ext in INLINE_TYPES:  # opened here, as with core.preview: it shows, it never runs; a PDF only in this site's frames
         response["Content-Security-Policy"] = (

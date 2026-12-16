@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.models import ResearchGroup
 from achievements.models import Achievement
+from assistant.models import Attachment as ChatAttachment
 from core.nas_storage import NasFileStorage, nas_ready
 from core.permissions import IsActiveMember, IsSupervisor, IsSuperuser, scope_group
 from datasets.models import DataFile
@@ -23,7 +24,7 @@ from procurement.models import Attachment
 from specimens.models import SpecimenLoan
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-MODULES = ("raw", "knowledge", "meetings", "procurement", "achievements", "equipment", "specimens")
+MODULES = ("raw", "knowledge", "meetings", "procurement", "achievements", "equipment", "specimens", "assistant")
 
 
 def both():
@@ -79,6 +80,8 @@ def ops_summary():
     unassigned = {"id": None, "name": "未分配课题组", "modules": {module: both() for module in MODULES},
                   "months": {key: 0 for key in months}}
     sources = (
+        ("assistant", ChatAttachment.objects.exclude(original=""), "access__group_id", "created_at", "size"),
+        ("assistant", ChatAttachment.objects.exclude(preview=""), "access__group_id", "created_at", "preview_size"),
         ("raw", DataFile.objects.exclude(file=""), "dataset__owner__group_id", "uploaded_at", "size"),
         ("knowledge", DocVersion.objects.exclude(file=""), "doc__group_id", "created_at", "size"),
         ("meetings", MeetingFile.objects.exclude(file=""), "meeting__group_id", "created_at", "size"),

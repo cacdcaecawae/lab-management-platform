@@ -31,6 +31,7 @@ import { Clock, CopyDocument } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
+const back = computed(() => ({ name: auth.focused ? 'reports' : 'experiments' }))
 const route = useRoute()
 const router = useRouter()
 
@@ -66,13 +67,13 @@ const errors = useFieldErrors(Object.keys(form))
 
 // No record yet only means "new" on the -new route; a failed load must not turn into a create form.
 const isNew = computed(() => !route.params.id)
-const isOwner = computed(() => (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
+const isOwner = computed(() => !auth.focused && (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
 const editable = computed(() => isOwner.value && (!record.value || record.value.status === 'draft'))
 const canDelete = computed(() => !!record.value && editable.value)
 // Ask before leaving with unsaved changes (fill() takes the snapshot).
 // a parameter value without a name is not in form.params yet
 const { markSaved } = useUnsavedGuard(form, () => editable.value, () => paramsEditor.value?.validate() === false)
-const canReturn = computed(() => record.value?.status === 'submitted' && auth.isAdvisor)
+const canReturn = computed(() => !auth.focused && record.value?.status === 'submitted' && auth.isAdvisor)
 const readonlyHint = computed(() => {
   const r = record.value
   if (!r || editable.value) return ''
@@ -334,15 +335,15 @@ else prefillFromQuery()
 
 <template>
   <el-result v-if="loadError" icon="warning" :title="loadError">
-    <template #extra><el-button @click="router.push({ name: 'experiments' })">返回实验与原始数据</el-button></template>
+    <template #extra><el-button @click="router.push(back)">返回{{ auth.focused ? '周报' : '实验与原始数据' }}</el-button></template>
   </el-result>
   <template v-else>
     <el-card v-loading="loading" class="card">
       <template #header>
-        <PageHeader :back="{ name: 'experiments' }">
+        <PageHeader :back="back">
           <template #title><template v-if="record"><span class="code">{{ record.code }}</span> {{ record.title }}</template><template v-else-if="isNew">新建实验与原始数据</template></template>
           <template v-if="record" #tags><StatusTag :status="record.status" /></template>
-          <IconButton v-if="record" :icon="CopyDocument" label="复制为新草稿" @click="copyAsDraft" />
+          <IconButton v-if="record && !auth.focused" :icon="CopyDocument" label="复制为新草稿" @click="copyAsDraft" />
           <IconButton v-if="record" :icon="Clock" label="修改历史" @click="historyOpen = true" />
           <el-button v-if="canReturn" type="warning" @click="returnToDraft">退回</el-button>
           <template v-if="editable">

@@ -28,6 +28,11 @@
   --lab-mod-lab: #d9730d;
   --lab-mod-money: #2f9e44;
   --lab-mod-library: #d6336c;
+  --lab-mod-ai: var(--el-color-primary);
+  --lab-caption: 13px;
+  --lab-heading: 16px;
+  --lab-display: clamp(24px, 3vw, 32px);
+  --lab-composer-shadow: 0 4px 24px rgba(26, 42, 80, 0.08), 0 1px 4px rgba(26, 42, 80, 0.05);
 
   --el-font-family: var(--lab-font);
   --el-font-size-base: 14px;

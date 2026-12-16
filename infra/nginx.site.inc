@@ -20,6 +20,11 @@
         proxy_hide_header Referrer-Policy;
         proxy_read_timeout 600s;
         proxy_send_timeout 600s;
+        # AI attachments are limited to 8 MiB plus multipart overhead.
+        location /api/ai/ {
+            client_max_body_size 9m;
+            proxy_pass http://backend:8000;
+        }
     }
 
     location = /api/auth/login/ {

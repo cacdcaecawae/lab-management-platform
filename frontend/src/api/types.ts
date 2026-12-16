@@ -11,6 +11,7 @@ export interface UserBrief {
 }
 
 export interface Me {
+  ai_mode?: 'off' | 'full' | 'ai' | 'ai-reports'
   id: number
   username: string
   name: string

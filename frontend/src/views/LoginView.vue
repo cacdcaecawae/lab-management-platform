@@ -22,7 +22,7 @@ const sheet = ref<HTMLDialogElement>()
 const enter = ref<HTMLButtonElement>()
 const scrolled = ref(false) // the big 登录 has scrolled away: the bar offers one
 // Signed in (the sidebar's Phase leads here): the button goes in instead of opening the sheet; ops has only 系统管理.
-const enterLabel = computed(() => (!auth.user ? '登录' : auth.user.group ? '进入工作台' : '进入系统管理'))
+const enterLabel = computed(() => (!auth.user ? '登录' : auth.focused ? '进入 Phase AI' : auth.user.group ? '进入工作台' : '进入系统管理'))
 const enterOrSignIn = () => (auth.user ? void router.push({ name: 'workbench' }) : sheet.value?.showModal())
 
 async function submit() {

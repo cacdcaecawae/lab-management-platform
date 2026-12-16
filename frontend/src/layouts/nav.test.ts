@@ -86,8 +86,9 @@ it('keeps the pages a user opens as tabs: lists and records, not the workbench o
   for (const id of [4, 5, 6, 7, 8, 9, 10, 11]) await visit(`/equipment/${id}`)
   expect(openedTabs()).toHaveLength(10)
   expect(openedTabs()[0]!.path).toBe('/equipment/3') // the oldest went
-  expect(neighborTab('/equipment/5')!.path).toBe('/equipment/6') // closing the one on screen shows the tab after it,
-  expect(neighborTab('/equipment/11')!.path).toBe('/equipment/10') // or the one before the last
+  expect(neighborTab('/equipment/5', openedTabs())!.path).toBe('/equipment/6')
+  expect(neighborTab('/equipment/11', openedTabs())!.path).toBe('/equipment/10')
+  expect(neighborTab('/equipment/5', openedTabs().filter(t => t.path !== '/equipment/6'))!.path).toBe('/equipment/7')
   closeTab('/equipment/5')
   expect(openedTabs()).toHaveLength(9)
   closeOtherTabs('/equipment/7')

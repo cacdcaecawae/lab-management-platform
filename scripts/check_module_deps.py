@@ -16,10 +16,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BASE = {"projects", "accounts", "core"}
 BUSINESS = {"datasets", "procurement", "meetings", "achievements", "specimens", "equipment", "inventory", "research",
-            "knowledge", "reports"}
+            "knowledge", "reports", "assistant"}
 ALLOWED = {
     "core": set(),
     "accounts": {"core"},
+    "assistant": {"accounts", "core"},
     "projects": {"accounts", "core"},
     "datasets": BASE,
     "procurement": BASE,

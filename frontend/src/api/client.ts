@@ -58,7 +58,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   return res.json().catch(() => null)
 }
 
-async function checkedFetch(path: string, init: RequestInit, query?: Query) {
+export async function checkedFetch(path: string, init: RequestInit, query?: Query) {
   const res = await fetch(withQuery(path, query), init)
   if (!res.ok) {
     const data = await res.json().catch(() => null)

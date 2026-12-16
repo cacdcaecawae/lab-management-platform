@@ -5,6 +5,7 @@ import pytest
 
 from accounts.models import User
 from achievements.models import Achievement
+from assistant.models import Access, Attachment
 from datasets.models import DataFile, Dataset
 from equipment.models import Booking, Equipment, UsageReport
 from projects.models import Project
@@ -13,6 +14,21 @@ from workbench import storage
 pytestmark = pytest.mark.django_db
 OPS = "/api/system/storage/"
 GROUP = "/api/storage-usage/"
+
+
+def test_ai_storage_includes_previews_only_in_their_original_group(api, advisor, other_advisor, student_a):
+    ops = User.objects.create(username="storage-check", is_superuser=True, must_change_password=False)
+    for owner, size in [(advisor, 123), (other_advisor, 345)]:
+        access = Access.objects.create(group=owner.group, member=student_a, changed_by=owner)
+        Attachment.objects.create(access=access, name="private", size=size, original="a", preview="b", preview_size=45)
+        Attachment.objects.create(access=access, name="legacy", size=11, original="c", preview="d")
+        Attachment.objects.create(access=access, name="no-preview", size=10, original="e")
+    data = api(ops).get(OPS).data
+    for owner, total in [(advisor, 189), (other_advisor, 411)]:
+        row = next(r for r in data["groups"] if r["id"] == owner.group_id)
+        assert row["modules"]["assistant"] == {"known_bytes": total, "unknown_files": 1}
+        assert row["known_bytes"] == total and sum(row["months"].values()) == total
+    assert "private" not in str(data)
 
 
 def test_storage_metrics_and_scope(api, group, manager, advisor, student_a, other_manager, monkeypatch):

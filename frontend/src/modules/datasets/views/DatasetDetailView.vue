@@ -18,6 +18,7 @@ import { closeTab } from '@/layouts/nav'
 // A record's files on their own page: opened from 提交时的数据版本, search results and older links. The record that
 // holds them is listed under 被引用处.
 const auth = useAuthStore()
+const back = computed(() => ({ name: auth.focused ? 'reports' : 'experiments' }))
 const route = useRoute()
 const router = useRouter()
 const id = Number(route.params.id)
@@ -25,7 +26,7 @@ const id = Number(route.params.id)
 const dataset = ref<Dataset | null>(null)
 const refs = ref<DatasetReferences>({ experiments: [], runs: [], reports: [] })
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
-const isOwner = computed(() => dataset.value?.owner.id === auth.user?.id)
+const isOwner = computed(() => !auth.focused && dataset.value?.owner.id === auth.user?.id)
 const hasReferences = computed(
   () => refs.value.experiments.length > 0 || refs.value.runs.length > 0 || refs.value.reports.length > 0,
 )
@@ -123,12 +124,12 @@ load()
 
 <template>
   <el-result v-if="loadError" icon="warning" :title="loadError">
-    <template #extra><el-button @click="router.push({ name: 'experiments' })">返回实验与原始数据</el-button></template>
+    <template #extra><el-button @click="router.push(back)">返回{{ auth.focused ? '周报' : '实验与原始数据' }}</el-button></template>
   </el-result>
   <template v-else-if="dataset">
     <el-card class="card">
       <template #header>
-        <PageHeader :back="{ name: 'experiments' }">
+        <PageHeader :back="back">
           <template #title><span class="code">{{ dataset.code }}</span> {{ dataset.name }}</template>
           <IconButton
             v-if="dataset.file_count > 0"

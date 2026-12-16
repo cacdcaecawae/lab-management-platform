@@ -48,6 +48,41 @@ describe('route guard', () => {
     must_change_password: false,
   }
 
+  it('keeps the original workbench if AI is disabled', async () => {
+    me.mockResolvedValue(student)
+    await router.push('/ai')
+    expect(router.currentRoute.value.name).toBe('workbench')
+  })
+
+  it('keeps password changes, focused navigation and advisor-only stats separate', async () => {
+    me.mockResolvedValue({ ...student, ai_mode: 'ai', must_change_password: true })
+    await router.push('/ai')
+    expect(router.currentRoute.value.name).toBe('password')
+    const auth = useAuthStore()
+    auth.user = { ...student, ai_mode: 'ai' }
+    expect(auth.showModule('codex')).toBe(false)
+    Object.assign(auth.user, { codex_enabled: true })
+    expect(auth.showModule('codex')).toBe(true)
+    for (const path of ['/projects', '/reports/new', '/ai/usage']) {
+      await router.push(path)
+      expect(router.currentRoute.value.name).toBe('ai')
+    }
+    await router.push({ name: 'experiment-edit', params: { id: 42 } })
+    expect(router.currentRoute.value.name).toBe('ai')
+    auth.user = { ...student, ai_mode: 'ai-reports', role: 'advisor' }
+    await router.push('/reports/new')
+    expect(router.currentRoute.value.name).toBe('report-new')
+    for (const name of ['experiment-edit', 'run-edit', 'dataset-detail']) {
+      await router.push({ name, params: { id: 42 } })
+      expect(router.currentRoute.value.name).toBe(name)
+    }
+    expect(auth.showModule('experiments')).toBe(false)
+    await router.push({ name: 'experiment-new' })
+    expect(router.currentRoute.value.name).toBe('ai')
+    await router.push('/ai/usage')
+    expect(router.currentRoute.value.name).toBe('ai-usage')
+  })
+
   it.each(['/equipment/11', '/specimens/12'])('opens %s with a ready session', async (path) => {
     me.mockResolvedValue({ ...student })
     await router.push(path)

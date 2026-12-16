@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     "achievements",
     "specimens",
     "workbench",
+    "assistant",
     "system",
 ]
 
@@ -148,6 +149,17 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 # The release tag of the running images (APP_VERSION in the server's .env picks them); "local" for a build from source.
 APP_VERSION = os.environ.get("APP_VERSION") or "local"
+
+# Explicit opt-in. The router only controls presentation. Every AI endpoint checks group membership again.
+PHASE_AI_MODE = os.environ.get("PHASE_AI_MODE", "off")
+PHASE_AI_GROUPS = env_list("PHASE_AI_GROUPS")
+PHASE_AI_BASE_URL = os.environ.get("PHASE_AI_BASE_URL", "").rstrip("/")
+PHASE_AI_API_KEY = os.environ.get("PHASE_AI_API_KEY", "")
+PHASE_AI_MODELS = env_list("PHASE_AI_MODELS")
+PHASE_AI_SEARCH = os.environ.get("PHASE_AI_SEARCH") == "1"
+PHASE_AI_PREVIEW_URL = os.environ.get("PHASE_AI_PREVIEW_URL", "").rstrip("/")
+PHASE_AI_HISTORY_DAYS = max(1, int(os.environ.get("PHASE_AI_HISTORY_DAYS") or "14"))
+PHASE_AI_PARALLEL = max(1, int(os.environ.get("PHASE_AI_PARALLEL") or "4"))
 # GitHub repository whose latest release 系统管理 → 版本 compares against (a fork sets its own).
 UPDATE_REPO = os.environ.get("UPDATE_REPO") or "cacdcaecawae/lab-management-platform"
 # run/update/ of the server's checkout, mounted by docker-compose.prod.yml: request/ (written here) and status/

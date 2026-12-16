@@ -1,6 +1,6 @@
 # 开发计划
 
-按开发手册分期，每期完成集成验收后再开始下一期。AI 模块不在范围内（[原 D2](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)）。
+按开发手册分期，每期完成集成验收后再开始下一期。第一期按[原 D2](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)暂缓 AI。后续试用范围单列。
 
 2026-12-14 的[跨模块复查清单](../.claude/skills/verify-lab/features/module-walkthrough.md)按业务列出本轮 PR、已走通的流程与现场待验项。不同分支的测试范围见[验收记录](../.agents/notes/implemented/testing/2026-12-14-module-walkthrough.md)。独立分支和临时副本的结果不表示已发版。
 
@@ -172,7 +172,13 @@
 
 ## 不做 / 暂缓
 
-AI 额度与 Magpie 对接；团队培养与毕业交接；分片上传与断点续传；服务器端运行 MATLAB/Python。
+团队培养与毕业交接；分片上传与断点续传；服务器端运行 MATLAB/Python。
+
+## Phase AI 网页试用
+
+导师按组开通成员和查看网页请求、token。学生在网页上选择模型和思考深度、看文档首页、提问和下载 Word。对话仅本人可见。入口默认关闭，可只显示 AI 或同时保留周报。参见[接入与清理](../README.md#phase-ai)与[浏览器清单](../.claude/skills/verify-lab/features/ai.md)。
+
+隔离环境下用模拟网关跑通双页文档、追问、停止、导出、授权和记账。验证桌面与手机宽度，独立转换容器断网处理 DOC、DOCX、PDF。未验证真实手机、生产 HTTPS 和外部付费调用。真实网关的模型能力、合同、可用额度与搜索费用要在试用前核实。
 
 ## 设备模型检查范围收窄
 
