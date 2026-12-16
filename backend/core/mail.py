@@ -9,7 +9,6 @@ import smtplib
 import socket
 import ssl
 from email.mime.image import MIMEImage
-from email.utils import formataddr
 from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -36,7 +35,7 @@ PAGE = f"""<!DOCTYPE html>
 <img src="cid:phase-logo" width="28" height="28" alt="" style="vertical-align:middle;border:0;">
 <span style="vertical-align:middle;padding-left:6px;font:600 18px/28px {FONT};color:#1d1d1f;">{SITE}</span>
 </td></tr>
-<tr><td style="padding:24px 28px;font:15px/1.7 {FONT};color:#1d1d1f;"><!--body--></td></tr>
+<tr><td style="padding:24px 28px;font:15px/1.7 {FONT};color:#1d1d1f;word-break:break-word;overflow-wrap:anywhere;"><!--body--></td></tr>
 <tr><td style="padding:14px 28px;border-top:1px solid #e5e5ea;font:12px/1.6 {FONT};color:#6e6e73;">此邮件由 {SITE} 自动发送。</td></tr>
 </table>
 </td></tr></table>
@@ -65,7 +64,8 @@ def site_origin():
     url = urlsplit(setting)
     if (
         url.scheme not in ("https", "http") or not url.hostname or url.username or url.password
-        or url.query or url.fragment or url.path not in ("", "/")
+        or url.port == 0  # reading it raises ValueError when the port is no number
+        or "?" in setting or "#" in setting or url.path not in ("", "/")
         or chr(92) in setting or any(c.isspace() for c in setting)
     ):
         raise ValueError("SITE_URL 必须是站点 HTTP(S) 地址（不含账号、路径、查询或片段）")
@@ -181,7 +181,8 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link
     try:
         url = _page_url(link)
         message = django_mail.EmailMultiAlternatives(
-            subject, f"{body}\n\n{url}" if url else body, formataddr((SITE, config.sender)), [] if bcc else recipients,
+            # Django encodes the address itself (a sender on a non-ASCII domain); SITE needs no quoting
+            subject, f"{body}\n\n{url}" if url else body, f"{SITE} <{config.sender}>", [] if bcc else recipients,
             bcc=recipients if bcc else None, connection=connection,
         )
         message.attach_alternative(html(body, highlight, url), "text/html")
