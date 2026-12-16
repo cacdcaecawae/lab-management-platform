@@ -1,5 +1,14 @@
-param([int]$RootPid, [long]$StartTicks, [int]$Listener, [ValidateSet('check','stop','launch')][string]$Action)
+param([int]$RootPid, [long]$StartTicks, [int]$Listener, [ValidateSet('check','stop','launch','spawn')][string]$Action)
 $ErrorActionPreference = 'Stop'
+if ($Action -eq 'spawn') {
+    $file = $env:VERIFY_PID_FILE
+    $program = (Get-Command -Name $env:VERIFY_PROGRAM -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    [IO.File]::WriteAllText($file, "starting" + [char]10)
+    $process = Start-Process -FilePath $program -ArgumentList $env:VERIFY_ARGS -WorkingDirectory $env:VERIFY_WORKDIR -WindowStyle Hidden -PassThru
+    $ticks = $process.StartTime.ToUniversalTime().Ticks
+    [IO.File]::WriteAllText($file, "$($process.Id) $ticks" + [char]10)
+    exit 0
+}
 if ($Action -eq 'launch') {
     $mutex = [Threading.Mutex]::new($false, 'Global\PhaseVerifyLabStartup')
     try { $acquired = $mutex.WaitOne(0) }

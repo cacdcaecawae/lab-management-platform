@@ -79,6 +79,27 @@ class CleanupTests(unittest.TestCase):
             clean = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
             self.assertEqual(clean.returncode, 0, clean.stderr)
             self.assertFalse(state.exists())
+            state.mkdir()
+            (state / "run").write_text(RUN + "\n", newline="\n")
+            (state / "released").write_text("0" * 16 + "\n", newline="\n")
+            wrong = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertNotEqual(wrong.returncode, 0)
+            (state / "released").write_text(RUN + "\n", newline="\n")
+            retry = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertFalse(state.exists())
+
+    @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
+    def test_unconfirmed_spawn_is_not_treated_as_an_idle_port(self):
+        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        with tempfile.TemporaryDirectory() as root:
+            command = 'source env.sh && STATE="$TEST_STATE" && verify_process backend ""'
+            env = dict(os.environ, TEST_STATE=root)
+            idle = subprocess.run([bash, "-c", command], cwd=SCRIPT.parent, env=env)
+            self.assertEqual(idle.returncode, 0)
+            (Path(root) / "backend.winpid").write_text("starting\n", newline="\n")
+            pending = subprocess.run([bash, "-c", command], cwd=SCRIPT.parent, env=env)
+            self.assertNotEqual(pending.returncode, 0)
 
 
 class VerificationDatabaseTests(unittest.TestCase):

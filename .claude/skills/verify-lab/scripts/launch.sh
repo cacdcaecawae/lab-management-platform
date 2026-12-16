@@ -55,12 +55,8 @@ printf 'PK slides\n' >"$STATE/files/slides.pptx"
 # shell's stdout pipe on Windows, and the caller (e.g. an agent's Bash tool) would never return.
 # Records the Windows PID of the process-tree root; cleanup.sh kills that tree.
 spawn() {
-  local identity
-  identity=$(powershell.exe -NoProfile -Command \
-    "\$p=Start-Process -FilePath '$3' -ArgumentList '$4' -WorkingDirectory '$2' -WindowStyle Hidden -PassThru -ErrorAction Stop; \
-      Write-Output (\$p.Id.ToString() + ' ' + \$p.StartTime.ToUniversalTime().Ticks)" \
-    | tr -d '\r') || { echo "Could not start $1." >&2; return 1; }
-  printf '%s\n' "$identity" >"$STATE/$1.winpid"
+  VERIFY_PID_FILE="$STATE_W/$1.winpid" VERIFY_PROGRAM="$3" VERIFY_WORKDIR="$2" VERIFY_ARGS="$4" \
+    powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 spawn
 }
 # wait_for <name> <port> <url>: poll until the URL answers 2xx (csrf/ is 204), then record which PID owns the port.
 wait_for() {

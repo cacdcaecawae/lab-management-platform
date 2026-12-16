@@ -28,7 +28,9 @@ elif compgen -G "$STATE/*.winpid" >/dev/null; then
 fi
 
 # Another checkout may have acquired all three ports after our migration failed.
-if [[ -f "$STATE/preparing" ]]; then
+if [[ -f "$STATE/released" ]]; then
+  [[ $(cat "$STATE/released") == "$VERIFY_RUN" ]] || exit 1
+elif [[ -f "$STATE/preparing" ]]; then
   [[ $(cat "$STATE/preparing") == "$VERIFY_RUN" ]] || exit 1
   if compgen -G "$STATE/*.winpid" >/dev/null || compgen -G "$STATE/*.port-pid" >/dev/null; then exit 1; fi
 else
@@ -43,6 +45,7 @@ else
   for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
     [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
   done
+  echo "$VERIFY_RUN" >"$STATE/released"
 fi
 if [[ -f "$STATE/database.json" ]]; then
   verify_database drop >/dev/null
