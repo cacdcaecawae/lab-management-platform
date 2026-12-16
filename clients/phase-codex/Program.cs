@@ -61,8 +61,9 @@ namespace PhaseCodex
             };
             var info = new Label {
                 Left = 28, Width = 450, Top = 110, Height = 145,
-                Text = "请确认上方地址是你登录的 Phase 站点。\n\n" +
-                    "助手会添加 Phase 提供商，保留你的个人登录和默认模型。\n密钥由 Windows 为当前用户加密保存。\n\n" +
+                Text = "请核对上方站点。仅支持 Windows 原生代理。\n" +
+                    "使用 WSL 时请取消，切换到 Windows 后再配置。\n\n" +
+                    "保留个人登录和默认模型。密钥由 Windows 加密保存。\n" +
                     "激活后旧密钥失效，其他设备需要重新配置。"
             };
             var cancel = new Button {

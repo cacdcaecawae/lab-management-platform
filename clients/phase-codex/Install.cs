@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -27,6 +28,24 @@ namespace PhaseCodex
                 new FileInfo(Path).Length > 4 * 1024 * 1024)
                 throw new InvalidDataException("无法写入 " + name + "，请检查同名目录、文件大小和权限。未激活。");
             Before = File.ReadAllBytes(Path);
+        }
+
+        public void CheckReplace()
+        {
+            if (Before != null && After != null && Before.SequenceEqual(After)) return;
+            try
+            {
+                if (Before != null)
+                    using (new FileStream(Path, FileMode.Open, FileSystemRights.Read | FileSystemRights.Delete,
+                        FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None)) { }
+                using (new FileStream(Path + "." + Guid.NewGuid().ToString("N") + ".tmp", FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            }
+            catch (Exception e)
+            {
+                if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                throw new InvalidDataException("文件被占用或没有替换权限，请检查 " + System.IO.Path.GetFileName(Path) + "。未激活。");
+            }
         }
 
         public void Write(byte[] expected, byte[] value)
@@ -192,6 +211,8 @@ namespace PhaseCodex
                         @"\A" + Regex.Escape(prefix) + "[\\w.-]+\"\\n\\z"))
                     throw new InvalidDataException("已有自己的 phase.config.toml，未激活。请先保留或改名。");
                 app.After = File.ReadAllBytes(binary);
+                var edits = new[] { app, config, profile, key };
+                foreach (var edit in edits) edit.CheckReplace();
                 var access = redeem();
                 var model = access.ClientModel();
                 profile.After = Utf8.GetBytes(prefix + model + "\"\n");
@@ -200,7 +221,7 @@ namespace PhaseCodex
                 var applied = new Stack<Edit>();
                 try
                 {
-                    foreach (var edit in new[] { app, config, profile, key })
+                    foreach (var edit in edits)
                     {
                         edit.Write(edit.Before, edit.After);
                         applied.Push(edit);

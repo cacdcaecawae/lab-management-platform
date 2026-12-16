@@ -101,8 +101,16 @@ namespace PhaseCodex
                 !Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(folder, "phase.key"))).Contains(access.key),
                 "stored unprotected secret");
             Check(ReadToken(folder) == access.key, "wrong token");
+            var firstCalls = calls;
+            foreach (var name in new[] { Path.Combine(folder, "phase.key"), profile })
+            {
+                using (new FileStream(name, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    Refused(install);
+            }
+            Check(calls == firstCalls && ReadToken(folder) == access.key, "redeemed with locked destination");
             access.key = Guid.NewGuid().ToString("N");
-            install();
+            using (new FileStream(config, FileMode.Open, FileAccess.Read, FileShare.Read))
+                install();
             Check(ReadToken(folder) == access.key && File.ReadAllText(config) == after, "rotation not idempotent");
             after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n# Phase Codex end\r\n";
             File.WriteAllText(config, after);
