@@ -65,13 +65,13 @@ const scriptError = computed(() => errors.fe('script') || errors.fe('script_repo
 
 // No record yet only means "new" on the -new route; a failed load must not turn into a create form.
 const isNew = computed(() => !route.params.id)
-const isOwner = computed(() => (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
+const isOwner = computed(() => !auth.focused && (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
 const editable = computed(() => isOwner.value && (!record.value || record.value.status === 'draft'))
 const canDelete = computed(() => !!record.value && editable.value)
 // Ask before leaving with unsaved changes (fill() takes the snapshot).
 // a parameter value without a name is not in form.params yet
 const { markSaved } = useUnsavedGuard(form, () => editable.value, () => paramsEditor.value?.validate() === false)
-const canReturn = computed(() => record.value?.status === 'submitted' && auth.isAdvisor)
+const canReturn = computed(() => !auth.focused && record.value?.status === 'submitted' && auth.isAdvisor)
 const readonlyHint = computed(() => {
   const r = record.value
   if (!r || editable.value) return ''
@@ -354,10 +354,10 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
   </el-result>
   <el-card v-else v-loading="loading" class="card">
     <template #header>
-      <PageHeader :back="{ name: 'runs' }">
+        <PageHeader :back="{ name: auth.focused ? 'reports' : 'runs' }">
         <template #title><template v-if="record"><span class="code">{{ record.code }}</span> {{ record.title }}</template><template v-else-if="isNew">新建数据处理</template></template>
         <template v-if="record" #tags><StatusTag :status="record.status" /></template>
-        <IconButton v-if="record" :icon="CopyDocument" label="复制为新草稿" @click="copyAsDraft" />
+          <IconButton v-if="record && !auth.focused" :icon="CopyDocument" label="复制为新草稿" @click="copyAsDraft" />
         <IconButton v-if="record" :icon="Clock" label="修改历史" @click="historyOpen = true" />
         <el-button v-if="canReturn" type="warning" @click="returnToDraft">退回</el-button>
         <template v-if="editable">

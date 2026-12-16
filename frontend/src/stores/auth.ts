@@ -19,10 +19,11 @@ export const useAuthStore = defineStore('auth', () => {
   const aiEnabled = computed(() => !!user.value?.ai_mode && user.value.ai_mode !== 'off')
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
-  function showModule(name: string) {
+  function showModule(name: string, page?: string) {
     if (name === 'codex') return !!(user.value && 'codex_enabled' in user.value && user.value.codex_enabled)
     if (name === 'ai' || name === 'ai-usage') return aiEnabled.value && (name === 'ai' || isAdvisor.value)
-    return !focused.value || (user.value?.ai_mode === 'ai-reports' && name === 'reports')
+    return !focused.value || (user.value?.ai_mode === 'ai-reports' &&
+      (name === 'reports' || ['experiment-edit', 'run-edit', 'dataset-detail'].includes(page ?? '')))
   }
 
   // Only the API's signed-out response answers the session question for a guest.

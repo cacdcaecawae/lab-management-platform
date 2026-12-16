@@ -2,15 +2,19 @@
 import base64
 import json
 import re
+import socket
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from threading import Timer
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from rest_framework.exceptions import NotFound
 
 from core.files import open_stored
+
+RESPONSE_DEADLINE = 150
 
 
 class Unavailable(Exception):
@@ -35,9 +39,23 @@ def post(url, data, content_type, key=None):
         headers["Authorization"] = f"Bearer {key}"
         headers["Accept"] = "text/event-stream"
     try:
-        client.request("POST", target.path, data, headers)
-        with client.getresponse() as response:
-            yield response
+        client.connect()
+        transport = client.sock
+
+        def interrupt():
+            # An idle timeout alone cannot stop a peer trickling an incomplete header or SSE line.
+            with suppress(OSError):
+                transport.shutdown(socket.SHUT_RDWR)
+
+        timer = Timer(RESPONSE_DEADLINE, interrupt)
+        timer.daemon = True
+        timer.start()
+        try:
+            client.request("POST", target.path, data, headers)
+            with client.getresponse() as response:
+                yield response
+        finally:
+            timer.cancel()
     finally:
         client.close()
 
@@ -85,7 +103,7 @@ def payload(turn):
 
 def events(response):
     """Join SSE data lines within a frame, tolerate keepalives and CRLF, bound malformed streams."""
-    deadline = time.monotonic() + 150
+    deadline = time.monotonic() + RESPONSE_DEADLINE
     lines, total = [], 0
     while True:
         line = response.readline(2**20 + 1)

@@ -111,6 +111,35 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   wrapper.unmount()
 })
 
+it('reloads a stale transcript without resending and restarts history pagination after deletion', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const current = { id: 9, title: '当前', updated_at: '' }
+  const prior = { id: 12, question: '原问题', answer: '回答', state: 'done' as const, files: [], effort: '', sources: [], model: 'test' }
+  vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [prior, { ...prior, id: 13 }] })
+  const send = vi.spyOn(assistant, 'send').mockRejectedValue(new ApiError(409, { code: 'stale_conversation', message: '有新内容' }))
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.current.value = current
+  chat.turns.value = [prior]
+  chat.prompt.value = '追问'
+  await chat.send()
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(send.mock.calls[0]![0].last_turn_id).toBe(12)
+  expect(chat.turns.value.at(-1)?.id).toBe(13)
+  expect(chat.prompt.value).toBe('追问')
+  const history = vi.spyOn(assistant, 'history').mockResolvedValue({ results: [current], count: 21, next: '2', previous: null })
+  vi.spyOn(assistant, 'remove').mockResolvedValue(undefined)
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  await chat.history()
+  await chat.remove(current)
+  expect(history.mock.calls).toEqual([[1], [1]])
+  wrapper.unmount()
+})
+
 it('confirms cancellation with Phase before aborting the stream', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
     configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],

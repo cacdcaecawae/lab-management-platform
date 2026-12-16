@@ -36,6 +36,7 @@ class ConversationInfo(serializers.ModelSerializer):
 class Prompt(serializers.Serializer):
     request_id = serializers.UUIDField()
     conversation_id = serializers.IntegerField(min_value=1, max_value=2**63-1, required=False)
+    last_turn_id = serializers.IntegerField(min_value=1, max_value=2**63-1, required=False)
     question = serializers.CharField(max_length=12000)
     model = serializers.CharField(max_length=128)
     effort = serializers.ChoiceField(choices=["", "low", "medium", "high"], default="")

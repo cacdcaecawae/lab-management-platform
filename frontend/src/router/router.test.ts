@@ -67,9 +67,18 @@ describe('route guard', () => {
       await router.push(path)
       expect(router.currentRoute.value.name).toBe('ai')
     }
+    await router.push({ name: 'experiment-edit', params: { id: 42 } })
+    expect(router.currentRoute.value.name).toBe('ai')
     auth.user = { ...student, ai_mode: 'ai-reports', role: 'advisor' }
     await router.push('/reports/new')
     expect(router.currentRoute.value.name).toBe('report-new')
+    for (const name of ['experiment-edit', 'run-edit', 'dataset-detail']) {
+      await router.push({ name, params: { id: 42 } })
+      expect(router.currentRoute.value.name).toBe(name)
+    }
+    expect(auth.showModule('experiments')).toBe(false)
+    await router.push({ name: 'experiment-new' })
+    expect(router.currentRoute.value.name).toBe('ai')
     await router.push('/ai/usage')
     expect(router.currentRoute.value.name).toBe('ai-usage')
   })

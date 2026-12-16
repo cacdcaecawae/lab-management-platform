@@ -10,7 +10,8 @@ import { phone } from '@/layouts/phone'
 import AnswerText from '../AnswerText.vue'
 import AttachmentCard from '../AttachmentCard.vue'
 import PreviewPane from '../PreviewPane.vue'
-import { wordUrl } from '../api'
+import { showActionError } from '@/utils/errors'
+import { assistant } from '../api'
 import { useChat } from '../useChat'
 
 const auth = useAuthStore()
@@ -145,7 +146,7 @@ function suggest(text: string) {
             </div>
             <div v-if="turn.state !== 'running' && turn.answer" class="turn-tools">
               <IconButton :icon="CopyDocument" label="复制回答" @click="copy(turn.answer)" />
-              <IconButton :icon="Download" label="下载 Word" tag="a" :href="wordUrl(turn.id)" />
+              <IconButton :icon="Download" label="下载 Word" @click="assistant.word(turn.id).catch(showActionError)" />
             </div>
           </article>
         </div>
@@ -302,6 +303,8 @@ function suggest(text: string) {
 .who img { width: 24px; height: 24px; }
 .turn-tools { margin-left: -8px; gap: 0; }
 .editor-wrap { padding-bottom: 16px; }
+.chat:not(.empty) .editor-wrap { max-height: 68%; overflow-y: auto; }
+.editor .attachments { max-height: min(26dvh, 200px); overflow-y: auto; align-items: flex-start; }
 .editor {
   background: var(--lab-bg-card);
   box-shadow: var(--lab-composer-shadow);
@@ -361,15 +364,19 @@ function suggest(text: string) {
   .model { padding: 8px; }
   .messages, .editor-wrap { padding: 8px 12px; }
   .editor { padding: 8px 12px; border-radius: var(--lab-radius-lg); }
-  .editor .attachments { flex-wrap: nowrap; overflow-x: auto; }
-  .editor .attachment { flex-shrink: 0; }
+  .editor .attachments { max-height: clamp(92px, 18dvh, 168px); }
+  .editor .attachment { width: 100%; }
+  .compose-tools { gap: 4px; }
   .editor textarea { min-height: 56px; }
   .suggestions { gap: 4px; margin: 12px 0; }
   .suggestions button { padding: 8px; }
   .note { margin-top: 8px; }
   .empty .intro { padding-bottom: 12px; }
   .intro img { width: 52px; height: 52px; }
-  .depth { padding: 8px 4px; }
+  .depth { padding: 8px 4px; gap: 4px; white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  .depth .el-icon:first-child { display: none; }
 }
 </style>
 <style>

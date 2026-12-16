@@ -20,7 +20,7 @@ if (!auth.focused) useNotificationPolling()
 watch([() => route.fullPath, () => auth.user?.id], () => trackTab(auth.user?.id, route), { immediate: true })
 const tabs = computed(() => openedTabs().filter(t => {
   const r = router.resolve(t.full)
-  return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name))
+  return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name), String(r.name))
 }))
 const onTab = computed(() => tabs.value.some((t) => t.path === route.path))
 const dot = (t: OpenedTab) => {

@@ -78,9 +78,13 @@ class Attachment(models.Model):
     original = models.FileField(upload_to=upload_path)
     preview = models.FileField(upload_to=upload_path, blank=True)
     preview_size = models.PositiveIntegerField(null=True)
+    position = models.PositiveSmallIntegerField(default=0)
     pages = models.PositiveSmallIntegerField(default=0)
     text = models.TextField(blank=True)
     truncated = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["position", "id"]
 
 
 @receiver(post_delete, sender=Attachment)

@@ -37,6 +37,7 @@ defineEmits<{ open: []; remove: [] }>()
 .attachment:hover { border-color: var(--el-color-primary-light-3); }
 .open {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 12px;
   border: 0;

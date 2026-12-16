@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Close, Download, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
-import { showError } from '@/utils/errors'
-import { assistant, fileUrl, isImage, previewUrl, type Attachment } from './api'
+import { showActionError, showError } from '@/utils/errors'
+import { assistant, isImage, previewUrl, type Attachment } from './api'
 
 const props = defineProps<{ file: Attachment; overlay: boolean }>()
 const emit = defineEmits<{ close: [] }>()
@@ -52,7 +52,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key))
   <section class="doc-view" aria-label="文档预览">
     <div class="controls">
       <strong :title="file.name">{{ file.name }}</strong>
-      <IconButton :icon="Download" tag="a" :href="fileUrl(file.id)" :download="file.name" label="下载原件" />
+      <IconButton :icon="Download" label="下载原件" @click="assistant.download(file).catch(showActionError)" />
       <IconButton :icon="Close" label="关闭预览" @click="emit('close')" />
     </div>
     <div ref="sheet" class="sheet" tabindex="0">

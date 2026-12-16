@@ -1,11 +1,13 @@
 import json
+import socket
+import time
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from io import BytesIO
-from threading import Barrier
+from threading import Barrier, Event
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -117,7 +119,10 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert client.post(BASE + "send/", data, format="json").status_code == 409
     assert len(provider) == 1
     pk = item["conversation"]["id"]
-    consume(client.post(BASE + "send/", prompt(conversation_id=pk, question="单位呢？"), format="json"))
+    follow = dict(conversation_id=pk, last_turn_id=item["turn"]["id"])
+    consume(client.post(BASE + "send/", prompt(**follow, question="单位呢？"), format="json"))
+    stale = client.post(BASE + "send/", prompt(**follow), format="json")
+    assert stale.status_code == 409 and stale.data["code"] == "stale_conversation" and len(provider) == 2
     assert [x["role"] for x in provider[1]["input"]] == ["user", "assistant", "user"]
     detail = client.get(f"{BASE}conversations/{pk}/").data
     assert len(detail["turns"]) == 2
@@ -136,6 +141,51 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert next(m for m in result.data["members"] if m["id"] == student_a.id)["usage"] == stats
     assert "对比" not in result.content.decode()
     assert settings.PHASE_AI_API_KEY not in result.content.decode()
+
+
+def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkeypatch):
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        reader.settimeout(3)
+        monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: reader)
+        monkeypatch.setattr(gateway, "RESPONSE_DEADLINE", 0.2)
+        writer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {")
+        stop = Event()
+
+        def trickle():
+            for _ in range(60):
+                if stop.wait(.05):
+                    return
+                try:
+                    writer.sendall(b" ")
+                except OSError:
+                    return
+
+        start = time.monotonic()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(trickle)
+            try:
+                with gateway.post("http://gateway.invalid/responses", b"{}", "application/json") as response:
+                    with pytest.raises((gateway.Unavailable, ValueError, OSError)):
+                        list(gateway.events(response))
+            finally:
+                stop.set()
+        assert time.monotonic() - start < 2
+
+
+def test_draft_order_survives_submission_and_history(api, grant, student_a, provider):
+    client = api(student_a)
+    ids = [client.post(BASE + "files/", {"file": SimpleUploadedFile(name, name.encode())}).data["id"]
+           for name in ("control.txt", "sample.txt")]
+    question = prompt(files=ids[::-1])
+    first = consume(client.post(BASE + "send/", question, format="json"))[0]
+    pk = first["conversation"]["id"]
+    assert [part["text"].splitlines()[-1] for part in provider[0]["input"][0]["content"][:-1]] == [
+        "sample.txt", "control.txt",
+    ]
+    saved = client.get(f"{BASE}conversations/{pk}/").data["turns"][0]
+    for turn in (first["turn"], saved):
+        assert [item["id"] for item in turn["files"]] == ids[::-1]
 
 
 def text_upload(client):

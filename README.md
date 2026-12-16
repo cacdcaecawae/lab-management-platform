@@ -276,7 +276,7 @@ CRON_TZ=Asia/Shanghai
 
 | 后端环境变量 | 作用 |
 |---|---|
-| `PHASE_AI_MODE` | `off` 关闭。用 `full` 在原菜单增加 AI，`ai` 聚焦 AI，`ai-reports` 另保留周报。精简模式只调整界面，原有业务 API 权限不变 |
+| `PHASE_AI_MODE` | `off` 关闭。用 `full` 在原菜单增加 AI，`ai` 聚焦 AI，`ai-reports` 另保留周报和查阅所引实验、数据、处理记录的详情入口。精简模式只调整界面，原有业务 API 权限不变 |
 | `PHASE_AI_GROUPS` | 允许的课题组数字 ID，用逗号分隔。留空时所有组都能看到入口，使用前仍需导师开通 |
 | `PHASE_AI_BASE_URL`、`PHASE_AI_API_KEY` | 网关根路径含 `/v1`，以及服务端密钥。跨机器连接用 HTTPS。Phase 追加 `/responses` |
 | `PHASE_AI_MODELS` | 网关实际支持的模型名，用逗号分隔，第一项为默认。模型须支持流式文字，按需检查图片、思考深度和搜索能力 |

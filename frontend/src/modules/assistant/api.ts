@@ -1,4 +1,4 @@
-import { api, checkedFetch, csrfToken, type Page } from '@/api/client'
+import { api, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
   requests: number
@@ -50,6 +50,7 @@ export type Turn = {
 export type Question = {
   request_id: string
   conversation_id?: number
+  last_turn_id?: number
   model: string
   effort: string
   files: number[]
@@ -63,10 +64,11 @@ const base = '/api/ai/'
 export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
-export const wordUrl = (id: number) => base + 'turns/' + id + '/word/'
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 
 export const assistant = {
+  word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
+  download: (file: Attachment) => downloadAttachment(fileUrl(file.id), file.name),
   overview: () => api.get<Overview>(base + 'overview/'),
   usage: (month: string, signal?: AbortSignal) => api.get<{ month: string; members: Member[] }>(base + 'usage/', { month }, signal),
   change: (id: number, enabled: boolean, monthly_requests: number) =>

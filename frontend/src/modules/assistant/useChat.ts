@@ -39,7 +39,8 @@ export function useChat(scroll: (force?: boolean) => void) {
   const page = ref(0)
   const locked = computed(() => generating.value || !!sendingFiles.value || busy.value)
   const ready = computed(() => !!overview.value?.enabled && overview.value.configured)
-  const canSend = computed(() => ready.value && !locked.value && !!model.value && !failed.value.length && !!prompt.value.trim())
+  const canSend = computed(() => ready.value && !locked.value && !!model.value && !failed.value.length &&
+    !!prompt.value.trim() && !['running', 'stopping'].includes(turns.value.at(-1)?.state ?? ''))
   let active = true
   let controller: AbortController | undefined
   let unconfirmed: { fingerprint: string; id: string } | undefined
@@ -119,9 +120,11 @@ export function useChat(scroll: (force?: boolean) => void) {
       chats.value = chats.value.filter(c => c.id !== chat.id)
     } catch (e) {
       showActionError(e)
+      return
     } finally {
       busy.value = false
     }
+    if (active && more.value) await history(false, historyOpen.value)
   }
 
   async function upload(list: File[]) {
@@ -207,9 +210,11 @@ export function useChat(scroll: (force?: boolean) => void) {
     generating.value = true
     controller = new AbortController()
     let received: Turn | undefined
+    let stale = false
     try {
       const draft = {
         question: prompt.value.trim(), conversation_id: current.value?.id,
+        last_turn_id: turns.value.at(-1)?.id,
         files: files.value.map(f => f.id), model: model.value, effort: effort.value,
       }
       const fingerprint = JSON.stringify(draft)
@@ -238,6 +243,7 @@ export function useChat(scroll: (force?: boolean) => void) {
         }
       })
     } catch (e) {
+      stale = e instanceof ApiError && e.body.code === 'stale_conversation'
       if (received) received.state = 'interrupted'
       if (active && !controller.signal.aborted) showActionError(e)
     } finally {
@@ -245,6 +251,7 @@ export function useChat(scroll: (force?: boolean) => void) {
       controller = undefined
       if (active) await refresh()
       generating.value = false
+      if (active && stale && current.value) await open(current.value)
       await nextTick()
       scroll()
     }

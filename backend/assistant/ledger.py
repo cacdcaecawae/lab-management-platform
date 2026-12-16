@@ -97,6 +97,8 @@ def reserve(user, prompt):
     if "conversation_id" in prompt:
         conversation = get_object_or_404(Conversation.objects.select_for_update(), access=access,
                                          pk=prompt["conversation_id"], updated_at__gte=conversation_since())
+        if conversation.turns.values_list("pk", flat=True).last() != prompt.get("last_turn_id"):
+            raise Conflict("其他窗口更新了这条对话，请核对新内容后再发送", code="stale_conversation")
         if conversation.turns.count() >= 100:
             raise ValidationError({"conversation_id": "这条对话已有 100 轮，请新建对话"})
         conversation.save(update_fields=["updated_at"])
@@ -104,7 +106,10 @@ def reserve(user, prompt):
         conversation = Conversation.objects.create(access=access, title=" ".join(prompt["question"].split())[:48])
     request = Usage.objects.create(access=access, model=prompt["model"], request_id=prompt["request_id"])
     turn = Turn.objects.create(conversation=conversation, usage=request, question=prompt["question"], effort=prompt["effort"])
-    files.update(turn=turn)
+    for file in files:
+        file.turn = turn
+        file.position = ids.index(file.pk)
+    Attachment.objects.bulk_update(files, ["turn", "position"])
     return turn
 
 

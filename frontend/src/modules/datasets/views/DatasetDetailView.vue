@@ -25,7 +25,7 @@ const id = Number(route.params.id)
 const dataset = ref<Dataset | null>(null)
 const refs = ref<DatasetReferences>({ experiments: [], runs: [], reports: [] })
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
-const isOwner = computed(() => dataset.value?.owner.id === auth.user?.id)
+const isOwner = computed(() => !auth.focused && dataset.value?.owner.id === auth.user?.id)
 const hasReferences = computed(
   () => refs.value.experiments.length > 0 || refs.value.runs.length > 0 || refs.value.reports.length > 0,
 )
@@ -128,7 +128,7 @@ load()
   <template v-else-if="dataset">
     <el-card class="card">
       <template #header>
-        <PageHeader :back="{ name: 'experiments' }">
+        <PageHeader :back="{ name: auth.focused ? 'reports' : 'experiments' }">
           <template #title><span class="code">{{ dataset.code }}</span> {{ dataset.name }}</template>
           <IconButton
             v-if="dataset.file_count > 0"

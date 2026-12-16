@@ -100,7 +100,7 @@ router.beforeEach(async (to) => {
   if (to.meta.superuser && !auth.isSuperuser) return { name: 'workbench' }
   // the ops account has no group, so every business page would only say "no group"; the password page comes first
   if (auth.isSuperuser && !auth.user.group && !to.meta.superuser && to.name !== 'password') return { name: 'system' }
-  if (!to.meta.superuser && to.name !== 'password' && !auth.showModule(String(to.meta.menu ?? to.name))) {
+  if (!to.meta.superuser && to.name !== 'password' && !auth.showModule(String(to.meta.menu ?? to.name), String(to.name))) {
     return { name: auth.focused ? 'ai' : 'workbench' }
   }
   return true
