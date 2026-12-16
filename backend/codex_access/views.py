@@ -27,6 +27,16 @@ from core.permissions import IsActiveMember, IsAdvisor
 from . import magpie
 from .models import CodexGrant
 
+MAX_HELPER = 4 * 1024 * 1024
+
+
+def windows_available():
+    path = settings.PHASE_CODEX_HELPER
+    try:
+        return path.is_file() and 0 < path.stat().st_size <= MAX_HELPER
+    except OSError:
+        return False
+
 
 def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
@@ -99,7 +109,7 @@ class Overview(PerGroup):
                                             and grant.ticket_until > timezone.now())
             rows.append(row)
         return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
-                         "windows": settings.PHASE_CODEX_HELPER.is_file()})
+                         "windows": windows_available()})
 
 
 def revoke(grant):
@@ -187,7 +197,14 @@ def personal_grant(request):
 def issue(grant):
     if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
         raise Throttled(detail="密钥刚刚刷新，请稍后再试")
-    key = magpie.issue(grant)
+    accounts = magpie.prepare(grant)
+    try:
+        key = magpie.rotate(grant, accounts)
+    except magpie.Unavailable:
+        # The gateway may already have rotated it. Return an error without rolling back the local block.
+        revoke(grant)
+        return Response({"code": "rotation_unconfirmed",
+                         "message": "未能确认密钥刷新，旧配置已停用。请重新领取密钥或下载配置包。"}, status=503)
     grant.digest = digest(key)
     grant.policy = magpie.policy()
     grant.suffix = key[-4:]
@@ -212,7 +229,7 @@ class Key(PerGroup):
 class Setup(PerGroup):
     def delete(self, request):
         canceled = CodexGrant.objects.filter(
-            member=request.user, group=request.user.group, ticket_digest__isnull=False,
+            member=request.user, group=request.user.group, ticket_digest__isnull=False, ticket_until__gt=timezone.now(),
         ).update(ticket_digest=None, ticket_until=None)
         if not canceled:
             raise Conflict("配置包已失效或已激活，请刷新后核对密钥状态")
@@ -221,7 +238,14 @@ class Setup(PerGroup):
     @transaction.atomic
     def post(self, request):
         grant = personal_grant(request)
-        if not magpie.configured() or not settings.PHASE_CODEX_HELPER.is_file():
+        if not magpie.configured() or not windows_available():
+            raise NotFound()
+        try:
+            with settings.PHASE_CODEX_HELPER.open("rb") as exe:
+                binary = exe.read(MAX_HELPER + 1)
+        except OSError:
+            raise NotFound() from None
+        if not 0 < len(binary) <= MAX_HELPER:
             raise NotFound()
         ticket = secrets.token_urlsafe(32)
         grant.ticket_digest = digest(ticket)
@@ -230,7 +254,7 @@ class Setup(PerGroup):
         data = {"site": request.build_absolute_uri("/"), "ticket": ticket, "expires": grant.ticket_until.isoformat()}
         out = BytesIO()
         with zipfile.ZipFile(out, "w") as bundle:
-            bundle.write(settings.PHASE_CODEX_HELPER, "PhaseCodex.exe")
+            bundle.writestr("PhaseCodex.exe", binary)
             bundle.writestr("setup.json", json.dumps(data))
         out.seek(0)
         return FileResponse(out, as_attachment=True, filename="Phase-Codex.zip")

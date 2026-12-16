@@ -7,6 +7,8 @@ from io import BytesIO
 from threading import Event
 
 import pytest
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db import connections
 from django.utils import timezone
 
@@ -206,6 +208,48 @@ def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_
     assert len(gateway) == 1
 
 
+def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, student_a, gateway, monkeypatch):
+    student = api(student_a)
+    set_limit(api(advisor), student_a, 1000)
+    old = issue(student).data["key"]
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+    original = magpie.request
+
+    def drop_reply(action="", **kwargs):
+        result = original(action, **kwargs)
+        if action == failure:
+            raise magpie.Unavailable()
+        return result
+
+    monkeypatch.setattr(magpie, "request", drop_reply)
+    failure = "mcp-key"
+    assert issue(student, True).status_code == 503
+    assert check(api(), old) == 204
+    failure = "rotate-key"
+    lost = issue(student, True)
+    assert lost.status_code == 503 and lost.data["code"] == "rotation_unconfirmed"
+    assert check(api(), old) == 401
+    row = student.get(BASE + "overview/", secure=True).data["members"][0]
+    assert not row["issued"] and not row["suffix"]
+    monkeypatch.setattr(magpie, "request", original)
+    assert check(api(), issue(student).data["key"]) == 204 and len(gateway) == 1
+
+
+def test_gateway_only_restore_requires_reconciliation(api, advisor, student_a, gateway):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 900)
+    key = issue(student).data["key"]
+    with pytest.raises(CommandError):
+        call_command("hold_codex")
+    assert check(api(), key) == 204
+    call_command("hold_codex", "--confirm")
+    gateway[0]["limit"]["tokens"] = 9000
+    assert check(api(), key) == 401 and issue(student).status_code == 409
+    assert set_limit(teacher, student_a, 900).data["synced"]
+    assert gateway[0]["limit"]["tokens"] == 900
+    assert check(api(), key) == 401 and check(api(), issue(student).data["key"]) == 204
+
+
 def test_invalid_usage_is_unknown():
     assert magpie.usage({"spend": {"today": {"calls": 1}}}) is None
     assert magpie.usage({"spend": {"month": {"calls": True, "tokens": -1}}}) is None
@@ -216,6 +260,11 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     teacher, client = api(advisor), api(student_a)
     set_limit(teacher, student_a, 5000)
     assert client.post(BASE + "setup/", secure=True).status_code == 404
+    with settings.PHASE_CODEX_HELPER.open("wb") as binary:
+        binary.truncate(4 * 1024 * 1024 + 1)
+    assert not client.get(BASE + "overview/", secure=True).data["windows"]
+    assert client.post(BASE + "setup/", secure=True).status_code == 404
+    assert not CodexGrant.objects.get().ticket_digest
     settings.PHASE_CODEX_HELPER.write_bytes(b"test only")
     assert api(student_b).post(BASE + "setup/", secure=True).status_code == 403
 
@@ -252,6 +301,7 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     second = ticket()
     CodexGrant.objects.update(ticket_until=timezone.now() - timedelta(seconds=1))
     assert activate(second).status_code == 403
+    assert client.delete(BASE + "setup/", secure=True).status_code == 409
     active = ticket()
     response = activate(active)
     assert response.status_code == 201 and response["Cache-Control"] == "private, no-store"

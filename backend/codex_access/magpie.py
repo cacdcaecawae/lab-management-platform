@@ -101,7 +101,7 @@ def check_limit(grant, row):
         raise Unavailable()
 
 
-def issue(grant):
+def prepare(grant):
     snapshot = request()
     # A lost response after add-key can leave a read-only entry. Reuse that identity on retry.
     if not grant.caller and not any(k.get("name") == grant.label for k in snapshot["keys"]):
@@ -117,12 +117,18 @@ def issue(grant):
         change(grant, "access-key", readOnly=False)
     if row.get("off"):
         change(grant, "on-key")
+    return accounts
+
+
+def rotate(grant, accounts):
     result = request("rotate-key", key=grant.caller)
     row = owned(grant, result)
     check_limit(grant, row)
     secret = result.get("secret")
+    models = row.get("models")
     if (row.get("off") or row.get("readOnly") or row.get("mcp") != ["-"]
-            or sorted(row.get("models") or []) != sorted(settings.PHASE_CODEX_MODELS)
+            or not isinstance(models, list) or not all(isinstance(m, str) for m in models)
+            or sorted(models) != sorted(settings.PHASE_CODEX_MODELS)
             or (row.get("accounts") or []) != accounts or not isinstance(secret, str)
             or not re.fullmatch(r"[!-~]{32,192}", secret) or secret == settings.PHASE_CODEX_ADMIN_KEY):
         raise Unavailable()
