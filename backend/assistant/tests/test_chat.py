@@ -12,14 +12,16 @@ from threading import Barrier, Event
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import connections
+from django.core.management.base import CommandError
+from django.db import connections, transaction
 from django.utils import timezone
 from docx import Document
 from PIL import Image
 from rest_framework.test import APIClient
 
 from assistant import documents, gateway
-from assistant.models import Access, Attachment, Conversation, Usage
+from assistant.models import Access, Attachment, Conversation, PendingFileDeletion, Usage
+from core.nas_storage import StorageUnavailable
 
 BASE = "/api/ai/"
 MODEL = "lab-model"
@@ -408,6 +410,35 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     assert Usage.objects.count() == 1
 
 
+@pytest.mark.django_db(transaction=True)
+def test_attachment_cleanup_survives_rollback_and_offline_storage(api, grant, student_a, monkeypatch):
+    item = Attachment.objects.create(
+        access=grant, name="paper.pdf", size=3, original=SimpleUploadedFile("paper.pdf", b"abc"),
+        preview=SimpleUploadedFile("preview.zip", b"def"),
+    )
+    paths = {item.original.name, item.preview.name}
+    storage = item.original.storage
+    with transaction.atomic():
+        Attachment.objects.all().delete()
+        assert set(PendingFileDeletion.objects.values_list("path", flat=True)) == paths
+        transaction.set_rollback(True)
+    assert not PendingFileDeletion.objects.exists() and all(storage.exists(p) for p in paths)
+
+    def offline(*_):
+        raise StorageUnavailable()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "delete", offline)
+        assert api(student_a).delete(f"{BASE}files/{item.pk}/").status_code == 204
+        assert not Attachment.objects.exists()
+        with pytest.raises(CommandError, match="2 个文件"):
+            call_command("prune_ai")
+        assert set(PendingFileDeletion.objects.values_list("path", flat=True)) == paths
+    storage.delete(item.original.name)  # A prior worker may have stopped before removing the pending row.
+    call_command("prune_ai")
+    assert not PendingFileDeletion.objects.exists() and not any(storage.exists(p) for p in paths)
+
+
 def test_failure_no_leak_or_retry(api, grant, student_a, monkeypatch):
     @contextmanager
     def fake(*args):
@@ -581,8 +612,9 @@ def test_word_preserves_indentation_inside_fenced_blocks(api, grant, student_a, 
     assert doc.paragraphs[-2].text == "参考来源" and doc.paragraphs[-1].text.endswith("example.org/paper")
     assert not doc.tables and doc.paragraphs[2].style.name == "Normal"
 
-    turn.answer = "|试件|均值|标准差|\n|---|---|---|\n|甲|42|\n|乙|38|2|"
+    turn.answer = "|x| + |y|\n|向量|\n|试件|均值|标准差|\n|---|---|---|\n|甲|42|\n|乙|38|2|"
     doc = Document(BytesIO(b"".join(documents.word_file(turn).streaming_content)))
+    assert [p.text for p in doc.paragraphs[1:3]] == ["|x| + |y|", "|向量|"]
     assert len(doc.tables) == 1
     assert [[c.text for c in row.cells] for row in doc.tables[0].rows] == [
         ["试件", "均值", "标准差"], ["甲", "42", ""], ["乙", "38", "2"],

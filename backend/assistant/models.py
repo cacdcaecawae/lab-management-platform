@@ -1,8 +1,9 @@
-from django.db import models
+from django.core.files.storage import default_storage
+from django.db import models, transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 
-from core.files import delete_on_commit, stored_name
+from core.files import stored_name
 
 
 class Access(models.Model):
@@ -41,7 +42,10 @@ class Usage(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["access", "request_id"], name="ai_once_per_request")]
-        indexes = [models.Index(fields=["access", "created_at"])]
+        indexes = [
+            models.Index(fields=["access", "created_at"]),
+            models.Index(fields=["access"], name="ai_active_access", condition=models.Q(state__in=["running", "stopping"])),
+        ]
 
 
 class Conversation(models.Model):
@@ -100,6 +104,18 @@ class ReusedFile(models.Model):
     position = models.PositiveSmallIntegerField()
 
 
+class PendingFileDeletion(models.Model):
+    # Record the random path before commit so a crash or an unavailable NAS cannot lose it.
+    path = models.CharField(max_length=100, primary_key=True)
+
+    def remove(self):
+        default_storage.delete(self.path)
+        self.delete()
+
+
 @receiver(post_delete, sender=Attachment)
 def remove_files(sender, instance, **kwargs):
-    delete_on_commit([instance.original, instance.preview])
+    for field in (instance.original, instance.preview):
+        if field:
+            pending = PendingFileDeletion.objects.create(path=field.name)
+            transaction.on_commit(pending.remove, robust=True)

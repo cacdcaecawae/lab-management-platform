@@ -289,7 +289,7 @@ CRON_TZ=Asia/Shanghai
 
 一次最多 3 份，每份至多 8 MiB。静态 PNG、JPEG 至多 1600 万像素。DOC、DOCX、PDF 最多展示前 12 页。正文从整份文档提取，每份最多送出 48000 字，单次合计最多 80000 字。预览不调用模型。字体差异可能改变分页，内嵌图表不做图像识别，纯扫描件可改传图片。
 
-**开通前设置每日清理。** 在安装目录用原站点的 Compose 配置先手动执行一次 `exec -T backend python manage.py prune_ai`，再把同一命令加入部署用户的定时任务并检查执行结果。可用下面的 crontab 示例，把目录和 Docker 所在的 PATH 换成实际配置。现有备份任务不会执行它。
+**开通前设置每日清理。** 在安装目录用原站点的 Compose 配置先手动执行一次 `exec -T backend python manage.py prune_ai`，再把同一命令加入部署用户的定时任务并检查执行结果。可用下面的 crontab 示例，把目录和 Docker 所在的 PATH 换成实际配置。现有备份任务不会执行它。删除附件时如果存储不可用，原件和预览的随机存储路径会保留到补删成功。清理命令也会重试这些文件。若仍有失败，检查主存储和文件权限，修复后重跑。
 
 ```cron
 15 4 * * * cd /path/to/phase && bash -ec 'source scripts/server-env.sh && dc exec -T backend python manage.py prune_ai'

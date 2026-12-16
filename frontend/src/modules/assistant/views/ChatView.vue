@@ -133,7 +133,10 @@ function suggest(text: string) {
             <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
               <span v-if="turn.state === 'stopping'">正在停止…</span>
               <span v-else-if="generating">正在生成…</span>
-              <el-button v-if="!generating" @click="open(current)">刷新回答</el-button>
+              <template v-if="!generating">
+                <el-button v-if="turn.state === 'running'" :disabled="locked" @click="stop">停止</el-button>
+                <el-button :disabled="locked" @click="open(current)">刷新回答</el-button>
+              </template>
             </div>
             <div v-else-if="turn.state !== 'done'" class="warning">
               {{ turn.state === 'failed' ? '未收到回答' : '回答已中断' }}

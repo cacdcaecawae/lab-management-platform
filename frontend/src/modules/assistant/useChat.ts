@@ -209,21 +209,23 @@ export function useChat(scroll: (force?: boolean) => void) {
   }
 
   async function stop() {
-    if (stopping.value || runningId.value === undefined) return
-    const id = runningId.value
-    stopping.value = true
+    const turn = turns.value.at(-1)
+    if (!turn || turn.state !== 'running' || stopping.value) return
+    const live = runningId.value === turn.id
+    if (live) stopping.value = true
+    else if (locked.value) return
+    else busy.value = true
     try {
-      const { stopped } = await assistant.stop(id)
-      const turn = turns.value.at(-1)
-      if (stopped && id === runningId.value && turn?.id === id) {
-        // The final frame confirms that the worker has released this member's slot.
-        turn.state = 'stopping'
-        return
-      }
+      const { stopped } = await assistant.stop(turn.id)
+      if (stopped && turn.state === 'running') turn.state = 'stopping'
     } catch (e) {
       if (active) showActionError(e)
+    } finally {
+      if (!live) busy.value = false
+      else if (runningId.value === turn.id && turn.state !== 'stopping') stopping.value = false
     }
-    if (id === runningId.value) stopping.value = false
+    // A reopened conversation has no local stream to deliver the final frame.
+    if (!live && active && current.value) await open(current.value)
   }
 
   async function send() {

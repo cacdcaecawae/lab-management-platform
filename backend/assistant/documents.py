@@ -174,7 +174,8 @@ def word_file(turn):
     doc.add_heading(clean_text(turn.conversation.title), 0)
     table = None
     fence = ""
-    for line in turn.answer.splitlines():
+    lines = turn.answer.splitlines()
+    for i, line in enumerate(lines):
         line = clean_text(line)
         if fence:
             if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
@@ -193,6 +194,9 @@ def word_file(turn):
             table = None
             continue
         if len(line) >= 2 and line.startswith("|") and line.endswith("|") and (cells := table_cells(line)):
+            if table is None and (i + 1 == len(lines) or not re.fullmatch(r"\|[-: |]+\|", lines[i + 1].strip())):
+                doc.add_paragraph(line)
+                continue
             if table is None or len(table.columns) < len(cells):
                 table = doc.add_table(rows=0, cols=len(cells), style="Light Shading Accent 1")
                 after_header = True

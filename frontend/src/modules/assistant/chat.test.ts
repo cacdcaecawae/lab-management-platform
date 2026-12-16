@@ -270,5 +270,15 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
   expect(chat.canSend.value).toBe(true)
   expect(chat.stopping.value).toBe(false)
   expect(chat.turns.value[0]?.state).toBe('interrupted')
+  const saved = chat.turns.value[0]!
+  const refresh = vi.spyOn(assistant, 'open').mockResolvedValue({ ...chat.current.value!, turns: [{ ...saved }] })
+  saved.state = 'running'
+  chat.prompt.value = '在另一个窗口写到一半'
+  await chat.stop()
+  expect(stop).toHaveBeenCalledTimes(3)
+  expect(refresh).toHaveBeenCalledWith(1)
+  expect(chat.turns.value[0]?.state).toBe('interrupted')
+  expect(chat.prompt.value).toBe('在另一个窗口写到一半')
+  expect(chat.canSend.value).toBe(true)
   wrapper.unmount()
 })
