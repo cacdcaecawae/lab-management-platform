@@ -92,6 +92,7 @@ async function refresh() {
   const { signal } = request
   const timeout = window.setTimeout(() => request.abort(), 8000)
   const id = selected.value
+  let retry = true
   try {
     const key = keyring.get(id)
     const rows = await codex.devices(key ? id : '', task.value ? version : '', signal)
@@ -123,14 +124,15 @@ async function refresh() {
         clearPending()
       }
     }
-  } catch {
+  } catch (e) {
     if (active && controller === request) {
       task.value = undefined
+      retry = !(e instanceof ApiError && [401, 403, 404].includes(e.status))
       error.value = '无法读取连接，请检查网络、登录状态或重新扫码。'
     }
   } finally {
     clearTimeout(timeout)
-    if (active && controller === request && (devices.value.length || id) && !document.hidden)
+    if (retry && active && controller === request && (devices.value.length || id) && !document.hidden)
       timer = window.setTimeout(refresh, 2000)
   }
 }
@@ -263,13 +265,13 @@ async function act(kind: Action | 'disconnect') {
         <el-button v-if="!incoming" :icon="Plus" :disabled="devices.length >= 4 || !!pending || !!question.trim()" @click="adding = true">连接电脑</el-button>
       </div>
       <el-alert v-if="error" type="warning" :title="error" :closable="false" />
-      <template v-else-if="!current && question.trim()">
-        <p>连接已结束。下方是还没确认发送的补充要求，可以选中复制。</p>
+      <template v-if="(!current?.online || !task || error) && question.trim()">
+        <p>下方是还没确认发送的补充要求，可以选中复制。</p>
         <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="question" :autosize="{ minRows: 2, maxRows: 6 }" />
-        <el-button text type="danger" @click="choose(devices[0]?.id ?? '')">清除草稿</el-button>
+        <el-button v-if="!current" text type="danger" @click="choose(devices[0]?.id ?? '')">清除草稿</el-button>
       </template>
-      <p v-else-if="!current">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
-      <template v-if="current">
+      <p v-else-if="!current && !error">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
+      <template v-if="current && !error">
         <div class="bar narrow">
           <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving || !!pending" @change="choose">
             <el-option v-for="d in devices" :key="d.id" :value="d.id" :label="d.label" />
@@ -316,13 +318,17 @@ async function act(kind: Action | 'disconnect') {
 
   <FormDialog v-model="adding" title="连接这台电脑" size="sm" confirm-text="生成配对码" :loading="saving"
     :disabled="!label.trim()" @submit="add">
-    <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 需要已安装官方桌面版。</p>
-    <el-button tag="a" href="/phase-handoff.mjs" download="phase-handoff.mjs" :icon="Download">下载连接程序</el-button>
-    <p>在你信任的工作目录打开终端，输入 <code>node </code>，把下载的文件拖进终端后回车。等程序提示配对时，再生成两分钟有效的配对码。</p>
+    <template #before>
+      <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 需要已安装官方桌面版。</p>
+      <el-button tag="a" href="/phase-handoff.mjs" download="phase-handoff.mjs" :icon="Download">下载连接程序</el-button>
+      <p>在你信任的工作目录打开终端，输入 <code>node </code>，把下载的文件拖进终端后回车。等程序提示配对时，再生成两分钟有效的配对码。</p>
+    </template>
     <el-form-item label="设备名称" required>
       <el-input v-model="label" maxlength="32" placeholder="例如，实验室电脑" />
     </el-form-item>
-    <p>仅接续本次命令行的第一条任务，最长 4 小时。请保留当前页面，刷新或关闭后需重新扫码。不要转发配对码或二维码。</p>
+    <template #after>
+      <p>仅接续本次命令行的第一条任务，最长 4 小时。请保留当前页面，刷新或关闭后需重新扫码。不要转发配对码或二维码。</p>
+    </template>
   </FormDialog>
   <FormDialog v-model="showQR" title="在手机上接续" size="sm" readonly>
     <template #after>
@@ -337,7 +343,7 @@ async function act(kind: Action | 'disconnect') {
 .bar { display: flex; align-items: center; gap: 8px; }
 .bar .el-button { margin: 0; }
 h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; flex: 1; }
-.mark { color: var(--el-color-primary); font-size: var(--el-font-size-extra-large); }
+.mark { color: var(--lab-text-3); font-size: var(--el-font-size-extra-large); }
 .narrow, .actions { margin-top: 16px; }
 .narrow .el-select { max-width: 260px; min-width: 0; }
 .actions { justify-content: space-between; flex-wrap: wrap; }

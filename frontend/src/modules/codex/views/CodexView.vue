@@ -5,6 +5,7 @@ import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
+import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { codex, type Grant, type Overview } from '../api'
@@ -52,10 +53,18 @@ onBeforeUnmount(() => { active = false; forget() })
 async function load() {
   pending.value = true
   try {
-    overview.value = await codex.overview()
+    const next = await codex.overview()
+    if (!Array.isArray(next?.members) || !Array.isArray(next.models)) throw new Error('用量数据不完整')
+    overview.value = next
   } catch (e) {
-    overview.value = undefined
-    if (active) showError(e)
+    if (!active) return
+    // A transient refresh failure must not unmount the paired phone. After a change the old grant is unsafe.
+    if (own.value && !busy.value && !(e instanceof ApiError && e.status < 500)) {
+      ElMessage.warning('刷新失败，仍显示上次的用量。请稍后重试。')
+    } else {
+      overview.value = undefined
+      showError(e)
+    }
   } finally {
     pending.value = false
   }
