@@ -222,7 +222,9 @@ async function submit() {
 
 async function removeDraft() {
   if (!record.value) return
-  // The server deletes the files this run alone holds: a script folder other runs hold stays.
+  // The server deletes the files this run alone holds: a script folder other runs hold stays. Asked again now: the
+  // other run may have been deleted in another tab since the page opened, and then the scripts go with this one.
+  await askHolders()
   const goes = sharers.value?.length
     ? `结果文件会一起删除，无法恢复；脚本文件与 ${sharedCodes.value} 共用，会保留。`
     : sharers.value ? '它的脚本和结果文件会一起删除，无法恢复。' : '只属于它的脚本和结果文件会一起删除，无法恢复。'
@@ -286,20 +288,18 @@ const holders = ref<DatasetRunRef[] | null>(null) // every run holding the folde
 const sharers = computed(() => holders.value?.filter((r) => r.id !== record.value?.id) ?? null)
 const sharedCodes = computed(() => (sharers.value ?? []).map((r) => r.code).join('、'))
 const scriptFolder = computed(() => (isOwner.value ? (record.value?.script_dataset?.id ?? form.script_dataset_id) : undefined))
-watch(
-  scriptFolder,
-  async (folder) => {
-    holders.value = null
-    if (!folder) return
-    try {
-      const { runs } = await datasetsApi.references(folder)
-      if (folder === scriptFolder.value) holders.value = runs
-    } catch (e) {
-      showError(e)
-    }
-  },
-  { immediate: true },
-)
+async function askHolders() {
+  const folder = scriptFolder.value
+  if (!folder) return
+  try {
+    const { runs } = await datasetsApi.references(folder)
+    if (folder === scriptFolder.value) holders.value = runs
+  } catch (e) {
+    if (folder === scriptFolder.value) holders.value = null
+    showError(e)
+  }
+}
+watch(scriptFolder, () => ((holders.value = null), void askHolders()), { immediate: true })
 
 watch(
   () => [route.params.id, route.query.copy] as const,
@@ -480,6 +480,10 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
 }
 .shared {
   margin-bottom: 8px;
+}
+.shared a {
+  min-width: 0; /* a long title wraps inside the card instead of widening the row */
+  overflow-wrap: anywhere;
 }
 .after-files {
   margin-top: 12px;

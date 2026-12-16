@@ -106,6 +106,17 @@ it('names the run sharing its script folder, on the page and before deleting a s
   wrapper.unmount()
 })
 
+it('asks again who shares the scripts before promising to keep them', async () => {
+  let others = [source]
+  const { wrapper, asks } = await open(copy, (url) =>
+    url === '/api/datasets/50/references/' ? { experiments: [], runs: others, reports: [] } : undefined)
+  expect(wrapper.find('.shared').exists()).toBe(true)
+  others = [] // the other run was deleted in another tab: the server now deletes the scripts with this run
+  expect(await asks('删除记录')).toBe('确定删除这条记录？它的脚本和结果文件会一起删除，无法恢复。')
+  expect(wrapper.find('.shared').exists()).toBe(false)
+  wrapper.unmount()
+})
+
 it('says the plain thing for a run holding its scripts alone, and promises nothing when that is not known', async () => {
   const alone = await open(copy, (url) =>
     url === '/api/datasets/50/references/' ? { experiments: [], runs: [{ ...source, id: 5 }], reports: [] }

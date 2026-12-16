@@ -225,7 +225,7 @@
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/datasets/?project=&kind=&owner=&search=` | 数据范围 | 可排序：`updated_at`、`total_size` |
+| GET | `/api/datasets/?project=&kind=&owner=&search=` | 数据范围 | 可排序：`updated_at`（不再按 `total_size` 排：项目成员看到的大小是他读得到的文件的，和数据库里的合计不一样） |
 | POST | `/api/datasets/` | 登录成员 | `{project_id（可空）, name, kind, description}`；`owner` = 当前用户；项目必须在本组 |
 | GET | `/api/datasets/{id}/` | 数据范围 | |
 | PATCH | `/api/datasets/{id}/` | 本人 | 只可改 `name, description` |

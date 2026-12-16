@@ -95,7 +95,7 @@ class DatasetViewSet(viewsets.ModelViewSet):
     filter_backends = [Search, Ordering]
     search_fields = ["name"]
     code_prefix = "DS"
-    ordering_fields = ["updated_at", "total_size"]
+    ordering_fields = ["updated_at"]  # not total_size: a project member's is of the files they read, not what SQL sums
 
     def get_queryset(self):
         # Explicit order_by: Django drops Meta.ordering on aggregated (GROUP BY) querysets.

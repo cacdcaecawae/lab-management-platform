@@ -17,7 +17,7 @@ from django.apps import apps
 from core.permissions import private_flag
 
 from .models import DataFile, Dataset, DatasetSnapshot
-from .queries import readable_files, shared_versions
+from .queries import readable_files, shared_versions, versions_shared_with
 
 # The records that pin versions on submit, named rather than imported (they sit above datasets). Their pins hold while
 # the record is not a draft: a returned record clears its pins and pins again on its next submit.
@@ -39,19 +39,23 @@ def current_version(dataset):
 def current_versions(dataset_ids, reader):
     """{dataset id: version code of the files `reader` reads now}: every file of a dataset they read as its owner or
     as an advisor, in one query for all of those; else the files of the versions shared with them
-    (queries.shared_versions), so a project member is not told of files they cannot open.
-    shortcut: one more query, and four per such dataset; fine while a page shows a handful of them."""
-    files, partly = defaultdict(list), set()
+    (queries.shared_versions), so a project member is not told of files they cannot open: three more queries, however
+    many such datasets (a run may cite many of a teammate's experiments)."""
+    files, partly = defaultdict(set), set()
     rows = DataFile.objects.filter(dataset_id__in=dataset_ids).values_list(
         "dataset_id", "name", "sha256", private_flag(reader, "dataset__owner")
     )
     for dataset_id, name, sha256, private in rows:
         if private:
-            files[dataset_id].append((name, sha256))
+            files[dataset_id].add((name, sha256))
         else:
             partly.add(dataset_id)
-    for dataset in Dataset.objects.filter(pk__in=partly):
-        files[dataset.pk] = list(readable_files(dataset, shared_versions(reader, dataset)).values_list("name", "sha256"))
+    if partly:
+        shared = versions_shared_with(reader, partly)
+        rows = DataFile.objects.filter(dataset_id__in=partly, snapshots__digest__in=set().union(*shared.values()))
+        for dataset_id, name, sha256, digest in rows.values_list("dataset_id", "name", "sha256", "snapshots__digest"):
+            if digest in shared[dataset_id]:  # the same code can be another dataset's version too
+                files[dataset_id].add((name, sha256))
     return {pk: digest_of(files[pk]) for pk in dataset_ids}
 
 
@@ -110,7 +114,8 @@ def add_pinned_versions(data, record, fields, reader):
     files added since: current_versions).
     A field may be a dotted path (the datasets of a run's cited experiments), or (name, key): the embedded objects
     carry their dataset's id under `key` (a cited experiment's "dataset_id").
-    shortcut: one query per submitted record, so list pages pay one query per row; fine at page size 20."""
+    shortcut: one query per submitted record (four when it pins data the reader reads through a project), so list
+    pages pay that per row; fine at page size 20."""
     pins = record.data_versions or {}
     current = current_versions([int(pk) for pk in pins], reader) if pins else {}
     for field in fields:

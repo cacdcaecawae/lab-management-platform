@@ -9,6 +9,8 @@ import zipfile
 import pytest
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 
 from conftest import make_user
 from datasets.versions import pin_versions
@@ -277,6 +279,24 @@ def test_a_project_member_gets_the_numbers_of_the_files_they_read(api, student_a
     assert numbers(student_b) == (1, 5, True, 1, 1, False)
     for reader in (student_a, advisor):
         assert numbers(reader) == (2, 12, False, 2, 2, True)
+
+
+def test_a_run_citing_more_of_a_teammates_experiments_costs_no_more_queries(api, student_a, student_b, project):
+    def queries_for(cited):
+        experiments = [make_experiment(student_a, project, title=f"共享 {i}") for i in range(cited)]
+        for experiment in experiments:
+            add_file(experiment.dataset)
+            submitted(experiment)
+        run = make_run(student_b, project)
+        run.experiments.set(experiments)
+        submitted(run)
+        client = api(student_b)
+        with CaptureQueriesContext(connection) as captured:
+            data = client.get(f"/api/runs/{run.pk}/").json()
+        assert [e["changed"] for e in data["experiments"]] == [False] * cited
+        return len(captured)
+
+    assert queries_for(4) == queries_for(1)
 
 
 def test_the_owners_lists_pay_no_query_per_row_for_these_numbers(api, student_a, project, django_assert_max_num_queries):

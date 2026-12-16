@@ -45,12 +45,20 @@ def shared_versions(user, dataset):
     A record pins only what its own owner reads (versions.pin_versions), so no pin hands on a file kept private."""
     if Dataset.objects.filter(private_q(user), pk=dataset.pk).exists():
         return None
-    key = str(dataset.pk)
-    versions = set()
+    return versions_shared_with(user, [dataset.pk])[dataset.pk]
+
+
+def versions_shared_with(user, dataset_ids):
+    """{dataset id: the version codes pinned by the submitted records the user sees}, in two queries however many
+    datasets: shared_versions() for datasets already known not to be read privately."""
+    keys = {str(pk) for pk in dataset_ids}
+    versions = {pk: set() for pk in dataset_ids}
     for app_label, model_name in SHARED_RECORDS:
         records = scope_research(apps.get_model(app_label, model_name).objects.all(), user)
-        pins = records.filter(status=SUBMITTED, data_versions__has_key=key).values_list("data_versions", flat=True)
-        versions.update(pinned[key] for pinned in pins)
+        shared = records.filter(status=SUBMITTED, data_versions__has_any_keys=list(keys))
+        for pins in shared.values_list("data_versions", flat=True):
+            for key in keys & pins.keys():
+                versions[int(key)].add(pins[key])
     return versions
 
 
