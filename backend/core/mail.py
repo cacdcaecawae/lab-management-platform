@@ -1,18 +1,64 @@
 """All outgoing mail goes through here. The SMTP account is set by the ops account in 系统管理 → 邮件 (SiteSettings);
-while mail is off nothing is sent and alerts only show on the workbench."""
+while mail is off nothing is sent and alerts only show on the workbench. Callers write plain text; every message goes
+out as that text and as the same text in the site's dress (html())."""
 
 import logging
+import re
 import smtplib
 import socket
 import ssl
+from email.mime.image import MIMEImage
+from email.utils import formataddr
+from functools import cache
+from pathlib import Path
 
 from django.core import mail as django_mail
 from django.utils import timezone
+from django.utils.html import escape
 
 from .models import SiteSettings
 
 logger = logging.getLogger(__name__)
 TIMEOUT = 10  # seconds; a test mail waits this long at most for an unreachable server
+SITE = "Phase"  # the sender's name in the mailbox, and the word beside the mark
+
+# Tables and inline styles only: mail clients drop style sheets, and some of them every rule they do not know.
+# Colours are the site's (frontend/src/styles/theme.css). The mark travels inside the message (cid:), so it shows
+# where the site itself is not reachable from the mailbox.
+FONT = "-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif"
+PAGE = f"""<!DOCTYPE html>
+<html lang="zh-CN"><body style="margin:0;padding:0;background:#f2f3f5;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f3f5;"><tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e5ea;border-radius:12px;">
+<tr><td style="padding:18px 28px;border-bottom:1px solid #e5e5ea;">
+<img src="cid:phase-logo" width="28" height="28" alt="" style="vertical-align:middle;border:0;">
+<span style="vertical-align:middle;padding-left:6px;font:600 18px/28px {FONT};color:#1d1d1f;">{SITE}</span>
+</td></tr>
+<tr><td style="padding:24px 28px;font:15px/1.7 {FONT};color:#1d1d1f;"><!--body--></td></tr>
+<tr><td style="padding:14px 28px;border-top:1px solid #e5e5ea;font:12px/1.6 {FONT};color:#6e6e73;">此邮件由 {SITE} 自动发送。</td></tr>
+</table>
+</td></tr></table>
+</body></html>"""
+CODE = (
+    '<div style="margin:10px 0 16px;padding:14px 0;background:#f2f3f5;border-radius:10px;text-align:center;'
+    f'font:600 30px/1.2 {FONT};letter-spacing:8px;color:#1d1d1f;">%s</div>'
+)
+
+
+@cache
+def _logo():
+    return (Path(__file__).parent / "mail_logo.png").read_bytes()
+
+
+def html(body, highlight=""):
+    """The message in the site's dress: the mark above, `body` as written (escaped, its line breaks and its runs of
+    spaces kept), a line of small print below. `highlight`: a code in the body the reader has to type in, set large on
+    a line of its own."""
+    text = escape(body).replace("  ", " &nbsp;").replace("\n", "<br>")
+    if highlight:
+        text = text.replace(escape(highlight), CODE % escape(highlight), 1)
+        text = re.sub(r"(</div>)(?:<br>)+", r"\1", text)  # the block ends its line and keeps its own distance
+    return PAGE.replace("<!--body-->", text)
 
 
 def _config():
@@ -74,10 +120,11 @@ def hint(exc):
     return ""
 
 
-def send(subject, body, recipients, *, test=False, bcc=False):
+def send(subject, body, recipients, *, test=False, bcc=False, highlight=""):
     """Send one message; False (nothing sent) while mail is off or there is no recipient. A test mail is sent even
     while mail is off, so the account can be tried before switching it on. SMTP errors are recorded as the last
-    failure (shown in 系统管理) and raised. bcc: the recipients do not see each other's addresses."""
+    failure (shown in 系统管理) and raised. bcc: the recipients do not see each other's addresses. highlight: see
+    html()."""
     config = _config()
     recipients = list(recipients)
     if not recipients or config is None or not (config.mail_enabled or test):
@@ -92,9 +139,17 @@ def send(subject, body, recipients, *, test=False, bcc=False):
         timeout=TIMEOUT,
     )
     try:
-        sent = django_mail.EmailMessage(
-            subject, body, config.sender, [] if bcc else recipients, bcc=recipients if bcc else None, connection=connection
-        ).send()
+        message = django_mail.EmailMultiAlternatives(
+            subject, body, formataddr((SITE, config.sender)), [] if bcc else recipients,
+            bcc=recipients if bcc else None, connection=connection,
+        )
+        message.attach_alternative(html(body, highlight), "text/html")
+        message.mixed_subtype = "related"  # the mark is part of the HTML, not a file attached to the message
+        logo = MIMEImage(_logo(), "png")
+        logo.add_header("Content-ID", "<phase-logo>")
+        logo.add_header("Content-Disposition", "inline", filename="phase.png")
+        message.attach(logo)
+        sent = message.send()
     except Exception as exc:
         # update(), not save(): a failure is not a settings change and must not show in the settings history
         SiteSettings.objects.filter(pk=config.pk).update(last_mail_error=describe(exc), last_mail_error_at=timezone.now())
@@ -104,11 +159,11 @@ def send(subject, body, recipients, *, test=False, bcc=False):
     return bool(sent)
 
 
-def send_quietly(subject, body, recipients, what, *, bcc=False):
+def send_quietly(subject, body, recipients, what, *, bcc=False, highlight=""):
     """For notifications after a commit: a failure is logged and recorded, never raised, so it cannot undo the
     change that triggered it."""
     try:
-        return send(subject, body, recipients, bcc=bcc)
+        return send(subject, body, recipients, bcc=bcc, highlight=highlight)
     except Exception:  # SMTP, DNS, timeouts: any of them must not turn a saved change into a 500
         logger.exception("%s邮件发送失败：%s", what, subject)
         return False
