@@ -264,8 +264,9 @@ def issue(request, ticket=None):
         grant = activation_grant(ticket) if ticket else personal_grant(request)
         if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
             raise Throttled(detail="密钥刚刚刷新，请稍后再试")
-        accounts = magpie.pool()  # before the hold: a mistyped account group must not leave the member waiting for ops
-        row = magpie.confirmed_caller(grant)
+        snapshot = magpie.request()  # one read for both checks, while the row is locked
+        accounts = magpie.pool(snapshot)  # before the hold: a mistyped account group must not leave the member waiting for ops
+        row = magpie.confirmed_caller(grant, snapshot)
         grant.sync_pending = True
         if row is None:
             grant.ticket_digest = grant.ticket_until = None
