@@ -569,6 +569,20 @@
 
 ---
 
+## 本地 Codex
+
+`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除激活和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。
+
+| 方法 | 路径 | 约定 |
+|---|---|---|
+| GET | `/api/codex/overview/` | `{available, windows, models, members}`。导师可看本组在册成员，其余人仅看本人。行含 id、name、active、monthly_tokens、issued、needs_refresh、usage。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 tokens |
+| PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停，需运维核实网关 |
+| POST | `/api/codex/key/` | 本人领取，替换时须提交 `{replace:true}`。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份 |
+| DELETE | `/api/codex/key/` | 本人撤销，后续可以重新领取。返回 `{synced}` |
+| POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效 |
+| POST | `/api/codex/activate/` | 配置助手以 Bearer 激活码换取本人 `{key, model}`，检查最新成员状态。重复、过期、已暂停返回 403 |
+| POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部 GET `/api/codex/check/` 校验凭证及当前组。有效为 204，失效为 401。只转发授权后的 Responses 请求，不开放管理接口 |
+
 ## 系统管理 `/api/system/`
 
 - `GET /storage-status/`：仅运维，返回 `{primary: "local" | "nas", nas_ready: boolean | null, disk_free, disk_low, backup, drill, attention}`。`disk_free`：上传暂存目录和附件目录所在磁盘中较小的剩余字节数（读不到为 `null`）；`disk_low`：低于 10 GB，此时上传被拒绝。`primary`、`nas_ready` 只读取当前后端所见的专用目录身份；不写文件、不暴露路径或凭据，也不表示备份成功。其他账号 403。NAS 文件操作不能完成时，可返回 503 `storage_unavailable`。

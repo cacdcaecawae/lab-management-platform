@@ -57,6 +57,7 @@ const MODULES: Module[] = [
     ],
   },
   { key: 'members', label: '成员', icon: User, gap: true, pages: [{ name: 'members', label: '成员' }] },
+  { key: 'codex', label: '本地 Codex', icon: Monitor, pages: [{ name: 'codex', label: '本地 Codex' }] },
   {
     key: 'system', label: '系统管理', icon: Setting, gap: true,
     // icon: the page's own, for the ops account whose sidebar is only these pages (useNav)
@@ -181,6 +182,7 @@ export function useNav() {
   // Only routes that exist and that the role may open (meta.supervisor / manager / finance / superuser).
   // An ops account without a group only gets 系统管理.
   const allowed = (name: string) => {
+    if (name === 'codex' && !auth.user?.codex_enabled) return false
     const r = router.getRoutes().find((x) => x.name === name)
     if (!r) return false
     if (r.meta.superuser) return auth.isSuperuser

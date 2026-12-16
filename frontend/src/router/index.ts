@@ -19,6 +19,7 @@ import * as procurement from '@/modules/procurement'
 import * as meetings from '@/modules/meetings'
 import * as achievements from '@/modules/achievements'
 import * as labels from '@/modules/labels'
+import * as codex from '@/modules/codex'
 import * as system from '@/modules/system'
 
 // meta.title: page title; meta.menu: menu item to highlight on detail pages;
@@ -42,6 +43,7 @@ export const appRoutes: RouteRecordRaw[] = [
   ...achievements.routes,
   ...meetings.routes,
   ...procurement.fundRoutes,
+  ...codex.routes,
   ...system.routes,
 ]
 
@@ -92,6 +94,7 @@ router.beforeEach(async (to) => {
     const next = postAuthTarget(router, to.fullPath)
     return { name: 'password', query: next ? { next } : {} }
   }
+  if (to.name === 'codex' && !auth.user.codex_enabled) return { name: 'workbench' }
   if (to.meta.supervisor && !auth.isSupervisor) return { name: 'workbench' }
   if (to.meta.manager && !auth.isManager) return { name: 'workbench' }
   if (to.meta.finance && !auth.isFinance) return { name: 'workbench' }

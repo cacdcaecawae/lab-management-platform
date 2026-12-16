@@ -54,6 +54,18 @@ describe('auth expiry', () => {
 })
 
 describe('bounded exports', () => {
+  it('sends authorization-changing downloads as CSRF-protected POSTs without putting data in the URL', async () => {
+    document.cookie = 'csrftoken=test-token'
+    const fetch = vi.fn().mockResolvedValue(new Response('', { status: 409 }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(downloadAttachment('/api/setup/', 'test.zip', undefined, { replace: false })).rejects.toMatchObject({ status: 409 })
+    expect(fetch).toHaveBeenCalledWith('/api/setup/', expect.objectContaining({
+      method: 'POST', credentials: 'same-origin', body: '{"replace":false}',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': 'test-token' },
+    }))
+    document.cookie = 'csrftoken=; Max-Age=0'
+  })
+
   it('surfaces the server hint without trying to download an error', async () => {
     const body = { code: 'too_large_for_zip', message: '请缩小筛选范围或只导出 Excel。' }
     stubFetch(413, body)

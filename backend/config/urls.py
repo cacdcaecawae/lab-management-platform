@@ -33,4 +33,5 @@ urlpatterns = [
     path("api/", include("meetings.urls")),
     path("api/", include("achievements.urls")),
     path("api/", include("specimens.urls")),
+    path("api/codex/", include("codex_access.urls")),
 ]

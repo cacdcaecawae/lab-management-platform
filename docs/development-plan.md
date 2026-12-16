@@ -174,6 +174,12 @@
 
 AI 额度与 Magpie 对接；团队培养与毕业交接；分片上传与断点续传；服务器端运行 MATLAB/Python。
 
+## 本地 Codex 试点
+
+按组启用，导师在 Phase 管理成员月额度。本人可领取、刷新或撤销密钥。网关独立运行，Nginx 只把授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
+
+通过隔离浏览器、临时 PostgreSQL、真实 Nginx 和 Magpie 验证成员操作、权限失效和流量记账。用模拟上游验证 Codex CLI 的独立配置。未接入个人订阅、生产域名或付费供应商，未验证真实账单和长期容量。
+
 ## 设备模型检查范围收窄
 
 - 使用 AST 核对数据库设置，保留模型和 SYNC 基线；结构不明确时要求复核。

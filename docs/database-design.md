@@ -30,6 +30,7 @@ ResearchGroup 1─* Consumable ─* StockTxn *─1 User (handler)   StockTxn *�
 | 模型 | App | 关键字段 | 约束 / 说明 |
 |---|---|---|---|
 | `ResearchGroup` 课题组 | accounts | name | name 唯一 |
+| `CodexGrant` 本地授权 | codex_access | group, member, monthly_tokens, changed_by, identity, caller, digest, policy, suffix, issued_at, ticket_digest, ticket_until | 每人每组一条。0 暂停。网关身份沿用，密钥和激活码只存摘要，另存密钥末四位 |
 | `User` 成员 | accounts | username（学号/工号）, name, group, role, phone, research_direction, must_change_password | 继承 `AbstractUser`；`AUTH_USER_MODEL = accounts.User` |
 | `Project` 项目 | projects | group, name, leader, members, stage, status, description | (group, name) 唯一 |
 | `ProjectLog` 项目进展 | projects | project, date, content, author | 只增 |

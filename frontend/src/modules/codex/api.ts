@@ -1,0 +1,25 @@
+import { api, downloadAttachment } from '@/api/client'
+
+type Spend = { calls: number; tokens: number }
+export type Grant = {
+  id: number
+  name: string
+  active: boolean
+  monthly_tokens: number
+  issued: boolean
+  needs_refresh: boolean
+  suffix?: string
+  issued_at?: string | null
+  usage: { today: Spend; month: Spend; total: Spend } | null
+}
+export type Overview = { models: string[]; available: boolean; windows: boolean; members: Grant[] }
+const base = '/api/codex/'
+
+export const codex = {
+  overview: () => api.get<Overview>(base + 'overview/'),
+  change: (id: number, monthly_tokens: number) =>
+    api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens }),
+  issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
+  setup: (replace: boolean) => downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace }),
+  revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
+}

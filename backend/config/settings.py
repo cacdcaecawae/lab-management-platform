@@ -29,6 +29,14 @@ if not SECRET_KEY:
 ALLOWED_HOSTS = [*env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"), "localhost", "127.0.0.1"]
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
+# The local client only knows the site's public Responses route.
+PHASE_CODEX_GROUPS = env_list("PHASE_CODEX_GROUPS")
+PHASE_CODEX_MODELS = env_list("PHASE_CODEX_MODELS")
+PHASE_CODEX_ADMIN_KEY = os.environ.get("PHASE_CODEX_ADMIN_KEY", "")
+PHASE_CODEX_GATEWAY = os.environ.get("PHASE_CODEX_GATEWAY", "").rstrip("/")
+PHASE_CODEX_POOL = os.environ.get("PHASE_CODEX_POOL", "").strip()
+PHASE_CODEX_HELPER = BASE_DIR / "var" / "codex" / "PhaseCodex.exe"
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -41,6 +49,7 @@ INSTALLED_APPS = [
     "simple_history",
     "core",
     "accounts",
+    "codex_access",
     "projects",
     "datasets",
     "research",

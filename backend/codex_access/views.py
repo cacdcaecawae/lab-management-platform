@@ -1,0 +1,212 @@
+import hashlib
+import json
+import re
+import secrets
+import zipfile
+from datetime import timedelta
+from io import BytesIO
+
+from django.conf import settings
+from django.db import transaction
+from django.db.models import F
+from django.http import FileResponse, HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from django.views.decorators.http import require_GET
+from rest_framework import serializers
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.models import User
+from core.exceptions import Conflict
+from core.permissions import IsActiveMember, IsAdvisor
+
+from . import magpie
+from .models import CodexGrant
+
+
+def digest(key):
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+@require_GET
+def check(request):
+    """Nginx auth_request sends only the bearer header. No session or inference body."""
+    token = re.fullmatch(r"Bearer ([!-~]{32,192})", request.headers.get("Authorization", ""), re.I)
+    if not token or not magpie.configured():
+        return HttpResponse(status=401)
+    grant = CodexGrant.objects.select_related("member").filter(
+        digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0,
+        group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
+    ).first()
+    return HttpResponse(status=204 if grant and grant.member.codex_enabled else 401)
+
+
+class PerGroup(APIView):
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not request.user.codex_enabled:
+            raise NotFound()
+        require_secure(request)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(request, response, *args, **kwargs)
+        response["Cache-Control"] = "private, no-store"
+        return response
+
+
+def require_secure(request):
+    if not request.is_secure() and not settings.DEBUG:
+        raise PermissionDenied("请使用 HTTPS 打开本地 Codex 设置")
+
+
+class Overview(PerGroup):
+    def get(self, request):
+        user = request.user
+        people = user.group.members.filter(pending=False).order_by("name", "pk") if user.is_advisor else [user]
+        grants = CodexGrant.objects.filter(group=user.group)
+        if not user.is_advisor:
+            grants = grants.filter(member=user)
+        by_member = {g.member_id: g for g in grants}
+        keys = {}
+        available = magpie.configured()
+        if available and any(g.caller for g in by_member.values()):
+            try:
+                keys = {k["id"]: k for k in magpie.request()["keys"]}
+            except magpie.Unavailable:
+                available = False
+        rows = []
+        for member in people:
+            grant = by_member.get(member.pk)
+            entry = keys.get(grant.caller) if grant else None
+            usage = magpie.usage(entry) if entry and entry.get("name") == grant.label else None
+            issued = bool(grant and grant.digest)
+            row = {
+                "id": member.pk, "name": member.display_name, "active": member.is_active,
+                "monthly_tokens": grant.monthly_tokens if grant else 0, "issued": issued,
+                "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
+            }
+            if member.pk == user.pk:
+                row["suffix"] = grant.suffix if issued else ""
+                row["issued_at"] = grant.issued_at if grant else None
+            rows.append(row)
+        return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
+                         "windows": settings.PHASE_CODEX_HELPER.is_file()})
+
+
+def revoke(grant):
+    grant.digest = None
+    grant.suffix = ""
+    grant.ticket_digest = grant.ticket_until = None
+    grant.save()
+    # The site rejects the key even if the private gateway is down.
+    if grant.caller:
+        try:
+            magpie.owned(grant, magpie.request())
+            if magpie.change(grant, "off-key").get("off") is not True:
+                return False
+        except magpie.Unavailable:
+            return False
+    return True
+
+
+class SetLimit(PerGroup):
+    permission_classes = [IsActiveMember, IsAdvisor]
+
+    @transaction.atomic
+    def patch(self, request, pk):
+        member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+        if not isinstance(request.data, dict):
+            raise ValidationError("请输入月额度")
+        amount = serializers.IntegerField(min_value=0, max_value=10**10).run_validation(request.data.get("monthly_tokens"))
+        if amount and not member.is_active:
+            raise ValidationError("只能为在籍成员开通本地使用")
+        grant, _ = CodexGrant.objects.select_for_update().get_or_create(
+            group=member.group, member=member, defaults={"changed_by": request.user}
+        )
+        grant.changed_by = request.user
+        grant.monthly_tokens = amount
+        if not amount:
+            return Response({"synced": revoke(grant)})
+        if not magpie.configured():
+            raise magpie.Unavailable()
+        if grant.caller:
+            magpie.owned(grant, magpie.request())
+            magpie.set_limit(grant)
+        grant.save()
+        return Response({"synced": True})
+
+
+def personal_grant(request):
+    grant = CodexGrant.objects.select_for_update().filter(member=request.user, group=request.user.group).first()
+    if not grant or not grant.monthly_tokens:
+        raise PermissionDenied("请先由导师开通本地 Codex")
+    if grant.digest and (not isinstance(request.data, dict) or request.data.get("replace") is not True):
+        raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
+    return grant
+
+
+def issue(grant):
+    if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
+        raise Throttled(detail="密钥刚刚刷新，请稍后再试")
+    key = magpie.issue(grant)
+    grant.digest = digest(key)
+    grant.policy = magpie.policy()
+    grant.suffix = key[-4:]
+    grant.issued_at = timezone.now()
+    grant.ticket_digest = grant.ticket_until = None
+    grant.save()
+    return Response({"key": key, "model": settings.PHASE_CODEX_MODELS[0]}, status=201)
+
+
+class Key(PerGroup):
+    @transaction.atomic
+    def post(self, request):
+        return issue(personal_grant(request))
+
+    @transaction.atomic
+    def delete(self, request):
+        grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user, group=request.user.group)
+        return Response({"synced": revoke(grant)})
+
+
+class Setup(PerGroup):
+    @transaction.atomic
+    def post(self, request):
+        grant = personal_grant(request)
+        if not magpie.configured() or not settings.PHASE_CODEX_HELPER.is_file():
+            raise NotFound()
+        ticket = secrets.token_urlsafe(32)
+        grant.ticket_digest = digest(ticket)
+        grant.ticket_until = timezone.now() + timedelta(minutes=5)
+        grant.save(update_fields=["ticket_digest", "ticket_until"])
+        data = {"site": request.build_absolute_uri("/"), "ticket": ticket, "expires": grant.ticket_until.isoformat()}
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as bundle:
+            bundle.write(settings.PHASE_CODEX_HELPER, "PhaseCodex.exe")
+            bundle.writestr("setup.json", json.dumps(data))
+        out.seek(0)
+        return FileResponse(out, as_attachment=True, filename="Phase-Codex.zip")
+
+
+class Activate(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    @transaction.atomic
+    def post(self, request):
+        require_secure(request)
+        match = re.fullmatch(r"Bearer ([\w-]{43})", request.headers.get("Authorization", ""), re.ASCII)
+        if not match:
+            raise PermissionDenied("激活码无效")
+        grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
+            ticket_digest=digest(match[1]), ticket_until__gt=timezone.now(), monthly_tokens__gt=0,
+            group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
+        ).first()
+        if not grant or not grant.member.codex_enabled:
+            raise PermissionDenied("激活码已失效，请重新下载")
+        response = issue(grant)
+        response["Cache-Control"] = "private, no-store"
+        return response

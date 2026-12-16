@@ -1,0 +1,251 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
+import PageToolbar from '@/components/PageToolbar.vue'
+import FormDialog from '@/components/FormDialog.vue'
+import IconButton from '@/components/IconButton.vue'
+import { useAuthStore } from '@/stores/auth'
+import { showActionError, showError } from '@/utils/errors'
+import { codex, type Grant, type Overview } from '../api'
+
+const auth = useAuthStore()
+const overview = ref<Overview>()
+const own = computed(() => overview.value?.members.find(row => row.id === auth.user?.id))
+const pending = ref(false)
+const busy = ref(false)
+const visible = ref(false)
+const member = ref<Grant>()
+const limit = ref(0)
+const secret = ref('')
+const reveal = ref(false)
+const downloaded = ref(false)
+const base = window.location.origin + '/codex/v1'
+const models = computed(() => overview.value?.models ?? [])
+const formatted = (v?: number) => v == null ? '—' : v.toLocaleString('zh-CN')
+const ratio = computed(() => {
+  const row = own.value
+  return row?.monthly_tokens && row.usage ? Math.min(100, row.usage.month.tokens / row.monthly_tokens * 100) : 0
+})
+let active = true
+function forget() {
+  secret.value = ''
+  reveal.value = false
+}
+onBeforeUnmount(() => { active = false; forget() })
+
+async function load() {
+  pending.value = true
+  try {
+    overview.value = await codex.overview()
+  } catch (e) {
+    overview.value = undefined
+    if (active) showError(e)
+  } finally {
+    pending.value = false
+  }
+}
+onMounted(load)
+
+async function copy(value: string) {
+  try {
+    await navigator.clipboard.writeText(value)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.warning('请选中文字手动复制')
+  }
+}
+function edit(row: Grant) {
+  member.value = row
+  limit.value = row.monthly_tokens
+  visible.value = true
+}
+function syncMessage(synced: boolean) {
+  if (!synced) ElMessage.warning('本站已阻止访问。网关暂时无法同步，请联系运维核对。')
+}
+
+async function save() {
+  if (!member.value || busy.value) return
+  busy.value = true
+  try {
+    const result = await codex.change(member.value.id, limit.value)
+    syncMessage(result.synced)
+    if (member.value.id === own.value?.id && !limit.value) forget()
+    visible.value = false
+    await load()
+  } catch (err) {
+    showActionError(err)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function changeKey(action: 'issue' | 'revoke' | 'setup') {
+  if (busy.value || !own.value) return
+  const replace = own.value.issued
+  const revoke = action === 'revoke'
+  const setup = action === 'setup'
+  const label = revoke ? '撤销密钥' : setup ? '下载配置助手' : '刷新密钥'
+  if ((replace || revoke) && !await ElMessageBox.confirm(
+    revoke ? '所有已配置的设备都将无法继续使用这把密钥。' :
+      (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本月额度不会重置。',
+    label, { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' },
+  ).then(() => true, () => false)) return
+  busy.value = true
+  forget()
+  downloaded.value = false
+  try {
+    if (setup) {
+      await codex.setup(replace)
+      downloaded.value = true
+    } else if (revoke) {
+      syncMessage((await codex.revoke()).synced)
+    } else {
+      const result = await codex.issue(replace)
+      if (active) {
+        secret.value = result.key
+        reveal.value = true
+      }
+    }
+  } catch (e) {
+    if (active) showActionError(e)
+  } finally {
+    if (active) await load()
+    busy.value = false
+  }
+}
+</script>
+
+<template>
+  <div v-loading="pending" class="local">
+    <el-result v-if="!pending && !own" icon="warning" title="无法加载本地 Codex">
+      <template #extra><el-button @click="load">重试</el-button></template>
+    </el-result>
+    <template v-if="overview && own">
+      <el-card shadow="never">
+        <div class="intro">
+          <div class="badge"><el-icon><Monitor /></el-icon></div>
+          <div class="grow">
+            <h2>在电脑上使用 Phase</h2>
+            <p>在自己的电脑上工作。Phase 只统计用量，文件和问题由 Codex 按需发给模型。</p>
+          </div>
+          <IconButton label="刷新用量" :icon="Refresh" :disabled="busy" @click="load" />
+        </div>
+        <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
+                  title="网关尚未就绪，用量暂时无法查询" />
+        <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
+        <div v-if="own.monthly_tokens" class="personal">
+          <section class="meter">
+            <p>本月用量 · token</p>
+            <strong>{{ formatted(own.usage?.month.tokens) }}</strong> / {{ formatted(own.monthly_tokens) }}
+            <el-progress v-if="own.usage" :percentage="ratio" :show-text="false" />
+            <p v-if="own.usage">今日 {{ formatted(own.usage.today.tokens) }} · 累计 {{ formatted(own.usage.total.tokens) }}</p>
+            <p v-else>{{ own.issued ? '暂时没有统计' : '领取密钥后开始记录' }}</p>
+          </section>
+          <section class="settings">
+            <div class="pair">
+              <span>接口地址</span><code>{{ base }}</code>
+              <IconButton label="复制接口地址" :icon="CopyDocument" @click="copy(base)" />
+            </div>
+            <div class="pair">
+              <span>个人密钥</span>
+              <code>{{ own.issued ? '•••• •••• ' + own.suffix : own.issued_at ? '已撤销' : '未领取' }}</code>
+            </div>
+            <div class="actions">
+              <el-button v-if="overview.windows" type="primary" :disabled="!overview.available" :loading="busy" @click="changeKey('setup')">配置 Windows</el-button>
+              <el-button :type="overview.windows ? 'default' : 'primary'" :disabled="!overview.available || busy" @click="changeKey('issue')">
+                {{ own.issued ? '刷新密钥' : '领取密钥' }}
+              </el-button>
+              <el-button v-if="own.issued" text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
+            </div>
+            <p v-if="downloaded" role="status">请在 5 分钟内解压并运行 PhaseCodex.exe。激活码只能用一次，勿转发安装包。完成后点「刷新用量」。</p>
+          </section>
+        </div>
+        <p v-else class="hint">{{ auth.isAdvisor ? '如需本人使用，请在下方为自己设置月额度。' : '尚未开通。请由导师在本地 Codex 页面设置月额度。' }}</p>
+        <el-collapse v-if="own.monthly_tokens && models.length">
+          <el-collapse-item title="手动配置 Codex" name="setup">
+            <p>把密钥保存到本人电脑的 PHASE_CODEX_KEY 环境变量。保留个人登录，在用户目录的 .codex/config.toml 中追加以下内容。已有同名配置时，请直接修改原条目。</p>
+            <pre>[model_providers.phase]
+name = "Phase"
+base_url = "{{ base }}"
+env_key = "PHASE_CODEX_KEY"
+wire_api = "responses"</pre>
+            <p>命令行使用新版 Codex 时，另存以下内容到同一目录的 phase.config.toml。</p>
+            <pre>model_provider = "phase"
+model = "{{ models[0] }}"</pre>
+            <p>命令行使用 <code>codex --profile phase</code>。支持提供商选择的桌面版本重启后选择 Phase。回到个人使用时选回原来的提供商。</p>
+            <p>可用模型 {{ models.join('、') }}</p>
+          </el-collapse-item>
+        </el-collapse>
+      </el-card>
+      <el-card v-if="auth.isAdvisor" shadow="never">
+        <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
+        <el-table :data="overview.members" empty-text="暂无成员">
+          <el-table-column prop="name" label="成员" min-width="104" />
+          <el-table-column label="本地使用" min-width="100">
+            <template #default="{ row }">
+              {{ !row.active ? '已停用' : !row.monthly_tokens ? '未开通' : row.needs_refresh ? '待刷新' : row.issued ? '已领密钥' : '待领取' }}
+            </template>
+          </el-table-column>
+          <el-table-column label="本月请求" min-width="100">
+            <template #default="{ row }">{{ formatted(row.usage?.month.calls) }}</template>
+          </el-table-column>
+          <el-table-column label="本月 token / 上限" min-width="172">
+            <template #default="{ row }">{{ formatted(row.usage?.month.tokens) }} / {{ formatted(row.monthly_tokens) }}</template>
+          </el-table-column>
+          <el-table-column label="累计 token" min-width="120">
+            <template #default="{ row }">{{ formatted(row.usage?.total.tokens) }}</template>
+          </el-table-column>
+          <el-table-column fixed="right" label="操作" width="108">
+            <template #default="{ row }">
+              <el-button v-if="row.active || row.monthly_tokens" type="primary" link @click="edit(row as Grant)">设置额度</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+      </el-card>
+      <p class="foot">本地用量按网关所在时区统计，不含缓存命中。横线表示暂无统计。</p>
+    </template>
+  </div>
+  <FormDialog v-model="visible" :title="'本地额度 · ' + member?.name" size="sm" :loading="busy" @submit="save">
+    <el-form-item label="每月 token 上限">
+      <el-input-number v-model="limit" :min="0" :max="10000000000" :precision="0" :value-on-clear="0" />
+    </el-form-item>
+    <p>设为 0 将暂停使用，已领取的密钥同时作废。重新开通后需再次领取。</p>
+  </FormDialog>
+  <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
+    <template #after>
+      <p>完整密钥仅显示这一次，请保存到自己的设备，不要转发。</p>
+      <el-input type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
+      <el-button class="copy" type="primary" :icon="CopyDocument" @click="copy(secret)">复制密钥</el-button>
+    </template>
+  </FormDialog>
+</template>
+
+<style scoped>
+.local { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 200px; }
+h2 { font-size: var(--el-font-size-large); margin: 0; font-weight: 600; }
+p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
+.intro, .pair, .actions { display: flex; gap: 12px; align-items: center; }
+.grow { flex: 1; }
+.intro { margin-bottom: 20px; }
+.badge { background: var(--lab-selected-bg); color: var(--lab-selected-fg); padding: 16px; display: flex; border-radius: var(--lab-radius-lg); font-size: var(--el-font-size-extra-large); }
+.personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: center; }
+.meter, .hint, pre { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
+.meter strong { color: var(--lab-text); font-size: var(--el-font-size-extra-large); }
+.meter .el-progress { margin: 16px 0; }
+.settings { min-width: 0; }
+.pair { min-height: 44px; }
+.pair span { flex: none; color: var(--lab-text-3); }
+code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.actions { margin-top: 12px; flex-wrap: wrap; }
+.actions .el-button { margin: 0; }
+.copy { margin-top: 16px; }
+.foot { font-size: var(--el-font-size-small); text-align: center; }
+@media (max-width: 1024px) {
+  .personal { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+}
+@media (max-width: 768px) {
+  .badge { display: none; }
+  .pair { gap: 8px; }
+}
+</style>

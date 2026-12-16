@@ -19,6 +19,7 @@ export interface Me {
   is_approver: boolean
   is_supervisor: boolean // advisor or manager
   is_superuser: boolean // the ops account: 系统管理 only, usually without a group
+  codex_enabled?: boolean
   group: { id: number; name: string } | null
   email: string
   phone: string
