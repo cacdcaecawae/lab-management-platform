@@ -62,8 +62,20 @@ namespace PhaseCodex
             File.WriteAllText(profile, "my own profile");
             Refused(install);
             File.Delete(profile);
-            File.WriteAllText(config, before + "\r\n[model_providers.\"phase\"]\n");
-            Refused(install);
+            foreach (var conflict in new[] {
+                "[model_providers.\"phase\"]\n",
+                "[model_providers]\nphase.name = \"existing\"",
+                "model_providers = { phase = { name = \"existing\" } }",
+                "[profiles]\n'phase'.model = \"other\"",
+                "[model_providers]\n\"ph\\u0061se\".name = \"existing\"",
+                "model_providers = { other = { name = \"my model\" } }",
+                "this is not valid TOML"
+            })
+            {
+                File.WriteAllText(config, conflict);
+                Refused(install);
+                Check(File.ReadAllText(config) == conflict, "touched existing settings");
+            }
             Check(calls == 0, "redeemed before validation");
             File.WriteAllText(config, before);
             Refused(() => Install.Apply(home, folder, binary, data, () => { throw new InvalidDataException(); }));
@@ -98,6 +110,17 @@ namespace PhaseCodex
                 !File.Exists(Path.Combine(fresh, "apps", Install.ProgramName)), "rollback left partial installation");
             Check(File.ReadAllText(personal) == "untouched", "personal sign-in modified");
             Check(oldProfile.StartsWith("# Phase Codex"), "profile marker missing");
+
+            var file = new Edit(home, "config.toml");
+            var saved = config + ".recovery";
+            File.WriteAllText(saved, "edit between read and replace");
+            Refused(() => file.VerifyReplaced(saved, file.Before, file.Before));
+            Check(File.ReadAllText(config) == "edit between read and replace", "lost displaced edit");
+            File.WriteAllText(saved, "first edit");
+            File.WriteAllText(config, "second edit");
+            Refused(() => file.VerifyReplaced(saved, file.Before, file.Before));
+            Check(File.ReadAllText(config) == "second edit" && File.ReadAllText(saved) == "first edit",
+                "did not preserve both concurrent edits");
         }
 
         public static void Main()

@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Tomlyn;
+using Tomlyn.Model;
 
 namespace PhaseCodex
 {
@@ -31,16 +34,32 @@ namespace PhaseCodex
             if (expected == null ? File.Exists(Path) :
                 !File.Exists(Path) || !expected.SequenceEqual(File.ReadAllBytes(Path)))
                 throw new InvalidDataException("配置刚被其他程序修改，已停止。请在 Phase 核对密钥状态。");
-            if (value == null) { File.Delete(Path); return; }
-            if (expected != null && expected.SequenceEqual(value)) return;
+            if (expected != null && value != null && expected.SequenceEqual(value)) return;
             string temp = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllBytes(temp, value);
-                if (expected == null) File.Move(temp, Path);
-                else File.Replace(temp, Path, null);
+                if (value != null) File.WriteAllBytes(temp, value);
+                if (expected == null) { File.Move(temp, Path); return; }
+                var saved = temp + ".recovery";
+                if (value == null) File.Move(Path, saved);
+                else File.Replace(temp, Path, saved);
+                VerifyReplaced(saved, expected, value);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        internal void VerifyReplaced(string saved, byte[] expected, byte[] written)
+        {
+            if (expected.SequenceEqual(File.ReadAllBytes(saved))) { File.Delete(saved); return; }
+            // Restore the file actually displaced. If another edit wins again, keep both versions.
+            if (!File.Exists(Path)) File.Move(saved, Path);
+            else if (written != null && written.SequenceEqual(File.ReadAllBytes(Path)))
+            {
+                var second = saved + ".second";
+                File.Replace(saved, Path, second);
+                if (written.SequenceEqual(File.ReadAllBytes(second))) File.Delete(second);
+            }
+            throw new InvalidDataException("保存期间另有改动。请检查旁边的 .recovery 文件。");
         }
     }
 
@@ -50,6 +69,16 @@ namespace PhaseCodex
         const string KeyName = "phase.key";
         const string Marker = "# Phase Codex";
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+
+        static Install()
+        {
+            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) => {
+                if (new AssemblyName(args.Name).Name != "Tomlyn") return null;
+                using (var stream = typeof(Install).Assembly.GetManifestResourceStream("Tomlyn.dll"))
+                using (var reader = new BinaryReader(stream))
+                    return Assembly.Load(reader.ReadBytes((int)stream.Length));
+            };
+        }
 
         public static int PrintToken(string folder)
         {
@@ -68,6 +97,28 @@ namespace PhaseCodex
             return e.Before == null ? "" : Utf8.GetString(e.Before);
         }
 
+        static void ValidateProvider(string rest, string merged)
+        {
+            try
+            {
+                var existing = Toml.ToModel(rest.TrimStart('\uFEFF'));
+                foreach (var name in new[] { "model_providers", "profiles" })
+                {
+                    object table;
+                    if (existing.TryGetValue(name, out table) &&
+                        (!(table is TomlTable) || ((TomlTable)table).ContainsKey("phase")))
+                        throw new InvalidDataException("已有同名提供商或配置。请先检查 .codex/config.toml，未激活。");
+                }
+                var parsed = Toml.ToModel(merged.TrimStart('\uFEFF'));
+                if (!((TomlTable)parsed["model_providers"]).ContainsKey("phase"))
+                    throw new InvalidDataException("无法添加 Phase 提供商。");
+            }
+            catch (TomlException)
+            {
+                throw new InvalidDataException("无法安全合并配置。请检查 .codex/config.toml，未激活。");
+            }
+        }
+
         static void SetProvider(Edit config, string site, string executable)
         {
             var original = Text(config);
@@ -82,13 +133,12 @@ namespace PhaseCodex
             int start = normalized.IndexOf(block, StringComparison.Ordinal);
             bool installed = start >= 0 && (start == 0 || normalized[start - 1] == '\n');
             string rest = installed ? normalized.Remove(start, block.Length) : normalized;
-            string compact = Regex.Replace(rest, "[\\t '\"\uFEFF]", "");
-            if (rest.Contains(Marker) || Regex.IsMatch(compact,
-                @"(?m)^(\[*(model_providers|profiles)\.phase[.\]=]|(model_providers|profiles|phase)=)"))
+            if (rest.Contains(Marker))
                 throw new InvalidDataException("已有同名配置或 Phase 配置被改动。请先检查 .codex/config.toml，未激活。");
             var line = original.Contains("\r\n") ? "\r\n" : "\n";
             if (!installed)
                 original += (original.Length > 0 && !original.EndsWith("\n") ? line : "") + block.Replace("\n", line);
+            ValidateProvider(rest, original);
             config.After = Utf8.GetBytes(original);
         }
 
@@ -135,8 +185,8 @@ namespace PhaseCodex
                         catch { restored = false; }
                     }
                     throw new InvalidDataException(restored
-                        ? "密钥已刷新，但写入失败。原配置已保留。请检查文件权限，重新下载配置。"
-                        : "密钥已刷新，配置未全部恢复。请检查 .codex 下的两个配置文件并在 Phase 撤销密钥。");
+                        ? "密钥已刷新，但写入失败。请检查权限和配置旁的 .recovery 文件，重新下载配置。"
+                        : "密钥已刷新，配置未全部恢复。请在 Phase 撤销密钥，检查原文件和 .recovery 备份。");
                 }
                 return model;
             }

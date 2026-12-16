@@ -75,7 +75,15 @@ namespace PhaseCodex
                 BackColor = blue, ForeColor = Color.White, FlatStyle = FlatStyle.Flat
             };
             confirm.FlatAppearance.BorderSize = 0;
-            form.Controls.AddRange(new Control[] { title, site, info, cancel, confirm });
+            var license = new LinkLabel {
+                Text = "开源许可", Left = 28, Top = 274, AutoSize = true, LinkColor = blue
+            };
+            license.LinkClicked += (sender, args) => {
+                using (var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("Tomlyn.License")))
+                    MessageBox.Show(form, reader.ReadToEnd(), "Tomlyn · BSD-2-Clause");
+            };
+            form.Controls.AddRange(new Control[] { title, site, info, license, cancel, confirm });
+            cancel.Click += (sender, args) => form.Close();
             form.CancelButton = cancel;
             form.AcceptButton = confirm;
             form.FormClosing += (sender, args) => args.Cancel = !confirm.Enabled;
@@ -89,7 +97,7 @@ namespace PhaseCodex
                     title.Text = "Phase 已添加";
                     info.Text = "当前任务可以继续。空闲时完全退出 Codex 再打开。\n\n" +
                         "在「设置 → 模型提供商」切换到 Phase。\n新建对话时选择 " + model + "，个人使用时切回原提供商。\n\n" +
-                        "命令行可用 codex --profile phase。";
+                        "命令行 0.134.0 及以上可用 codex --profile phase。";
                 }
                 catch (Exception error)
                 {
