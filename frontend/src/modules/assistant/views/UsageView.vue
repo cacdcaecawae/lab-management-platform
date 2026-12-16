@@ -3,10 +3,12 @@ import { ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
+import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { assistant, type Member } from '../api'
 
 const month = ref(dayjs().format('YYYY-MM'))
+const auth = useAuthStore()
 const members = ref<Member[]>([])
 const loading = ref(false)
 const saving = ref(false)
@@ -59,6 +61,7 @@ async function save() {
     <PageToolbar :foldable="false">
       <el-date-picker v-model="month" type="month" format="YYYY 年 M 月" value-format="YYYY-MM" :clearable="false" aria-label="用量月份" />
       <span class="unit">网页对话 · 用量单位为 token，缓存已计入输入</span>
+      <el-button v-if="auth.showModule('codex') && $router.hasRoute('codex')" @click="$router.push({ name: 'codex' })">本地 Codex 用量</el-button>
     </PageToolbar>
     <el-table :data="members" empty-text="暂无成员">
       <el-table-column label="成员" prop="name" min-width="108" />

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, Delete, Download, MagicStick, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, Delete, Download, MagicStick, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
@@ -105,6 +105,8 @@ function suggest(text: string) {
           </template>
         </el-dropdown>
         <span class="grow" />
+        <IconButton v-if="!phone && auth.showModule('codex') && $router.hasRoute('codex')" :icon="Monitor"
+                    label="本地 Codex" :disabled="locked" @click="$router.push({ name: 'codex' })" />
         <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
         <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
       </div>

@@ -20,6 +20,7 @@ export const useAuthStore = defineStore('auth', () => {
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
   function showModule(name: string) {
+    if (name === 'codex') return !!(user.value && 'codex_enabled' in user.value && user.value.codex_enabled)
     if (name === 'ai' || name === 'ai-usage') return aiEnabled.value && (name === 'ai' || isAdvisor.value)
     return !focused.value || (user.value?.ai_mode === 'ai-reports' && name === 'reports')
   }

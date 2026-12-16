@@ -60,6 +60,9 @@ describe('route guard', () => {
     expect(router.currentRoute.value.name).toBe('password')
     const auth = useAuthStore()
     auth.user = { ...student, ai_mode: 'ai' }
+    expect(auth.showModule('codex')).toBe(false)
+    Object.assign(auth.user, { codex_enabled: true })
+    expect(auth.showModule('codex')).toBe(true)
     for (const path of ['/projects', '/reports/new', '/ai/usage']) {
       await router.push(path)
       expect(router.currentRoute.value.name).toBe('ai')
