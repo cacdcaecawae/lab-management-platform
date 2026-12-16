@@ -63,15 +63,20 @@ namespace PhaseCodex
             }
             data.site = "https://phase.invalid/";
             var system = Path.Combine(root, "system.toml");
-            Install.CheckSystemConfig(system);
+            Install.CheckOtherConfig(system);
             foreach (var setting in new[] { "[model_providers.phase]\nenv_key = 'OTHER'", "profiles.phase = {}" })
             {
                 File.WriteAllText(system, setting);
-                Refused(() => Install.CheckSystemConfig(system));
+                Refused(() => Install.CheckOtherConfig(system));
                 Check(File.ReadAllText(system) == setting, "changed system config");
             }
             File.WriteAllText(system, "[model_providers.personal]");
-            Install.CheckSystemConfig(system);
+            Install.CheckOtherConfig(system);
+            var work = Path.Combine(home, "work.config.toml");
+            File.WriteAllText(work, "[model_providers.phase]\nenv_key='WORK'");
+            Refused(install);
+            Check(File.ReadAllText(work).Contains("'WORK'"), "changed named profile");
+            File.WriteAllText(work, "model_provider='personal'");
             var longName = new string('x', Math.Max(1, 214 - home.Length));
             var longFile = Path.Combine(home, longName);
             if (longFile.Length == 215)
@@ -105,6 +110,7 @@ namespace PhaseCodex
                 "[model_providers]\nphase.name = \"existing\"",
                 "model_providers = { phase = { name = \"existing\" } }",
                 "[profiles]\n'phase'.model = \"other\"",
+                "profile = \"phase\"",
                 "[model_providers]\n\"ph\\u0061se\".name = \"existing\"",
                 "model_providers = { other = { name = \"my model\" } }",
                 "this is not valid TOML"
@@ -135,6 +141,17 @@ namespace PhaseCodex
             Check(staged && !Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories).Any(),
                 "missing preflight data or leaked staging files");
             Check(File.ReadAllText(config) == before && !File.Exists(profile), "changed files on failure");
+            FileStream held = null;
+            try
+            {
+                Refused(() => Install.Apply(home, folder, binary, data, () => {
+                    var temp = Directory.GetFiles(folder, Install.ProgramName + ".*.tmp").Single();
+                    held = File.Open(temp, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                    throw new InvalidDataException("activation failed");
+                }));
+                Check(held != null && !Directory.GetFiles(home, "*.tmp").Any(), "locked stage blocked cleanup");
+            }
+            finally { if (held != null) held.Dispose(); }
             install();
             var after = File.ReadAllText(config);
             Check(after.StartsWith(before) && after.Contains("phase.invalid/codex/v1"), "changed original provider");

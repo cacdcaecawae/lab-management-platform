@@ -88,9 +88,15 @@ namespace PhaseCodex
         public void DiscardStage()
         {
             if (staged == null) return;
-            var temp = staged.Name;
-            staged.Dispose();
-            File.Delete(temp);
+            // An external reader may deny deletion. Preserve the activation error and clean the other files.
+            try
+            {
+                var temp = staged.Name;
+                staged.Dispose();
+                File.Delete(temp);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         public void Write(byte[] expected, byte[] value)
@@ -220,20 +226,22 @@ namespace PhaseCodex
             return table.TryGetValue(key, out value) && expected.Equals(value);
         }
 
-        public static void CheckSystemConfig(string path)
+        public static void CheckOtherConfig(string path, MethodInfo parser = null)
         {
             // Codex merges provider tables across config layers, including conflicting credentials.
             try
             {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidDataException("其他 Codex 配置使用了链接，请检查后手动配置。未激活。");
                 using (var file = File.OpenRead(path))
                 using (var reader = new StreamReader(file, Utf8, false))
                 {
                     if (file.Length > 4 * 1024 * 1024)
-                        throw new InvalidDataException("系统 Codex 配置超过 4 MiB，请手动配置。未激活。");
-                    var config = Parse(EmbeddedParser(), reader.ReadToEnd());
+                        throw new InvalidDataException("其他 Codex 配置超过 4 MiB，请手动配置。未激活。");
+                    var config = Parse(parser ?? EmbeddedParser(), reader.ReadToEnd());
                     if (Section(config, "model_providers").ContainsKey("phase") ||
                         Section(config, "profiles").ContainsKey("phase"))
-                        throw new InvalidDataException("系统 Codex 配置中已有同名设置。请联系管理员，未激活。");
+                        throw new InvalidDataException("其他 Codex 配置已有同名设置，请核对 " + Path.GetFileName(path) + "。未激活。");
                 }
             }
             catch (FileNotFoundException) { }
@@ -247,9 +255,14 @@ namespace PhaseCodex
             if (command.Any(char.IsControl) || command.Contains("\""))
                 throw new InvalidDataException("无法使用当前的配置助手路径。");
             var parser = EmbeddedParser();
+            foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(config.Path), "*.config.toml"))
+                if (!Path.GetFileName(path).Equals("phase.config.toml", StringComparison.OrdinalIgnoreCase))
+                    CheckOtherConfig(path, parser);
             var parsed = Parse(parser, original);
+            if (Matches(parsed, "profile", "phase") || Section(parsed, "profiles").ContainsKey("phase"))
+                throw new InvalidDataException("请先迁移 config.toml 中旧版 Phase 的 profile 或 profiles 设置。未激活。");
             var installed = Section(parsed, "model_providers").ContainsKey("phase");
-            if (Section(parsed, "profiles").ContainsKey("phase") || (installed && !original.Contains(Marker + " begin")))
+            if (installed && !original.Contains(Marker + " begin"))
                 throw new InvalidDataException("已有同名配置或 Phase 配置被改动。请先检查 .codex/config.toml，未激活。");
             if (!installed)
             {
