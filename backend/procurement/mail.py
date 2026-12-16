@@ -11,9 +11,9 @@ from .models import PurchaseRequest, Reimbursement
 S = PurchaseRequest.Status
 
 
-def mail_users(users, subject, body):
+def mail_users(users, subject, body, link):
     recipients = sorted({u.email for u in users if u.is_active and u.email})
-    mail.send_quietly(subject, body, recipients, "采购通知")
+    mail.send_quietly(subject, body, recipients, "采购通知", link=link)
 
 
 def notify(purchase_id, comment=""):
@@ -26,7 +26,7 @@ def notify(purchase_id, comment=""):
     if tag:
         reviewers = User.objects.filter(group_id=owner.group_id, **{tag: True}).exclude(pk=owner.pk)
         stage = "初审" if tag == "is_manager" else "终审"
-        mail_users(reviewers, f"[采购待{stage}] {purchase.code}", f"{head}\n\n请登录 Phase，在“我的审批”中处理。")
+        mail_users(reviewers, f"[采购待{stage}] {purchase.code}", f"{head}\n\n请登录 Phase，在“我的审批”中处理。", "/purchases/reviews")
         return
     subject, body = {
         S.DRAFT: ("退回修改", f"审批意见：{comment}\n\n请修改后重新提交。"),
@@ -34,7 +34,7 @@ def notify(purchase_id, comment=""):
         S.ARRIVED: ("已到货", "管理员已登记到货。"),
     }.get(purchase.status, (None, None))
     if subject:
-        mail_users([owner], f"[采购{subject}] {purchase.code}", f"{head}\n\n{body}")
+        mail_users([owner], f"[采购{subject}] {purchase.code}", f"{head}\n\n{body}", f"/purchases/{purchase.pk}")
 
 
 def finance_reminder(group):

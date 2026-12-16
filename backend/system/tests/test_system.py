@@ -125,7 +125,7 @@ def test_test_mail(api, ops, settings, mailoutbox):
 
     # sent with the saved settings even while mail is off, so the account can be tried first
     assert test().data == {"to": "ops@example.edu"}
-    assert mailoutbox[0].to == ["ops@example.edu"] and mailoutbox[0].from_email == "lab@example.edu"
+    assert mailoutbox[0].to == ["ops@example.edu"] and mailoutbox[0].from_email == "Phase <lab@example.edu>"
 
     settings.EMAIL_BACKEND = f"{__name__}.RefusingBackend"
     r = test()

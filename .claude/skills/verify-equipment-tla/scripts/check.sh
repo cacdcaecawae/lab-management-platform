@@ -8,7 +8,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SKILL=$(cd "$HERE/.." && pwd)
 REPO=$(cd "$SKILL/../../.." && pwd)
 
-SYNC=1e551ca009935a04dcba44c4e4ffe4301ea62b1d   # last commit at which the model was confirmed to describe the covered code
+SYNC=73a4083718f0d58f297681e06545ce5a71ab7f3b   # last commit at which the model was confirmed to describe the covered code
 COVERED=(
   backend/equipment/views.py
   backend/equipment/serializers.py

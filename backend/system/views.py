@@ -67,7 +67,7 @@ class MailTestView(APIView):
         to = data.validated_data["to"]
         body = "这是 Phase 发出的测试邮件。收到这封邮件，说明邮件设置可以正常使用。"
         try:
-            mail.send("[Phase] 测试邮件", body, [to], test=True)
+            mail.send("[Phase] 测试邮件", body, [to], test=True, link="/")  # the button shows that SITE_URL is right
         except Exception as exc:
             raise MailFailed(f"发送失败：{mail.describe(exc)}") from exc
         return Response({"to": to})

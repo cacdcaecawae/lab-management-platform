@@ -121,7 +121,7 @@ class RegisterEmailCodeView(APIView):
             f"验证码：{mailed}\n\n"
             f"{email_codes.TTL // 60} 分钟内有效，用于在 Phase 申请加入{group.name}。\n不是你本人操作的话，不用理会这封邮件。"
         )
-        if not mail.send_quietly("[Phase] 注册验证码", body, [email], "注册验证码"):
+        if not mail.send_quietly("[Phase] 注册验证码", body, [email], "注册验证码", highlight=mailed):
             # Nothing arrived: the address may ask again at once, and a code it already has stays good.
             raise MailFailed("验证码邮件没有发出去，请稍后再试，或联系课题组管理员")
         email_codes.keep(email, mailed)
