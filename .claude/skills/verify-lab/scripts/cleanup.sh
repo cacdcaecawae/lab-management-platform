@@ -27,17 +27,23 @@ elif compgen -G "$STATE/*.winpid" >/dev/null; then
   exit 1
 fi
 
-# Check all three before stopping any. Recheck immediately before each stop.
-for action in check stop; do
-  for pair in chrome:$CHROME_PORT vite:$VITE_PORT backend:$BACKEND_PORT; do
-    name=${pair%%:*}
-    owner=$(port_owner "${pair##*:}")
-    verify_process "$name" "$owner" "$action" || { echo "Cannot verify $name. Cleanup aborted." >&2; exit 1; }
+# Another checkout may have acquired all three ports after our migration failed.
+if [[ -f "$STATE/preparing" ]]; then
+  [[ $(cat "$STATE/preparing") == "$VERIFY_RUN" ]] || exit 1
+  if compgen -G "$STATE/*.winpid" >/dev/null || compgen -G "$STATE/*.port-pid" >/dev/null; then exit 1; fi
+else
+  # Check all three before stopping any. Recheck immediately before each stop.
+  for action in check stop; do
+    for pair in chrome:$CHROME_PORT vite:$VITE_PORT backend:$BACKEND_PORT; do
+      name=${pair%%:*}
+      owner=$(port_owner "${pair##*:}")
+      verify_process "$name" "$owner" "$action" || { echo "Cannot verify $name. Cleanup aborted." >&2; exit 1; }
+    done
   done
-done
-for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
-  [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
-done
+  for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
+    [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
+  done
+fi
 if [[ -f "$STATE/database.json" ]]; then
   verify_database drop >/dev/null
   echo "dropped database $POSTGRES_DB"

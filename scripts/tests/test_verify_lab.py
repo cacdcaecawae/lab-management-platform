@@ -68,6 +68,18 @@ class CleanupTests(unittest.TestCase):
             self.assertFalse(state.exists())
             self.assertFalse(state.with_suffix(".finished").exists())
 
+            # Another checkout owns the ports after this run failed during preparation.
+            with (scripts / "env.sh").open("a", newline="\n") as env:
+                env.write("\nport_owner() { echo 1; }\n")
+            state.mkdir()
+            (state / "run").write_text(RUN + "\n", newline="\n")
+            refused = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertNotEqual(refused.returncode, 0)
+            (state / "preparing").write_text(RUN + "\n", newline="\n")
+            clean = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertEqual(clean.returncode, 0, clean.stderr)
+            self.assertFalse(state.exists())
+
 
 class VerificationDatabaseTests(unittest.TestCase):
     def setUp(self):

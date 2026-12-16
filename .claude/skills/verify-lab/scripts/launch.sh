@@ -29,6 +29,7 @@ lock_run
 mkdir "$STATE" || { echo "Existing run state. No instance started. Do not run cleanup." >&2; exit 1; }
 echo "$run" >"$STATE/run"
 load_run
+echo "$VERIFY_RUN" >"$STATE/preparing"
 echo "Cleanup for this run only: bash .claude/skills/verify-lab/scripts/cleanup.sh $VERIFY_RUN"
 mkdir "$STATE/data" "$STATE/files"
 
@@ -81,6 +82,7 @@ PY_W=$(cd "$(dirname "$PY")" && pwd -W)/$(basename "$PY")
 PY_W=${PY_W//\//\\}   # cmd.exe needs backslashes
 
 echo "== Django :$BACKEND_PORT"
+rm "$STATE/preparing"
 spawn backend "$REPO_W/backend" cmd.exe \
   "/c $PY_W manage.py runserver 127.0.0.1:$BACKEND_PORT --noreload > var\\verify\\backend.log 2>&1"
 wait_for backend "$BACKEND_PORT" "http://127.0.0.1:$BACKEND_PORT/api/auth/csrf/"
