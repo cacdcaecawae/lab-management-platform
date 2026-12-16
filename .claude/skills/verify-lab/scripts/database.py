@@ -13,19 +13,35 @@ if not re.fullmatch("[0-9a-f]{16}", run) or (state / "run").read_text().strip() 
 name = "lab_verify_" + run
 marker = state / "database.json"
 action = os.environ["VERIFY_ACTION"]
-target = [str(connection.settings_dict[k]) for k in ("HOST", "PORT", "USER")]
+target = [name, *(str(connection.settings_dict[k]) for k in ("HOST", "PORT", "USER"))]
+
+
+def record(oid, phase):
+    temp = marker.with_suffix(".tmp")
+    temp.write_text(json.dumps([*target, oid, phase]), encoding="utf-8")
+    temp.replace(marker)
+
+
 with connection.cursor() as cursor:
     if action == "create":
+        if marker.exists():
+            raise SystemExit("Verification database state already exists")
+        record(None, "creating")
         cursor.execute(f'CREATE DATABASE "{name}"')
     cursor.execute("SELECT oid FROM pg_database WHERE datname = %s", [name])
     row = cursor.fetchone()
-    if not row:
-        raise SystemExit("Verification database not found on this server")
-    identity = [name, *target, row[0]]
-    if action == "create":
-        marker.write_text(json.dumps(identity), encoding="utf-8")
-    elif json.loads(marker.read_text(encoding="utf-8")) != identity:
-        raise SystemExit("This is not the database created by this run. Check the original DB settings.")
+    saved = json.loads(marker.read_text(encoding="utf-8"))
+    if action == "create" and row:
+        record(row[0], "ready")
+    elif saved[:4] != target:
+        raise SystemExit("Check the original verification DB settings.")
+    elif not row:
+        if action not in ("cleanup", "drop") or saved[-1] not in ("creating", "dropping"):
+            raise SystemExit("Verification database not found on this server")
+    elif saved[4] != row[0]:
+        raise SystemExit("Cannot verify database ownership. Keep the run state and check its OID.")
     elif action == "drop":
+        record(row[0], "dropping")
         cursor.execute(f'DROP DATABASE "{name}"')
-        marker.unlink()
+    elif action == "check" and saved[-1] == "dropping":
+        raise SystemExit("Cleanup already started")

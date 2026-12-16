@@ -2,10 +2,9 @@
 # Usage: bash .claude/skills/verify-lab/scripts/cleanup.sh <run id printed by launch.sh>
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
-lock_run
 [[ $# == 1 && $1 =~ ^[0-9a-f]{16}$ ]] || { echo "Expected this launch's run id. Nothing changed." >&2; exit 1; }
-[[ ! -L "$STATE" && ! -L "$STATE.finished" ]] || exit 1
-[[ ! -e "$STATE" || "$(cd "$STATE" && pwd -P)" == "$(cd "$REPO" && pwd -P)/backend/var/verify" ]] || exit 1
+check_state_path
+lock_run
 
 remove_files() {
   [[ $(cat "$STATE.finished") == "$1" ]] || exit 1
@@ -22,7 +21,7 @@ load_run
 [[ $1 == "$VERIFY_RUN" ]] || { echo "Wrong run id. Nothing changed." >&2; exit 1; }
 
 if [[ -f "$STATE/database.json" ]]; then
-  verify_database check >/dev/null
+  verify_database cleanup >/dev/null
 elif compgen -G "$STATE/*.winpid" >/dev/null; then
   echo "Missing database identity. Nothing changed." >&2
   exit 1

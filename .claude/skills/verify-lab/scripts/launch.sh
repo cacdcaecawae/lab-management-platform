@@ -21,6 +21,7 @@ for port in $BACKEND_PORT $VITE_PORT $CHROME_PORT; do
   fi
 done
 
+check_state_path
 run=$("$PY" -c 'import secrets; print(secrets.token_hex(8))' | tr -d '\r')
 mkdir -p "$EVIDENCE"
 lock_run

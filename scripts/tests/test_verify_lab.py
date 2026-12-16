@@ -1,4 +1,5 @@
 """Verification cleanup must never operate on a shared database or someone else's run."""
+import json
 import os
 import runpy
 import shutil
@@ -15,11 +16,33 @@ RUN = "abcdef0123456789"
 
 class CleanupTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
+    def test_redirected_var_is_rejected_before_writing(self):
+        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        with tempfile.TemporaryDirectory() as root:
+            scripts = Path(root) / ".claude/skills/verify-lab/scripts"
+            scripts.mkdir(parents=True)
+            shutil.copy(SCRIPT.parent / "env.sh", scripts)
+            target = Path(root) / "other"
+            target.mkdir()
+            link = Path(root) / "backend/var"
+            link.parent.mkdir()
+            subprocess.run(["cmd.exe", "/c", "mklink", "/J", link, target], capture_output=True, check=True)
+            try:
+                result = subprocess.run([bash, "-c", "source env.sh && check_state_path"], cwd=scripts,
+                                        env=dict(os.environ, PYTHON=sys.executable), capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"resolves outside", result.stderr)
+                self.assertEqual(list(target.iterdir()), [])
+            finally:
+                link.rmdir()
+
+    @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_cleanup_with_current_id_cannot_enter_another_cleanup(self):
         bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
         with tempfile.TemporaryDirectory() as root:
             scripts = Path(root) / ".claude/skills/verify-lab/scripts"
             scripts.mkdir(parents=True)
+            self.enterContext(patch.dict(os.environ, {"PYTHON": sys.executable}))
             for name in ("cleanup.sh", "env.sh"):
                 shutil.copy(SCRIPT.parent / name, scripts)
             state = Path(root) / "backend/var/verify"
@@ -69,7 +92,36 @@ class VerificationDatabaseTests(unittest.TestCase):
         self.run_script("check")
         self.run_script("drop")
         self.cursor.execute.assert_called_with(f'DROP DATABASE "lab_verify_{RUN}"')
-        self.assertFalse((self.state / "database.json").exists())
+        self.cursor.fetchone.return_value = None
+        self.run_script("cleanup")
+        self.run_script("drop")
+        self.assertEqual(sum("DROP" in c.args[0] for c in self.cursor.execute.call_args_list), 1)
+        with self.assertRaises(SystemExit):
+            self.run_script("check")
+        self.cursor.fetchone.return_value = (999,)
+        with self.assertRaises(SystemExit):
+            self.run_script("drop")
+
+    def test_unknown_create_result_preserves_state_and_never_drops_an_unverified_database(self):
+        self.cursor.fetchone.side_effect = ConnectionError
+        with self.assertRaises(ConnectionError):
+            self.run_script("create")
+        self.cursor.fetchone.side_effect = None
+        with self.assertRaises(SystemExit):
+            self.run_script("cleanup")
+        with self.assertRaises(SystemExit):
+            self.run_script("drop")
+        self.assertEqual(json.loads((self.state / "database.json").read_text())[-1], "creating")
+        self.cursor.fetchone.return_value = None
+        self.run_script("cleanup")
+        self.run_script("drop")
+        self.assertFalse(any("DROP" in c.args[0] for c in self.cursor.execute.call_args_list))
+
+    def test_missing_ready_database_does_not_count_as_completed_cleanup(self):
+        self.run_script("create")
+        self.cursor.fetchone.return_value = None
+        with self.assertRaises(SystemExit):
+            self.run_script("cleanup")
 
     def test_failed_launch_changed_database_and_stale_run_never_drop(self):
         with self.assertRaises(FileNotFoundError):

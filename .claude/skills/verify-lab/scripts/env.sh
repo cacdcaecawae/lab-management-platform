@@ -18,7 +18,15 @@ REPO_W=$(cd "$REPO" && pwd -W)
 STATE_W="$REPO_W/backend/var/verify"
 EVIDENCE_W="$REPO_W/backend/var/verify-evidence"
 
-# Read by Django settings (real env vars win over .env) and by Vite.
+check_state_path() {
+  [[ ! -L "$STATE" && ! -L "$STATE.finished" ]] || return 1
+  "$PY" -c 'import sys
+from pathlib import Path
+path = Path(sys.argv[1]).resolve()
+if path != Path(sys.argv[2]).resolve() / "backend/var/verify":
+    sys.exit("Verification directory resolves outside this checkout. Nothing changed.")' "$STATE_W" "$REPO_W"
+}
+
 lock_run() {
   mkdir "$STATE.lock" 2>/dev/null || { echo "Verification state is busy. Nothing changed." >&2; return 1; }
   trap 'rmdir -- "$STATE.lock"' EXIT
