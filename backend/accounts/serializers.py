@@ -16,6 +16,12 @@ class UserBriefSerializer(serializers.ModelSerializer):
         fields = ["id", "name"]
 
 
+class EmailCodeSerializer(serializers.Serializer):
+    """The address a registration code is mailed to."""
+
+    email = serializers.EmailField(max_length=254)
+
+
 class MeSerializer(serializers.ModelSerializer):
     group = serializers.SerializerMethodField()
     is_supervisor = serializers.BooleanField(read_only=True)

@@ -1,5 +1,6 @@
 """Students register through their group's link and wait, inactive, until a manager of that group approves them."""
 
+import re
 import threading
 
 import pytest
@@ -7,9 +8,11 @@ from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import Collector
 from rest_framework.test import APIClient
 
+from accounts import email_codes
 from accounts.member_serializers import RegisterSerializer
 from accounts.models import User
 from accounts.views import PENDING_LIMIT
+from conftest import enable_mail
 from core.models import Notification
 
 pytestmark = pytest.mark.django_db
@@ -272,3 +275,65 @@ def test_a_link_closed_during_a_registration_lets_nothing_in_after_it(api, manag
     workers[0].join(15)
     assert not workers[0].is_alive() and api(manager).get(SIGNUP).data == before
     assert (r.status_code == 201) != seen["closed_first"], (r.status_code, seen)
+
+
+# --- the address is checked with a mailed code while mail is on ---------------------------------------------------
+
+EMAIL_CODE = "/api/auth/register/email-code/"
+
+
+def ask_code(code, email="new@example.edu"):
+    return APIClient().post(EMAIL_CODE, {"code": code, "email": email}, format="json", **ADDRESS)
+
+
+def test_without_mail_an_application_needs_no_code(api, manager, mailoutbox):
+    code = open_link(api, manager)
+    assert APIClient().get("/api/auth/register/").data == {"verify_email": False}
+    assert ask_code(code).status_code == 409 and not mailoutbox
+    assert register(code).status_code == 201
+
+
+def test_with_mail_on_an_application_carries_the_code_mailed_to_its_address(api, manager, mailoutbox):
+    code = open_link(api, manager)
+    enable_mail()
+    assert APIClient().get("/api/auth/register/").data == {"verify_email": True}
+    # Only with the group's link, so that nobody can make the site mail strangers.
+    assert ask_code("nope").status_code == 400 and ask_code(code, "not an address").status_code == 400 and not mailoutbox
+    assert ask_code(code).status_code == 204
+    [message] = mailoutbox
+    assert message.to == ["new@example.edu"] and message.subject == "[Phase] 注册验证码" and manager.group.name in message.body
+    sent = re.search(r"\d{6}", message.body).group()
+    again = ask_code(code, "New@Example.edu ")  # the same mailbox: one a minute
+    assert again.status_code == 429 and "秒后再试" in again.data["message"] and len(mailoutbox) == 1
+
+    other = "000000" if sent != "000000" else "111111"
+    for _ in range(email_codes.TRIES):  # without the link nobody uses up the guesses of somebody's code
+        assert register("nope", email_code=other).data["errors"] == {"code": "注册链接已失效，请向课题组管理员要新的链接"}
+    missing, wrong = register(code), register(code, email_code=other)
+    assert missing.status_code == wrong.status_code == 400
+    assert missing.data["errors"] == wrong.data["errors"] == {"email_code": ["验证码不对或已过期，请重新获取"]}
+    assert register(code, email="", email_code=sent).data["errors"] == {"email": ["请填写邮箱"]}
+    assert register(code, email="other@example.edu", email_code=sent).status_code == 400  # the code is that address's
+    assert not User.objects.filter(username="s_new").exists()
+    assert register(code, email_code=sent).status_code == 201
+    assert User.objects.get(username="s_new").email == "new@example.edu"
+    assert register(code, username="s_twice", email_code=sent).status_code == 400  # used
+
+
+def test_a_code_guessed_wrong_too_often_is_void_and_a_failed_mail_can_be_asked_again(api, manager, mailoutbox, monkeypatch):
+    code = open_link(api, manager)
+    enable_mail()
+    assert ask_code(code).status_code == 204
+    sent = re.search(r"\d{6}", mailoutbox[0].body).group()
+    for _ in range(email_codes.TRIES):
+        assert register(code, email_code="000000" if sent != "000000" else "111111").status_code == 400
+    assert register(code, email_code=sent).status_code == 400  # the wrong guesses stayed counted
+
+    def refuse(*args, **kwargs):
+        raise OSError("smtp down")
+
+    monkeypatch.setattr("core.mail.send", refuse)
+    failed = ask_code(code, "late@example.edu")
+    assert failed.status_code == 502 and failed.data["code"] == "mail_failed"
+    monkeypatch.undo()
+    assert ask_code(code, "late@example.edu").status_code == 204  # at once: nothing was sent the first time

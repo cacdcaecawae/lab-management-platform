@@ -101,6 +101,7 @@ bash .claude/skills/verify-lab/scripts/cleanup.sh
 | `scripts/cleanup.sh` | 清理 |
 | `scripts/seed.py` | 种子数据，由 launch.sh 调用；只允许在 `lab_verify` 上运行 |
 | `scripts/env.sh` | 端口、路径等公共设置，被其他脚本 source |
+| `scripts/smtp-sink.py` | 本机收件箱（`127.0.0.1:2526`），验证要发邮件的功能时自己另开一个终端运行，收到的信存在 `backend/var/verify/mail/` |
 
 依赖：Git Bash；Python `/d/anaconda/conda/envs/lab-platform/python.exe`（可用环境变量 `PYTHON` 覆盖）；`frontend/` 已执行过 `npm ci`；Chrome（可用 `CHROME_W` 覆盖其 Windows 路径）；PowerShell（launch.sh 用它在后台启动进程）。
 

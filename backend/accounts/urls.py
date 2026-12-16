@@ -10,4 +10,5 @@ urlpatterns = [
     path("me/avatar/", views.AvatarView.as_view()),
     path("password/", views.PasswordChangeView.as_view()),
     path("register/", views.RegisterView.as_view()),
+    path("register/email-code/", views.RegisterEmailCodeView.as_view()),
 ]

@@ -63,7 +63,9 @@
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
 | POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
-| POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, password}` → 201。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
+| GET | `/api/auth/register/` | 匿名。`{verify_email}`：站点的邮件启用时为 `true`，申请要带邮箱和验证码。不计入注册的限速 |
+| POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |
+| POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, email_code?, password}` → 201。站点的邮件启用时 `email` 必填（否则 400 `errors.email`），`email_code` 是发到这个邮箱的验证码，没带、不对、过期或已用过都是 400（`errors.email_code`），同一个验证码猜错 5 次作废；邮件没启用时两者照旧不要求。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
 
 `Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url}`（`is_supervisor`：导师或管理员）（`is_superuser`：运维账号；`avatar_url`：本人头像，每次上传都会变，没有头像为 `null`）
 

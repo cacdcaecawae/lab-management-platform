@@ -7,7 +7,7 @@ import { ApiError } from '@/api/client'
 
 const query: { code?: string } = {}
 vi.mock('vue-router', () => ({ useRoute: () => ({ query }) }))
-vi.mock('@/api/auth', () => ({ authApi: { csrf: vi.fn(), register: vi.fn() } }))
+vi.mock('@/api/auth', () => ({ authApi: { csrf: vi.fn(), register: vi.fn(), registration: vi.fn(), emailCode: vi.fn() } }))
 
 function show(code?: string) {
   query.code = code
@@ -22,7 +22,10 @@ async function fill(wrapper: ReturnType<typeof show>, password = 'Signup-2026!',
 }
 
 describe('RegisterView', () => {
-  beforeEach(() => vi.clearAllMocks())
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(authApi.registration).mockResolvedValue({ verify_email: false }) // the site's mail is off
+  })
 
   it('without a link explains where registration starts', () => {
     const wrapper = show()
@@ -69,6 +72,48 @@ describe('RegisterView', () => {
     await flushPromises()
     expect(authApi.register).toHaveBeenCalledOnce()
     expect(wrapper.text()).toContain('已提交')
+    wrapper.unmount()
+  })
+
+  it('with mail on asks for the code mailed to the address and sends it with the application', async () => {
+    vi.mocked(authApi.registration).mockResolvedValue({ verify_email: true })
+    vi.mocked(authApi.emailCode).mockResolvedValue(undefined)
+    vi.mocked(authApi.register).mockResolvedValue(undefined)
+    const wrapper = show('abc123def456')
+    await flushPromises()
+    const inputs = () => wrapper.findAll('input')
+    const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
+    expect(inputs()).toHaveLength(6) // the code's field joined the five
+    await inputs()[2].setValue('new@example.edu')
+    await button('发送验证码')!.trigger('click')
+    await flushPromises()
+    expect(authApi.emailCode).toHaveBeenCalledWith({ code: 'abc123def456', email: 'new@example.edu' })
+    expect(button('60 秒后可重发')!.attributes('disabled')).toBe('') // the server holds the address for a minute
+    await inputs()[2].setValue('corrected@example.edu') // another address: no hold
+    expect(button('发送验证码')!.attributes('disabled')).toBeUndefined()
+    const values = ['2026001', '新同学', 'new@example.edu', '123456', 'Signup-2026!', 'Signup-2026!']
+    for (const [i, value] of values.entries()) await inputs()[i].setValue(value)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(authApi.register).toHaveBeenCalledWith({
+      code: 'abc123def456', username: '2026001', name: '新同学', email: 'new@example.edu', email_code: '123456', password: 'Signup-2026!',
+    })
+    wrapper.unmount()
+  })
+
+  it('shows the code field when the server asks for a code the page did not know about', async () => {
+    vi.mocked(authApi.registration).mockRejectedValue(new TypeError('offline'))
+    vi.mocked(authApi.emailCode).mockRejectedValue(new ApiError(429, { code: 'throttled', message: '刚给这个邮箱发过验证码，请 41 秒后再试' }))
+    vi.mocked(authApi.register).mockRejectedValueOnce(
+      new ApiError(400, { code: 'validation_error', message: '提交的数据有误', errors: { email_code: ['验证码不对或已过期，请重新获取'] } }),
+    )
+    const wrapper = show('abc123def456')
+    await fill(wrapper)
+    expect(wrapper.findAll('input')).toHaveLength(6)
+    expect(wrapper.text()).toContain('验证码不对或已过期')
+    await wrapper.findAll('button').find((b) => b.text() === '发送验证码')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('请 41 秒后再试') // what the server said, and no countdown of the page's own
     wrapper.unmount()
   })
 
