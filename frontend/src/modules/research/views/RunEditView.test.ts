@@ -159,6 +159,26 @@ it('treats a result folder another record holds the same way (runs from before r
   expect(await asks('删除记录')).toBe('确定删除这条记录？脚本文件与 RUN-2026-0004 共用，结果文件与 RUN-2026-0009、周报 共用，会保留。')
 })
 
+it('takes no save or submit while the delete question is being prepared', async () => {
+  let answer: ((body: unknown) => void) | null = null
+  let held = false
+  const nobody = { experiments: [], runs: [], reports: [] }
+  const { wrapper, fetchMock, confirm } = await open(copy, (url) =>
+    url === '/api/datasets/50/references/' && held ? new Promise((resolve) => { answer = resolve }) : undefined)
+  const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)!
+  held = true
+  await button('删除记录').trigger('click')
+  await flushPromises()
+  expect([button('提交').attributes('disabled'), button('保存草稿').attributes('disabled')]).toEqual(['', ''])
+  await button('提交').trigger('click') // submitted now, the question would be about a locked record
+  answer!(nobody)
+  await flushPromises()
+  expect(fetchMock.mock.calls.some(([url]) => url.includes('/submit/'))).toBe(false)
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(button('提交').attributes('disabled')).toBeUndefined()
+  wrapper.unmount()
+})
+
 it('says the plain thing for a run holding its scripts alone, and promises nothing when that is not known', async () => {
   const alone = await open(copy, (url) =>
     url === '/api/datasets/50/references/' ? { experiments: [], runs: [{ ...source, id: 5 }], reports: [] }

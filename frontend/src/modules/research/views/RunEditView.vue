@@ -225,7 +225,13 @@ async function removeDraft() {
   // The server deletes the folders this run alone holds: one another record holds stays. Asked again now: the other
   // record may have been deleted in another tab since the page opened, and then its files go with this run.
   const here = route.fullPath
-  const folders: [string, string | null][] = [['脚本', await scriptsAlsoIn()], ['结果', await resultsAlsoIn()]]
+  let folders: [string, string | null][]
+  saving.value = true // no save or submit while this is asked: the question is about the draft as it is now
+  try {
+    folders = [['脚本', await scriptsAlsoIn()], ['结果', await resultsAlsoIn()]]
+  } finally {
+    saving.value = false
+  }
   // Meanwhile the owner left for another page (the question would open over that one) or began an upload.
   if (route.fullPath !== here || filesBusy.value) return
   const kept = folders.filter(([, others]) => others).map(([files, others]) => `${files}文件与 ${others} 共用`)

@@ -39,20 +39,21 @@ def files_read(reader, dataset_ids):
     """{dataset id: {(name, sha256, size)}}: the files `reader` reads in each dataset now. Every file of a dataset they
     read as its owner or as an advisor; of the others the files of the versions shared with them
     (queries.shared_versions), so that the numbers a project member is shown (file count, size, current version,
-    "changed") tell nothing of files they cannot open. Two queries, and three more when some are read through a
-    project, however many datasets; the files nobody is shown are not fetched."""
+    "changed") tell nothing of files they cannot open. Two queries, and four more when some are read through a
+    project, however many datasets; a file is fetched once, and not at all when the reader is not shown it."""
     files = {pk: set() for pk in dataset_ids}
     whole = [pk for pk, private in Dataset.objects.filter(pk__in=list(files)).values_list("pk", private_flag(reader)) if private]
-    for dataset_id, *file in DataFile.objects.filter(dataset_id__in=whole).values_list("dataset_id", "name", "sha256", "size"):
-        files[dataset_id].add(tuple(file))
+    read = [DataFile.objects.filter(dataset_id__in=whole)]
     partly = set(files) - set(whole)
     if partly:
         shared = versions_shared_with(reader, partly)
-        rows = DataFile.objects.filter(dataset_id__in=partly, snapshots__digest__in=set().union(*shared.values()))
-        columns = ("dataset_id", "name", "sha256", "size", "snapshots__digest")
-        for dataset_id, name, sha256, size, digest in rows.values_list(*columns):
-            if digest in shared[dataset_id]:  # the same code can be another dataset's version too
-                files[dataset_id].add((name, sha256, size))
+        snapshots = DatasetSnapshot.objects.filter(dataset_id__in=partly, digest__in=set().union(*shared.values()))
+        # by pairs: the same code can be another dataset's version too
+        ids = [pk for pk, dataset_id, digest in snapshots.values_list("pk", "dataset_id", "digest") if digest in shared[dataset_id]]
+        read.append(DataFile.objects.filter(snapshots__in=ids).distinct())  # once, though in several of the versions
+    for rows in read:
+        for dataset_id, *file in rows.values_list("dataset_id", "name", "sha256", "size"):
+            files[dataset_id].add(tuple(file))
     return files
 
 
