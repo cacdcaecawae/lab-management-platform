@@ -11,9 +11,11 @@ import { EQUIPMENT_STATUSES, STATUS, mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import { suggest } from '@/api/suggestions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
+import { useAuthStore } from '@/stores/auth'
 import FormDialog from '@/components/FormDialog.vue'
 
 const visible = defineModel<boolean>({ required: true })
+const auth = useAuthStore()
 // initial: a new device from an arrived purchase request (its 登记为设备 button): the name and the request preset
 const props = defineProps<{ equipment?: Equipment | null; initial?: { name: string; purchase: PurchaseRef } }>()
 // stale: the status changed since the form opened; the dialog closed and the page should reload.
@@ -47,10 +49,10 @@ watch(visible, async (v) => {
   }, !e && props.initial && { name: props.initial.name, purchase_id: props.initial.purchase.id })
   opened = { ...form }
   errors.clear()
-  arrived.search()
+  if (auth.showModule('purchases')) arrived.search()
   if (optionsLoaded) return
   try {
-    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
+    members.value = await loadOptions(membersApi.options({ is_active: true, page_size: 100 }))
     optionsLoaded = true
   } catch (e) {
     showError(e)
@@ -68,6 +70,7 @@ async function save() {
     return
   }
   const body = Object.fromEntries(keys.map((k) => [k, value(k)])) as Partial<EquipmentWrite>
+  if (!auth.showModule('purchases')) delete body.purchase_id
   saving.value = true
   try {
     const saved = e
@@ -117,7 +120,7 @@ async function save() {
       <el-form-item label="下次校准日期" :error="errors.fe('calibration_due')">
         <el-date-picker v-model="form.calibration_due" type="date" value-format="YYYY-MM-DD" />
       </el-form-item>
-      <el-form-item label="采购申请（已到货）" :error="errors.fe('purchase_id')" class="span-all">
+      <el-form-item v-if="auth.showModule('purchases')" label="采购申请（已到货）" :error="errors.fe('purchase_id')" class="span-all">
         <el-select v-model="form.purchase_id" filterable remote :remote-method="arrived.search" :loading="arrived.loading.value" clearable placeholder="可不选，可搜编号、用途">
           <el-option v-for="p in purchaseOptions" :key="p.id" :label="p.purpose ? `${p.code} ${p.purpose}` : p.code" :value="p.id" />
         </el-select>

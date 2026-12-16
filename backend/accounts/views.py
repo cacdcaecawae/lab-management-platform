@@ -7,12 +7,13 @@ from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, Throttled, ValidationError
+from rest_framework.generics import ListAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from core import mail
+from core import mail, modules
 from core.exceptions import Conflict, MailFailed
 from core.files import checked_upload, delete_name_on_commit, download
 from core.notifications import notify
@@ -21,9 +22,26 @@ from . import email_codes
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
-from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, PasswordChangeSerializer
+from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, PasswordChangeSerializer, UserBriefSerializer
 
 PENDING_LIMIT = 30  # per group: a leaked link cannot bury the managers in applications
+
+
+class MemberOptions(ListAPIView):
+    """Name selectors in enabled forms never need the member directory's contact details."""
+    module_key = None
+    serializer_class = UserBriefSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        enabled = self.request.modules
+        if not (enabled & {"members", "projects", "meetings", "equipment", "specimens", "achievements"}
+                or user.is_advisor and enabled & {"reports", "research"}
+                or user.is_supervisor and "inventory" in enabled
+                or (user.is_manager or user.is_approver) and "procurement" in enabled):
+            raise PermissionDenied("此功能已关闭", code="module_disabled")
+        rows = User.objects.filter(group_id=user.group_id, pending=False).order_by("id")
+        return rows.filter(is_active=True) if self.request.query_params.get("is_active") == "true" else rows
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -106,7 +124,7 @@ class RegisterEmailCodeView(APIView):
     def post(self, request):
         code = request.data.get("code") if isinstance(request.data, dict) else None
         group = ResearchGroup.objects.filter(signup_code=code).first() if isinstance(code, str) and code else None
-        if group is None:
+        if group is None or "members" not in modules.for_group(group.pk, modules.selection()):
             raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
         data = EmailCodeSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -141,6 +159,9 @@ class RegisterView(APIView):
 
     def get(self, request):
         """What the registration page needs before its form: whether the address is checked with a mailed code."""
+        selected = modules.selection()
+        if selected is not None and "members" not in selected:
+            return Response({"verify_email": False, "open": False})
         return Response({"verify_email": mail.enabled()})
 
     def post(self, request):
@@ -156,7 +177,7 @@ class RegisterView(APIView):
             # One application at a time per group, for the cap. Checked before the form, so without a valid link
             # nobody can probe which student numbers exist.
             group = ResearchGroup.objects.select_for_update().filter(signup_code=code).first() if isinstance(code, str) and code else None
-            if group is None:
+            if group is None or "members" not in modules.for_group(group.pk, modules.selection()):
                 raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
             data = RegisterSerializer(data=request.data)
             data.is_valid(raise_exception=True)

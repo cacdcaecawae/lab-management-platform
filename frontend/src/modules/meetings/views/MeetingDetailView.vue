@@ -28,7 +28,7 @@ const loadError = ref('')
 const editing = ref(false)
 const saving = ref(false)
 const historyOpen = ref(false)
-const members = useOptions(() => membersApi.list({ is_active: true, page_size: 100 }))
+const members = useOptions(() => membersApi.options({ is_active: true, page_size: 100 }))
 // Former members stay selectable on the meeting they were part of.
 const memberOptions = computed(() =>
   mergeById(members.value, [

@@ -15,6 +15,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import AttachmentList from '@/components/AttachmentList.vue'
+import ReportLinks from '../components/ReportLinks.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { Clock } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
@@ -44,7 +45,7 @@ const historyOpen = ref(false)
 const nextPendingId = ref<number | null>(null)
 
 const weekFromQuery = typeof route.query.week_start === 'string' ? route.query.week_start : ''
-const form = reactive<ReportWrite>({
+const form = reactive<Required<ReportWrite>>({
   week_start: weekFromQuery || mondayOf(),
   goals: '',
   done: '',
@@ -76,8 +77,9 @@ const revisionNote = computed(() => feedback.value.find((f) => f.verdict === 'ne
 // Links are limited to the report owner's own records (the lists also hold teammates' shared ones); whoever can edit
 // is the owner.
 const mine = (search: string) => ({ owner: auth.user?.id, search, page_size: 20 })
-const experiments = useRemoteOptions<ExperimentBrief>((search) => experimentsApi.list(mine(search)))
-const runs = useRemoteOptions<RunBrief>((search) => runsApi.list(mine(search)))
+const research = () => auth.showModule('experiments', 'experiment-edit')
+const experiments = useRemoteOptions<ExperimentBrief>((search) => experimentsApi.list(mine(search)), research)
+const runs = useRemoteOptions<RunBrief>((search) => runsApi.list(mine(search)), research)
 const brought = ref<WeekRecords>({ experiments: [], runs: [] }) // labels for what 一键带入本周记录 ticked
 const experimentOptions = computed(() =>
   experiments.options([...form.experiment_ids, ...(record.value?.experiments ?? []), ...brought.value.experiments]),
@@ -159,7 +161,7 @@ async function bringWeekRecords() {
   bringing.value = true
   try {
     const found = await reportsApi.weekRecords(week)
-    if (form.week_start !== week) return
+    if (form.week_start !== week || !research()) return
     brought.value = found
     const before = form.experiment_ids.length + form.run_ids.length
     const add = (ids: number[], more: { id: number }[]) => [...new Set([...ids, ...more.map((x) => x.id)])]
@@ -179,7 +181,9 @@ async function save(): Promise<WeeklyReport | null> {
   saving.value = true
   try {
     const source = router.currentRoute?.value
-    const r = record.value ? await reportsApi.update(record.value.id, form) : await reportsApi.create(form)
+    const { week_start, goals, done, findings, next_plan } = form
+    const body = research() ? form : { week_start, goals, done, findings, next_plan }
+    const r = record.value ? await reportsApi.update(record.value.id, body) : await reportsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this report instead of creating another one.
     if (!record.value && source) void replaceSavedEditor(router, source, { name: 'report-edit', params: { id: r.id } })
@@ -371,22 +375,22 @@ if (route.params.id) load(Number(route.params.id))
         <el-form-item v-for="s in SECTIONS" :key="s.key" :label="s.label" :error="errors.fe(s.key)">
           <el-input v-model="form[s.key]" type="textarea" :autosize="{ minRows: 4 }" />
         </el-form-item>
-        <el-form-item label="关联实验与原始数据" :error="errors.fe('experiment_ids')">
+        <el-form-item v-if="research()" label="关联实验与原始数据" :error="errors.fe('experiment_ids')">
           <el-select v-model="form.experiment_ids" multiple filterable remote :remote-method="experiments.search" :loading="experiments.loading.value" placeholder="选择自己的实验与原始数据">
             <el-option v-for="x in experimentOptions" :key="x.id" :label="`${x.code} ${x.title}`" :value="x.id" />
           </el-select>
         </el-form-item>
-        <el-form-item label="关联数据处理" :error="errors.fe('run_ids')">
+        <el-form-item v-if="research()" label="关联数据处理" :error="errors.fe('run_ids')">
           <el-select v-model="form.run_ids" multiple filterable remote :remote-method="runs.search" :loading="runs.loading.value" placeholder="选择自己的数据处理记录">
             <el-option v-for="x in runOptions" :key="x.id" :label="`${x.code} ${x.title}`" :value="x.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="record?.datasets.length" label="关联数据集">
+        <el-form-item v-if="research() && record?.datasets.length" label="关联数据集">
           <div class="links">
             <RouterLink v-for="x in record.datasets" :key="x.id" :to="{ name: 'dataset-detail', params: { id: x.id } }">{{ x.code }} {{ x.name }}</RouterLink>
           </div>
         </el-form-item>
-        <el-button :loading="bringing" @click="bringWeekRecords">一键带入本周记录</el-button>
+        <el-button v-if="research()" :loading="bringing" @click="bringWeekRecords">一键带入本周记录</el-button>
       </el-form>
 
       <template v-else-if="record">
@@ -395,26 +399,11 @@ if (route.params.id) load(Number(route.params.id))
           <h4>{{ s.label }}</h4>
           <pre class="pre">{{ record[s.key] || '（未填写）' }}</pre>
         </section>
-        <section class="section">
-          <h4>关联记录</h4>
-          <div class="links">
-            <RouterLink v-for="x in record.experiments" :key="`e${x.id}`" :to="{ name: 'experiment-edit', params: { id: x.id } }">
-              实验 {{ x.code }} {{ x.title }}
-            </RouterLink>
-            <RouterLink
-              v-for="x in record.datasets"
-              :key="`d${x.id}`"
-              :to="{ name: 'dataset-detail', params: { id: x.id }, query: x.version ? { version: x.version } : {} }"
-            >
-              数据 {{ x.code }} {{ x.name }}{{ x.version ? ` @ ${x.version.slice(0, 12)}` : '' }}{{ x.changed ? '（提交后有新增）' : '' }}
-            </RouterLink>
-            <RouterLink v-for="x in record.runs" :key="`r${x.id}`" :to="{ name: 'run-edit', params: { id: x.id } }">
-              处理 {{ x.code }} {{ x.title }}
-            </RouterLink>
-            <span v-if="!record.experiments.length && !record.datasets.length && !record.runs.length" class="muted">无</span>
-          </div>
-        </section>
       </template>
+      <section v-if="record && (!editable || (!research() && (record.experiments.length || record.datasets.length || record.runs.length)))" class="section">
+        <h4>关联记录</h4>
+        <div class="links"><ReportLinks :report="record" /></div>
+      </section>
     </el-card>
 
     <el-card v-if="record && (editable || record.files.length)" class="card" header="附图与附件">

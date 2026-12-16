@@ -5,7 +5,7 @@ from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
-from core.permissions import is_supervisor, scope_group
+from core.permissions import is_supervisor, scope_group, scope_reference
 from projects.serializers import GroupMemberField, GroupProjectField, ProjectBriefSerializer
 
 from .models import Defect, Specimen, SpecimenLoan
@@ -26,7 +26,7 @@ class GroupSpecimenField(serializers.PrimaryKeyRelatedField):
     """A specimen id from the requesting user's research group."""
 
     def get_queryset(self):
-        return scope_group(Specimen.objects.all(), self.context["request"].user)
+        return scope_reference(Specimen.objects.all(), self.context["request"])
 
 
 class DefectSerializer(serializers.ModelSerializer):

@@ -192,6 +192,8 @@ class WeeklyReportViewSet(viewsets.ModelViewSet):
     def week_records(self, request):
         """The requester's own experiments and processing runs created or submitted in that week (Monday to Sunday,
         local dates): what 一键带入本周记录 ticks."""
+        if "research" not in request.modules:
+            raise PermissionDenied("科研记录已关闭", code="module_disabled")
         query = ReportQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
         start = query.validated_data.get("week_start", current_week_start())

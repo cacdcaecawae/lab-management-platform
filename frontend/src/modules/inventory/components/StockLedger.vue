@@ -27,8 +27,8 @@ const dates = computed({
 const { items, count, page, pageSize, loading } = usePagedList(consumablesApi.ledger, filters)
 const catalog = useRemoteOptions((search) => consumablesApi.list({ search, page_size: 20 }))
 const consumables = computed(() => catalog.options([filters.consumable || null]))
-const members = auth.isSupervisor ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
-const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
+const members = auth.isSupervisor ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
+const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
 const KINDS = ['in', 'out', 'return', 'adjust'] as const
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
 </script>
@@ -47,7 +47,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     <el-select v-if="auth.isSupervisor" v-model="filters.handler" placeholder="全部经手人" aria-label="经手人" clearable filterable>
       <el-option v-for="m in members" :key="m.id" :label="m.name" :value="m.id" />
     </el-select>
-    <el-select v-model="filters.project" placeholder="全部项目" aria-label="项目" clearable filterable>
+    <el-select v-if="auth.showModule('projects')" v-model="filters.project" placeholder="全部项目" aria-label="项目" clearable filterable>
       <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
     </el-select>
     <el-date-picker v-model="dates" type="daterange" :single-panel="phone" value-format="YYYY-MM-DD" start-placeholder="日期从" end-placeholder="到" />

@@ -130,6 +130,7 @@ class OpsStorageView(APIView):
 
 class GroupStorageView(APIView):
     permission_classes = [IsActiveMember, IsSupervisor]
+    module_key = "research"
 
     def get(self, request):
         raw = scope_group(DataFile.objects.exclude(file=""), request.user, group_field="dataset__owner__group").order_by()

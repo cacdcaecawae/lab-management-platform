@@ -13,13 +13,13 @@ import StatusTag from '@/components/StatusTag.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 
 const auth = useAuthStore()
-const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
-const members = auth.isAdvisor ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
+const members = auth.isAdvisor ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
 // ?status= and ?owner= come from the workbench (实验 / 处理记录未提交), ?project= from a project's 资产.
 // Injected: the page also mounts alone in tests.
 const query = inject(routeLocationKey, undefined)?.query ?? {}
 const filters = reactive({
-  project: (Number(query.project) || '') as number | '',
+  project: (auth.showModule('projects') && Number(query.project) || '') as number | '',
   owner: (Number(query.owner) || '') as number | '',
   status: query.status === 'draft' || query.status === 'submitted' ? query.status : '',
   search: '',
@@ -37,7 +37,7 @@ const { items, count, page, pageSize, loading, sort } = usePagedList(experiments
   <el-card class="card">
     <PageToolbar>
       <el-input v-model="keyword" placeholder="搜索名称" clearable @change="filters.search = keyword" />
-      <el-select v-model="filters.project" aria-label="项目" placeholder="全部项目" clearable filterable>
+      <el-select v-if="auth.showModule('projects')" v-model="filters.project" aria-label="项目" placeholder="全部项目" clearable filterable>
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>
       <el-select v-if="auth.isAdvisor" v-model="filters.owner" aria-label="操作人" placeholder="全部成员" clearable filterable>

@@ -54,7 +54,7 @@ function showAll() {
   return router.replace({ query, hash: route.hash })
 }
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(achievementsApi.list, filters)
-const members = useOptions(() => membersApi.list({ page_size: 100 })) // former members too: they stay authors
+const members = useOptions(() => membersApi.options({ page_size: 100 })) // former members too: they stay authors
 const exporting = ref(false)
 const exportController = new AbortController()
 onBeforeUnmount(() => exportController.abort())

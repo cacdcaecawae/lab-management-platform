@@ -15,7 +15,7 @@ const preparePhotoMock = vi.hoisted(() => vi.fn<(file: File) => Promise<File>>()
 vi.mock('../api', () => ({ bookingsApi: bookingsMock, equipmentApi: equipmentMock }))
 vi.mock('@/modules/projects/api', () => ({ projectsApi: { list: () => Promise.resolve({ results: [] }) } }))
 vi.mock('@/utils/image', () => ({ preparePhoto: preparePhotoMock }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 2, name: '学生甲' }, isManager: false }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ showModule: () => true, user: { id: 2, name: '学生甲' }, isManager: false }) }))
 const route = reactive({ query: {} as Record<string, string> })
 const replace = vi.fn()
 vi.mock('vue-router', () => ({

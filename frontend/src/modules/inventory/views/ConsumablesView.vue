@@ -41,7 +41,7 @@ const expiry = (d: string) => {
 const keyword = useLiveSearch(filters)
 // 耗材 / 流水 (?tab=ledger; ?project= from a project's 资产 filters the ledger)
 const tab = ref(route?.query.tab === 'ledger' ? 'ledger' : 'items')
-const ledgerProject = Number(route?.query.project) || ''
+const ledgerProject = auth.showModule('projects') && Number(route?.query.project) || ''
 watch(tab, (t) => void router?.replace({
   query: {
     tab: t === 'ledger' ? 'ledger' : undefined,
@@ -63,10 +63,10 @@ function showAll() {
   return router.replace({ query, hash: route.hash })
 }
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(consumablesApi.list, filters)
-const projects = useOptions(() => projectsApi.list({ status: 'active', page_size: 100 }))
+const projects = useOptions(() => projectsApi.list({ status: 'active', page_size: 100 }), () => auth.showModule('projects'))
 // Stock-in (managers only) may name the arrived purchase request it came from.
 const arrived = useRemoteOptions<PurchaseRef & { purpose: string }>((search) =>
-  auth.isManager ? purchasesApi.list({ status: 'arrived', search, page_size: 20 }) : Promise.resolve({ count: 0, next: null, previous: null, results: [] }),
+  purchasesApi.list({ status: 'arrived', search, page_size: 20 }), () => auth.isManager && auth.showModule('purchases'),
 )
 
 // ---- item create / edit (managers) ----
@@ -159,7 +159,7 @@ function resetCounted() {
 const orderMore = (c: Consumable) =>
   router?.push({ name: 'purchase-new', query: { name: c.name, spec: c.spec, quantity: Math.max(1, c.safety_stock * 2 - c.stock) } })
 // 入库到耗材: both the banner and the form use the verified request, even beyond the first page of options.
-const purchase = computed(() => auth.isManager ? route?.query.purchase : undefined)
+const purchase = computed(() => auth.isManager && auth.showModule('purchases') ? route?.query.purchase : undefined)
 const stockFor = ref<(PurchaseRef & { purpose: string }) | null>(null)
 const purchaseError = ref('')
 const retry = ref(0)
@@ -220,12 +220,12 @@ async function saveTxn() {
   saving.value = true
   try {
     const quantity = txnForm.kind === 'adjust' ? diff.value : txnForm.quantity
-    const purchase_id = txnForm.kind === 'in' ? (txnForm.purchase_id ?? null) : null
+    const purchase_id = auth.showModule('purchases') && txnForm.kind === 'in' ? (txnForm.purchase_id ?? null) : null
     const stock_version_seen = txnForm.kind === 'adjust' ? c.stock_version : undefined
     const batch = !c.tracks_batches ? {} : txnForm.kind === 'in'
       ? { batch_no: txnForm.batch_no, expires_on: txnForm.expires_on || undefined }
       : { batch_id: txnForm.batch_id ?? undefined }
-    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind: txnForm.kind, quantity, project_id: txnForm.project_id, purchase_id, note: txnForm.note })
+    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind: txnForm.kind, quantity, project_id: auth.showModule('projects') ? txnForm.project_id : null, purchase_id, note: txnForm.note })
     ElMessage.success(`已登记${TXN_KIND_LABELS[txnForm.kind]}`)
     txnOpen.value = false
     load()
@@ -443,12 +443,12 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
       <el-form-item v-else :label="`数量（${txnTarget.unit}）`" :error="txnErrors.fe('quantity')" required>
         <el-input-number v-model="txnForm.quantity" :min="1" controls-position="right" />
       </el-form-item>
-      <el-form-item v-if="txnForm.kind === 'out' || txnForm.kind === 'return'" label="项目" :error="txnErrors.fe('project_id')">
+      <el-form-item v-if="auth.showModule('projects') && (txnForm.kind === 'out' || txnForm.kind === 'return')" label="项目" :error="txnErrors.fe('project_id')">
         <el-select v-model="txnForm.project_id" filterable clearable placeholder="可不选">
           <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
       </el-form-item>
-      <el-form-item v-if="txnForm.kind === 'in'" label="采购申请（已到货）" :error="txnErrors.fe('purchase_id')">
+      <el-form-item v-if="auth.showModule('purchases') && txnForm.kind === 'in'" label="采购申请（已到货）" :error="txnErrors.fe('purchase_id')">
         <el-select v-model="txnForm.purchase_id" filterable remote :remote-method="arrived.search" :loading="arrived.loading.value" clearable placeholder="可不选，可搜编号、用途">
           <el-option v-for="p in arrived.options([txnForm.purchase_id, stockFor])" :key="p.id" :label="`${p.code} ${p.purpose}`" :value="p.id" />
         </el-select>

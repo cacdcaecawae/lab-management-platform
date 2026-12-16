@@ -12,14 +12,15 @@ import { errorMessage } from '@/utils/errors'
 // The project's 资产: the latest 10 of each kind of record that names this project, each from its own module's list
 // (the same scopes as there). Each block loads and fails on its own.
 // shortcut: no 成果归档 block until achievements can name a project (#58 P6-3); then list them here by ?project=.
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; enabled: string[] }>()
 
 interface Line { key: number; to?: RouteLocationRaw; code?: string; text: string; hint?: string }
 interface Block { title: string; count: number; lines: Line[]; error: string; loading: boolean; all?: RouteLocationRaw }
 const SHOW = 10
 const q = { project: props.projectId, page_size: SHOW }
 
-function block<T>(title: string, fetch: () => Promise<Page<T>>, line: (row: T) => Line, all?: RouteLocationRaw): Block {
+function block<T>(page: string, title: string, fetch: () => Promise<Page<T>>, line: (row: T) => Line, all?: RouteLocationRaw) {
+  if (!props.enabled.includes(page)) return
   const b = reactive<Block>({ title, count: 0, lines: [], error: '', loading: true, all })
   fetch().then(
     (page) => Object.assign(b, { count: page.count, lines: page.results.map(line) }),
@@ -29,25 +30,25 @@ function block<T>(title: string, fetch: () => Promise<Page<T>>, line: (row: T) =
 }
 
 const blocks = [
-  block('实验与原始数据', () => experimentsApi.list(q), (x) => ({
+  block('experiments', '实验与原始数据', () => experimentsApi.list(q), (x) => ({
     key: x.id, to: { name: 'experiment-edit', params: { id: x.id } }, code: x.code, text: x.title, hint: `${x.owner.name} · ${x.date}`,
   }), { name: 'experiments', query: { project: props.projectId } }),
-  block('数据处理', () => runsApi.list(q), (r) => ({
+  block('experiments', '数据处理', () => runsApi.list(q), (r) => ({
     key: r.id, to: { name: 'run-edit', params: { id: r.id } }, code: r.code, text: r.title, hint: r.owner.name,
   }), { name: 'runs', query: { project: props.projectId } }),
-  block('设备预约', () => bookingsApi.page(q), (b) => ({
+  block('bookings', '设备预约', () => bookingsApi.page(q), (b) => ({
     key: b.id, to: { name: 'bookings', query: { booking: b.id } }, code: b.equipment.code, text: b.equipment.name,
     hint: `${b.user.name} · ${formatPeriod(b.start_at, b.end_at)}`,
   }), { name: 'bookings', query: { view: 'list', project: props.projectId } }),
-  block('试件借用', () => specimensApi.allLoans(q), (l) => ({
+  block('specimens', '试件借用', () => specimensApi.allLoans(q), (l) => ({
     key: l.id, to: { name: 'specimen-detail', params: { id: l.specimen.id } }, code: l.specimen.code, text: l.specimen.name,
     hint: `${l.borrower.name} · ${l.returned_at ? `已归还 ${formatTime(l.returned_at)}` : '借用中'}`,
   })),
-  block('耗材出入库', () => consumablesApi.ledger(q), (t) => ({
+  block('consumables', '耗材出入库', () => consumablesApi.ledger(q), (t) => ({
     key: t.id, text: `${t.consumable.name} ${TXN_KIND_LABELS[t.kind] ?? t.kind} ${t.quantity > 0 ? '+' : ''}${t.quantity} ${t.consumable.unit}`,
     hint: `${t.handler.name} · ${formatTime(t.created_at)}`,
   }), { name: 'consumables', query: { tab: 'ledger', project: props.projectId } }),
-]
+].filter(b => b !== undefined)
 </script>
 
 <template>

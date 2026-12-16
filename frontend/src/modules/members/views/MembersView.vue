@@ -176,7 +176,7 @@ async function doReset() {
       </el-select>
       <template #actions>
         <IconButton v-if="auth.isSupervisor" :icon="Download" label="导出花名册" tag="a" :href="membersApi.exportUrl(filters)" />
-        <IconButton v-if="auth.isSupervisor" :icon="PieChart" label="本组存储用量" @click="storageOpen = true" />
+        <IconButton v-if="auth.isSupervisor && auth.showModule('experiments')" :icon="PieChart" label="本组存储用量" @click="storageOpen = true" />
         <el-button v-if="isManager" type="primary" @click="openForm(null)">新建成员</el-button>
       </template>
     </PageToolbar>
@@ -313,7 +313,7 @@ async function doReset() {
     <el-alert v-for="msg in resetErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
   <el-dialog v-model="storageOpen" title="本组存储用量" width="min(720px, 95vw)" destroy-on-close>
-    <StorageUsage v-if="storageOpen" />
+    <StorageUsage v-if="storageOpen && auth.showModule('experiments')" />
   </el-dialog>
 </template>
 

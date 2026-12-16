@@ -27,6 +27,14 @@ describe('RegisterView', () => {
     vi.mocked(authApi.registration).mockResolvedValue({ verify_email: false }) // the site's mail is off
   })
 
+  it('shows a paused invitation instead of collecting an application', async () => {
+    vi.mocked(authApi.registration).mockResolvedValue({ verify_email: false, open: false })
+    const wrapper = show('invite')
+    await flushPromises()
+    expect(wrapper.text()).toContain('自助注册已暂停')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
   it('without a link explains where registration starts', () => {
     const wrapper = show()
     expect(wrapper.text()).toContain('注册要用课题组管理员发的注册链接打开')

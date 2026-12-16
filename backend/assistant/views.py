@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -15,6 +15,7 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
+from core.modules import web_configured
 from core.permissions import IsActiveMember, IsAdvisor
 
 from . import documents, gateway, ledger
@@ -36,16 +37,7 @@ def attachments(user):
     )
 
 
-def configured():
-    return bool(settings.PHASE_AI_BASE_URL and settings.PHASE_AI_API_KEY and settings.PHASE_AI_MODELS)
-
-
 class PrivateView(APIView):
-    def initial(self, request, *args, **kwargs):
-        super().initial(request, *args, **kwargs)
-        if request.user.ai_mode == "off":
-            raise NotFound()
-
     def finalize_response(self, request, response, *args, **kwargs):
         response = super().finalize_response(request, response, *args, **kwargs)
         response["Cache-Control"] = "private, no-store"
@@ -61,7 +53,7 @@ class Overview(PrivateView):
         access = own(request.user)
         totals = ledger.summary(access, ledger.month_start())
         return Response({
-            **allowance(access.first()), "configured": configured(),
+            **allowance(access.first()), "configured": web_configured(),
             "models": settings.PHASE_AI_MODELS, "search": settings.PHASE_AI_SEARCH,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,
             "usage": totals.get(request.user.pk), "drafts": FileInfo(
@@ -188,7 +180,7 @@ class GatewayUnavailable(APIException):
 
 class Send(PrivateView):
     def post(self, request):
-        if not configured():
+        if not web_configured():
             raise GatewayUnavailable()
         prompt = Prompt(data=request.data)
         prompt.is_valid(raise_exception=True)

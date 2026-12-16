@@ -9,7 +9,7 @@ const { get, update, addVersion, remove } = vi.hoisted(() => ({ get: vi.fn(), up
 const list = () => Promise.resolve({ results: [], count: 0, next: null, previous: null })
 vi.mock('../api', () => ({ docsApi: { get, update, addVersion, remove, list: () => list() } }))
 vi.mock('@/modules/equipment/api', () => ({ equipmentApi: { list: () => list() } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isManager: true }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ showModule: () => true, user: { id: 1 }, isManager: true }) }))
 const route = reactive({ query: {} as { doc?: string } })
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn(),

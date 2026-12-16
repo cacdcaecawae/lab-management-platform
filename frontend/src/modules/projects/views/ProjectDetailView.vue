@@ -26,9 +26,10 @@ const project = ref<Project | null>(null)
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
 const editing = ref(false)
 // ?tab= (the workbench links to 任务) is followed while the page stays open, and kept in the address.
-const tabOf = (tab: unknown) => (tab === 'tasks' || tab === 'milestones' || tab === 'assets' ? tab : 'progress')
+const assets = computed(() => ['experiments', 'bookings', 'specimens', 'consumables'].filter(name => auth.showModule(name)))
+const tabOf = (tab: unknown) => (tab === 'tasks' || tab === 'milestones' || (tab === 'assets' && assets.value.length) ? tab : 'progress')
 const boardTab = ref(tabOf(route.query.tab))
-watch(() => route.query.tab, (tab) => (boardTab.value = tabOf(tab)))
+watch(() => tabOf(route.query.tab), tab => (boardTab.value = tab))
 watch(boardTab, (tab) => {
   if (tab !== tabOf(route.query.tab)) void router.replace({ query: { ...route.query, tab: tab === 'progress' ? undefined : tab } })
 })
@@ -183,9 +184,9 @@ loadFiles()
         <el-tab-pane label="进展" name="progress" />
         <el-tab-pane label="任务" name="tasks" />
         <el-tab-pane label="里程碑" name="milestones" />
-        <el-tab-pane label="资产" name="assets" />
+        <el-tab-pane v-if="assets.length" label="资产" name="assets" />
       </el-tabs>
-      <ProjectAssets v-if="boardTab === 'assets'" :project-id="project.id" />
+      <ProjectAssets v-if="boardTab === 'assets'" :key="assets.join()" :project-id="project.id" :enabled="assets" />
       <ProjectBoard v-else :project="project" :session-user-id="auth.user?.id" :can-manage="canEdit" :tab="boardTab" />
       <template v-if="boardTab === 'progress'">
         <el-form v-if="canLog" label-position="top" class="log-form form-page" @submit.prevent="addLog">

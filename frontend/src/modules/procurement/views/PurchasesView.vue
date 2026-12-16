@@ -31,7 +31,7 @@ const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, sort } = usePagedList(purchasesApi.list, filters)
 // Only managers and approvers see other people's requests, so only they filter by fund and applicant.
 const funds = auth.isFinance ? useOptions(() => fundsApi.list({ page_size: 100 })) : ref([])
-const members = auth.isFinance ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const members = auth.isFinance ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
 
 watch(reviewing, (r) => {
   Object.assign(filters, { todo: r ? 1 : '', status: '', mine: '', fund: '', owner: '', returned: '', search: '' })

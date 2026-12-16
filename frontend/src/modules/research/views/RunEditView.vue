@@ -66,12 +66,15 @@ const scriptError = computed(() => errors.fe('script') || errors.fe('script_repo
 
 // No record yet only means "new" on the -new route; a failed load must not turn into a create form.
 const isNew = computed(() => !route.params.id)
-const isOwner = computed(() => !auth.focused && (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
-const editable = computed(() => isOwner.value && (!record.value || record.value.status === 'draft'))
+const mine = computed(() => record.value ? record.value.owner.id === auth.user?.id : isNew.value)
+const isOwner = computed(() => !auth.focused && mine.value)
+const myDraft = computed(() => mine.value && (!record.value || record.value.status === 'draft'))
+const editable = computed(() => !auth.focused && myDraft.value)
 const canDelete = computed(() => !!record.value && editable.value)
 // Ask before leaving with unsaved changes (fill() takes the snapshot).
 // a parameter value without a name is not in form.params yet
-const { markSaved } = useUnsavedGuard(form, () => editable.value, () => paramsEditor.value?.validate() === false)
+// Switching to a compact menu must not skip the leave prompt for an open draft.
+const { markSaved } = useUnsavedGuard(form, () => myDraft.value, () => paramsEditor.value?.validate() === false)
 const canReturn = computed(() => !auth.focused && record.value?.status === 'submitted' && auth.isAdvisor)
 const readonlyHint = computed(() => {
   const r = record.value
@@ -80,7 +83,7 @@ const readonlyHint = computed(() => {
   return `${r.owner.name} 于 ${formatTime(r.submitted_at)} 提交，记录已锁定${isOwner.value ? '；如需修改，请联系导师退回。' : '。'}`
 })
 
-const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
+const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
 const projectOptions = computed(() => mergeById<ProjectBrief>(projects.value, [record.value?.project, copiedFrom.value?.project]))
 // One's own records and the ones shared through a project; the server checks again.
 const experiments = useRemoteOptions<Experiment | CitedExperiment>((search) => experimentsApi.list({ search, page_size: 20 }))
@@ -128,7 +131,7 @@ function prefillCopy(src: ProcessingRun) {
   copiedFrom.value = src
   const own = src.owner.id === auth.user?.id
   Object.assign(form, {
-    project_id: src.project?.id ?? null,
+    project_id: auth.showModule('projects') ? src.project?.id ?? null : null,
     title: `${src.title}（复制）`,
     experiment_ids: own ? src.experiments.map((e) => e.id) : [],
     input_ids: own && src.inputs.length ? src.inputs.map((d) => d.id) : undefined, // cited before runs cited experiments
@@ -183,7 +186,9 @@ const save = singleFlight(async (): Promise<ProcessingRun | null> => {
   saving.value = true
   try {
     const source = router.currentRoute?.value
-    const r = record.value ? await runsApi.update(record.value.id, form) : await runsApi.create(form)
+    const body = { ...form }
+    if (!auth.showModule('projects')) delete body.project_id
+    const r = record.value ? await runsApi.update(record.value.id, body) : await runsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.
     if (!record.value && source) void replaceSavedEditor(router, source, { name: 'run-edit', params: { id: r.id } })
@@ -373,7 +378,10 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
     <div v-if="record || isNew" class="form-page">
       <el-form :disabled="!editable || saving" label-position="top">
         <div class="form-grid">
-          <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
+          <el-form-item v-if="!auth.showModule('projects') && record?.project" class="span-2" label="所属项目">
+            {{ record.project.name }}（提交后项目成员可见）
+          </el-form-item>
+          <el-form-item v-if="auth.showModule('projects')" class="span-2" label="项目" :error="errors.fe('project_id')">
             <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
               <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>

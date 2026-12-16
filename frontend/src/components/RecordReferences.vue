@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { DatasetReferences } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 import StatusTag from '@/components/StatusTag.vue'
 
 // The records citing a record's files (GET /api/datasets/{id}/references/), as far as the viewer may see them.
 // selfExperiment: the experiment on screen, not listed as citing its own raw data.
 const props = defineProps<{ refs: DatasetReferences; selfExperiment?: number }>()
+const auth = useAuthStore()
 
 const ROLES = { input: '引用', script: '脚本', output: '结果' } as const
 const experiments = computed(() => props.refs.experiments.filter((e) => e.id !== props.selfExperiment))
@@ -33,7 +35,8 @@ const empty = computed(() => !experiments.value.length && !props.refs.runs.lengt
     <section v-if="refs.reports.length" class="group">
       <div class="label">周报（{{ refs.reports.length }}）</div>
       <div v-for="rep in refs.reports" :key="rep.id" class="actions">
-        <RouterLink :to="{ name: 'report-edit', params: { id: rep.id } }">{{ rep.owner.name }} · {{ rep.week_start }} 这一周</RouterLink>
+        <RouterLink v-if="auth.showModule('reports')" :to="{ name: 'report-edit', params: { id: rep.id } }">{{ rep.owner.name }} · {{ rep.week_start }} 这一周</RouterLink>
+        <span v-else>{{ rep.owner.name }} · {{ rep.week_start }} 这一周</span>
         <StatusTag :status="rep.status" />
       </div>
     </section>

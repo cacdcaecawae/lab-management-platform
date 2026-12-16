@@ -11,6 +11,7 @@ export interface UserBrief {
 }
 
 export interface Me {
+  modules?: string[]
   ai_mode?: 'off' | 'full' | 'ai' | 'ai-reports'
   id: number
   username: string
@@ -258,13 +259,13 @@ export interface ExperimentPhoto {
 }
 
 export interface ExperimentWrite {
-  project_id: number | null
+  project_id?: number | null
   title: string
   date: string | null
-  equipment_item_id: number | null
+  equipment_item_id?: number | null
   equipment: string
   specimen: string
-  specimen_item_ids: number[]
+  specimen_item_ids?: number[]
   params: Record<string, unknown>
   steps: string
   anomalies: string
@@ -314,7 +315,7 @@ export interface ProcessingRun {
 }
 
 export interface RunWrite {
-  project_id: number | null
+  project_id?: number | null
   title: string
   experiment_ids: number[]
   // set on create only: a copy keeps the input datasets its source cited before runs cited experiments
@@ -383,9 +384,9 @@ export interface ReportWrite {
   done: string
   findings: string
   next_plan: string
-  experiment_ids: number[]
-  dataset_ids: number[]
-  run_ids: number[]
+  experiment_ids?: number[]
+  dataset_ids?: number[]
+  run_ids?: number[]
 }
 
 export interface FeedbackWrite {
@@ -976,7 +977,7 @@ export interface DocDetail extends Doc {
 export interface DocWrite {
   title: string
   category: DocCategory
-  equipment_id: number | null
+  equipment_id?: number | null
   tags: string[]
   description: string
 }

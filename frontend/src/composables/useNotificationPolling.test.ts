@@ -58,6 +58,21 @@ it('the notifications page reads an item before opening it, and the unread count
   host.unmount()
 })
 
+it('checks the current modules before refreshing a notification badge on return', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  const { pinia, fetch, global } = await setup()
+  const user = useAuthStore(pinia).user!
+  user.modules = ['notifications', 'reports']
+  fetch.mockResolvedValueOnce(new Response(JSON.stringify({ ...user, modules: ['reports'] })))
+  const host = mount(Host, { global })
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(['/api/auth/me/'])
+  expect(user.modules).toEqual(['reports'])
+  host.unmount()
+})
+
 it('does not poll while hidden and disposes its interval when unmounted', async () => {
   vi.useFakeTimers()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')

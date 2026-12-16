@@ -11,7 +11,7 @@ vi.mock('@/modules/inventory/api', () => ({ consumablesApi: { list: api.consumab
 vi.mock('@/modules/members/api', () => ({ membersApi: { list: api.other } }))
 vi.mock('@/modules/projects/api', () => ({ projectsApi: { list: api.other } }))
 vi.mock('@/modules/procurement/api', () => ({ purchasesApi: { list: api.other } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isManager: false }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ showModule: () => true, user: { id: 1 }, isManager: false }) }))
 
 it.each([
   ['/achievements', AchievementsView, api.achievements],

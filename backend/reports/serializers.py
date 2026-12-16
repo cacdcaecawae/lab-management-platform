@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.serializers import UserBriefSerializer
 from datasets.models import Dataset
@@ -84,6 +85,13 @@ class WeeklyReportSerializer(serializers.ModelSerializer):
 
     def datasets_shown(self, report):
         return pinned_ids(report)  # for PageOfRecords
+
+    def to_internal_value(self, data):
+        # Reject stale editors before any relation lookup. Omitting the fields keeps existing links.
+        if (isinstance(data, dict) and "research" not in self.context["request"].modules
+                and any(key in data for key in ("experiment_ids", "dataset_ids", "run_ids"))):
+            raise PermissionDenied("科研记录已关闭，请保留原有关联", code="module_disabled")
+        return super().to_internal_value(data)
 
     def to_representation(self, report):
         return add_pinned_versions(super().to_representation(report), report, ["datasets"], self.context)

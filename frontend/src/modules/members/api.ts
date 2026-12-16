@@ -1,7 +1,8 @@
 import { api, withQuery, type Page } from '@/api/client'
-import type { ListQuery, MemberCreate, MemberDetail, MemberListItem, MemberUpdate, PendingMember } from '@/api/types'
+import type { ListQuery, MemberCreate, MemberDetail, MemberListItem, MemberUpdate, PendingMember, UserBrief } from '@/api/types'
 
 export const membersApi = {
+  options: (q: ListQuery) => api.get<Page<UserBrief>>('/api/auth/member-options/', q),
   list: (q?: ListQuery) => api.get<Page<MemberListItem>>('/api/members/', q),
   create: (body: MemberCreate) => api.post<MemberDetail>('/api/members/', body),
   update: (id: number, body: MemberUpdate) => api.patch<MemberDetail>(`/api/members/${id}/`, body),

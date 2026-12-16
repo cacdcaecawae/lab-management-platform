@@ -30,11 +30,11 @@ const report: WeeklyReport = {
   updated_at: '2026-11-20T18:00:00+08:00',
 }
 
-async function mountAsSupervisor(reportStatus = 200) {
+async function mountReport(reportStatus = 200, asOwner = false) {
   const fetchMock = vi.fn((url: string, init: RequestInit) => {
     let body: unknown = { count: 0, next: null, previous: null, results: [] }
     if (url === '/api/reports/8/' && reportStatus !== 200) return Promise.resolve(new Response('oops', { status: reportStatus }))
-    if (url === '/api/reports/8/') body = report
+    if (url === '/api/reports/8/') body = asOwner ? { ...report, status: 'draft' } : report
     if (url === '/api/reports/8/feedback/') {
       const sent = JSON.parse(init.body as string)
       body = {
@@ -58,11 +58,29 @@ async function mountAsSupervisor(reportStatus = 200) {
   })
   await router.push('/r/8')
   await router.isReady()
-  useAuthStore(pinia).user = { id: 1, name: '王老师', role: 'advisor', is_supervisor: true } as Me
+  useAuthStore(pinia).user = (asOwner ? { id: 2, role: 'student', modules: ['reports'] }
+    : { id: 1, name: '王老师', role: 'advisor', is_supervisor: true }) as Me
   const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
   await flushPromises()
   return { wrapper, fetchMock }
 }
+
+it('saves report text with research off, without requesting, linking or replacing the cited records', async () => {
+  const { wrapper, fetchMock } = await mountReport(200, true)
+  expect(wrapper.text()).toContain('EX-2026-0003')
+  expect(wrapper.find('a[href*="experiment"]').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('一键带入本周记录')
+  await wrapper.get('textarea').setValue('新目标')
+  await wrapper.findAll('button').find(b => b.text() === '保存草稿')!.trigger('click')
+  await flushPromises()
+  const calls = fetchMock.mock.calls
+  expect(calls.every(([url]) => url.startsWith('/api/reports/'))).toBe(true)
+  const sent = calls.find(([, init]) => init.method === 'PATCH')![1].body
+  expect(JSON.parse(String(sent))).toEqual({
+    week_start: report.week_start, goals: '新目标', done: report.done, findings: '', next_plan: '',
+  })
+  wrapper.unmount()
+})
 
 const feedbackCalls = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter(([url]) => url === '/api/reports/8/feedback/')
 
@@ -94,21 +112,21 @@ it('carries the plan from exactly seven days earlier across New Year', async () 
 
 describe('ReportEditView loading', () => {
   it('shows the error, not an empty create form, when the report fails to load', async () => {
-    const { wrapper } = await mountAsSupervisor(500)
+    const { wrapper } = await mountReport(500)
     expect(wrapper.text()).toContain('请求失败（500）')
     expect(wrapper.find('form').exists()).toBe(false)
     expect(wrapper.text()).not.toContain('提交')
   })
 
   it('says 记录不存在或无权查看 on 404', async () => {
-    const { wrapper } = await mountAsSupervisor(404)
+    const { wrapper } = await mountReport(404)
     expect(wrapper.text()).toContain('记录不存在或无权查看')
   })
 })
 
 describe('ReportEditView feedback', () => {
   it('shows the report read-only with a feedback form', async () => {
-    const { wrapper } = await mountAsSupervisor()
+    const { wrapper } = await mountReport()
     expect(wrapper.text()).toContain('完成标定')
     expect(wrapper.text()).toContain('EX-2026-0003')
     expect(wrapper.text()).toContain('填写反馈')
@@ -117,7 +135,7 @@ describe('ReportEditView feedback', () => {
   })
 
   it('requires content for 需补充 and posts verdict + content', async () => {
-    const { wrapper, fetchMock } = await mountAsSupervisor()
+    const { wrapper, fetchMock } = await mountReport()
     await wrapper.find('input[type="radio"][value="needs_revision"]').setValue(true)
     await wrapper.find('form').trigger('submit')
     expect(feedbackCalls(fetchMock)).toHaveLength(0)

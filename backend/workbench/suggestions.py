@@ -9,6 +9,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from achievements.models import Achievement
+from core.modules import model_key
 from core.params import search_text
 from core.permissions import IsActiveMember, scope_group
 from equipment.models import Equipment
@@ -37,11 +38,14 @@ class SuggestionsView(APIView):
     """GET /api/suggestions/<field>/?search= → the most used values first, at most 20, spelled exactly as stored."""
 
     permission_classes = [IsActiveMember]
+    module_key = None
 
     def get(self, request, field):
         if field not in FIELDS:
             raise NotFound()
         source, column = FIELDS[field]
+        if model_key(source.model) not in request.modules:
+            raise NotFound(code="module_disabled")
         keyword = search_text(request.query_params)
         rows = scope_group(source.all(), request.user)
         if column == "tags":  # an array: counted here (one group's documents) rather than unnested in SQL

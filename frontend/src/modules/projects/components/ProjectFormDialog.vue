@@ -37,7 +37,7 @@ watch(visible, async (v) => {
   errors.clear()
   if (members.value.length) return
   try {
-    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
+    members.value = await loadOptions(membersApi.options({ is_active: true, page_size: 100 }))
   } catch (e) {
     showError(e)
   }

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bell, Calendar, House, Menu, MagicStick, DataAnalysis, Notebook } from '@element-plus/icons-vue'
+import { Calendar, Menu } from '@element-plus/icons-vue'
+import { useNav } from './nav'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 
@@ -11,15 +12,16 @@ const emit = defineEmits<{ menu: [] }>()
 const route = useRoute()
 const notes = useNotificationsStore()
 const auth = useAuthStore()
-const tabs = computed(() => auth.focused ? [
-  { name: 'ai', label: 'Phase AI', icon: MagicStick },
-  { name: 'ai-usage', label: 'AI 用量', icon: DataAnalysis },
-  { name: 'reports', label: '周报', icon: Notebook },
-].filter(t => auth.showModule(t.name)) : [
-  { name: 'workbench', label: '工作台', icon: House },
-  { name: 'bookings', label: '预约', icon: Calendar },
-  { name: 'notifications', label: '通知', icon: Bell },
-])
+const { modules } = useNav()
+const tabs = computed(() => {
+  const pages = modules.value.flatMap(m => m.pages.map(p => ({ ...p, icon: p.icon ?? m.icon })))
+  const order = [auth.home, 'bookings', 'notifications', 'ai', 'ai-usage', 'reports', 'codex', ...pages.map(p => p.name)]
+  return [...new Set(order)].flatMap(name => {
+    const page = pages.find(p => p.name === name)
+    if (!page || name.startsWith('system-')) return []
+    return name === 'bookings' ? [{ name, label: '预约', icon: Calendar }] : [page]
+  }).slice(0, 3)
+})
 const current = computed(() => tabs.value.find((t) => t.name === route.name)?.name ?? 'menu')
 </script>
 

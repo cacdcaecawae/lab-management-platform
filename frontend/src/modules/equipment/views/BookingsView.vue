@@ -30,7 +30,7 @@ const route = useRoute()
 const router = useRouter()
 const calendar = ref<InstanceType<typeof FullCalendar>>()
 const equipment = useOptions(() => equipmentApi.list({ page_size: 100 }))
-const projects = useOptions(() => projectsApi.list({ status: 'active', page_size: 100 }))
+const projects = useOptions(() => projectsApi.list({ status: 'active', page_size: 100 }), () => auth.showModule('projects'))
 
 // Each device keeps one colour (by its place in the list). Its bookings use it: solid for one's own, tinted for others.
 const PALETTE = ['#0071e3', '#1f7a35', '#a34a00', '#7a3fbf', '#00796b', '#b0336b', '#3f51b5', '#795548']

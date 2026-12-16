@@ -333,7 +333,9 @@ def test_the_owners_lists_pay_no_query_per_row_for_these_numbers(api, student_a,
     for _ in range(4):
         add_file(make_experiment(student_a, project).dataset)
     client = api(student_a)
-    with django_assert_max_num_queries(7):  # as research/tests/test_experiments.py counts them
+    with django_assert_max_num_queries(7 + 1) as queries:  # as research/tests/test_experiments.py counts them
         assert [row["file_count"] for row in client.get("/api/experiments/").json()["results"]] == [1, 1, 1, 1]
-    with django_assert_max_num_queries(5):  # session + user + count + page + files prefetch
+    assert sum("core_modulesettings" in q["sql"] for q in queries) == 1
+    with django_assert_max_num_queries(5 + 1) as queries:  # session + user + count + page + files prefetch
         assert [row["file_count"] for row in client.get("/api/datasets/").json()["results"]] == [1, 1, 1, 1]
+    assert sum("core_modulesettings" in q["sql"] for q in queries) == 1

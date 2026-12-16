@@ -5,6 +5,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from .models import Notification
+from .modules import PAGE_KEYS
 from .permissions import scope_group
 
 
@@ -17,6 +18,13 @@ MODULE_PATHS = {
     "money": ("/purchases", "/reimbursements", "/funds"),
     "members": ("/members",),
 }
+
+
+def matches_paths(paths):
+    matches = Q(link__in=paths)
+    for path in paths:
+        matches |= Q(link__startswith=path + "/") | Q(link__startswith=path + "?")
+    return matches
 
 
 class NotificationSerializer(serializers.ModelSerializer):
@@ -32,6 +40,10 @@ class NotificationViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         user = self.request.user
         scoped = scope_group(Notification.objects.filter(recipient=user), user)
         scoped = scoped.filter(audience_role__in=user.audiences)  # a tag taken away hides what it brought
+        hidden = [path for paths in MODULE_PATHS.values() for path in paths
+                  if PAGE_KEYS.get(path[1:], path[1:]) not in self.request.modules]
+        if hidden:
+            scoped = scoped.exclude(matches_paths(hidden))
         params = self.request.query_params
         if self.action == "list" and params.get("unread") == "1":
             scoped = scoped.filter(read_at__isnull=True)
@@ -43,10 +55,7 @@ class NotificationViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
             paths = MODULE_PATHS.get(modules[0]) if len(modules) == 1 else None
             if not paths:
                 return scoped.none()
-            matches = Q(link__in=paths)
-            for path in paths:
-                matches |= Q(link__startswith=path + "/") | Q(link__startswith=path + "?")
-            scoped = scoped.filter(matches)
+            scoped = scoped.filter(matches_paths(paths))
         return scoped
 
     @action(detail=False, url_path="unread-count")

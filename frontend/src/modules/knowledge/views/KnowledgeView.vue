@@ -26,14 +26,14 @@ const route = useRoute()
 const router = useRouter()
 
 // ?equipment=<id> comes from the equipment page ("资料"), ?doc=<id> opens one document.
-const routeEquipment = () => (Number(route.query.equipment) || '') as number | ''
+const routeEquipment = () => (auth.showModule('equipment') && Number(route.query.equipment) || '') as number | ''
 const filters = reactive({ search: '', category: '', tag: '', equipment: routeEquipment() })
 const tags = useSuggestions('doc.tags')
 // another device's 资料, or 知识库 in the menu (no device), while the page is open: the view is reused
-watch(() => route.query.equipment, () => (filters.equipment = routeEquipment()))
+watch(routeEquipment, value => (filters.equipment = value))
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(docsApi.list, filters)
-const devices = useOptions(() => equipmentApi.list({ page_size: 100 }))
+const devices = useOptions(() => equipmentApi.list({ page_size: 100 }), () => auth.showModule('equipment'))
 const previewOpen = ref(false)
 const previewTarget = ref<PreviewTarget | null>(null)
 function openPreview(file: { name: string; url: string; size?: number }) {
@@ -163,6 +163,7 @@ async function save() {
   const generation = detailGeneration
   const id = current.value?.id
   const payload = { ...form, tags: [...form.tags] }
+  if (!auth.showModule('equipment')) delete payload.equipment_id
   saving.value = true
   try {
     const saved = id ? await docsApi.update(id, changes.value) : await docsApi.create(payload)
@@ -260,7 +261,7 @@ watch(() => route.query.doc, (doc, previous) => {
       <el-select v-model="filters.category" placeholder="全部分类" aria-label="分类" clearable>
         <el-option v-for="(label, k) in DOC_CATEGORY_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
-      <el-select v-model="filters.equipment" placeholder="全部设备" aria-label="设备" clearable filterable>
+      <el-select v-if="auth.showModule('equipment')" v-model="filters.equipment" placeholder="全部设备" aria-label="设备" clearable filterable>
         <el-option v-for="d in devices" :key="d.id" :label="`${d.code} ${d.name}`" :value="d.id" />
       </el-select>
       <el-select v-model="filters.tag" placeholder="全部标签" aria-label="标签" clearable filterable remote :remote-method="tags.search">
@@ -328,7 +329,7 @@ watch(() => route.query.doc, (doc, previous) => {
           <el-option v-for="(label, k) in DOC_CATEGORY_LABELS" :key="k" :label="label" :value="k as DocCategory" />
         </el-select>
       </el-form-item>
-      <el-form-item class="span-2" label="关联设备" :error="errors.fe('equipment_id')">
+      <el-form-item v-if="auth.showModule('equipment')" class="span-2" label="关联设备" :error="errors.fe('equipment_id')">
         <el-select v-model="form.equipment_id" filterable clearable :value-on-clear="null" placeholder="可不选">
           <el-option v-for="d in deviceOptions" :key="d.id" :label="`${d.code} ${d.name}`" :value="d.id" />
         </el-select>

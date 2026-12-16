@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import { ArrowRight, Plus } from '@element-plus/icons-vue'
 import { dashboardApi } from '@/modules/workbench/api'
@@ -18,10 +18,21 @@ const todayStr = labDate(now)
 const pastDue = (item: { due_date: string | null }) => !!item.due_date && item.due_date < todayStr
 const today = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 
-dashboardApi
-  .get()
-  .then((d) => (data.value = d), showError)
-  .finally(() => (loading.value = false))
+watch(() => auth.user?.modules, async (_, __, onCleanup) => {
+  if (!auth.showModule('workbench')) return
+  let active = true
+  onCleanup(() => { active = false })
+  data.value = null
+  loading.value = true
+  try {
+    const next = await dashboardApi.get()
+    if (active) data.value = next
+  } catch (e) {
+    if (active) showError(e)
+  } finally {
+    if (active) loading.value = false
+  }
+}, { immediate: true })
 
 // One line: a link on the left; on the right a hint, a status tag or a red tag. lead: a time in front (the schedule).
 interface Row { key: string | number; to: RouteLocationRaw; code?: string; text: string; lead?: string; hint?: string; late?: boolean; status?: string; danger?: string }
@@ -77,7 +88,7 @@ const kinds = computed<Kind[]>(() => {
     rows: my.returned_purchases.map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: p.purpose, hint: '去修改' })),
   })
   // students write weekly reports, also those with the 管理员 tag (who get the supervisor block for purchases)
-  if (auth.user?.role === 'student' && !my.current_week_report) {
+  if (auth.showModule('reports') && auth.user?.role === 'student' && !my.current_week_report) {
     s.push({ type: '本周周报', count: 1, to: { name: 'reports' }, alert: true, action: { label: '写本周周报', to: { name: 'report-new' } } })
   }
   s.push(
@@ -287,7 +298,7 @@ function drag(e: PointerEvent) {
         <p class="sub">{{ today }}<template v-if="data"> · {{ summary }}</template></p>
         <p v-if="localToday !== todayStr" class="sub">期限按北京时间 {{ todayStr }} 判断</p>
       </div>
-      <el-button v-if="!auth.isAdvisor" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
+      <el-button v-if="!auth.isAdvisor && auth.showModule('experiments')" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
     </header>
 
     <!-- Left: things only you can move forward. Right: what is already booked or borrowed, to keep in mind. -->
@@ -360,7 +371,7 @@ function drag(e: PointerEvent) {
             </li>
           </ul>
         </section>
-        <p v-if="!days.length && !others.length" class="quiet">近期没有预约。</p>
+        <p v-if="!days.length && !others.length" class="quiet">近期没有安排。</p>
       </el-card>
     </div>
   </div>

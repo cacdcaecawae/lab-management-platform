@@ -11,6 +11,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from achievements.models import Achievement
+from core.modules import model_key
 from core.filters import code_lookup
 from core.permissions import IsActiveMember, is_manager, is_supervisor, scope_finance, scope_group, scope_private
 from datasets.models import DataFile, Dataset
@@ -77,6 +78,7 @@ class SearchQuery(serializers.Serializer):
 
 class SearchView(APIView):
     permission_classes = [IsActiveMember]
+    module_key = None  # Each source is checked below.
 
     def get(self, request):
         query = SearchQuery(data=request.query_params)
@@ -84,6 +86,8 @@ class SearchView(APIView):
         q = query.validated_data["q"]
         results = []
         for key, label, model, scope, link, title, fields, subtitle in MODULES:
+            if model_key(model) not in request.modules:
+                continue
             queryset = scope(model.objects.all(), request.user)
             if model is WeeklyReport:
                 queryset = queryset.alias(date_text=Cast("week_start", CharField()))

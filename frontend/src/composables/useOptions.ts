@@ -1,4 +1,4 @@
-import { ref, type Ref } from 'vue'
+import { ref, watch, type Ref } from 'vue'
 import { api, type Page } from '@/api/client'
 import { showError } from '@/utils/errors'
 
@@ -24,7 +24,7 @@ export async function loadOptions<T extends { id: number }>(first: Promise<Page<
   return rows
 }
 
-export function useDirectory<T extends { id: number }>(fetchPage: () => Promise<Page<T>>) {
+export function useDirectory<T extends { id: number }>(fetchPage: () => Promise<Page<T>>, enabled?: () => boolean) {
   const list = ref([]) as Ref<T[]>
   let latest = 0
   async function reload() {
@@ -37,10 +37,18 @@ export function useDirectory<T extends { id: number }>(fetchPage: () => Promise<
       if (mine === latest) showError(e)
     }
   }
-  reload()
+  if (enabled) {
+    watch(enabled, on => {
+      if (on) void reload()
+      else {
+        latest++
+        list.value = []
+      }
+    }, { immediate: true })
+  } else reload()
   return { list, reload }
 }
 
-export function useOptions<T extends { id: number }>(fetchPage: () => Promise<Page<T>>): Ref<T[]> {
-  return useDirectory(fetchPage).list
+export function useOptions<T extends { id: number }>(fetchPage: () => Promise<Page<T>>, enabled?: () => boolean): Ref<T[]> {
+  return useDirectory(fetchPage, enabled).list
 }

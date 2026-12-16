@@ -5,6 +5,8 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
+from core import modules
+
 
 class CodexGrant(models.Model):
     member = models.ForeignKey("accounts.User", on_delete=models.PROTECT)
@@ -45,6 +47,17 @@ class Handoff(models.Model):
     snapshot = models.TextField(blank=True)
     pending = models.TextField(blank=True)
     pending_until = models.DateTimeField(null=True)
+
+
+@receiver(post_save, sender="core.ModuleSettings")
+def end_sharing(sender, instance, raw, created, **kwargs):
+    if raw or (created and instance.enabled is None):
+        return
+    selected = modules.defaults() if instance.enabled is None else instance.enabled
+    if "codex" not in selected:
+        CodexGrant.objects.exclude(ticket_digest=None).update(ticket_digest=None, ticket_until=None)
+    if "handoff" not in selected:
+        Handoff.objects.all().delete()
 
 
 @receiver(post_save, sender="accounts.User")

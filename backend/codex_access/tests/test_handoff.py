@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from codex_access import magpie
 from codex_access.models import CodexGrant, Handoff
-from codex_access.views import digest
+from codex_access.views import PerGroup, digest
 
 BASE = "/api/codex/handoffs/"
 
@@ -41,6 +41,33 @@ def connect(owner, api):
     assert accepted.status_code == 200 and "no-store" in accepted["Cache-Control"]
     assert poll(api, path, ticket, claim=True).status_code == 403
     return path, accepted.data["token"]
+
+
+@pytest.mark.parametrize("url", [BASE, "/api/codex/setup/"])
+def test_pausing_after_permission_check_cannot_leave_a_new_ticket(owner, api, ops, monkeypatch, url):
+    initial = PerGroup.initial
+
+    def pause(view, *args, **kwargs):
+        initial(view, *args, **kwargs)
+        assert api(ops).put("/api/system/modules/", {"revision": 0, "enabled": []}, format="json").status_code == 200
+
+    monkeypatch.setattr(PerGroup, "initial", pause)
+    response = owner.post(url, {"label": "桌面", "replace": True}, format="json", secure=True)
+    assert response.status_code == 404 and response.data["code"] == "module_disabled"
+    assert not Handoff.objects.exists() and not CodexGrant.objects.get().ticket_digest
+
+
+def test_closing_handoff_ends_old_connections_without_revoking_local_access(owner, api, ops):
+    path, token = connect(owner, api)
+    client = api(ops)
+    url = "/api/system/modules/"
+    assert client.put(url, {"revision": 0, "enabled": ["codex"]}, format="json").status_code == 200
+    assert owner.get(BASE, secure=True).status_code == 404
+    assert owner.get("/api/auth/me/").data["codex_enabled"]
+    assert not Handoff.objects.exists()
+    assert client.put(url, {"revision": 1, "enabled": ["codex", "handoff"]}, format="json").status_code == 200
+    assert poll(api, path, token).status_code == 403
+    assert create(owner).status_code == 201
 
 
 def test_connector_verifies_size_and_credential_before_parsing_json(owner, api):

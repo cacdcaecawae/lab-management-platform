@@ -21,6 +21,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
+from core import modules
 from core.exceptions import Conflict
 from core.permissions import IsActiveMember, IsAdvisor
 
@@ -64,14 +65,12 @@ def check(request):
         unconfirmed_tokens__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
-    return HttpResponse(status=204 if grant and grant.member.codex_enabled else 401)
+    return HttpResponse(status=204 if grant and "codex" in modules.for_user(grant.member) else 401)
 
 
 class PerGroup(APIView):
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not request.user.codex_enabled:
-            raise NotFound()
         require_secure(request)
 
     def finalize_response(self, request, response, *args, **kwargs):
@@ -124,7 +123,7 @@ class Overview(PerGroup):
             rows.append(row)
         return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
                          "windows": windows_available(),
-                         "handoff": str(user.group_id) in settings.PHASE_CODEX_HANDOFF_GROUPS})
+                         "handoff": "handoff" in request.modules})
 
 
 def revoke(grant):
@@ -229,6 +228,11 @@ class SetLimit(PerGroup):
         return grant
 
 
+def lock_for_ticket(request, key):
+    if key not in modules.for_group(request.user.group_id, modules.lock_settings().enabled):
+        raise NotFound(code="module_disabled")
+
+
 def personal_grant(request):
     grant = CodexGrant.objects.select_for_update(of=("self",)).filter(
         member=request.user, group=request.user.group, member__group_id=F("group_id"),
@@ -254,7 +258,7 @@ def activation_grant(ticket):
         unconfirmed_tokens__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
-    if not grant or not grant.member.codex_enabled:
+    if not grant or "codex" not in modules.for_user(grant.member):
         raise PermissionDenied("激活码已失效，请重新下载")
     return grant
 
@@ -321,6 +325,7 @@ class Setup(PerGroup):
 
     @transaction.atomic
     def post(self, request):
+        lock_for_ticket(request, "codex")
         grant = personal_grant(request)
         if not magpie.configured() or not windows_available():
             raise NotFound()

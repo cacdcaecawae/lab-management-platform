@@ -1,16 +1,17 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
+import { createPinia } from 'pinia'
 import EquipmentFormDialog from './EquipmentFormDialog.vue'
 import type { Equipment } from '@/api/types'
 import { ApiError } from '@/api/client'
 
 const api = vi.hoisted(() => ({ update: vi.fn(), create: vi.fn() }))
 vi.mock('../api', () => ({ equipmentApi: { update: api.update, create: api.create } }))
-vi.mock('@/modules/members/api', () => ({ membersApi: { list: () => Promise.resolve({ results: [] }) } }))
+vi.mock('@/modules/members/api', () => ({ membersApi: { options: () => Promise.resolve({ results: [] }) } }))
 vi.mock('@/modules/procurement/api', () => ({ purchasesApi: { list: () => Promise.resolve({ results: [] }) } }))
 
-const global = { plugins: [ElementPlus] }
+const global = { plugins: [ElementPlus, createPinia()] }
 
 describe('EquipmentFormDialog', () => {
   // The custodian has left the group: not in the active-member options, still shown on the device.

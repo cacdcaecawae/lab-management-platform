@@ -70,7 +70,7 @@ async function save() {
       kind: form.kind,
       start_at: form.start?.toISOString() ?? '',
       end_at: form.end?.toISOString() ?? '',
-      project_id: form.project_id,
+      project_id: auth.showModule('projects') ? form.project_id : null,
       purpose: form.purpose,
     })
     emit('saved', saved)
@@ -111,7 +111,7 @@ async function save() {
         <el-date-picker v-model="form.end" type="datetime" format="YYYY-MM-DD HH:mm" :clearable="false" />
       </el-form-item>
     </div>
-    <el-form-item label="项目" :error="errors.fe('project_id')">
+    <el-form-item v-if="auth.showModule('projects')" label="项目" :error="errors.fe('project_id')">
       <el-select v-model="form.project_id" filterable clearable placeholder="可不选">
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>

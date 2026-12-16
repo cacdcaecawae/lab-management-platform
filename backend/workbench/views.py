@@ -7,6 +7,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from accounts.serializers import UserBriefSerializer
+from core.modules import model_key
 from core.permissions import is_advisor, is_finance, is_manager, is_supervisor, scope_finance, scope_group, scope_private
 from equipment.models import Booking, Equipment
 from equipment.queries import awaiting_report, calibration_within
@@ -39,11 +40,6 @@ def limited(queryset):
     return rows, rows[0].preview_total if rows else 0
 
 
-def preview(name, queryset, serializer):
-    rows, total = limited(queryset)
-    return {name: serializer(rows, many=True).data, f"{name}_count": total}
-
-
 def loan_preview(loan, today, include_borrower=False):
     item = {
         "loan_id": loan.pk,
@@ -59,13 +55,21 @@ def loan_preview(loan, today, include_borrower=False):
 
 class DashboardView(APIView):
     def get(self, request):
+        def visible(queryset, key=None):
+            return queryset if (key or model_key(queryset.model)) in request.modules else queryset.none()
+
+        def preview(name, queryset, serializer):
+            key = "reports" if name == "missing_reports" else None
+            rows, total = limited(visible(queryset, key))
+            return {name: serializer(rows, many=True).data, f"{name}_count": total}
+
         user = request.user
         now = timezone.now()
         today = timezone.localdate(now)
-        open_in_group = group_open_loans(user)
+        open_in_group = visible(group_open_loans(user))
         borrowed = open_in_group.filter(borrower=user).select_related("specimen").order_by(F("due_date").asc(nulls_last=True), "id")
         week_start = current_week_start()
-        mine = WeeklyReport.objects.filter(owner=user).select_related("owner")
+        mine = visible(WeeklyReport.objects.filter(owner=user)).select_related("owner")
         current = mine.filter(week_start=week_start).first()
         # scoped like the bookings page: after a move to another group the old group's devices and projects stay out of sight
         bookings = scope_group(
@@ -167,7 +171,7 @@ class DashboardView(APIView):
             }
         if is_supervisor(user):
             # the group's projects, open tasks past their due date (the board shows them in words)
-            data["overdue_tasks"] = scope_group(Task.objects.all(), user, "project__group_id").filter(
+            data["overdue_tasks"] = scope_group(visible(Task.objects.all()), user, "project__group_id").filter(
                 due_date__lt=today
             ).exclude(status=Task.Status.DONE).count()
         if is_manager(user):
@@ -186,8 +190,8 @@ class DashboardView(APIView):
                 expires_on__lte=today + timedelta(days=30),
             ).annotate(item_name=F("consumable__name")).order_by("expires_on", "id")
             overdue, overdue_count = limited(overdue)
-            calibration, calibration_count = limited(calibration)
-            expiring_batches, expiring_count = limited(expiring_batches)
+            calibration, calibration_count = limited(visible(calibration))
+            expiring_batches, expiring_count = limited(visible(expiring_batches))
             group_purchases = purchases.filter(owner__group_id=user.group_id)
             data["manager"] = {
                 **preview(

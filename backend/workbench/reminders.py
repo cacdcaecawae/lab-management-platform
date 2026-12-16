@@ -6,6 +6,7 @@ from datetime import timedelta
 from django.db.models import F
 
 from accounts.models import User
+from core import modules
 from equipment.models import Equipment
 from equipment.queries import CALIBRATION_REMINDER_DAYS, calibration_within
 from inventory.queries import batches_with_balance
@@ -16,6 +17,7 @@ from specimens.queries import open_loans, overdue_loans
 
 
 def build_digests(today, site_url):
+    selected = modules.selection()
     dates = {today + timedelta(days=days) for days in (0, 7, CALIBRATION_REMINDER_DAYS)}
     yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
     monday = today.weekday() == 0
@@ -28,7 +30,9 @@ def build_digests(today, site_url):
             managers[user.group_id].append(user.pk)
 
     def notice(recipient, title, item, path):
-        if recipient in eligible:
+        page = path.split("/")[1].split("?")[0]
+        key = modules.PAGE_KEYS.get(page, page)
+        if recipient in eligible and key in modules.for_group(eligible[recipient].group_id, selected):
             digests[recipient].append((title, f"{item}  {site_url}{path}"))
 
     overdue = overdue_loans(open_loans(), today=today).select_related("specimen", "borrower").order_by("due_date", "id")

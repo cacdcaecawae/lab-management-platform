@@ -60,6 +60,8 @@ const routes: RouteRecordRaw[] = [
 
 export const router = createRouter({ history: createWebHistory(), routes })
 
+authRequired.modulesChanged = () => void useAuthStore().refreshModules()
+
 authRequired.handler = (code) => {
   const auth = useAuthStore()
   if (code === 'password_change_required') {
@@ -96,15 +98,17 @@ router.beforeEach(async (to) => {
     const next = postAuthTarget(router, to.fullPath)
     return { name: 'password', query: next ? { next } : {} }
   }
-  if (to.name === 'codex' && !auth.user.codex_enabled) return { name: 'workbench' }
-  if (to.meta.supervisor && !auth.isSupervisor) return { name: 'workbench' }
-  if (to.meta.manager && !auth.isManager) return { name: 'workbench' }
-  if (to.meta.finance && !auth.isFinance) return { name: 'workbench' }
-  if (to.meta.superuser && !auth.isSuperuser) return { name: 'workbench' }
+  if (to.meta.supervisor && !auth.isSupervisor) return { name: auth.home }
+  if (to.meta.manager && !auth.isManager) return { name: auth.home }
+  if (to.meta.finance && !auth.isFinance) return { name: auth.home }
+  if (to.meta.superuser && !auth.isSuperuser) return { name: auth.home }
   // the ops account has no group, so every business page would only say "no group"; the password page comes first
   if (auth.isSuperuser && !auth.user.group && !to.meta.superuser && to.name !== 'password') return { name: 'system' }
-  if (!to.meta.superuser && to.name !== 'password' && !auth.showModule(String(to.meta.menu ?? to.name), String(to.name))) {
-    return { name: auth.focused ? 'ai' : 'workbench' }
+  if (to.meta.superuser || to.name === 'password' || to.name === 'not-found' || to.name === auth.home) return true
+  let menu = String(to.meta.menu ?? to.name)
+  if (to.name === 'labels') {
+    menu = to.query.type === 'specimen' ? 'specimens' : to.query.type === 'consumable' ? 'consumables' : 'equipment'
   }
+  if (!auth.showModule(menu, String(to.name))) return { name: auth.home }
   return true
 })

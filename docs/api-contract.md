@@ -63,11 +63,14 @@
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
 | POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
-| GET | `/api/auth/register/` | 匿名。`{verify_email}`：站点的邮件启用时为 `true`，申请要带邮箱和验证码。不计入注册的限速 |
+| GET | `/api/auth/register/` | 匿名。`{verify_email}` 在启用邮件时要求邮箱和验证码。关闭成员管理时返回 `{verify_email: false, open: false}`，暂停申请和验证码发送，保留原链接。不计入注册限速 |
+| GET | `/api/auth/member-options/` | 已开放表单按原角色选择成员时使用。分页，仅返回本组非待审核成员的 `{id, name}`。可传 `is_active=true` |
 | POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |
 | POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, email_code?, password}` → 201。站点的邮件启用时 `email` 必填（否则 400 `errors.email`），`email_code` 是发到这个邮箱的验证码，没带、不对、过期或已用过都是 400（`errors.email_code`），同一个验证码猜错 5 次作废；邮件没启用时两者照旧不要求。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
 
-`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url, ai_mode}`（`is_supervisor`：导师或管理员）（`is_superuser`：运维账号；`avatar_url`：本人头像，每次上传都会变，没有头像为 `null`）
+`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url, ai_mode, codex_enabled, modules}`（`is_supervisor` 为导师或管理员，`is_superuser` 为运维账号。每次上传改变 `avatar_url`，没有头像时为 `null`）
+
+`modules` 是本组有效的业务功能名数组，`codex_enabled` 与其中的 `codex` 一致。仍须逐项检查角色、对象范围与个人授权。运维保存选择后，关闭功能的业务接口返回 403 `module_disabled`，AI 接口返回 404，本地推理密钥校验返回 401。原有精简部署在未自定义时保留旧接口权限和引用详情，菜单另受 `ai_mode` 限制。
 
 `role`（基础角色）: `student` | `advisor`；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
 
@@ -321,6 +324,8 @@
 校验：`experiment_ids` 必须是请求人看得到的实验（自己的，或项目里共享给自己的已提交记录），其他 id 与不存在的一样返回 400；引用的数据集必须属于记录所有者；`script_dataset` 的 `kind` 必须是 `script`，`output_dataset` 的 `kind` 必须是 `result`。
 
 ## 周报 `/api/reports/`（Agent D）
+
+关闭科研记录时，创建和修改周报应省略 `experiment_ids`、`dataset_ids` 和 `run_ids`。已有引用继续保留。提交这些字段或读取本周科研记录会返回 403 `module_disabled`。
 
 `WeeklyReport = {id, owner: UserBrief, week_start, goals, done, findings, next_plan, experiments: [ExperimentBrief], datasets: [DatasetBrief], runs: [RunBrief], status, submitted_at, feedback: [Feedback], files: [ReportFile], created_at, updated_at}`
 `ReportFile = {id, name, size, uploaded_by: UserBrief, url, created_at}`；`url` 为 `/api/report-files/{id}/file/`
@@ -623,6 +628,16 @@
 密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。加密状态只保留最近八条操作回执。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
 
 ## 系统管理 `/api/system/`
+
+### 功能管理
+
+仅限已改初始密码的超级用户。`GET /api/system/modules/` 返回 `{revision, enabled, defaults, compact_default, modules: [{key, label, configured}]}`。`enabled` 为保存的全站选择，`null` 表示沿用 `defaults`，空数组表示关闭全部业务。`compact_default` 表示部署原本使用精简菜单。`configured` 仅描述部署配置是否齐备，不发送凭证、地址或对话内容。
+
+`PUT /api/system/modules/` 需要 CSRF，提交 `{revision, enabled}`，响应同 GET。版本过旧返回 409 `modules_changed`，应重新加载再编辑。重复、未知功能和只开手机接续未开本地 Codex 返回 400。保存是全量替换。关闭本地 Codex 使未激活的配置包失效，关闭手机接续清除临时配对。已有密钥在关闭期间暂停，原用量保留。
+
+功能名为 `ai`、`codex`、`handoff`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
+
+### 其他运维接口
 
 - `GET /storage-status/`：仅运维，返回 `{primary: "local" | "nas", nas_ready: boolean | null, disk_free, disk_low, backup, drill, attention}`。`disk_free`：上传暂存目录和附件目录所在磁盘中较小的剩余字节数（读不到为 `null`）；`disk_low`：低于 10 GB，此时上传被拒绝。`primary`、`nas_ready` 只读取当前后端所见的专用目录身份；不写文件、不暴露路径或凭据，也不表示备份成功。其他账号 403。NAS 文件操作不能完成时，可返回 503 `storage_unavailable`。
   - `backup: {last_ok, last_failure, overdue, failing}`：最近一次成功和失败的备份，每条是 `{finished_at, ok, snapshot, detail}` 或 `null`。`overdue`：从没成功过，或最近成功超过 26 小时；`failing`：最近一次失败比最近一次成功新。

@@ -7,7 +7,7 @@ from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
-from core.permissions import scope_group
+from core.permissions import scope_group, scope_reference
 from procurement.serializers import ArrivedPurchaseField, PurchaseRefSerializer
 from projects.serializers import GroupMemberField, GroupProjectField, ProjectBriefSerializer
 
@@ -34,7 +34,7 @@ class GroupEquipmentField(serializers.PrimaryKeyRelatedField):
     """An equipment id from the requesting user's research group."""
 
     def get_queryset(self):
-        return scope_group(Equipment.objects.all(), self.context["request"].user)
+        return scope_reference(Equipment.objects.all(), self.context["request"])
 
 
 class EquipmentSerializer(serializers.ModelSerializer):

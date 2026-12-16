@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
 import PageToolbar from '@/components/PageToolbar.vue'
@@ -72,6 +72,7 @@ async function load() {
   }
 }
 onMounted(load)
+watch(() => auth.showModule('handoff'), enabled => { if (enabled && !pending.value) void load() })
 
 async function copy(value: string) {
   try {
@@ -174,7 +175,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
   <div v-loading="pending" class="local">
     <el-result v-if="!pending && !own" icon="warning" title="无法加载本地 Codex">
       <template #extra>
-        <el-button @click="$router.push({ name: 'workbench' })">返回工作台</el-button>
+        <el-button v-if="auth.home !== 'codex'" @click="$router.push({ name: auth.home })">返回首页</el-button>
         <el-button type="primary" @click="load">重试</el-button>
       </template>
     </el-result>
@@ -242,7 +243,7 @@ model = "{{ models[0] }}"</pre>
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      <PhoneLink v-if="overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh" />
+      <PhoneLink v-if="auth.showModule('handoff') && overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh" />
       <el-card v-if="auth.isAdvisor" shadow="never">
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">

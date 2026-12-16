@@ -16,6 +16,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import IconButton from '@/components/IconButton.vue'
 import AttachmentList from '@/components/AttachmentList.vue'
+import ReportLinks from '../components/ReportLinks.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -41,7 +42,7 @@ const filters = reactive({
   search: '',
 })
 const keyword = useLiveSearch(filters)
-const members = auth.isAdvisor ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const members = auth.isAdvisor ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
 const { items, count, page, pageSize, loading, sort } = usePagedList(reportsApi.list, filters)
 
 const missingWeek = ref(/^\d{4}-\d{2}-\d{2}$/.test(routeWeek) && !notMonday(new Date(`${routeWeek}T00:00:00`)) ? routeWeek : mondayOf())
@@ -283,19 +284,7 @@ onBeforeUnmount(() => {
             </template>
             <div v-if="!r.goals && !r.done && !r.findings && !r.next_plan" class="muted">（暂未填写正文）</div>
             <div v-if="r.experiments.length || r.datasets.length || r.runs.length" class="digest-links">
-              <RouterLink v-for="x in r.experiments" :key="`e${x.id}`" :to="{ name: 'experiment-edit', params: { id: x.id } }">
-                实验 {{ x.code }} {{ x.title }}
-              </RouterLink>
-              <RouterLink
-                v-for="x in r.datasets"
-                :key="`d${x.id}`"
-                :to="{ name: 'dataset-detail', params: { id: x.id }, query: x.version ? { version: x.version } : {} }"
-              >
-                数据 {{ x.code }} {{ x.name }}
-              </RouterLink>
-              <RouterLink v-for="x in r.runs" :key="`r${x.id}`" :to="{ name: 'run-edit', params: { id: x.id } }">
-                处理 {{ x.code }} {{ x.title }}
-              </RouterLink>
+              <ReportLinks :report="r" />
             </div>
             <AttachmentList v-if="r.files.length" :attachments="r.files" :with-kinds="false" :can-delete="() => false" :remove="reportsApi.removeFile" />
           </article>
