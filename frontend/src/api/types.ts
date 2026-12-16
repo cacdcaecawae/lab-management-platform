@@ -96,6 +96,8 @@ export interface Registration {
   username: string
   name: string
   email: string
+  // the code mailed to `email`, while the site's mail is on (authApi.registration)
+  email_code?: string
   password: string
 }
 

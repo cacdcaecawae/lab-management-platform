@@ -6,20 +6,22 @@ from django.db import transaction
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.utils.decorators import method_decorator
 from rest_framework import status
-from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, Throttled, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from core.exceptions import Conflict
+from core import mail
+from core.exceptions import Conflict, MailFailed
 from core.files import checked_upload, delete_name_on_commit, download
 from core.notifications import notify
 
+from . import email_codes
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
-from .serializers import LoginSerializer, MeSerializer, PasswordChangeSerializer
+from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, PasswordChangeSerializer
 
 PENDING_LIMIT = 30  # per group: a leaked link cannot bury the managers in applications
 
@@ -86,15 +88,69 @@ class RegisterRateThrottle(SimpleRateThrottle):
         return "throttle_register_" + hashlib.sha256((source_address(request) or "").encode()).hexdigest()
 
 
+class EmailCodeRateThrottle(RegisterRateThrottle):
+    """Counted apart from the applications: each applicant asks for a code once, again when the mail is slow."""
+
+    def get_cache_key(self, request, view):
+        return "throttle_email_code_" + hashlib.sha256((source_address(request) or "").encode()).hexdigest()
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class RegisterEmailCodeView(APIView):
+    """While mail is on, an application needs the code mailed to its address (RegisterView). Only with a group's link:
+    without one nobody can make the site mail strangers."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [EmailCodeRateThrottle]
+
+    def post(self, request):
+        code = request.data.get("code") if isinstance(request.data, dict) else None
+        group = ResearchGroup.objects.filter(signup_code=code).first() if isinstance(code, str) and code else None
+        if group is None:
+            raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
+        data = EmailCodeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        if not mail.enabled():
+            raise Conflict("本站没有开启邮件，注册不需要验证码", code="mail_off")
+        email = data.validated_data["email"]
+        left = email_codes.wait(email)
+        if left:
+            raise Throttled(detail=f"刚给这个邮箱发过验证码，请 {left} 秒后再试")
+        mailed = email_codes.fresh()
+        body = (
+            f"验证码：{mailed}\n\n"
+            f"{email_codes.TTL // 60} 分钟内有效，用于在 Phase 申请加入{group.name}。\n不是你本人操作的话，不用理会这封邮件。"
+        )
+        if not mail.send_quietly("[Phase] 注册验证码", body, [email], "注册验证码"):
+            # Nothing arrived: the address may ask again at once, and a code it already has stays good.
+            raise MailFailed("验证码邮件没有发出去，请稍后再试，或联系课题组管理员")
+        email_codes.keep(email, mailed)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 @method_decorator(csrf_protect, name="dispatch")
 class RegisterView(APIView):
-    """A student applies through their group's link: an inactive, pending account the group's managers approve."""
+    """A student applies through their group's link: an inactive, pending account the group's managers approve. While
+    mail is on, the application carries the code mailed to its address (RegisterEmailCodeView)."""
 
     permission_classes = [AllowAny]
     throttle_classes = [RegisterRateThrottle]
 
+    def get_throttles(self):
+        return super().get_throttles() if self.request.method == "POST" else []  # the page asking is no application
+
+    def get(self, request):
+        """What the registration page needs before its form: whether the address is checked with a mailed code."""
+        return Response({"verify_email": mail.enabled()})
+
     def post(self, request):
-        code = request.data.get("code") if isinstance(request.data, dict) else None
+        body = request.data if isinstance(request.data, dict) else {}
+        code = body.get("code")
+        verify = mail.enabled()
+        # Before the transaction: a wrong guess stays counted when the application is refused below. Only with the
+        # group's link: without one nobody can use up the guesses of a code somebody else is waiting for.
+        linked = isinstance(code, str) and code and ResearchGroup.objects.filter(signup_code=code).exists()
+        code_ok = verify and linked and email_codes.matches(str(body.get("email", "")), body.get("email_code", ""))
         with transaction.atomic():
             # Locked by its code: closing or replacing the link waits for this application, or it no longer matches.
             # One application at a time per group, for the cap. Checked before the form, so without a valid link
@@ -104,9 +160,14 @@ class RegisterView(APIView):
                 raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
             data = RegisterSerializer(data=request.data)
             data.is_valid(raise_exception=True)
+            if verify and not data.validated_data.get("email"):
+                raise ValidationError({"email": ["请填写邮箱"]})
+            if verify and not code_ok:
+                raise ValidationError({"email_code": ["验证码不对或已过期，请重新获取"]})
             if User.objects.filter(group=group, pending=True).count() >= PENDING_LIMIT:
                 raise Conflict("待审核的申请太多，请联系课题组管理员先处理", code="too_many_pending")
             user = data.save(group=group)
+            email_codes.forget(user.email)  # used
             notify(group.pk, f"{user.name} 申请加入课题组，请审核", "/members", role="manager")
         return Response(status=status.HTTP_201_CREATED)
 
