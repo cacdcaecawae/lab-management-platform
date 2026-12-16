@@ -44,7 +44,7 @@ export function useChat(scroll: (force?: boolean) => void) {
   let active = true
   let controller: AbortController | undefined
   let unconfirmed: { fingerprint: string; id: string } | undefined
-  useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!sendingFiles.value || generating.value)
+  useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!files.value.length || !!sendingFiles.value || generating.value)
 
   async function refresh() {
     try {

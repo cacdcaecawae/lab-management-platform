@@ -10,6 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, Val
 
 from core.exceptions import Conflict
 
+from . import gateway
 from .models import Access, Attachment, Conversation, ReusedFile, Turn, Usage
 
 
@@ -68,21 +69,18 @@ def cleanup(*, opportunistic=False):
 
 @transaction.atomic
 def reserve(user, prompt):
-    # Short cross-worker critical section only. Never keep a database lock during inference.
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(718503, 1)")
     access = Access.objects.select_for_update().filter(group=user.group, member=user, enabled=True).first()
     if not access:
         raise PermissionDenied("请先让导师开通 AI")
     if prompt["model"] not in settings.PHASE_AI_MODELS:
         raise ValidationError({"model": "请选择允许使用的模型"})
-    expire_running()
     running = Usage.objects.filter(state__in=Usage.ACTIVE)
     if Usage.objects.filter(access=access, request_id=prompt["request_id"]).exists():
         raise Conflict("这条消息已经发送，请打开历史对话查看")
-    if running.filter(access=access).exists():
+    active = list(running.values_list("access_id", flat=True))
+    if access.pk in active:
         raise Conflict("已有回答正在生成，请稍后再试")
-    if running.count() >= settings.PHASE_AI_PARALLEL:
+    if len(active) >= settings.PHASE_AI_PARALLEL:
         raise Throttled(detail="当前生成任务较多，请稍后再试")
     if access.monthly_requests and Usage.objects.filter(
         access=access, created_at__date__gte=month_start()
@@ -122,7 +120,13 @@ def reserve(user, prompt):
             new.append(file)
     Attachment.objects.bulk_update(new, ["turn", "position"])
     ReusedFile.objects.bulk_create(reused)
-    return turn
+    # Finish member-specific reads before the short site-wide check. Failures roll back this turn.
+    data = gateway.payload(turn)
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(718503, 1)")
+    if running.count() > settings.PHASE_AI_PARALLEL:  # includes this reservation
+        raise Throttled(detail="当前生成任务较多，请稍后再试")
+    return turn, data
 
 
 @transaction.atomic

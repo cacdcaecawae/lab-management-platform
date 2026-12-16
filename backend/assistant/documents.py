@@ -174,7 +174,7 @@ def word_file(turn):
             table = None
             continue
         if len(line) >= 2 and line.startswith("|") and line.endswith("|") and (cells := table_cells(line)):
-            if table is None or len(table.columns) != len(cells):
+            if table is None or len(table.columns) < len(cells):
                 table = doc.add_table(rows=0, cols=len(cells), style="Light Shading Accent 1")
                 after_header = True
             elif after_header:

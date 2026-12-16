@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { ElMessageBox } from 'element-plus'
-import { ApiError } from '@/api/client'
+import { api, ApiError } from '@/api/client'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { assistant, type Attachment, type Question } from './api'
 import AnswerText from './AnswerText.vue'
 import { useChat } from './useChat'
@@ -37,6 +38,18 @@ it('decodes a split Chinese character and requires a final status before closing
   expect(receive.mock.calls.map(([frame]) => frame)).toEqual([{ delta: '试件' }, { state: 'done', error: '', sources: [] }])
   await expect(assistant.send(question, signal, receive)).rejects.toThrow('连接中断')
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('sends only edited member settings so a quota change cannot reverse a pause', async () => {
+  const patch = vi.spyOn(api, 'patch').mockResolvedValue(undefined)
+  const member = { id: 4, enabled: true, monthly_requests: 20, active: true, name: '同学', usage: null }
+  await assistant.change(member, true, 0)
+  await assistant.change(member, false, 20)
+  await assistant.change(member, true, 20)
+  expect(patch.mock.calls).toEqual([
+    ['/api/ai/members/4/', { monthly_requests: 0 }],
+    ['/api/ai/members/4/', { enabled: false }],
+  ])
 })
 
 it('renders text and tables without loading model-supplied images or HTML', () => {
@@ -75,6 +88,10 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   await chat.send()
   expect(send).not.toHaveBeenCalled()
   chat.failed.value = []
+  chat.prompt.value = ''
+  const unsaved = vi.mocked(useUnsavedGuard).mock.lastCall![2]!
+  expect(unsaved()).toBe(true)
+  chat.prompt.value = '问题'
   await chat.send()
   expect(send.mock.calls[0]![0]).toMatchObject({ files: [7], question: '问题' })
   expect(chat.prompt.value).toBe('问题')

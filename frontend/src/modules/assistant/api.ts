@@ -71,8 +71,12 @@ export const assistant = {
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   overview: () => api.get<Overview>(base + 'overview/'),
   usage: (month: string, signal?: AbortSignal) => api.get<{ month: string; members: Member[] }>(base + 'usage/', { month }, signal),
-  change: (id: number, enabled: boolean, monthly_requests: number) =>
-    api.patch(base + 'members/' + id + '/', { enabled, monthly_requests }),
+  change: (member: Member, enabled: boolean, monthly_requests: number) => {
+    const fields: Partial<Member> = {}
+    if (enabled !== member.enabled) fields.enabled = enabled
+    if (monthly_requests !== member.monthly_requests) fields.monthly_requests = monthly_requests
+    if (Object.keys(fields).length) return api.patch(base + 'members/' + member.id + '/', fields)
+  },
   history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),
   open: (id: number) => api.get<Chat & { turns: Turn[] }>(base + 'conversations/' + id + '/'),
   remove: (id: number) => api.delete(base + 'conversations/' + id + '/'),

@@ -67,8 +67,14 @@ def messages(turn):
             content.append({"type": "input_text", "text": f"附件《{doc.name}》\n{doc.text}"})
         else:
             mime = "png" if doc.name.lower().endswith(".png") else "jpeg"
-            with open_stored(doc.original) as source:
-                payload = base64.b64encode(source.read()).decode("ascii")
+            try:
+                with open_stored(doc.original) as source:
+                    image = source.read(doc.size + 1)
+                if len(image) != doc.size:
+                    raise NotFound()
+            except (NotFound, OSError):
+                raise NotFound(f"无法读取图片「{doc.name}」。请核对原件或新建对话，本次未扣次数。") from None
+            payload = base64.b64encode(image).decode("ascii")
             content.append({"type": "input_image", "image_url": f"data:image/{mime};base64,{payload}"})
     content.append({"type": "input_text", "text": turn.question})
     return {"role": "user", "content": content}
@@ -100,7 +106,7 @@ def payload(turn):
         data["reasoning"] = {"effort": turn.effort}
     if settings.PHASE_AI_SEARCH:
         data["tools"] = [{"type": "web_search"}]
-    return json.dumps(data, ensure_ascii=False).encode()
+    return data
 
 
 def events(response):
@@ -164,9 +170,9 @@ def numbers(response):
     }
 
 
-def generate(turn):
+def generate(data):
     try:
-        with post(f"{settings.PHASE_AI_BASE_URL}/responses", payload(turn), "application/json",
+        with post(f"{settings.PHASE_AI_BASE_URL}/responses", json.dumps(data).encode(), "application/json",
                   settings.PHASE_AI_API_KEY) as response:
             if response.status == 429:
                 yield {"error": "模型服务已限流或额度不足，请稍后再试"}
@@ -188,6 +194,6 @@ def generate(turn):
                     return
                 elif kind == "error":
                     raise Unavailable
-    except (HTTPException, OSError, ValueError, KeyError, AttributeError, TypeError, NotFound, Unavailable):
+    except (HTTPException, OSError, ValueError, KeyError, AttributeError, TypeError, Unavailable):
         pass
     yield {"error": "模型连接中断，未自动重发"}

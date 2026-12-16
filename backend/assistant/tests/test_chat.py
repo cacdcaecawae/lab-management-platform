@@ -95,6 +95,9 @@ def test_approval_group_and_config(api, student_a, advisor, other_advisor, manag
     assert api(advisor).patch(url, {"enabled": True}, format="json").data["enabled"]
     assert client.get(BASE + "overview/").data["enabled"]
     assert api(advisor).patch(url, {"enabled": False}, format="json").status_code == 200
+    assert api(advisor).patch(url, {"monthly_requests": 50}, format="json").data == {
+        "enabled": False, "monthly_requests": 50,
+    }
     assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
     assert api(advisor).get(BASE + "usage/?month=xx").status_code == 400
     settings.PHASE_AI_GROUPS = [str(other_advisor.group_id)]
@@ -198,6 +201,21 @@ def text_upload(client):
     result = client.post(BASE + "files/", {"file": SimpleUploadedFile("记录.txt", b"the values")})
     assert result.status_code == 201
     return result.data["id"]
+
+
+def test_missing_image_does_not_charge_for_follow_up(api, grant, student_a, provider):
+    client = api(student_a)
+    image = SimpleUploadedFile("缺失.png", documents.IMAGES[".png"] + b"sample")
+    file = client.post(BASE + "files/", {"file": image}).data
+    first = consume(client.post(BASE + "send/", prompt(files=[file["id"]]), format="json"))[0]
+    Attachment.objects.get().original.delete(save=False)
+    extra = text_upload(client)
+    data = prompt(conversation_id=first["conversation"]["id"], last_turn_id=first["turn"]["id"], files=[extra])
+    failed = client.post(BASE + "send/", data, format="json")
+    assert failed.status_code == 404 and "缺失.png" in str(failed.data)
+    assert len(provider) == Usage.objects.count() == 1
+    assert Attachment.objects.get(pk=extra).turn_id is None
+    consume(client.post(BASE + "send/", prompt(files=[extra]), format="json"))
 
 
 @pytest.mark.parametrize("status", ["interrupted", "failed"])
@@ -371,6 +389,41 @@ def test_concurrent_windows_share_one_slot(api, grant, student_a, provider):
 
 
 @pytest.mark.django_db(transaction=True)
+def test_slow_image_read_does_not_reserve_the_last_slot(api, grant, student_a, student_b, advisor, provider,
+                                                       settings, monkeypatch):
+    settings.PHASE_AI_PARALLEL = 1
+    Access.objects.create(group=grant.group, member=student_b, enabled=True, changed_by=advisor)
+    image = Attachment.objects.create(access=grant, name="test.png", size=3, original=SimpleUploadedFile("test.png", b"abc"))
+    reading, resume = Event(), Event()
+    original = gateway.open_stored
+
+    def delayed(file):
+        reading.set()
+        assert resume.wait(timeout=10)
+        return original(file)
+
+    monkeypatch.setattr(gateway, "open_stored", delayed)
+
+    def submit(user, files):
+        try:
+            return api(user).post(BASE + "send/", prompt(files=files), format="json")
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        waiting = pool.submit(submit, student_a, [image.pk])
+        try:
+            assert reading.wait(timeout=5)
+            other = pool.submit(submit, student_b, []).result(timeout=5)
+        finally:
+            resume.set()
+        assert waiting.result().status_code == 429
+    consume(other)
+    image.refresh_from_db()
+    assert image.turn_id is None and not Usage.objects.filter(access=grant).exists()
+
+
+@pytest.mark.django_db(transaction=True)
 def test_recovery_and_budget(api, student_a, student_b, grant, advisor, provider, settings):
     settings.PHASE_AI_PARALLEL = 1
     Access.objects.create(group=grant.group, member=student_b, enabled=True, changed_by=advisor)
@@ -475,6 +528,13 @@ def test_word_preserves_indentation_inside_fenced_blocks(api, grant, student_a, 
     assert [p.text for p in doc.paragraphs[1:-2]] == ["说明", "# 注释", "if True:", "    pass", "", "|原文|", "结束"]
     assert doc.paragraphs[-2].text == "参考来源" and doc.paragraphs[-1].text.endswith("example.org/paper")
     assert not doc.tables and doc.paragraphs[2].style.name == "Normal"
+
+    turn.answer = "|试件|均值|标准差|\n|---|---|---|\n|甲|42|\n|乙|38|2|"
+    doc = Document(BytesIO(b"".join(documents.word_file(turn).streaming_content)))
+    assert len(doc.tables) == 1
+    assert [[c.text for c in row.cells] for row in doc.tables[0].rows] == [
+        ["试件", "均值", "标准差"], ["甲", "42", ""], ["乙", "38", "2"],
+    ]
 
 
 @pytest.mark.django_db(transaction=True)

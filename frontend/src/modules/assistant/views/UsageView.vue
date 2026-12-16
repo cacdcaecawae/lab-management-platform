@@ -47,7 +47,7 @@ async function save() {
   if (!member.value?.id || saving.value) return
   saving.value = true
   try {
-    await assistant.change(member.value.id, enabled.value, limit.value)
+    await assistant.change(member.value, enabled.value, limit.value)
     revision.value++
     dialog.value = false
   } catch (e) {
