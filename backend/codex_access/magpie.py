@@ -84,38 +84,42 @@ def matches_limit(row, tokens):
             and type(limit.get("tokens")) is int and limit["tokens"] == tokens)
 
 
-def sync_limit(grant, row):
-    # Magpie has no conditional writes. A timed-out operation could still finish after a later one.
-    if grant.unconfirmed_tokens and not matches_limit(row, grant.unconfirmed_tokens):
-        raise Conflict("上次额度仍未确认，已暂停。请稍后重试，持续不一致时联系运维核对网关。")
-    if not matches_limit(row, grant.monthly_tokens):
-        try:
-            row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
-        except Unavailable:
-            try:
-                row = owned(grant, request())
-            except Unavailable:
-                row = {}
-    grant.sync_pending = not matches_limit(row, grant.monthly_tokens)
-    grant.unconfirmed_tokens = grant.monthly_tokens if grant.sync_pending else None
-    if grant.sync_pending:
-        grant.ticket_digest = grant.ticket_until = None
-
-
-def prepare(grant):
+def stage_limit(grant):
     snapshot = request()
-    # A lost response after add-key can leave a read-only entry. Reuse that identity on retry.
+    if missing(grant, snapshot["keys"]):
+        raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
     if not grant.caller and not any(k.get("name") == grant.label for k in snapshot["keys"]):
         snapshot = request("add-key", name=grant.label, readOnly=True)
     row = owned(grant, snapshot)
     grant.caller = row["id"]
+    # An earlier write may still be in flight, including after a local pause.
+    if grant.unconfirmed_tokens and not matches_limit(row, grant.unconfirmed_tokens):
+        raise Conflict("上次额度仍未确认，已暂停。请稍后重试，持续不一致时联系运维核对网关。")
+    grant.sync_pending = not matches_limit(row, grant.monthly_tokens)
+    grant.unconfirmed_tokens = grant.monthly_tokens if grant.sync_pending else None
+
+
+def write_limit(grant):
+    try:
+        row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
+    except Unavailable:
+        try:
+            row = owned(grant, request())
+        except Unavailable:
+            return False
+    return matches_limit(row, grant.monthly_tokens)
+
+
+def prepare(grant):
+    if not grant.caller:
+        return None
+    row = owned(grant, request())
+    if not matches_limit(row, grant.monthly_tokens):
+        return None
     accounts = ["@" + settings.PHASE_CODEX_POOL] if settings.PHASE_CODEX_POOL else []
     change(grant, "mcp-key", mcp=["-"])
     change(grant, "models-key", models=settings.PHASE_CODEX_MODELS)
     change(grant, "accounts-key", accounts=accounts)
-    sync_limit(grant, row)
-    if grant.sync_pending:
-        return None
     if row.get("readOnly"):
         change(grant, "access-key", readOnly=False)
     if row.get("off"):

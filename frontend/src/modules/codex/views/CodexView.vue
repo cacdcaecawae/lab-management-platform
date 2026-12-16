@@ -6,7 +6,7 @@ import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import { useAuthStore } from '@/stores/auth'
-import { showActionError, showError } from '@/utils/errors'
+import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import { codex, type Grant, type Overview } from '../api'
 
 const auth = useAuthStore()
@@ -17,13 +17,15 @@ const busy = ref(false)
 const visible = ref(false)
 const member = ref<Grant>()
 const limit = ref(0)
+const errors = useFieldErrors(['monthly_tokens'], 'monthly_tokens')
 const secret = ref('')
 const reveal = ref(false)
 const base = window.location.origin + '/codex/v1'
 const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
-const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending)
+const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending && !own.value?.operator_required)
 function status(row: Grant) {
   if (!row.active) return '已停用'
+  if (row.operator_required) return '待运维核对'
   if (row.missing) return '记录缺失'
   if (row.sync_pending) return '额度待同步'
   if (!row.monthly_tokens) return '未开通'
@@ -32,7 +34,7 @@ function status(row: Grant) {
 }
 function tone(row: Grant) {
   if (!row.active) return 'info'
-  if (row.missing || row.sync_pending) return 'danger'
+  if (row.missing || row.sync_pending || row.operator_required) return 'danger'
   if (!row.monthly_tokens) return 'info'
   return row.issued && !row.needs_refresh ? 'success' : 'warning'
 }
@@ -70,6 +72,7 @@ async function copy(value: string) {
   }
 }
 function edit(row: Grant) {
+  errors.clear()
   member.value = row
   limit.value = row.monthly_tokens
   visible.value = true
@@ -80,9 +83,10 @@ function syncMessage(synced: boolean) {
 
 async function save() {
   if (!member.value || busy.value) return
+  errors.clear()
   busy.value = true
   try {
-    const recover = member.value.missing && limit.value > 0
+    const recover = member.value.missing && !member.value.operator_required && limit.value > 0
     if (!limit.value && !await ElMessageBox.confirm(
       `暂停后，${member.value.name} 的密钥和未激活的配置包都会失效。重新开通后需要重新配置。`,
       '暂停本地 Codex', { type: 'warning', confirmButtonText: '暂停', cancelButtonText: '取消' },
@@ -98,7 +102,7 @@ async function save() {
     visible.value = false
     await load()
   } catch (err) {
-    showActionError(err)
+    errors.handle(err)
   } finally {
     busy.value = false
   }
@@ -171,6 +175,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
         </div>
         <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
                   title="网关尚未就绪，用量暂时无法查询" />
+        <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由导师保存额度。" />
         <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由导师核对用量后重建。" />
         <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请导师重新保存额度。" />
         <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
@@ -231,6 +236,9 @@ model = "{{ models[0] }}"</pre>
               <el-tag class="status-tag" :type="tone(row as Grant)" disable-transitions>{{ status(row as Grant) }}</el-tag>
             </template>
           </el-table-column>
+          <el-table-column label="今日请求 / token" min-width="150">
+            <template #default="{ row }">{{ formatted(row.usage?.today.calls) }} / {{ formatted(row.usage?.today.tokens) }}</template>
+          </el-table-column>
           <el-table-column label="本月请求" min-width="100">
             <template #default="{ row }">{{ formatted(row.usage?.month.calls) }}</template>
           </el-table-column>
@@ -254,12 +262,14 @@ model = "{{ models[0] }}"</pre>
     </template>
   </div>
   <FormDialog v-model="visible" :title="'本地额度 · ' + member?.name" size="sm" :loading="busy" @submit="save">
-    <p v-if="member?.missing">原网关记录缺失。先核对网关是否正确。设为正数并确认后重建，原用量不能自动恢复。</p>
+    <p v-if="member?.operator_required">请先联系运维核对网关。核对完成前只能暂停。</p>
+    <p v-else-if="member?.missing">原网关记录缺失。先核对网关是否正确。设为正数并确认后重建，原用量不能自动恢复。</p>
     <p v-else-if="member?.sync_pending">上次同步结果未知。请核对目标上限，重新保存后再使用。</p>
-    <el-form-item label="每月 token 上限">
+    <el-form-item class="limit" label="每月 token 上限" :error="errors.fe('monthly_tokens')" required>
       <el-input-number v-model="limit" :min="0" :max="10000000000" :precision="0" :value-on-clear="0" />
     </el-form-item>
     <p>设为 0 将暂停使用，已领取的密钥同时作废。重新开通后需再次领取。</p>
+    <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
     <template #after>
@@ -283,6 +293,7 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .meter strong { color: var(--lab-text); font-size: var(--el-font-size-extra-large); }
 .meter .el-progress { margin: 16px 0; }
 .settings { min-width: 0; }
+.limit :deep(.el-form-item__error) { position: static; flex-basis: 100%; line-height: 1.5; }
 .pair { min-height: 44px; }
 .pair span { flex: none; color: var(--lab-text-3); }
 code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }

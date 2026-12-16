@@ -50,6 +50,7 @@ def check(request):
         return HttpResponse(status=401)
     grant = CodexGrant.objects.select_related("member").filter(
         digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0, sync_pending=False,
+        unconfirmed_tokens__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
     return HttpResponse(status=204 if grant and grant.member.codex_enabled else 401)
@@ -99,6 +100,7 @@ class Overview(PerGroup):
                 "monthly_tokens": grant.monthly_tokens if grant else 0, "issued": issued,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
                 "sync_pending": bool(grant and grant.sync_pending),
+                "operator_required": bool(grant and grant.unconfirmed_tokens == 0),
                 "missing": bool(grant and available and magpie.missing(grant, keys.values())),
                 "reset_at": grant.reset_at if grant else None,
             }
@@ -124,12 +126,28 @@ def sync_revocation(grant):
     if not grant.caller:
         return True
     try:
-        magpie.owned(grant, magpie.request())
-        with transaction.atomic():
+        row = magpie.owned(grant, magpie.request())
+        with transaction.atomic(durable=True):
             current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
             if current.digest or current.identity != grant.identity or current.caller != grant.caller:
                 return True
-            return magpie.change(current, "off-key").get("off") is True
+            if current.unconfirmed_tokens is not None or current.sync_pending:
+                return False
+            if row.get("off") is True:
+                return True
+            # A delayed disable would affect the next key on this same caller.
+            current.unconfirmed_tokens = 0
+            current.sync_pending = True
+            current.save()
+        try:
+            row = magpie.change(current, "off-key")
+        except magpie.Unavailable:
+            row = magpie.owned(current, magpie.request())
+        if row.get("off") is not True:
+            return False
+        return bool(CodexGrant.objects.filter(pk=current.pk, identity=current.identity, unconfirmed_tokens=0).update(
+            unconfirmed_tokens=None, sync_pending=False,
+        ))
     except magpie.Unavailable:
         return False
 
@@ -138,10 +156,27 @@ class SetLimit(PerGroup):
     permission_classes = [IsActiveMember, IsAdvisor]
 
     def patch(self, request, pk):
-        with transaction.atomic():
+        # Commit the hold before Magpie can increase the quota, even if the worker exits mid-write.
+        with transaction.atomic(durable=True):
             grant = self.update_limit(request, pk)
-        synced = not grant.sync_pending if grant.monthly_tokens else sync_revocation(grant)
-        return Response({"synced": synced})
+        if not grant.monthly_tokens:
+            return Response({"synced": sync_revocation(grant)})
+        if grant.sync_pending:
+            with transaction.atomic():
+                current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
+                if current.identity != grant.identity or current.unconfirmed_tokens != grant.monthly_tokens:
+                    raise Conflict("授权已变化，请刷新后核对")
+                if not current.monthly_tokens:
+                    # Paused before the request left Phase.
+                    current.unconfirmed_tokens = None
+                elif magpie.write_limit(current):
+                    current.sync_pending = False
+                    current.unconfirmed_tokens = None
+                else:
+                    current.ticket_digest = current.ticket_until = None
+                current.save()
+                return Response({"synced": current.unconfirmed_tokens is None and bool(current.monthly_tokens)})
+        return Response({"synced": True})
 
     def update_limit(self, request, pk):
         member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
@@ -161,6 +196,8 @@ class SetLimit(PerGroup):
             return grant
         if not magpie.configured():
             raise magpie.Unavailable()
+        if grant.unconfirmed_tokens == 0:
+            raise Conflict("需运维先核对网关并解除暂停，才能保存新额度。")
         if request.data.get("recover") is True:
             if not magpie.missing(grant, magpie.request()["keys"]):
                 raise Conflict("网关记录已变化，请刷新后核对")
@@ -169,11 +206,7 @@ class SetLimit(PerGroup):
             grant.caller = grant.policy = grant.suffix = ""
             grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
             grant.reset_at = timezone.now()
-        elif grant.caller:
-            snapshot = magpie.request()
-            if magpie.missing(grant, snapshot["keys"]):
-                raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
-            magpie.sync_limit(grant, magpie.owned(grant, snapshot))
+        magpie.stage_limit(grant)
         grant.save()
         return grant
 
@@ -185,7 +218,7 @@ def personal_grant(request):
     ).first()
     if not grant or not grant.monthly_tokens:
         raise PermissionDenied("请先由导师开通本地 Codex")
-    if grant.sync_pending:
+    if grant.sync_pending or grant.unconfirmed_tokens is not None:
         raise Conflict("额度待同步，请导师重新保存额度")
     if grant.digest and (not isinstance(request.data, dict) or request.data.get("replace") is not True):
         raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
@@ -197,6 +230,8 @@ def issue(grant):
         raise Throttled(detail="密钥刚刚刷新，请稍后再试")
     accounts = magpie.prepare(grant)
     if accounts is None:
+        grant.sync_pending = True
+        grant.ticket_digest = grant.ticket_until = None
         grant.save()
         return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
     try:
@@ -273,6 +308,7 @@ class Activate(APIView):
             raise PermissionDenied("激活码无效")
         grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
             ticket_digest=digest(match[1]), ticket_until__gt=timezone.now(), monthly_tokens__gt=0, sync_pending=False,
+            unconfirmed_tokens__isnull=True,
             group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
         ).first()
         if not grant or not grant.member.codex_enabled:

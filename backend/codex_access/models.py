@@ -11,6 +11,7 @@ class CodexGrant(models.Model):
     changed_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
     monthly_tokens = models.PositiveBigIntegerField(default=0)  # zero pauses access
     sync_pending = models.BooleanField(default=False)
+    # Positive = outstanding quota, zero = a disable or restore requires confirmation offline.
     unconfirmed_tokens = models.PositiveBigIntegerField(null=True)
     reset_at = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

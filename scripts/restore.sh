@@ -79,10 +79,16 @@ BEGIN
     IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
                AND table_name = 'codex_access_codexgrant' AND column_name = 'sync_pending') THEN
       UPDATE public.codex_access_codexgrant SET sync_pending = (monthly_tokens > 0);
+      IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
+                 AND table_name = 'codex_access_codexgrant' AND column_name = 'unconfirmed_tokens') THEN
+        -- The live gateway can still apply writes newer than this backup, even for a paused member.
+        UPDATE public.codex_access_codexgrant SET unconfirmed_tokens = 0;
+        RAISE NOTICE '请先关闭本地入口、停止网关并核对在途写入，离线执行 hold_codex --confirm。';
+      END IF;
     ELSE
       UPDATE public.codex_access_codexgrant SET monthly_tokens = 0;
     END IF;
-    RAISE NOTICE '本地 Codex 凭证已作废，请导师核对并重新保存成员额度，成员再领取密钥。';
+    RAISE NOTICE '本地 Codex 凭证已作废。运维核对后请导师重新保存成员额度，成员再领取密钥。';
   END IF;
 END
 $restore$;

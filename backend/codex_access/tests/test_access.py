@@ -104,6 +104,7 @@ def test_only_owner_receives_key_and_limit_survives_rotation(api, advisor, stude
     for private in [old, new, row.digest, row.caller, row.label, settings.PHASE_CODEX_ADMIN_KEY, "accountNames"]:
         assert private not in overview.content.decode()
     item = next(m for m in overview.data["members"] if m["id"] == student_a.pk)
+    assert item["usage"]["today"] == {"calls": 3, "tokens": 80}
     assert item["usage"]["month"] == {"calls": 3, "tokens": 80}
     assert "suffix" not in item
     own = client.get(BASE + "overview/", secure=True).data["members"]
@@ -291,7 +292,7 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     assert not client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
     assert activate(canceled).status_code == 403
     first, second = ticket(), ticket()
-    assert not gateway
+    assert len(gateway) == 1 and gateway[0]["readOnly"] and not CodexGrant.objects.get().digest
     assert activate(first).status_code == 403
     student_a.is_active = False
     student_a.save(update_fields=["is_active"])
@@ -379,9 +380,68 @@ def test_late_increase_cannot_overwrite_a_reduced_quota_even_after_pause(
     assert len(writes) == 2 and gateway[0]["limit"]["tokens"] == 90
 
 
+@pytest.mark.django_db(transaction=True)
+def test_crash_after_increase_leaves_committed_hold(api, advisor, student_a, gateway, monkeypatch):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 100)
+    key = issue(student).data["key"]
+    write = magpie.write_limit
+
+    def crash(grant):
+        assert write(grant)
+        raise RuntimeError("worker stopped")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(magpie, "write_limit", crash)
+        with pytest.raises(RuntimeError, match="worker stopped"):
+            set_limit(teacher, student_a, 800)
+    assert gateway[0]["limit"]["tokens"] == 800
+    saved = CodexGrant.objects.get()
+    assert saved.sync_pending and saved.unconfirmed_tokens == 800
+    assert check(api(), key) == 401 and issue(student, True).status_code == 409
+    assert set_limit(teacher, student_a, 90).data["synced"]
+    assert gateway[0]["limit"]["tokens"] == 90 and check(api(), key) == 204
+
+
+def test_delayed_disable_cannot_hit_a_replacement_key(api, advisor, student_a, gateway, monkeypatch):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 100)
+    key = issue(student).data["key"]
+    request = magpie.request
+
+    def delayed(action="", **kwargs):
+        if action == "off-key":
+            raise magpie.Unavailable()
+        return request(action, **kwargs)
+
+    monkeypatch.setattr(magpie, "request", delayed)
+    assert not student.delete(BASE + "key/", secure=True).data["synced"]
+    assert check(api(), key) == 401 and issue(student).status_code == 409
+    assert set_limit(teacher, student_a, 0).status_code == 200
+    assert set_limit(teacher, student_a, 100).status_code == 409
+    request("off-key", key=gateway[0]["id"])
+    call_command("hold_codex", "--confirm")
+    assert set_limit(teacher, student_a, 100).data["synced"]
+    assert check(api(), issue(student).data["key"]) == 204 and not gateway[0]["off"]
+
+
+def test_restored_grant_needs_operator_before_reopening(api, advisor, student_a, gateway):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 100)
+    CodexGrant.objects.update(unconfirmed_tokens=0, sync_pending=True)
+    assert student.get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
+    assert set_limit(teacher, student_a, 90).status_code == 409
+    assert set_limit(teacher, student_a, 0).status_code == 200
+    assert set_limit(teacher, student_a, 90).status_code == 409
+    gateway[0]["limit"]["tokens"] = 800
+    call_command("hold_codex", "--confirm")
+    assert not student.get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
+    assert set_limit(teacher, student_a, 90).data["synced"]
+    assert gateway[0]["limit"]["tokens"] == 90 and issue(student).status_code == 201
+
+
 def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, student_a, gateway, monkeypatch):
     teacher, student = api(advisor), api(student_a)
-    set_limit(teacher, student_a, 700)
     request = magpie.request
 
     def lost(action="", **kwargs):
@@ -390,7 +450,8 @@ def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, stu
         return request(action, **kwargs)
 
     monkeypatch.setattr(magpie, "request", lost)
-    assert issue(student).status_code == 503
+    assert not set_limit(teacher, student_a, 700).data["synced"]
+    assert gateway[0]["readOnly"]
     assert issue(student).status_code == 409
     monkeypatch.setattr(magpie, "request", request)
     assert set_limit(teacher, student_a, 300).status_code == 409
@@ -427,7 +488,7 @@ def test_recover_missing_caller_requires_explicit_advisor_and_confirmed_absence(
     assert recover(student) == 403 and recover(api(other_advisor)) == 404
     assert recover(teacher) == 200
     row = state()
-    assert row["reset_at"] and not row["issued"] and not row["missing"] and not row["usage"]
+    assert row["reset_at"] and not row["issued"] and not row["missing"] and gateway[0]["readOnly"]
     assert check(api(), key) == 401 and recover(teacher) == 409
     assert issue(student).status_code == 201
     assert gateway[0]["limit"]["tokens"] == 120 and gateway[0]["name"] != before.label

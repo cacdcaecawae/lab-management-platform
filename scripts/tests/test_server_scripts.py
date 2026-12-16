@@ -509,6 +509,7 @@ class ServerScripts(unittest.TestCase):
         sql = (self.root / 'codex_sql').read_text()
         self.assertIn('ticket_digest = NULL', sql)
         self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
+        self.assertIn('SET unconfirmed_tokens = 0', sql)
 
     def test_failed_quota_reset_only_drops_the_staging_database(self):
         r = self.run_script('restore.sh', A, '--db-only', '--yes', mode='quota-reset-fails')
