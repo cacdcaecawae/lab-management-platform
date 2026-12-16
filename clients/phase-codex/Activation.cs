@@ -81,6 +81,9 @@ namespace PhaseCodex
             request.Headers[HttpRequestHeader.Authorization] = "Bearer " + ticket;
             try
             {
+                // ReadWriteTimeout alone resets on each response fragment.
+                using (var deadline = new System.Threading.Timer(_ => request.Abort(), null,
+                    request.Timeout, System.Threading.Timeout.Infinite))
                 using (var response = (HttpWebResponse)request.GetResponse())
                 {
                     if (response.StatusCode != HttpStatusCode.Created)

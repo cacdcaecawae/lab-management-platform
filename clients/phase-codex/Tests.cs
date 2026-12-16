@@ -35,6 +35,8 @@ namespace PhaseCodex
 
         static void Run(string root, string binary)
         {
+            var app = System.Reflection.Assembly.ReflectionOnlyLoadFrom(binary);
+            Check(!app.GetReferencedAssemblies().Any(a => a.Name == "Tomlyn"), "external parser binding");
             var folder = Path.Combine(root, "测试 用户", "App");
             var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
             var config = Path.Combine(home, "config.toml");
@@ -91,6 +93,18 @@ namespace PhaseCodex
             access.key = Guid.NewGuid().ToString("N");
             install();
             Check(ReadToken(folder) == access.key && File.ReadAllText(config) == after, "rotation not idempotent");
+            after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n# Phase Codex end\r\n";
+            File.WriteAllText(config, after);
+            install();
+            Check(File.ReadAllText(config) == after, "changed a new MCP server during rotation");
+            var redeemed = calls;
+            foreach (var setting in new[] { "phase.invalid", "token", "responses", "PhaseCodex.exe" })
+            {
+                File.WriteAllText(config, after.Replace(setting, "different"));
+                Refused(install);
+            }
+            Check(calls == redeemed, "accepted a different provider");
+            File.WriteAllText(config, after);
 
             var oldProfile = File.ReadAllText(profile);
             var previous = ReadToken(folder);
@@ -121,6 +135,11 @@ namespace PhaseCodex
             Refused(() => file.VerifyReplaced(saved, file.Before, file.Before));
             Check(File.ReadAllText(config) == "second edit" && File.ReadAllText(saved) == "first edit",
                 "did not preserve both concurrent edits");
+            file.RestoreMissing(saved);
+            Check(File.ReadAllText(config) == "second edit", "restored over a newer file");
+            File.Delete(config);
+            file.RestoreMissing(saved);
+            Check(File.ReadAllText(config) == "first edit", "lost the original on partial replace failure");
         }
 
         public static void Main()
@@ -128,6 +147,13 @@ namespace PhaseCodex
             var dir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
             var root = Directory.CreateDirectory(Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N"))).FullName;
             try { Run(root, Path.Combine(dir, Install.ProgramName)); }
+            catch (Exception error)
+            {
+                for (var e = error; e != null; e = e.InnerException)
+                    Console.Error.WriteLine(e.GetType().Name + " " + e.Message);
+                Environment.ExitCode = 1;
+                return;
+            }
             finally
             {
                 if (!root.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) throw new IOException();

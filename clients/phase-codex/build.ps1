@@ -23,7 +23,7 @@ try {
     [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('lib/netstandard2.0/Tomlyn.dll'), $toml, $true)
 } finally { $zip.Dispose() }
 $flags = '/nologo', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
-$flags += "/r:$framework\netstandard.dll", "/r:$toml", "/resource:$toml,Tomlyn.dll", "/resource:$license,Tomlyn.License"
+$flags += "/resource:$toml,Tomlyn.dll", "/resource:$license,Tomlyn.License"
 $source = 'Program.cs', 'Activation.cs', 'Install.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $app = Join-Path $output 'PhaseCodex.exe'
 $tests = Join-Path $output 'Tests.exe'

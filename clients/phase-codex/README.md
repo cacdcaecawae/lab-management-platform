@@ -21,4 +21,6 @@
 
 如果助手报告保存冲突，先暂停继续修改，检查配置或助手文件旁的 `.recovery`、`.recovery.second`。这些文件可能包含原有设置。仅由本人在本机比对确认，勿上传到工单或代码仓库。
 
-先在 Phase 撤销个人密钥，再将 Codex 切回原提供商并完全退出。保留个人设置，仅移除 `config.toml` 中从 `# Phase Codex begin` 到 `# Phase Codex end` 的完整段落，以及助手创建的 `phase.config.toml`。核对并移除 `%LOCALAPPDATA%\Phase\Codex\` 里的 `phase.key` 和 `PhaseCodex.exe`。不要删除整个 `.codex` 或个人登录文件。
+先在 Phase 撤销个人密钥，再将 Codex 切回原提供商并完全退出。备份 `config.toml`，只移除 `[model_providers.phase]` 和 `[model_providers.phase.auth]` 两张表，每张表到下一个表头前为止。保留其他表，包括后来加的 `[mcp_servers.…]`。旧版的 `# Phase Codex begin` 和 `# Phase Codex end` 两行注释也可以移除，勿按这两个标记整段删除。
+
+核对并移除助手创建的 `phase.config.toml` 和 `%LOCALAPPDATA%\Phase\Codex\` 下的 `phase.key`、`PhaseCodex.exe`。不要删除整个 `.codex` 或个人登录文件。

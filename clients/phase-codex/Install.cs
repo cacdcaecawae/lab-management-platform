@@ -6,8 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using Tomlyn;
-using Tomlyn.Model;
+using Table = System.Collections.Generic.IDictionary<string, object>;
 
 namespace PhaseCodex
 {
@@ -42,10 +41,26 @@ namespace PhaseCodex
                 if (expected == null) { File.Move(temp, Path); return; }
                 var saved = temp + ".recovery";
                 if (value == null) File.Move(Path, saved);
-                else File.Replace(temp, Path, saved);
+                else Replace(temp, saved);
                 VerifyReplaced(saved, expected, value);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+
+        void Replace(string source, string saved)
+        {
+            try { File.Replace(source, Path, saved); }
+            catch
+            {
+                RestoreMissing(saved);
+                throw;
+            }
+        }
+
+        internal void RestoreMissing(string saved)
+        {
+            // ReplaceFile can move the original to the backup before reporting a failure.
+            if (!File.Exists(Path) && File.Exists(saved)) File.Move(saved, Path);
         }
 
         internal void VerifyReplaced(string saved, byte[] expected, byte[] written)
@@ -56,7 +71,7 @@ namespace PhaseCodex
             else if (written != null && written.SequenceEqual(File.ReadAllBytes(Path)))
             {
                 var second = saved + ".second";
-                File.Replace(saved, Path, second);
+                Replace(saved, second);
                 if (written.SequenceEqual(File.ReadAllBytes(second))) File.Delete(second);
             }
             throw new InvalidDataException("保存期间另有改动。请检查旁边的 .recovery 文件。");
@@ -70,14 +85,14 @@ namespace PhaseCodex
         const string Marker = "# Phase Codex";
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
-        static Install()
+        static MethodInfo EmbeddedParser()
         {
-            AppDomain.CurrentDomain.AssemblyResolve += (sender, args) => {
-                if (new AssemblyName(args.Name).Name != "Tomlyn") return null;
-                using (var stream = typeof(Install).Assembly.GetManifestResourceStream("Tomlyn.dll"))
-                using (var reader = new BinaryReader(stream))
-                    return Assembly.Load(reader.ReadBytes((int)stream.Length));
-            };
+            // No static reference: the CLR would probe the download folder before AssemblyResolve.
+            using (var stream = typeof(Install).Assembly.GetManifestResourceStream("Tomlyn.dll"))
+            using (var reader = new BinaryReader(stream))
+                return Assembly.Load(reader.ReadBytes((int)stream.Length)).GetType("Tomlyn.Toml", true)
+                    .GetMethods().Single(m => m.Name == "ToModel" && !m.IsGenericMethod &&
+                        m.GetParameters().Length == 3 && m.GetParameters()[0].ParameterType == typeof(string));
         }
 
         public static int PrintToken(string folder)
@@ -97,49 +112,64 @@ namespace PhaseCodex
             return e.Before == null ? "" : Utf8.GetString(e.Before);
         }
 
-        static void ValidateProvider(string rest, string merged)
+        static Table Parse(MethodInfo parser, string config)
         {
             try
             {
-                var existing = Toml.ToModel(rest.TrimStart('\uFEFF'));
-                foreach (var name in new[] { "model_providers", "profiles" })
-                {
-                    object table;
-                    if (existing.TryGetValue(name, out table) &&
-                        (!(table is TomlTable) || ((TomlTable)table).ContainsKey("phase")))
-                        throw new InvalidDataException("已有同名提供商或配置。请先检查 .codex/config.toml，未激活。");
-                }
-                var parsed = Toml.ToModel(merged.TrimStart('\uFEFF'));
-                if (!((TomlTable)parsed["model_providers"]).ContainsKey("phase"))
-                    throw new InvalidDataException("无法添加 Phase 提供商。");
+                return (Table)parser.Invoke(null, new object[] { config.TrimStart('\uFEFF'), null, null });
             }
-            catch (TomlException)
+            catch (TargetInvocationException)
             {
                 throw new InvalidDataException("无法安全合并配置。请检查 .codex/config.toml，未激活。");
             }
         }
 
-        static void SetProvider(Edit config, string site, string executable)
+        static Table Section(Table parent, string name)
+        {
+            object t;
+            if (!parent.TryGetValue(name, out t)) return new Dictionary<string, object>();
+            if (t is Table) return (Table)t;
+            throw new InvalidDataException("已有配置格式不兼容，请先检查 .codex/config.toml，未激活。");
+        }
+
+        static bool Matches(Table table, string key, string expected)
+        {
+            object value;
+            return table.TryGetValue(key, out value) && expected.Equals(value);
+        }
+
+        static bool SetProvider(Edit config, string site, string executable)
         {
             var original = Text(config);
             string command = executable.Replace('\\', '/');
             if (command.Any(char.IsControl) || command.Contains("\""))
                 throw new InvalidDataException("无法使用当前的配置助手路径。");
-            string block = Marker + " begin\n" +
-                "[model_providers.phase]\nname = \"Phase\"\nbase_url = \"" + site + "codex/v1\"\n" +
-                "wire_api = \"responses\"\n[model_providers.phase.auth]\n" +
-                "command = \"" + command + "\"\nargs = [\"token\"]\n" + Marker + " end\n";
-            string normalized = original.Replace("\r\n", "\n");
-            int start = normalized.IndexOf(block, StringComparison.Ordinal);
-            bool installed = start >= 0 && (start == 0 || normalized[start - 1] == '\n');
-            string rest = installed ? normalized.Remove(start, block.Length) : normalized;
-            if (rest.Contains(Marker))
+            var parser = EmbeddedParser();
+            var parsed = Parse(parser, original);
+            var installed = Section(parsed, "model_providers").ContainsKey("phase");
+            if (Section(parsed, "profiles").ContainsKey("phase") || installed != original.Contains(Marker + " begin"))
                 throw new InvalidDataException("已有同名配置或 Phase 配置被改动。请先检查 .codex/config.toml，未激活。");
-            var line = original.Contains("\r\n") ? "\r\n" : "\n";
             if (!installed)
+            {
+                string block = Marker + " begin\n" +
+                    "[model_providers.phase]\nname = \"Phase\"\nbase_url = \"" + site + "codex/v1\"\n" +
+                    "wire_api = \"responses\"\n[model_providers.phase.auth]\n" +
+                    "command = \"" + command + "\"\nargs = [\"token\"]\n";
+                var line = original.Contains("\r\n") ? "\r\n" : "\n";
                 original += (original.Length > 0 && !original.EndsWith("\n") ? line : "") + block.Replace("\n", line);
-            ValidateProvider(rest, original);
+                parsed = Parse(parser, original);
+            }
+            var provider = Section(Section(parsed, "model_providers"), "phase");
+            var auth = Section(provider, "auth");
+            object args;
+            if (provider.Count != 4 || !Matches(provider, "name", "Phase") ||
+                !Matches(provider, "base_url", site + "codex/v1") || !Matches(provider, "wire_api", "responses") ||
+                auth.Count != 2 || !Matches(auth, "command", command) ||
+                !auth.TryGetValue("args", out args) || !(args is IList<object>) ||
+                !((IList<object>)args).SequenceEqual(new object[] { "token" }))
+                throw new InvalidDataException("Phase 配置与本次下载不一致，请检查 .codex/config.toml，未激活。");
             config.After = Utf8.GetBytes(original);
+            return installed;
         }
 
         public static string Apply(string home, string folder, string binary, Activation package, Func<Access> redeem)
@@ -154,8 +184,7 @@ namespace PhaseCodex
                 var key = new Edit(folder, KeyName);
                 var config = new Edit(home, "config.toml");
                 var profile = new Edit(home, "phase.config.toml");
-                SetProvider(config, package.site, app.Path);
-                if (!Text(config).Contains(Marker) && (app.Before != null || key.Before != null))
+                if (!SetProvider(config, package.site, app.Path) && (app.Before != null || key.Before != null))
                     throw new InvalidDataException("本机已存在未关联的助手文件。请核对原配置，未激活。");
                 const string prefix = Marker + "\nmodel_provider = \"phase\"\nmodel = \"";
                 if (profile.Before != null && !Regex.IsMatch(Text(profile).Replace("\r\n", "\n"),
