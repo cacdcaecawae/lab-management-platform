@@ -48,6 +48,20 @@ class MemberDetailsMixin(serializers.Serializer):
             raise serializers.ValidationError("不能停用自己的账号")
         return value
 
+    def validate(self, attrs):
+        """The identity goes with the base role (User.ROLE_OF_IDENTITY). Checked when either is written: saving anything
+        else leaves a pair from before this rule alone."""
+        attrs = super().validate(attrs)
+        if "role" in attrs or "identity" in attrs:
+            user = self.instance
+            role = attrs.get("role", user.role if user else User.Role.STUDENT)
+            identity = attrs.get("identity", user.identity if user else "")
+            if User.ROLE_OF_IDENTITY.get(identity, role) != role:
+                raise serializers.ValidationError(
+                    {"identity": [f"基础角色是{User.Role(role).label}，身份不能是{User.Identity(identity).label}"]}
+                )
+        return attrs
+
     def update(self, user, validated_data):
         status = validated_data.pop("member_status", None)
         if status:
@@ -97,6 +111,7 @@ class NewAccountMixin:
         return value
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)  # the serializer's own checks (MemberDetailsMixin: identity and base role)
         # Pass an unsaved user so UserAttributeSimilarityValidator can compare against username/name.
         candidate = User(**{k: v for k, v in attrs.items() if k != "password"})
         try:

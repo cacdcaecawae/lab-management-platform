@@ -43,6 +43,13 @@ class User(AbstractUser):
         UNDERGRADUATE = "undergraduate", "本科生"
         ASSISTANT = "assistant", "科研助理"
 
+    # The identities only one base role can have; 博士后 and 科研助理 go with either. Identity still decides no permission:
+    # this keeps contradictions out (a 教师 asked for weekly reports, a 本科生 reviewing the group's).
+    ROLE_OF_IDENTITY = {
+        Identity.TEACHER: Role.ADVISOR, Identity.PHD: Role.STUDENT, Identity.MASTER: Role.STUDENT,
+        Identity.UNDERGRADUATE: Role.STUDENT,
+    }
+
     group = models.ForeignKey(
         ResearchGroup, verbose_name="课题组", null=True, blank=True, on_delete=models.PROTECT, related_name="members"
     )

@@ -8,7 +8,7 @@ import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { suggest } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
-import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, renamedMessage, roleText } from '@/utils/format'
+import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, renamedMessage, roleText } from '@/utils/format'
 import { authApi } from '@/api/auth'
 import { showError, useFieldErrors } from '@/utils/errors'
 import StorageUsage from '@/components/StorageUsage.vue'
@@ -48,10 +48,13 @@ const blank = {
 const form = reactive({ ...blank })
 const formErrors = useFieldErrors(Object.keys(blank), 'username')
 const saving = ref(false)
+// The identities of the account's base role (a new member is a student): the form sets no role.
+const identities = computed(() => identitiesOf(editing.value?.role ?? 'student'))
 
 function openForm(m: MemberListItem | null) {
   editing.value = m
-  const { name, identity, enrollment_year, member_status, tags, research_direction, username = '', email = '', phone = '', wechat = '' } = m ?? blank
+  const { name, enrollment_year, member_status, tags, research_direction, username = '', email = '', phone = '', wechat = '' } = m ?? blank
+  const identity = m && m.identity in identities.value ? m.identity : '' // an old account's, if its role cannot have it
   Object.assign(form, blank, { name, identity, enrollment_year, member_status, tags: [...tags], research_direction, username, email, phone, wechat })
   formErrors.clear()
   dialog.value = true
@@ -263,7 +266,7 @@ async function doReset() {
       </el-form-item>
       <el-form-item label="身份" :error="formErrors.fe('identity')">
         <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
-          <el-option v-for="(label, value) in IDENTITY_LABELS" :key="value" :label="label" :value="value" />
+          <el-option v-for="(label, value) in identities" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
       <el-form-item label="入学年份" :error="formErrors.fe('enrollment_year')">

@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { reactive, ref, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
 import type { Account, Identity, Role } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { useDirectory } from '@/composables/useOptions'
 import { useLiveSearch } from '@/composables/useLiveSearch'
-import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, formatTime, renamedMessage, roleText } from '@/utils/format'
+import { MEMBER_STATUS, ROLE_LABELS, formatTime, identitiesOf, renamedMessage, roleText } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
@@ -40,6 +40,10 @@ const blank = {
 const form = reactive({ ...blank })
 const formErrors = useFieldErrors(Object.keys(blank), 'username')
 const saving = ref(false)
+// The identity goes with the base role: one the role cannot have is dropped (another role picked, or an old account).
+watchEffect(() => {
+  if (form.identity && !(form.identity in identitiesOf(form.role))) form.identity = ''
+})
 
 function openForm(a: Account | null) {
   editing.value = a
@@ -197,7 +201,7 @@ async function doReset() {
       </el-form-item>
       <el-form-item label="身份" :error="formErrors.fe('identity')">
         <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
-          <el-option v-for="(label, value) in IDENTITY_LABELS" :key="value" :label="label" :value="value" />
+          <el-option v-for="(label, value) in identitiesOf(form.role)" :key="value" :label="label" :value="value" />
         </el-select>
       </el-form-item>
       <el-form-item label="入学年份" :error="formErrors.fe('enrollment_year')">

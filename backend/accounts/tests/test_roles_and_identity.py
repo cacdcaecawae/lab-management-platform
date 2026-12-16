@@ -47,6 +47,33 @@ def test_a_student_manager_runs_affairs_without_other_students_records(api, mana
     assert client.get("/api/reports/missing/").status_code == 403
 
 
+def test_the_identity_goes_with_the_base_role(api, group, student_a, manager, ops):
+    """教师 is an advisor's identity and the three kinds of student a student's; 博士后 and 科研助理 go with either."""
+    members, system = api(manager), api(ops)
+    new = {"username": "2026009", "name": "新成员", "password": "Init-2026-pass!"}
+
+    def refused(response, text):
+        return response.status_code == 400 and response.data["errors"] == {"identity": [text]}
+
+    # the members page: a manager's students
+    assert refused(members.patch(f"/api/members/{student_a.id}/", {"identity": "teacher"}, format="json"), "基础角色是学生，身份不能是教师")
+    assert refused(members.post("/api/members/", {**new, "identity": "teacher"}, format="json"), "基础角色是学生，身份不能是教师")
+    assert members.post("/api/members/", {**new, "identity": "postdoc"}, format="json").status_code == 201
+    # 系统管理: either base role
+    account = {**new, "username": "t_new", "group_id": group.id, "role": "advisor"}
+    assert refused(system.post("/api/system/accounts/", {**account, "identity": "phd"}, format="json"), "基础角色是导师，身份不能是博士生")
+    assert system.post("/api/system/accounts/", {**account, "identity": "teacher"}, format="json").status_code == 201
+    # a new base role: the identity has to change with it
+    assert members.patch(f"/api/members/{student_a.id}/", {"identity": "master"}, format="json").status_code == 200
+    url = f"/api/system/accounts/{student_a.id}/"
+    assert refused(system.patch(url, {"role": "advisor"}, format="json"), "基础角色是导师，身份不能是硕士生")
+    assert system.patch(url, {"role": "advisor", "identity": "assistant"}, format="json").status_code == 200
+    # a pair saved before this rule stays until either field is written
+    User.objects.filter(pk=student_a.pk).update(role="student", identity="teacher")
+    assert system.patch(url, {"name": "改名"}, format="json").status_code == 200
+    assert refused(system.patch(url, {"identity": "teacher"}, format="json"), "基础角色是学生，身份不能是教师")
+
+
 def test_member_details_status_filters_and_roster(api, group, student_a, student_b, manager, advisor):
     client = api(manager)
     r = client.patch(f"/api/members/{student_b.id}/", {
