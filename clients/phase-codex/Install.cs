@@ -30,6 +30,11 @@ namespace PhaseCodex
             Before = File.ReadAllBytes(Path);
         }
 
+        string TempPath()
+        {
+            return Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        }
+
         public void CheckReplace()
         {
             if (Before != null && After != null && Before.SequenceEqual(After)) return;
@@ -38,8 +43,13 @@ namespace PhaseCodex
                 if (Before != null)
                     using (new FileStream(Path, FileMode.Open, FileSystemRights.Read | FileSystemRights.Delete,
                         FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.None)) { }
-                using (new FileStream(Path + "." + Guid.NewGuid().ToString("N") + ".tmp", FileMode.CreateNew,
+                // Check the longest rollback path before activation invalidates the old key.
+                using (new FileStream(TempPath() + ".recovery.second", FileMode.CreateNew,
                     FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+            }
+            catch (PathTooLongException)
+            {
+                throw new InvalidDataException("配置文件的备份路径过长。请使用手动配置。未激活。");
             }
             catch (Exception e)
             {
@@ -54,7 +64,7 @@ namespace PhaseCodex
                 !File.Exists(Path) || !expected.SequenceEqual(File.ReadAllBytes(Path)))
                 throw new InvalidDataException("配置刚被其他程序修改，已停止。请在 Phase 核对密钥状态。");
             if (expected != null && value != null && expected.SequenceEqual(value)) return;
-            string temp = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string temp = TempPath();
             try
             {
                 if (value != null) File.WriteAllBytes(temp, value);

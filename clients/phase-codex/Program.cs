@@ -55,8 +55,8 @@ namespace PhaseCodex
                 Font = new Font(form.Font.FontFamily, 16, FontStyle.Bold)
             };
             var site = new TextBox {
-                Text = data.site, ReadOnly = true, TabStop = false, BorderStyle = BorderStyle.None,
-                Left = 30, Top = 68, Width = 444, BackColor = Color.White, ForeColor = blue,
+                Text = data.site, ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None,
+                Left = 30, Top = 68, Width = 444, Height = 28, BackColor = Color.White, ForeColor = blue,
                 AccessibleName = "请核对登录站点"
             };
             var info = new Label {
@@ -84,6 +84,13 @@ namespace PhaseCodex
                     MessageBox.Show(form, reader.ReadToEnd(), "Tomlyn · BSD-2-Clause");
             };
             form.Controls.AddRange(new Control[] { title, site, info, license, cancel, confirm });
+            form.ActiveControl = cancel;
+            form.Load += (sender, args) => {
+                int extra = site.GetPositionFromCharIndex(site.TextLength - 1).Y - site.GetPositionFromCharIndex(0).Y;
+                form.Height += extra;
+                site.Height += extra;
+                foreach (var control in new Control[] { info, license, cancel, confirm }) control.Top += extra;
+            };
             cancel.Click += (sender, args) => form.Close();
             form.CancelButton = cancel;
             form.AcceptButton = confirm;
@@ -110,6 +117,8 @@ namespace PhaseCodex
                 cancel.Visible = false;
                 confirm.Text = "关闭";
                 form.CancelButton = confirm;
+                form.ActiveControl = confirm;
+                site.Select(0, 0);
             };
             return form;
         }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Windows.Forms;
 
 namespace PhaseCodex
 {
@@ -51,12 +52,23 @@ namespace PhaseCodex
             var access = new Access { model = "test/gpt-5.4", key = Guid.NewGuid().ToString("N") };
             Action install = () => Install.Apply(home, folder, binary, data, () => { calls++; return access; });
 
-            foreach (var url in new[] { "http://phase.invalid/", "https://a@phase.invalid/", "https://phase.invalid/path/" })
+            foreach (var url in new[] { "http://phase.invalid/", "https://a@phase.invalid/", "https://phase.invalid/path/",
+                "https://" + new string('w', 254) + "/" })
             {
                 data.site = url;
                 Refused(install);
             }
             data.site = "https://phase.invalid/";
+            var longName = new string('x', Math.Max(1, 214 - home.Length));
+            var longFile = Path.Combine(home, longName);
+            if (longFile.Length == 215)
+            {
+                File.WriteAllText(longFile, "old");
+                var edit = new Edit(home, longName);
+                try { Path.GetFullPath(longFile + "." + new string('0', 32) + ".tmp.recovery"); }
+                catch (PathTooLongException) { Refused(edit.CheckReplace); }
+                Check(File.ReadAllText(longFile) == "old", "changed long path during preflight");
+            }
             var expires = data.expires;
             data.expires = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("o");
             Refused(install);
@@ -161,11 +173,33 @@ namespace PhaseCodex
             Check(File.ReadAllText(config) == "first edit", "lost the original on partial replace failure");
         }
 
+        static void CheckOrigin()
+        {
+            var site = "https://" + string.Concat(Enumerable.Repeat(new string('w', 60) + ".", 4)) + "invalid:65535/";
+            using (var dialog = Program.Dialog(new Activation { site = site }, () => "test"))
+            {
+                dialog.ShowInTaskbar = false;
+                dialog.Opacity = 0;
+                dialog.Show();
+                var box = dialog.Controls.OfType<TextBox>().Single();
+                var end = box.GetPositionFromCharIndex(box.TextLength - 1);
+                Check(box.ReadOnly && box.TabStop && box.Text == site && box.GetPositionFromCharIndex(0).Y >= 0 &&
+                    end.X >= 0 && end.X < box.ClientSize.Width && end.Y > 0 && end.Y + box.Font.Height <= box.ClientSize.Height &&
+                    box.Bottom <= dialog.Controls.OfType<Label>().First(l => l.Text.StartsWith("请核对")).Top,
+                    "site not fully visible");
+            }
+        }
+
+        [STAThread]
         public static void Main()
         {
             var dir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
             var root = Directory.CreateDirectory(Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N"))).FullName;
-            try { Run(root, Path.Combine(dir, Install.ProgramName)); }
+            try
+            {
+                Run(root, Path.Combine(dir, Install.ProgramName));
+                CheckOrigin();
+            }
             catch (Exception error)
             {
                 for (var e = error; e != null; e = e.InnerException)

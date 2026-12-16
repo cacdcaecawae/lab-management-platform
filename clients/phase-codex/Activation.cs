@@ -61,7 +61,7 @@ namespace PhaseCodex
             Uri origin;
             DateTimeOffset end;
             if (!Regex.IsMatch(site ?? "", @"\Ahttps://[a-zA-Z0-9.-]+(:[0-9]{1,5})?/\z") ||
-                !Uri.TryCreate(site, UriKind.Absolute, out origin) || origin.Port == 0 ||
+                !Uri.TryCreate(site, UriKind.Absolute, out origin) || origin.Port == 0 || origin.Host.Length > 253 ||
                 !Regex.IsMatch(ticket ?? "", @"\A[a-zA-Z0-9_-]{43}\z") ||
                 !DateTimeOffset.TryParse(expires, CultureInfo.InvariantCulture, DateTimeStyles.None, out end))
                 throw new InvalidDataException("配置包无效，请从自己的 Phase 站点重新下载。");
