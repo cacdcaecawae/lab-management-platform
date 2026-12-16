@@ -226,7 +226,8 @@ async function removeDraft() {
   // other run may have been deleted in another tab since the page opened, and then the scripts go with this one.
   const here = route.fullPath
   await askHolders()
-  if (route.fullPath !== here) return // left for another page meanwhile: the question would open over that one
+  // Meanwhile the owner left for another page (the question would open over that one) or began an upload.
+  if (route.fullPath !== here || filesBusy.value) return
   const goes = sharers.value?.length
     ? `结果文件会一起删除，无法恢复；脚本文件与 ${sharedCodes.value} 共用，会保留。`
     : sharers.value ? '它的脚本和结果文件会一起删除，无法恢复。' : '只属于它的脚本和结果文件会一起删除，无法恢复。'
@@ -302,6 +303,11 @@ async function askHolders() {
   }
 }
 watch(scriptFolder, () => ((holders.value = null), void askHolders()), { immediate: true })
+// For the script panel, before it deletes a file: asked again, a copy saved in another tab shares the folder by now.
+async function otherHolders() {
+  await askHolders()
+  return sharers.value ? sharedCodes.value : null
+}
 
 watch(
   () => [route.params.id, route.query.copy] as const,
@@ -409,7 +415,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <DataFilesPanel
         ref="scriptFiles"
         :hold="submitting"
-        :also-in="sharers ? sharedCodes : null"
+        :also-in="otherHolders"
         title="脚本文件"
         :dataset-id="record?.script_dataset?.id ?? null"
         :api="filesApi"

@@ -4,6 +4,7 @@ import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { datasetsApi } from '@/modules/datasets/api'
 import type { DatasetBrief, Me, ProcessingRun } from '@/api/types'
 import RunEditView from './RunEditView.vue'
 
@@ -106,18 +107,21 @@ it('names the run sharing its script folder, on the page and before deleting a s
   wrapper.unmount()
 })
 
-it('asks again who shares the scripts before promising to keep them', async () => {
+it('asks again who shares the scripts before promising to keep them or deleting one', async () => {
   let others = [source]
   const { wrapper, asks } = await open(copy, (url) =>
-    url === '/api/datasets/50/references/' ? { experiments: [], runs: others, reports: [] } : undefined)
+    url === '/api/datasets/50/references/' ? { experiments: [], runs: others, reports: [] }
+      : url.startsWith('/api/datasets/50/files/') ? [script] : undefined)
   expect(wrapper.find('.shared').exists()).toBe(true)
   others = [] // the other run was deleted in another tab: the server now deletes the scripts with this run
   expect(await asks('删除记录')).toBe('确定删除这条记录？它的脚本和结果文件会一起删除，无法恢复。')
   expect(wrapper.find('.shared').exists()).toBe(false)
+  others = [source] // a copy was saved in another tab: a script deleted here goes from it too
+  expect(await asks('删除')).toBe('删除文件“draft-only.py”？RUN-2026-0004 里也不再有它，删除后无法恢复。')
   wrapper.unmount()
 })
 
-it('drops the delete question when the owner has left for another page before it could be asked', async () => {
+it.each(['leaves for another page', 'begins an upload'])('drops the delete question when the owner %s before it could be asked', async (meanwhile) => {
   const refs = { experiments: [], runs: [source], reports: [] }
   let answer: ((body: unknown) => void) | null = null
   let held = false
@@ -127,7 +131,14 @@ it('drops the delete question when the owner has left for another page before it
   held = true // the lookup before the question is still out ...
   await wrapper.findAll('button').find((b) => b.text() === '删除记录')!.trigger('click')
   await flushPromises()
-  await router.push('/runs') // ... when the owner leaves
+  if (meanwhile === 'leaves for another page') await router.push('/runs')
+  else {
+    vi.spyOn(datasetsApi, 'uploadFile').mockReturnValue(new Promise(() => {})) // ... and a script starts going up
+    const input = wrapper.find('input[type="file"]')
+    Object.defineProperty(input.element, 'files', { value: [new File(['x'], 'late.py')] })
+    await input.trigger('change')
+    await flushPromises()
+  }
   answer!(refs)
   await flushPromises()
   expect(confirm).not.toHaveBeenCalled()

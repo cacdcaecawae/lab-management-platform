@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Download, Upload } from '@element-plus/icons-vue'
 import type { DataFile } from '@/api/types'
@@ -36,11 +36,11 @@ const props = withDefaults(
     prepare?: () => Promise<number | null>
     // the page is submitting the record: no upload starts meanwhile (the submit pins the files as they are)
     hold?: boolean
-    // the other records holding this folder (a copied run shares its source's scripts): a file deleted here goes from
-    // them too. '': none; null: the page could not find out
-    alsoIn?: string | null
+    // asked before a file is deleted: the other records holding this folder (a copied run shares its source's scripts),
+    // where the file will be gone too. '': none; null: the page could not find out
+    alsoIn?: () => Promise<string | null>
   }>(),
-  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false, alsoIn: '' },
+  { title: '', editable: false, version: null, thumbnails: false, zip: true, prepare: undefined, hold: false, alsoIn: undefined },
 )
 const emit = defineEmits<{ changed: [count: number] }>()
 
@@ -154,10 +154,14 @@ async function upload(picked: DroppedFile[]) {
   emit('changed', files.value.length)
 }
 
+let gone = false
+onBeforeUnmount(() => (gone = true))
 async function remove(row: DataFile) {
+  const others = props.alsoIn ? await props.alsoIn() : ''
+  if (gone) return // the page was left while that was asked: no question over the next one
   try {
-    const elsewhere = props.alsoIn ? `${props.alsoIn} 里也不再有它，`
-      : props.alsoIn === null ? '如果有别的记录共用这个文件夹，那里也不再有它，' : ''
+    const elsewhere = others ? `${others} 里也不再有它，`
+      : others === null ? '如果有别的记录共用这个文件夹，那里也不再有它，' : ''
     await ElMessageBox.confirm(`删除文件“${row.name}”？${elsewhere}删除后无法恢复。`, '删除文件', {
       type: 'warning',
       confirmButtonText: '删除',
