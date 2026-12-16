@@ -35,7 +35,7 @@ const showQR = ref(false)
 const error = ref('')
 const states = { waiting: '等待提问', running: '正在处理', command: '等待审批', file: '等待审批', attention: '等待确认', done: '已完成', stopped: '已中断', failed: '任务失败' }
 const approval = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
-const pending = ref<{ id: string; until: number; text: string; request: AbortController }>()
+const pending = ref<{ id: string; text: string; request: AbortController }>()
 const status = computed(() => {
   if (error.value) return '连接异常'
   if (!current.value?.paired) return '等待配对'
@@ -44,6 +44,7 @@ const status = computed(() => {
 })
 let controller: AbortController | undefined
 let timer: number | undefined
+let receiptTimer: number | undefined
 let active = true
 let version = ''
 useUnsavedGuard({}, () => true, () => !!question.value.trim() || !!pending.value)
@@ -60,21 +61,23 @@ function scanned() {
 }
 
 function clearPending() {
+  clearTimeout(receiptTimer)
   pending.value?.request.abort()
   pending.value = undefined
 }
 
 async function choose(id: string) {
-  if (question.value.trim() && !await ElMessageBox.confirm('切换电脑将清除未发送的补充要求。', '切换电脑', {
-    confirmButtonText: '切换', cancelButtonText: '留下',
+  if (question.value.trim() && !await ElMessageBox.confirm('这条未发送的补充要求将被清除。', current.value ? '切换电脑' : '清除草稿', {
+    confirmButtonText: current.value ? '切换' : '清除', cancelButtonText: '留下',
   }).then(() => true, () => false)) return
-  if (active && !pending.value && devices.value.some(d => d.id === id)) select(id)
+  if (active && !pending.value && (!id || devices.value.some(d => d.id === id))) select(id)
 }
 
-function select(id: string) {
+function select(id: string, keepDraft = false) {
   task.value = undefined
   clearPending()
-  question.value = pairCode.value = qr.value = ''
+  if (!keepDraft) question.value = ''
+  pairCode.value = qr.value = ''
   showQR.value = false
   selected.value = id
   void refresh()
@@ -89,15 +92,16 @@ async function refresh() {
   const id = selected.value
   try {
     const key = keyring.get(id)
-    const rows = await codex.devices(key ? id : '', task.value ? version : '', signal)
+    const rows = await codex.devices(key ? id : '', task.value ? version : '', AbortSignal.any([signal, AbortSignal.timeout(8000)]))
     if (signal.aborted) return
     devices.value = rows
     error.value = ''
     if (id && !current.value) {
       keyring.delete(id)
       ElMessage.info('这台电脑的连接已结束，或当前账号无法访问')
+      if (question.value.trim()) return select('', true)
     }
-    if (!current.value && (id || rows.length)) return select(rows[0]?.id ?? '')
+    if (!current.value && !question.value.trim() && (id || rows.length)) return select(rows[0]?.id ?? '')
     if (current.value?.paired) pairCode.value = ''
     const packet = current.value?.snapshot
     if (packet && key) {
@@ -109,9 +113,11 @@ async function refresh() {
       if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
         void nextTick(() => { el.scrollTop = el.scrollHeight })
       }
-      if (pending.value && pending.value.id === view.receipt) {
-        if (view.note === '已补充到当前任务' && pending.value.text === question.value.trim()) question.value = ''
-        ElMessage.info(view.note)
+      const op = pending.value
+      const note = op?.id === view.receipt ? view.note : view.receipts?.find(r => r.id === op?.id)?.note
+      if (op && note) {
+        if (note === '已补充到当前任务' && op.text === question.value.trim()) question.value = ''
+        ElMessage.info(note)
         clearPending()
       }
     }
@@ -121,13 +127,7 @@ async function refresh() {
       error.value = '无法读取连接，请检查网络、登录状态或重新扫码。'
     }
   } finally {
-    if (!signal.aborted) {
-      if (pending.value && Date.now() > pending.value.until) {
-        clearPending()
-        ElMessage.warning('电脑尚未确认，请先核对任务再操作')
-      }
-      if (devices.value.length && !document.hidden) timer = window.setTimeout(refresh, 2000)
-    }
+    if (!signal.aborted && devices.value.length && !document.hidden) timer = window.setTimeout(refresh, 2000)
   }
 }
 function onVisible() { if (!document.hidden) void refresh() }
@@ -211,7 +211,7 @@ async function act(kind: Action | 'disconnect') {
     if (kind === 'disconnect') {
       await codex.disconnect(id)
       keyring.delete(id)
-      if (selected.value === id) select('')
+      if (selected.value === id) select('', true)
       return
     }
     const key = keyring.get(id)
@@ -224,7 +224,11 @@ async function act(kind: Action | 'disconnect') {
     const packet = await command(key, id, op)
     if (active && id === selected.value && revision === task.value?.revision) {
       const request = new AbortController()
-      pending.value = { id: op.id, until: Date.now() + 14000, text, request }
+      pending.value = { id: op.id, text, request }
+      receiptTimer = window.setTimeout(() => {
+        clearPending()
+        ElMessage.warning('电脑尚未确认，请先核对任务再操作')
+      }, 14000)
       try {
         await codex.send(id, packet, request.signal)
       } catch (err) {
@@ -255,6 +259,11 @@ async function act(kind: Action | 'disconnect') {
         <el-button v-if="!incoming" :icon="Plus" :disabled="devices.length >= 4 || !!pending || !!question.trim()" @click="adding = true">连接电脑</el-button>
       </div>
       <el-alert v-if="error" type="warning" :title="error" :closable="false" />
+      <template v-else-if="!current && question.trim()">
+        <p>连接已结束。下方是还没确认发送的补充要求，可以选中复制。</p>
+        <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="question" :autosize="{ minRows: 2, maxRows: 6 }" />
+        <el-button text type="danger" @click="choose(devices[0]?.id ?? '')">清除草稿</el-button>
+      </template>
       <p v-else-if="!current">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
       <template v-if="current">
         <div class="bar narrow">
@@ -321,7 +330,7 @@ async function act(kind: Action | 'disconnect') {
 
 <style scoped>
 .landing { order: -1; }
-.bar { display: flex; align-items: center; gap: 10px; }
+.bar { display: flex; align-items: center; gap: 8px; }
 .bar .el-button { margin: 0; }
 h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; flex: 1; }
 .mark { color: var(--el-color-primary); font-size: var(--el-font-size-extra-large); }
@@ -331,12 +340,11 @@ h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; flex: 1;
 small, .actions span, p { color: var(--lab-text-3); line-height: 1.6; }
 small { flex: 1; font-size: var(--el-font-size-small); }
 p { margin: 12px 0; }
-.thread { display: grid; gap: 14px; max-height: 42dvh; overflow: auto; margin: 20px 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bubble { justify-self: end; max-width: 90%; background: var(--lab-selected-bg); border-radius: var(--lab-radius-lg); padding: 10px 14px; }
+.thread { display: grid; gap: 12px; max-height: 42dvh; overflow: auto; margin: 20px 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble { justify-self: end; max-width: 90%; background: var(--lab-selected-bg); border-radius: var(--lab-radius-lg); padding: 8px 12px; }
 .answer:empty { display: none; }
 .qr { display: block; max-width: 100%; margin: auto; }
 @media (max-width: 520px) {
   .mark { display: none; }
-  .bar { gap: 6px; }
 }
 </style>

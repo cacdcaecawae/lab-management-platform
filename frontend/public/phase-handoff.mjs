@@ -44,7 +44,9 @@ export function pairing(text) {
 export function task(cwd, rpc, reply) {
   let threadId, turnId, approval, partial, subscribed = false, needsInput = false
   const approvals = new Map()
-  const view = { state: 'waiting', question: '', answer: '', turn: '', revision: nonce(), receipt: '', note: '', approvals: 0 }
+  const children = new Set()
+  const view = { state: 'waiting', question: '', answer: '', turn: '', revision: nonce(),
+    receipt: '', note: '', receipts: [], approvals: 0 }
   function change(state) {
     Object.assign(view, { state, revision: nonce() })
   }
@@ -61,12 +63,16 @@ export function task(cwd, rpc, reply) {
     const { method, params: p, id } = message
     if (method === 'thread/started') {
       const t = p.thread
-      if (t.parentThreadId || t.agentRole || t.ephemeral) return
+      if (t.parentThreadId || t.agentRole || t.ephemeral) {
+        children.add(t.id)
+        return
+      }
       if (threadId && threadId !== t.id) return change('detached')
       if (t.modelProvider !== 'phase' || t.cwd !== cwd || t.forkedFromId) return change('detached')
       threadId = t.id
     }
     if (view.state === 'detached' || !threadId || p?.threadId !== threadId) return
+    if (method === 'thread/closed') return change('detached')
     if (method === 'thread/status/changed') {
       needsInput = !!p.status.activeFlags?.some(f => f === 'waitingOnApproval' || f === 'waitingOnUserInput')
     }
@@ -97,6 +103,10 @@ export function task(cwd, rpc, reply) {
       if (session.modelProvider !== 'phase' || session.cwd !== cwd) return change('detached')
       subscribed = true
     }
+    // The CLI can load a saved thread via /resume without a thread/started notification.
+    const loaded = await rpc('thread/loaded/list', {})
+    if (loaded.nextCursor || !loaded.data.includes(threadId) ||
+        loaded.data.some(id => id !== threadId && !children.has(id))) return change('detached')
     const list = itemsView => rpc('thread/turns/list', { threadId, limit: 1, itemsView, sortDirection: 'desc' })
     const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
     if (Object.values(finished).includes(view.state)) {
@@ -127,6 +137,11 @@ export function task(cwd, rpc, reply) {
   }
   async function apply(action) {
     if (!action || typeof action.id !== 'string' || !/^[\w-]{16,50}$/.test(action.id)) return
+    if (view.receipt === action.id || view.receipts.some(r => r.id === action.id)) return
+    if (view.receipt) {
+      view.receipts.unshift({ id: view.receipt, note: view.note })
+      if (view.receipts.length > 7) view.receipts.pop()
+    }
     view.receipt = action.id
     view.note = '状态已变化，未执行'
     if (action.revision !== view.revision || !turnId || !['running', 'file', 'command', 'attention'].includes(view.state)) return
@@ -209,6 +224,7 @@ async function sync(link, token, { ws, work }) {
   while (ws.readyState === WebSocket.OPEN && work.view.state !== 'detached') {
     try {
       await work.refresh()
+      if (work.view.state === 'detached') break
       const next = JSON.stringify(work.view)
       const update = next === last ? {} : { snapshot: link.encode(work.view) }
       const result = await exchange(link.url, token, update)

@@ -43,6 +43,21 @@ def connect(owner, api):
     return path, accepted.data["token"]
 
 
+def test_connector_verifies_size_and_credential_before_parsing_json(owner, api):
+    path, token = connect(owner, api)
+
+    def send(key, body):
+        return api().post(path + "agent/", body, content_type="application/json", secure=True,
+                          HTTP_AUTHORIZATION="Bearer " + key).status_code
+
+    assert send(secrets.token_urlsafe(32), b"{") == 403
+    assert send(token, b"x" * (34 * 1024 + 1)) == 413
+    assert send(token, b"{") == 400
+    CodexGrant.objects.update(unconfirmed_tokens=0)
+    assert send(token, b"{") == 403
+    assert create(owner).status_code == 404
+
+
 def test_only_owner_and_paired_computer_can_read_or_send(owner, api, advisor, manager, student_b, other_advisor):
     path, token = connect(owner, api)
     other, second = connect(owner, api)

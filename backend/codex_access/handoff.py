@@ -15,6 +15,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from core.exceptions import Conflict
+from core.files import FileTooLarge
 
 from . import magpie
 from .models import CodexGrant, Handoff
@@ -33,7 +34,8 @@ def devices(now):
     return Handoff.objects.filter(
         Q(seen_at__isnull=True) | Q(seen_at__gt=now - OFFLINE),
         expires_at__gt=now, key_issued_at=F("grant__issued_at"), grant__digest__isnull=False,
-        grant__monthly_tokens__gt=0, grant__sync_pending=False, grant__policy=magpie.policy(),
+        grant__monthly_tokens__gt=0, grant__sync_pending=False, grant__unconfirmed_tokens__isnull=True,
+        grant__policy=magpie.policy(),
         grant__group_id=F("grant__member__group_id"),
     )
 
@@ -78,7 +80,8 @@ class Devices(Owner):
             raise ValidationError("请填写 1 至 32 字的设备名称")
         grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user,
                                   group=request.user.group, monthly_tokens__gt=0, sync_pending=False,
-                                  digest__isnull=False, issued_at__isnull=False, policy=magpie.policy())
+                                  digest__isnull=False, issued_at__isnull=False, unconfirmed_tokens__isnull=True,
+                                  policy=magpie.policy())
         now = timezone.now()
         Handoff.objects.filter(Q(expires_at__lte=now) | Q(seen_at__lte=now - OFFLINE)).delete()
         grant.handoff_set.exclude(key_issued_at=grant.issued_at).delete()
@@ -121,15 +124,17 @@ class Connector(APIView):
         match = re.fullmatch(r"Bearer ([\w-]{43})", request.headers.get("Authorization", ""), re.ASCII)
         if not match:
             raise PermissionDenied()
-        data = request.data
-        if not isinstance(data, dict):
-            raise ValidationError("请求格式无效")
+        if int(request.META.get("CONTENT_LENGTH") or 0) > 34 * 1024:
+            raise FileTooLarge("电脑接续消息过长")
         row = devices(timezone.now()).select_related("grant__member").select_for_update(of=("self",)).filter(
             pk=pk, credential=digest(match[1]),
         ).first()
         now = timezone.now()
         if not row or not eligible(row.grant.member) or row.expires_at <= now:
             raise PermissionDenied()
+        data = request.data
+        if not isinstance(data, dict):
+            raise ValidationError("请求格式无效")
         if row.seen_at is None:
             if data != {"claim": True}:
                 raise PermissionDenied()

@@ -596,9 +596,9 @@
 | GET | 根路径 | 返回 `[{id, label, paired, online, expires_at, version, snapshot}]`。只对查询参数 `device` 指定的编号返回最新密文。`since` 等于已解密的 `version` 时仅返回状态，`snapshot` 为空串 |
 | POST | `{id}/` | `{command}` 加密操作，202 只表示等待电脑领取。十秒过期，至多一条，离线或已有操作返回 409 |
 | DELETE | `{id}/` | 断开并删除本站的连接记录，204。已被电脑接收的操作可能继续 |
-| POST | `{id}/agent/` | 不用登录 Cookie。以 Bearer 一次性配对码发送 `{claim:true}`，换取 `{token, member, label, model}`。之后用 Bearer 连接凭证提交 `{snapshot?}`，取回 `{command}`，只取一次。发送 `{close:true}` 结束。未授权或已过期返回 403 |
+| POST | `{id}/agent/` | 不用登录 Cookie。以 Bearer 一次性配对码发送 `{claim:true}`，换取 `{token, member, label, model}`。之后用 Bearer 连接凭证提交 `{snapshot?}`，取回 `{command}`，只取一次。发送 `{close:true}` 结束。请求体超过 34 KiB 返回 413。未授权或已过期返回 403 |
 
-密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
+密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。加密状态只保留最近八条操作回执。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
 
 ## 系统管理 `/api/system/`
 

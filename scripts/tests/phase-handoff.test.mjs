@@ -28,6 +28,7 @@ test('only the matching device and direction can read each encrypted packet', as
 function mock() {
   const calls = []
   const views = []
+  const loaded = ['local']
   const thread = { id: 'local', cwd: 'project', modelProvider: 'phase', path: 'rollout', preview: '', status: { type: 'idle' } }
   const turn = {
     id: 'current', status: 'inProgress',
@@ -39,6 +40,7 @@ function mock() {
   }
   async function rpc(method, params) {
     if (method === 'thread/read') return { thread }
+    if (method === 'thread/loaded/list') return { data: loaded }
     if (method === 'thread/resume') { assert.ok(thread.preview); return thread }
     if (method === 'thread/turns/list') {
       views.push(params.itemsView)
@@ -52,7 +54,7 @@ function mock() {
   })
   const start = t => client.observe({ method: 'thread/started', params: { thread: t } })
   start(thread)
-  return { ...client, send, start, calls, turn, thread, views }
+  return { ...client, send, start, calls, turn, thread, views, loaded }
 }
 
 test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
@@ -188,6 +190,36 @@ test('resume keeps the start of a streamed reply and idle polls omit items until
   await c.refresh()
   assert.deepEqual(c.views.slice(-2), ['notLoaded', 'full'])
   assert.notEqual(c.view.turn, turn)
+})
+
+test('resuming another saved thread ends control even when the first stays loaded', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  await c.refresh()
+  c.start({ id: 'child', parentThreadId: c.thread.id })
+  c.loaded.push('child')
+  await c.refresh()
+  assert.equal(c.view.state, 'running')
+  c.loaded.push('saved')
+  await c.refresh()
+  assert.equal(c.view.state, 'detached')
+  await c.send('stop')
+  assert.deepEqual(c.calls, [])
+})
+
+test('two clients can see their own receipts, and replay never replaces a receipt', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  await c.refresh()
+  const op = { id: randomUUID(), kind: 'steer', text: '单位', revision: c.view.revision }
+  await c.apply(op)
+  await c.send('stop', op.revision)
+  await c.apply(op)
+  assert.deepEqual(c.view.receipts, [{ id: op.id, note: '已补充到当前任务' }])
+  assert.equal(c.view.note, '状态已变化，未执行')
+  assert.equal(c.calls.length, 1)
+  for (let n = 0; n < 12; n++) await c.send('stop', op.revision)
+  assert.equal(c.view.receipts.length, 7)
 })
 
 test('another thread, directory or personal provider ends control', async () => {
