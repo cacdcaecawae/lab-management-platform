@@ -21,8 +21,7 @@ namespace PhaseCodex
                 var data = Activation.Load(Path.Combine(source, "setup.json"));
                 var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
                 var other = Environment.GetEnvironmentVariable("CODEX_HOME");
-                if (!string.IsNullOrWhiteSpace(other) &&
-                    !String.Equals(Path.GetFullPath(other).TrimEnd('\\'), home, StringComparison.OrdinalIgnoreCase))
+                if (!UsesDefaultHome(other, home))
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。为保留现有配置，请使用页面的手动配置。");
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Phase", "Codex");
@@ -42,6 +41,12 @@ namespace PhaseCodex
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 1;
             }
+        }
+
+        internal static bool UsesDefaultHome(string other, string home)
+        {
+            return string.IsNullOrEmpty(other) ||
+                String.Equals(other.Replace('/', '\\').TrimEnd('\\'), home, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static Form Dialog(Activation data, Func<string> activate)
@@ -68,7 +73,7 @@ namespace PhaseCodex
                 Text = "请核对上方站点。仅支持 Windows 原生代理。\n" +
                     "使用 WSL 时请取消，切换到 Windows 后再配置。\n\n" +
                     "保留个人登录和默认模型。密钥由 Windows 加密保存。\n" +
-                    "激活后旧密钥失效，其他设备需要重新配置。"
+                    "请先完成正在运行的 Phase 任务。\n激活后旧密钥失效，其他设备需要重新配置。"
             };
             var cancel = new Button {
                 Text = "取消", Left = 246, Top = 266, Width = 98, Height = 38,
@@ -107,7 +112,7 @@ namespace PhaseCodex
                 {
                     var model = await Task.Run(activate);
                     title.Text = "Phase 已添加";
-                    info.Text = "当前任务可以继续。空闲时完全退出 Codex 再打开。\n\n" +
+                    info.Text = "个人订阅的任务可继续。空闲时完全退出 Codex 再打开。\n\n" +
                         "在「设置 → 模型提供商」切换到 Phase。\n新建对话时选择 " + model + "，个人使用时切回原提供商。\n\n" +
                         "命令行 0.134.0 及以上可用 codex --profile phase。";
                 }

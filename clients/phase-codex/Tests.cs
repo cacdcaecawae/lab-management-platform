@@ -43,6 +43,8 @@ namespace PhaseCodex
                 (string)a.ConstructorArguments[0].Value == ".NETFramework,Version=v4.8"), "missing TLS defaults");
             var folder = Path.Combine(root, "测试 用户", "App");
             var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+            Check(Program.UsesDefaultHome(null, home) && Program.UsesDefaultHome(home + "\\", home), "default home");
+            Check(!Program.UsesDefaultHome("home", home) && !Program.UsesDefaultHome(".", home), "relative home");
             var config = Path.Combine(home, "config.toml");
             var profile = Path.Combine(home, "phase.config.toml");
             var personal = Path.Combine(home, "auth.json");

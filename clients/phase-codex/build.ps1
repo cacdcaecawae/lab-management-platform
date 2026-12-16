@@ -7,7 +7,15 @@ $deps = [IO.Directory]::CreateDirectory((Join-Path $output 'deps')).FullName
 function Get-VerifiedBuildFile($name, $uri, $sha256) {
     $file = Join-Path $deps $name
     if (-not (Test-Path -LiteralPath $file)) {
-        Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file -TimeoutSec 45
+        $tls = [Net.ServicePointManager]::SecurityProtocol
+        try {
+            if ($tls -ne [Net.SecurityProtocolType]::SystemDefault) {
+                [Net.ServicePointManager]::SecurityProtocol = $tls -bor [Net.SecurityProtocolType]::Tls12
+            }
+            Invoke-WebRequest -UseBasicParsing -Uri $uri -OutFile $file -TimeoutSec 45
+        } finally {
+            [Net.ServicePointManager]::SecurityProtocol = $tls
+        }
     }
     if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $sha256) {
         throw "Unexpected hash for $name. Check the cached file in $deps."
