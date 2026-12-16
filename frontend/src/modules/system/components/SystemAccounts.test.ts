@@ -4,9 +4,10 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElFormItem, ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import type { Account } from '@/api/types'
+import FormDialog from '@/components/FormDialog.vue'
 import SystemAccounts from './SystemAccounts.vue'
 
-const api = vi.hoisted(() => ({ accounts: vi.fn(), groups: vi.fn() }))
+const api = vi.hoisted(() => ({ accounts: vi.fn(), groups: vi.fn(), updateAccount: vi.fn() }))
 vi.mock('@/modules/system/api', () => ({ systemApi: api }))
 
 it('offers the identities of the base role, and drops one the role cannot have', async () => {
@@ -43,5 +44,9 @@ it('offers the identities of the base role, and drops one the role cannot have',
 
   await click('编辑')
   expect(field('身份').getComponent(ElSelect).props('modelValue')).toBe('')
+  // saving it, whatever was edited, clears the stored identity: the form sends 身份 with the rest
+  wrapper.findAllComponents(FormDialog)[0]!.vm.$emit('submit')
+  await flushPromises()
+  expect(api.updateAccount).toHaveBeenCalledWith(7, expect.objectContaining({ role: 'student', identity: '' }))
   wrapper.unmount()
 })
