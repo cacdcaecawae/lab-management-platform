@@ -1,6 +1,8 @@
 """Verification cleanup must never operate on a shared database or someone else's run."""
 import os
 import runpy
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -9,6 +11,26 @@ from unittest.mock import MagicMock, patch
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".claude/skills/verify-lab/scripts/database.py"
 RUN = "abcdef0123456789"
+
+
+class CleanupTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
+    def test_cleanup_with_current_id_cannot_enter_another_cleanup(self):
+        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        with tempfile.TemporaryDirectory() as root:
+            scripts = Path(root) / ".claude/skills/verify-lab/scripts"
+            scripts.mkdir(parents=True)
+            for name in ("cleanup.sh", "env.sh"):
+                shutil.copy(SCRIPT.parent / name, scripts)
+            state = Path(root) / "backend/var/verify"
+            state.mkdir(parents=True)
+            (state / "run").write_text(RUN + "\n")
+            state.with_suffix(".lock").mkdir()
+            result = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"busy", result.stderr)
+            self.assertTrue((state / "run").exists())
+            self.assertTrue(state.with_suffix(".lock").exists())
 
 
 class VerificationDatabaseTests(unittest.TestCase):

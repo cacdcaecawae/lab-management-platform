@@ -17,6 +17,9 @@ from accounts.models import ResearchGroup, User
 from core.models import SiteSettings
 from projects.models import Project
 
+# Local evidence can include standalone scripts from other worktrees.
+collect_ignore = ["var"]
+
 PASSWORD = "Passw0rd!x"
 
 

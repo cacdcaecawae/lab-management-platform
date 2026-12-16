@@ -2,6 +2,7 @@
 # Usage: bash .claude/skills/verify-lab/scripts/cleanup.sh <run id printed by launch.sh>
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+lock_run
 load_run
 [[ $# == 1 && $1 == "$VERIFY_RUN" ]] || { echo "Expected this launch's run id. Nothing changed." >&2; exit 1; }
 [[ "$(cd "$STATE" && pwd -P)" == "$(cd "$REPO" && pwd -P)/backend/var/verify" ]] || exit 1

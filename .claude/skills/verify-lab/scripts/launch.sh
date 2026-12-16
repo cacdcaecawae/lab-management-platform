@@ -16,6 +16,7 @@ done
 
 run=$("$PY" -c 'import secrets; print(secrets.token_hex(8))' | tr -d '\r')
 mkdir -p "$EVIDENCE"
+lock_run
 mkdir "$STATE" || { echo "Existing run state. No instance started. Do not run cleanup." >&2; exit 1; }
 echo "$run" >"$STATE/run"
 load_run
@@ -44,10 +45,12 @@ printf 'PK slides\n' >"$STATE/files/slides.pptx"
 # shell's stdout pipe on Windows, and the caller (e.g. an agent's Bash tool) would never return.
 # Records the Windows PID of the process-tree root; cleanup.sh kills that tree.
 spawn() {
-  powershell.exe -NoProfile -Command \
+  local identity
+  identity=$(powershell.exe -NoProfile -Command \
     "\$p=Start-Process -FilePath '$3' -ArgumentList '$4' -WorkingDirectory '$2' -WindowStyle Hidden -PassThru -ErrorAction Stop; \
       Write-Output (\$p.Id.ToString() + ' ' + \$p.StartTime.ToUniversalTime().Ticks)" \
-    | tr -d '\r' >"$STATE/$1.winpid"
+    | tr -d '\r') || { echo "Could not start $1." >&2; return 1; }
+  printf '%s\n' "$identity" >"$STATE/$1.winpid"
 }
 # wait_for <name> <port> <url>: poll until the URL answers 2xx (csrf/ is 204), then record which PID owns the port.
 wait_for() {

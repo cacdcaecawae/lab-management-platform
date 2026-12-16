@@ -19,6 +19,11 @@ STATE_W="$REPO_W/backend/var/verify"
 EVIDENCE_W="$REPO_W/backend/var/verify-evidence"
 
 # Read by Django settings (real env vars win over .env) and by Vite.
+lock_run() {
+  mkdir "$STATE.lock" 2>/dev/null || { echo "Verification state is busy. Nothing changed." >&2; return 1; }
+  trap 'rmdir -- "$STATE.lock"' EXIT
+}
+
 load_run() {
   local id
   if [[ -L "$STATE" || ! -f "$STATE/run" ]] || ! read -r id <"$STATE/run" || [[ ! $id =~ ^[0-9a-f]{16}$ ]]; then
