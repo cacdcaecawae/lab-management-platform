@@ -1,6 +1,6 @@
 ---
 name: verify-lab
-description: 在真实浏览器里驱动 Phase 课题组管理平台（Vue 前端 + Django 后端），验证用户可见的行为。启动一套与日常开发隔离的实例（数据库 lab_verify、后端 :8100、前端 :5273、无头 Chrome :9222），按 features/ 里的功能清单操作页面，留下截图和数据库证据，最后清理。改了页面、接口行为或权限之后，或者需要证明某个流程在浏览器里真的走得通时使用。
+description: 在真实浏览器里驱动 Phase 课题组管理平台（Vue 前端 + Django 后端），验证用户可见的行为。启动一套与日常开发隔离的实例（每次新库、后端 :8100、前端 :5273、无头 Chrome :9222），按 features/ 里的功能清单操作页面，留下截图和数据库证据，最后清理。改了页面、接口行为或权限之后，或者需要证明某个流程在浏览器里真的走得通时使用。
 ---
 
 # 在浏览器里验证 Phase
@@ -11,7 +11,7 @@ description: 在真实浏览器里驱动 Phase 课题组管理平台（Vue 前�
 
 | 项 | 验证实例 | 日常开发 |
 |---|---|---|
-| 数据库 | `lab_verify`，每次启动重建 | `lab` |
+| 数据库 | `lab_verify_<运行编号>`，每次启动新建 | `lab` |
 | 后端 | `127.0.0.1:8100` | `:8000` |
 | 前端 | `http://127.0.0.1:5273` | `:5173` |
 | 浏览器 | 无头 Chrome `:9222`，临时配置目录 | — |
@@ -26,7 +26,17 @@ description: 在真实浏览器里驱动 Phase 课题组管理平台（Vue 前�
 bash .claude/skills/verify-lab/scripts/launch.sh
 ```
 
-依次重建 `lab_verify`、迁移、写入种子数据，再启动 Django、Vite、无头 Chrome，等到三者都能响应才结束，大约 10 秒。最后一行是 `READY` 才算成功；任何一步失败都会以非 0 退出，这时先运行 cleanup.sh 再重试。
+保存**本次启动输出**的清理命令和运行编号。脚本创建独立数据库、迁移、写入种子数据，再启动 Django、Vite 和无头 Chrome。看到 `READY` 且退出码为 0 才算成功。
+
+端口被占用、已有运行目录或未打印本次清理命令时立即停止，不执行清理，也不要从目录借用其他会话的编号。已打印清理命令再中途失败时，只能在原工作目录、原数据库连接设置下使用该命令。
+
+启动与清理互斥。提示正在操作时等原命令结束，勿抢占。整机中断后若留下空的 `backend/var/verify.lock`，先核实原进程已结束、无人操作，再由原启动者移除这个空目录。
+
+同机不同工作目录的启动也互斥。若 PowerShell 策略限制本地脚本或无法核实进程，就在建库前退出。清理时若浏览器文件仍被占用，脚本会保留 `backend/var/verify.finished`。关闭占用本次文件的程序后，用本次原命令重新清理，勿手动删除标记。
+
+运行目录不能指向其他位置。脚本先写好编号再发布运行目录。若建库中断且未能记录 OID，清理会先核对连接、PostgreSQL 实例和库名。同名库仍存在时保留现场，请启动者人工核对，勿猜测归属。若删除已核验的库后意外中断，仍可用原命令完成剩余清理。无权读取 PostgreSQL 集群标识时会核对服务启动时间，这时重启 PostgreSQL 会阻止自动清理，需要启动者核实。
+
+进程记录仍为 `starting` 时不能确认进程是否启动，脚本会保留现场。请原操作者核对，勿按端口杀进程。若本次进程已退出而数据库仍有连接，关闭本次测试使用的连接后重试原命令，已经释放的端口可以由其他目录使用。
 
 种子数据，密码都是 `Verify-2026!`：
 
@@ -50,7 +60,7 @@ bash .claude/skills/verify-lab/scripts/launch.sh
 bash .claude/skills/verify-lab/scripts/doctor.sh
 ```
 
-检查三个端口是否由 launch.sh 启动的进程占用、前端代理到后端是否通、`lab_verify` 里是否有 7 个种子账号，并打印当前代码版本和未提交文件数。页面表现异常时先跑它；退出码不是 0 就不要继续驱动。
+检查三个端口是否由本次启动的进程占用、前端代理到后端是否通、数据库身份和 7 个种子账号，并打印当前代码版本和未提交文件数。页面表现异常时先跑它，退出码非 0 就不要继续驱动。
 
 ## 驱动
 
@@ -86,10 +96,10 @@ bash .claude/skills/verify-lab/scripts/query.sh 'from datasets.models import Dat
 ## 清理
 
 ```bash
-bash .claude/skills/verify-lab/scripts/cleanup.sh
+bash .claude/skills/verify-lab/scripts/cleanup.sh 本次启动打印的运行编号
 ```
 
-按 launch.sh 记录的 PID 停掉进程树（不按进程名杀），删除 `lab_verify` 和 `backend/var/verify/`，保留证据目录。驱动失败或中途放弃时也要运行。
+脚本先核对编号、数据库连接目标和库的 OID，再检查进程启动时间与监听进程归属。只清理本次进程树、数据库和 `backend/var/verify/`，保留证据目录。核验失败请保留现场，联系启动者核实。旧脚本缺少保护，不能用来清理新版实例。
 
 ## 脚本
 
@@ -97,9 +107,9 @@ bash .claude/skills/verify-lab/scripts/cleanup.sh
 |---|---|
 | `scripts/launch.sh` | 启动 |
 | `scripts/doctor.sh` | 只读体检 |
-| `scripts/query.sh '<python>'` | 在 Django shell 里只读查询 `lab_verify` |
-| `scripts/cleanup.sh` | 清理 |
-| `scripts/seed.py` | 种子数据，由 launch.sh 调用；只允许在 `lab_verify` 上运行 |
+| `scripts/query.sh '<python>'` | 在 Django shell 里只读查询本次验证库 |
+| `scripts/cleanup.sh <运行编号>` | 清理自己启动的实例 |
+| `scripts/seed.py` | 种子数据，只用于本次验证库或 GitHub Actions 的独占临时库 |
 | `scripts/env.sh` | 端口、路径等公共设置，被其他脚本 source |
 | `scripts/smtp-sink.py` | 本机收件箱（`127.0.0.1:2526`），验证要发邮件的功能时自己另开一个终端运行，收到的信存在 `backend/var/verify/mail/` |
 

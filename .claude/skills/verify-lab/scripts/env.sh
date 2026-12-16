@@ -18,14 +18,79 @@ REPO_W=$(cd "$REPO" && pwd -W)
 STATE_W="$REPO_W/backend/var/verify"
 EVIDENCE_W="$REPO_W/backend/var/verify-evidence"
 
-# Read by Django settings (real env vars win over .env) and by Vite.
-export POSTGRES_DB=lab_verify
+check_state_path() {
+  [[ ! -L "$STATE" && ! -L "$STATE.finished" ]] || return 1
+  "$PY" -c 'import sys
+from pathlib import Path
+path = Path(sys.argv[1]).resolve()
+if path != Path(sys.argv[2]).resolve() / "backend/var/verify":
+    sys.exit("Verification directory resolves outside this checkout. Nothing changed.")' "$STATE_W" "$REPO_W"
+}
+
+# All worktrees use the same ports. Keep the coprocess pipe open through the handoff.
+reserve_ports() {
+  local ready
+  coproc OWNER { powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 launch; }
+  if ! read -r -t 15 ready <&"${OWNER[0]}" || [[ ${ready%$'\r'} != ready ]]; then
+    echo "Could not reserve verification ports or check process ownership. Retry later." >&2
+    return 1
+  fi
+}
+
+lock_run() {
+  mkdir "$STATE.lock" 2>/dev/null || { echo "Verification state is busy. Nothing changed." >&2; return 1; }
+  trap 'rmdir -- "$STATE.lock"' EXIT
+}
+
+create_run() {
+  [[ ! -e "$STATE" && ! -L "$STATE" ]] || { echo "Existing run state. No instance started. Do not run cleanup." >&2; return 1; }
+  "$PY" -c 'import secrets, sys
+from pathlib import Path
+state = Path(sys.argv[1])
+run = secrets.token_hex(8)
+temp = state.with_suffix("." + run)
+temp.mkdir()
+for flag in ("run", "preparing"):
+    (temp / flag).write_bytes((run + "\n").encode("ascii"))
+print(f"Cleanup for this run only: bash .claude/skills/verify-lab/scripts/cleanup.sh {run}", flush=True)
+temp.rename(state)' "$STATE_W"
+}
+
+load_run() {
+  local id
+  if [[ -L "$STATE" || ! -f "$STATE/run" ]] || ! read -r id <"$STATE/run" || [[ ! $id =~ ^[0-9a-f]{16}$ ]]; then
+    echo "No verified run in this checkout. Nothing changed." >&2
+    return 1
+  fi
+  export VERIFY_RUN=$id POSTGRES_DB="lab_verify_$id"
+}
 export DATA_ROOT="$STATE_W/data"
 export DJANGO_CSRF_TRUSTED_ORIGINS="$APP_URL,http://localhost:$VITE_PORT"
 export VITE_BACKEND="http://127.0.0.1:$BACKEND_PORT"
 
-# Windows PID listening on a TCP port, or empty.
+# A Windows TCP listener has remote port zero. The state text is localized.
 # No early `exit` in awk: closing the pipe early can SIGPIPE netstat and, under pipefail, abort the caller silently.
-port_owner() { netstat -ano | awk -v p=":$1" '$1=="TCP" && $2 ~ p"$" && $4=="LISTENING" && !found {print $5; found=1}'; }
-# Run Python inside Django against lab_verify: dj 'from accounts.models import User; print(User.objects.count())'
+port_owner() { netstat -ano | awk -v p=":$1" '$1=="TCP" && $2 ~ p"$" && $3 ~ /:0$/ && !found {print $NF; found=1}'; }
+
+# A listener may be a child of the cmd.exe started by launch.sh. Never kill by port.
+verify_process() {
+  local name=$1 owner=$2 pid ticks
+  if [[ ! -f "$STATE/$name.winpid" ]]; then
+    [[ -z "$owner" && ! -f "$STATE/$name.port-pid" ]]
+    return
+  fi
+  read -r pid ticks <"$STATE/$name.winpid" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $ticks =~ ^[0-9]+$ ]] || return 1
+  if [[ -n "$owner" && -f "$STATE/$name.port-pid" ]]; then
+    [[ $(cat "$STATE/$name.port-pid") == "$owner" ]] || return 1
+  fi
+  powershell.exe -NoProfile -File "$HERE/owner.ps1" "$pid" "$ticks" "${owner:-0}" "${3:-check}"
+}
+
+# Run Python inside Django against this run's database.
 dj() { (cd "$REPO/backend" && "$PY" manage.py shell -c "$1"); }
+
+verify_database() {
+  (cd "$REPO/backend" && POSTGRES_DB=postgres VERIFY_ACTION="$1" VERIFY_STATE="$STATE_W" \
+    "$PY" manage.py shell -c "import runpy; runpy.run_path('../.claude/skills/verify-lab/scripts/database.py')")
+}

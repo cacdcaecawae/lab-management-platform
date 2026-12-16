@@ -1,29 +1,31 @@
 #!/usr/bin/env bash
 # Start a fresh, isolated verification instance:
-#   database lab_verify (dropped, migrated, seeded) -> Django :8100 -> Vite :5273 -> headless Chrome :9222.
+#   new per-run database -> Django :8100 -> Vite :5273 -> headless Chrome :9222.
 # Refuses to start if any of those ports is already taken: never drive an instance this run did not start.
 # Usage: bash .claude/skills/verify-lab/scripts/launch.sh
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
+reserve_ports
+
 for port in $BACKEND_PORT $VITE_PORT $CHROME_PORT; do
   owner=$(port_owner "$port")
   if [ -n "$owner" ]; then
-    echo "port $port is already in use by PID $owner. Run cleanup.sh if it is a previous verify-lab run; otherwise stop." >&2
+    echo "Port $port is in use by PID $owner. No instance started. Do not run cleanup." >&2
     exit 1
   fi
 done
 
-rm -rf "$STATE"
-mkdir -p "$STATE/data" "$STATE/files" "$EVIDENCE"
+check_state_path
+mkdir -p "$EVIDENCE"
+lock_run
+[[ ! -e "$STATE.finished" ]] || { echo "Previous cleanup incomplete. No instance started." >&2; exit 1; }
+create_run
+load_run
+mkdir "$STATE/data" "$STATE/files"
 
-echo "== database lab_verify: recreate, migrate, seed"
-(cd "$REPO/backend" && POSTGRES_DB=postgres "$PY" manage.py shell -c "
-from django.db import connection
-with connection.cursor() as c:
-    c.execute('DROP DATABASE IF EXISTS lab_verify WITH (FORCE)')
-    c.execute('CREATE DATABASE lab_verify')
-" >/dev/null)
+echo "== database $POSTGRES_DB: create, migrate, seed"
+verify_database create >/dev/null
 (cd "$REPO/backend" && "$PY" manage.py migrate --noinput >"$STATE/migrate.log")
 SEED="$REPO_W/.claude/skills/verify-lab/scripts/seed.py" dj "import os; exec(open(os.environ['SEED'], encoding='utf-8').read())" | tail -1
 
@@ -44,15 +46,18 @@ printf 'PK slides\n' >"$STATE/files/slides.pptx"
 # shell's stdout pipe on Windows, and the caller (e.g. an agent's Bash tool) would never return.
 # Records the Windows PID of the process-tree root; cleanup.sh kills that tree.
 spawn() {
-  powershell.exe -NoProfile -Command \
-    "(Start-Process -FilePath '$3' -ArgumentList '$4' -WorkingDirectory '$2' -WindowStyle Hidden -PassThru).Id" \
-    | tr -d '\r' >"$STATE/$1.winpid"
+  MSYS2_ENV_CONV_EXCL="VERIFY_ARGS;${MSYS2_ENV_CONV_EXCL:-}" \
+  VERIFY_PID_FILE="$STATE_W/$1.winpid" VERIFY_PROGRAM="$3" VERIFY_WORKDIR="$2" VERIFY_ARGS="$4" \
+    powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 spawn
 }
 # wait_for <name> <port> <url>: poll until the URL answers 2xx (csrf/ is 204), then record which PID owns the port.
 wait_for() {
+  local owner
   for _ in $(seq 120); do
     if [[ "$(curl -s -o /dev/null -w '%{http_code}' "$3")" == 2* ]]; then
-      port_owner "$2" >"$STATE/$1.port-pid"
+      owner=$(port_owner "$2")
+      [[ -n "$owner" ]] && verify_process "$1" "$owner" || { echo "Cannot verify $1 owner." >&2; exit 1; }
+      echo "$owner" >"$STATE/$1.port-pid"
       return 0
     fi
     sleep 0.5
@@ -65,6 +70,7 @@ PY_W=$(cd "$(dirname "$PY")" && pwd -W)/$(basename "$PY")
 PY_W=${PY_W//\//\\}   # cmd.exe needs backslashes
 
 echo "== Django :$BACKEND_PORT"
+rm "$STATE/preparing"
 spawn backend "$REPO_W/backend" cmd.exe \
   "/c $PY_W manage.py runserver 127.0.0.1:$BACKEND_PORT --noreload > var\\verify\\backend.log 2>&1"
 wait_for backend "$BACKEND_PORT" "http://127.0.0.1:$BACKEND_PORT/api/auth/csrf/"
