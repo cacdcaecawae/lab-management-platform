@@ -20,11 +20,12 @@ namespace PhaseCodex
         public Edit(string folder, string name)
         {
             Path = System.IO.Path.Combine(folder, name);
-            if (!File.Exists(Path)) return;
-            var info = new FileInfo(Path);
-            if ((info.Attributes & (FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0 ||
-                info.Length > 4 * 1024 * 1024)
-                throw new IOException();
+            FileAttributes flags;
+            try { flags = File.GetAttributes(Path); }
+            catch (FileNotFoundException) { return; }
+            if ((flags & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0 ||
+                new FileInfo(Path).Length > 4 * 1024 * 1024)
+                throw new InvalidDataException("无法写入 " + name + "，请检查同名目录、文件大小和权限。未激活。");
             Before = File.ReadAllBytes(Path);
         }
 
@@ -147,7 +148,7 @@ namespace PhaseCodex
             var parser = EmbeddedParser();
             var parsed = Parse(parser, original);
             var installed = Section(parsed, "model_providers").ContainsKey("phase");
-            if (Section(parsed, "profiles").ContainsKey("phase") || installed != original.Contains(Marker + " begin"))
+            if (Section(parsed, "profiles").ContainsKey("phase") || (installed && !original.Contains(Marker + " begin")))
                 throw new InvalidDataException("已有同名配置或 Phase 配置被改动。请先检查 .codex/config.toml，未激活。");
             if (!installed)
             {

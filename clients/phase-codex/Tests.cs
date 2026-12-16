@@ -64,6 +64,16 @@ namespace PhaseCodex
             File.WriteAllText(profile, "my own profile");
             Refused(install);
             File.Delete(profile);
+            Directory.CreateDirectory(folder);
+            foreach (string path in new[] { profile, Path.Combine(folder, Install.ProgramName), Path.Combine(folder, "phase.key") })
+            {
+                Directory.CreateDirectory(path);
+                Refused(install);
+                Directory.Delete(path);
+            }
+            File.SetAttributes(config, FileAttributes.ReadOnly);
+            try { Refused(install); }
+            finally { File.SetAttributes(config, FileAttributes.Normal); }
             foreach (var conflict in new[] {
                 "[model_providers.\"phase\"]\n",
                 "[model_providers]\nphase.name = \"existing\"",
@@ -79,6 +89,7 @@ namespace PhaseCodex
                 Check(File.ReadAllText(config) == conflict, "touched existing settings");
             }
             Check(calls == 0, "redeemed before validation");
+            before += "\r\n# Phase Codex begin\r\n";
             File.WriteAllText(config, before);
             Refused(() => Install.Apply(home, folder, binary, data, () => { throw new InvalidDataException(); }));
             Check(File.ReadAllText(config) == before && !File.Exists(profile), "changed files on failure");
