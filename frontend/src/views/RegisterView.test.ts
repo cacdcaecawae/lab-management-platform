@@ -110,10 +110,16 @@ describe('RegisterView', () => {
     const wrapper = show('abc123def456')
     await fill(wrapper)
     expect(wrapper.findAll('input')).toHaveLength(6)
-    expect(wrapper.text()).toContain('验证码不对或已过期')
+    // Element Plus shows a field's error a moment (100 ms) after it is set
+    const underField = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      return wrapper.findAll('.el-form-item__error').map((e) => e.text())
+    }
+    expect(await underField()).toEqual(['验证码不对或已过期，请重新获取']) // under its field, not in the list above the button
+    expect(wrapper.find('.auth-alert').exists()).toBe(false)
     await wrapper.findAll('button').find((b) => b.text() === '发送验证码')!.trigger('click')
     await flushPromises()
-    expect(wrapper.text()).toContain('请 41 秒后再试') // what the server said, and no countdown of the page's own
+    expect(await underField()).toEqual(['刚给这个邮箱发过验证码，请 41 秒后再试']) // what the server said, under the address
     wrapper.unmount()
   })
 

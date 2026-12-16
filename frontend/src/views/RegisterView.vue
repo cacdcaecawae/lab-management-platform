@@ -12,8 +12,17 @@ const form = reactive({ username: '', name: '', email: '', email_code: '', passw
 const errors = ref<string[]>([])
 const loading = ref(false)
 const done = ref(false)
-const messages = (e: unknown, offline: string) =>
-  e instanceof ApiError ? (e.body.errors ? Object.values(e.body.errors).flat() : [e.message]) : [offline]
+// The address and its code show what is wrong under the field (the applicant is there, on a phone with the keyboard
+// up, when asking for the code); everything else stays in the list above the button. `field`: where an error that
+// names no field belongs.
+const FIELDS = ['email', 'email_code']
+const under = ref<Record<string, string>>({})
+function report(e: unknown, offline: string, field = '') {
+  const said = e instanceof ApiError ? (e.body.errors ?? { [field]: e.message }) : { [field]: offline }
+  const texts = Object.entries(said).map(([key, text]) => [key, [text].flat().join('；')] as const)
+  under.value = Object.fromEntries(texts.filter(([key]) => FIELDS.includes(key)))
+  errors.value = texts.filter(([key]) => !FIELDS.includes(key)).map(([, text]) => text)
+}
 
 // While the site's mail is on, the address is checked with a mailed code before the application goes in. The server
 // says so when the page opens; if that could not be read, its refusal of an application without a code does.
@@ -39,6 +48,7 @@ watch(() => form.email, () => {
 async function sendCode() {
   if (sending.value || wait.value || loading.value) return
   errors.value = []
+  under.value = {}
   sending.value = true
   try {
     await authApi.csrf()
@@ -49,7 +59,7 @@ async function sendCode() {
       if (--wait.value <= 0) clearInterval(timer)
     }, 1000)
   } catch (e) {
-    errors.value = messages(e, '验证码还未发出，请检查网络后重试')
+    report(e, '验证码还未发出，请检查网络后重试', 'email')
   } finally {
     sending.value = false
   }
@@ -58,6 +68,7 @@ async function sendCode() {
 async function submit() {
   if (loading.value || done.value) return
   errors.value = []
+  under.value = {}
   if (form.password !== form.confirm) {
     errors.value = ['两次输入的密码不一致']
     return
@@ -73,7 +84,7 @@ async function submit() {
     done.value = true
   } catch (e) {
     if (e instanceof ApiError && e.body.errors?.email_code) verify.value = true
-    errors.value = messages(e, sent ? '没有收到申请结果，请先尝试登录或联系管理员核对，避免重复申请' : '申请还未发出，请检查网络后重试')
+    report(e, sent ? '没有收到申请结果，请先尝试登录或联系管理员核对，避免重复申请' : '申请还未发出，请检查网络后重试')
   } finally {
     loading.value = false
   }
@@ -98,14 +109,15 @@ async function submit() {
           <el-input v-model="form.username" autocomplete="username" />
         </el-form-item>
         <el-form-item label="姓名" required><el-input v-model="form.name" autocomplete="name" /></el-form-item>
-        <el-form-item label="邮箱" :required="verify">
-          <el-input v-model="form.email" autocomplete="email">
+        <el-form-item label="邮箱" :required="verify" :error="under.email">
+          <!-- held while its code is being sent: the code and the minute's hold are that address's -->
+          <el-input v-model="form.email" autocomplete="email" :disabled="sending">
             <template v-if="verify" #append>
               <el-button :loading="sending" :disabled="!!wait" @click="sendCode">{{ wait ? `${wait} 秒后可重发` : '发送验证码' }}</el-button>
             </template>
           </el-input>
         </el-form-item>
-        <el-form-item v-if="verify" label="邮箱验证码" required>
+        <el-form-item v-if="verify" label="邮箱验证码" required :error="under.email_code">
           <el-input v-model="form.email_code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" />
         </el-form-item>
         <el-form-item label="密码" required>
