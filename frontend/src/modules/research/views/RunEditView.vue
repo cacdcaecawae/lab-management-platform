@@ -192,7 +192,9 @@ const save = singleFlight(async (): Promise<ProcessingRun | null> => {
       if ((body.project_id ?? null) !== (project?.id ?? null) && !await confirmSavedProject(project)) return null
       delete body.project_id
     }
-    const r = record.value ? await runsApi.update(record.value.id, body) : await runsApi.create(body)
+    const r = record.value
+      ? await runsApi.update(record.value.id, body, record.value.project?.id ?? null)
+      : await runsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.
     if (!record.value && source) void replaceSavedEditor(router, source, { name: 'run-edit', params: { id: r.id } })
@@ -220,7 +222,7 @@ async function submit() {
     const r = await save()
     if (!r) return
     saving.value = true
-    fill(await runsApi.submit(r.id))
+    fill(await runsApi.submit(r.id, r.project?.id ?? null))
     ElMessage.success('已提交，记录已锁定')
   } catch (e) {
     errors.handle(e) // reproducibility check: errors name what is missing

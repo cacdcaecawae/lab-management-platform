@@ -13,6 +13,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from conftest import make_user
+from core.models import ModuleSettings
 from datasets.versions import pin_versions
 from projects.models import Project
 from reports.models import WeeklyReport
@@ -26,6 +27,36 @@ pytestmark = pytest.mark.django_db
 @pytest.fixture(params=["experiments", "runs"])
 def resource(request):
     return request.param
+
+
+def test_stale_project_never_overwrites_or_submits_to_a_different_audience(api, resource, student_a, student_b, project):
+    client = api(student_a)
+    record = (make_experiment if resource == "experiments" else make_run)(student_a, project)
+    url = f"/api/{resource}/{record.pk}/"
+    other = Project.objects.create(group=student_a.group, name="另一项目", leader=student_b)
+    first = {"project_id_seen": project.pk}
+    assert client.patch(url, {**first, "project_id": other.pk}, format="json").status_code == 200
+    ModuleSettings.objects.create(pk=1, enabled=["research"])
+    # A second tab can save before our PATCH or between PATCH and submit.
+    stale = client.patch(url, {**first, "title": "过期窗口"}, format="json")
+    assert stale.status_code == 409 and stale.data["code"] == "stale_project"
+    for body in (first, {"project_id_seen": None}, {}):
+        result = client.post(url + "submit/", body, format="json")
+        assert result.status_code == 409 and result.data["code"] == "stale_project"
+    record.refresh_from_db()
+    assert record.status == "draft" and not record.data_versions and record.title != "过期窗口"
+    assert api(student_b).get(url).status_code == 404
+    assert client.post(url + "submit/", {"project_id_seen": other.pk}, format="json").status_code == 200
+    assert api(student_b).get(url).status_code == 200
+
+
+def test_explicitly_unshared_submission_requires_the_record_to_still_be_unshared(api, resource, student_a):
+    record = (make_experiment if resource == "experiments" else make_run)(student_a, None)
+    url = f"/api/{resource}/{record.pk}/submit/"
+    client = api(student_a)
+    ModuleSettings.objects.create(pk=1, enabled=["research"])
+    assert client.post(url, {"project_id_seen": False}, format="json").status_code == 400
+    assert client.post(url, {"project_id_seen": None}, format="json").status_code == 200
 
 
 def submitted(record):

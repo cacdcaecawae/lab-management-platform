@@ -61,7 +61,7 @@ async function save() {
         <el-input v-model="form.wechat" />
       </el-form-item>
       <el-form-item label="研究方向" :error="errors.fe('research_direction')">
-        <el-autocomplete v-model="form.research_direction" :fetch-suggestions="suggest('member.research_direction')" />
+        <el-autocomplete v-model="form.research_direction" :fetch-suggestions="auth.showModule('members') ? suggest('member.research_direction') : []" />
       </el-form-item>
     </div>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />

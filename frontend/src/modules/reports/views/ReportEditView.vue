@@ -289,6 +289,7 @@ const fbErrors = useFieldErrors(['verdict', 'content'])
 const sending = ref(false)
 
 async function sendFeedback() {
+  if (!auth.showModule('reports') || sending.value) return
   if (fb.verdict === 'needs_revision' && !fb.content.trim()) {
     ElMessage.error('选择"需补充"时请写明需要补充的内容')
     return
@@ -449,7 +450,7 @@ if (route.params.id) load(Number(route.params.id))
           />
         </el-form-item>
         <el-alert v-for="msg in fbErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
-        <el-button type="primary" native-type="submit" :loading="sending">提交反馈</el-button>
+        <el-button type="primary" native-type="submit" :loading="sending" :disabled="!auth.showModule('reports')">提交反馈</el-button>
       </el-form>
     </el-card>
 

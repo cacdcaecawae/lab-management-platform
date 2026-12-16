@@ -5,6 +5,7 @@ import type { Booking, BookingKind, Equipment, ProjectBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { STATUS } from '@/utils/format'
 import { useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import FormDialog from '@/components/FormDialog.vue'
 
 const visible = defineModel<boolean>({ required: true })
@@ -63,14 +64,18 @@ function onStartChange(start: Date | null) {
 }
 
 async function save() {
+  if (saving.value) return
   saving.value = true
   try {
+    const project_id = auth.showModule('projects') ? form.project_id : null
+    if (form.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (!visible.value || !auth.showModule('equipment')) return
     const saved = await bookingsApi.create({
       equipment_id: form.equipment_id as number,
       kind: form.kind,
       start_at: form.start?.toISOString() ?? '',
       end_at: form.end?.toISOString() ?? '',
-      project_id: auth.showModule('projects') ? form.project_id : null,
+      project_id,
       purpose: form.purpose,
     })
     emit('saved', saved)

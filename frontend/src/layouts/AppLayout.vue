@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, Close, Menu } from '@element-plus/icons-vue'
 import { useNotificationPolling } from '@/composables/useNotificationPolling'
-import { moduleClosed } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import RoutePage from './RoutePage.vue'
 import SideNav from './SideNav.vue'
@@ -18,7 +17,6 @@ const drawer = ref(false)
 useNotificationPolling()
 const closed = computed(() => !!auth.user?.modules && !route.meta.superuser && route.name !== auth.home &&
   !auth.showModule(String(route.meta.menu ?? route.name), String(route.name)))
-provide(moduleClosed, closed)
 watch(closed, value => { if (value) void router.replace({ name: auth.home }) })
 // Every page you open (lists and records) becomes a tab in one strip shared by all modules (DESIGN.md); none at first.
 // The tab on screen is white and joins the card under it; each tab has its module's colour dot.
@@ -146,7 +144,7 @@ watch(
         <div id="phone-actions" class="phone-actions" />
       </header>
       <main class="main" :class="{ 'chat-page': route.name === 'ai' }">
-        <RoutePage />
+        <RoutePage :closed="closed" />
       </main>
     </div>
     <PhoneTabBar v-if="tabBar" @menu="drawer = true" />

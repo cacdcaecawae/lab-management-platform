@@ -200,7 +200,9 @@ const save = singleFlight(async (): Promise<Experiment | null> => {
     }
     if (skipped.length && !await confirmSkippedLinks(skipped.join('和'), '保存')) return null
     if (!auth.showModule('experiments')) return null
-    const r = record.value ? await experimentsApi.update(record.value.id, body) : await experimentsApi.create(body)
+    const r = record.value
+      ? await experimentsApi.update(record.value.id, body, record.value.project?.id ?? null)
+      : await experimentsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.
     if (!record.value && source) void replaceSavedEditor(router, source, { name: 'experiment-edit', params: { id: r.id } })
@@ -228,7 +230,7 @@ async function submit() {
     const r = await save()
     if (!r) return
     saving.value = true
-    fill(await experimentsApi.submit(r.id))
+    fill(await experimentsApi.submit(r.id, r.project?.id ?? null))
     ElMessage.success('已提交，记录已锁定')
   } catch (e) {
     errors.handle(e)

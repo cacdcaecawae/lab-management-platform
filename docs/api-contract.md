@@ -276,6 +276,8 @@
 
 ## 实验与原始数据 `/api/experiments/`（Agent B）
 
+实验和处理记录的 PATCH、POST 提交共用 `project_id_seen`。网页保存时发打开草稿时的项目 ID，提交时发上一次成功保存的项目 ID，无项目显式发 `null`。该字段仅核对原共享范围，不改关联。两次操作分别在记录行锁内核对，项目变化返回 409 `stale_project`，类型错误返回 400。保留旧客户端兼容，项目功能关闭时提交必须提供该字段，否则返回 409。
+
 一条记录是一次采集：背景（项目、设备、试件、参数、步骤、现场照片）加这次的原始数据文件。
 
 `Experiment = {id, code, project: {id,name} | null, owner: UserBrief, title, date, equipment_item: EquipmentBrief | null, equipment, specimen, specimen_items: [SpecimenBrief], params: object, steps, anomalies, dataset: DatasetBrief, datasets: [DatasetBrief], photos: [ExperimentPhoto], file_count, status, submitted_at, created_at, updated_at}`

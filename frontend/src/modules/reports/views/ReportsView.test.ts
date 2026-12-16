@@ -226,6 +226,26 @@ describe('ReportsView 本周汇总 quick review', () => {
     wrapper.unmount()
   })
 
+  it('keeps unsent digest feedback while reports are closed and saves it on reopening', async () => {
+    const sent: unknown[] = []
+    const { wrapper, click } = await openDigest(sent)
+    await click('写评语')
+    const field = wrapper.get<HTMLTextAreaElement>('.digest-comment textarea')
+    await field.setValue('请保留原始图')
+    const auth = useAuthStore()
+    auth.user!.modules = []
+    await flushPromises()
+    expect(field.element.value).toBe('请保留原始图')
+    expect(field.element.readOnly).toBe(true)
+    expect(wrapper.findAll('.digest-comment button').every(b => b.attributes('disabled') !== undefined)).toBe(true)
+    expect(sent).toEqual([])
+    auth.user!.modules = ['reports']
+    await flushPromises()
+    await click('需补充')
+    expect(sent).toEqual([{ verdict: 'needs_revision', content: '请保留原始图' }])
+    wrapper.unmount()
+  })
+
   it('wants a comment for 需补充', async () => {
     const sent: unknown[] = []
     const { wrapper, click } = await openDigest(sent)
