@@ -65,6 +65,15 @@ if 'pg_dump' in command:
     sys.exit(1 if mode == 'dump-fails' else 0)
 if args[-2:] == ['config', '--quiet'] and mode == 'bad-compose':
     sys.exit(1)
+if 'psql' in command and 'SOURCE=' in command:
+    assert 'member_id, identity, caller' in sys.stdin.read()
+    print('1|1|shared|reference')
+    if 'SOURCE=before_restore_' in command:
+        if mode == 'codex-new-grant':
+            print('1|2|new|reference2')
+        if mode == 'codex-unreadable':
+            sys.exit(1)
+    sys.exit(0)
 if 'psql' in command and '-d "$NEW"' in command:
     (root / 'codex_sql').write_text(sys.stdin.read())
     sys.exit(1 if mode == 'quota-reset-fails' else 0)
@@ -510,6 +519,17 @@ class ServerScripts(unittest.TestCase):
         self.assertIn('ticket_digest = NULL', sql)
         self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
         self.assertIn('SET unconfirmed_tokens = 0', sql)
+
+        self.assertFalse((self.root / 'run/codex/reconcile').exists())
+
+    def test_restore_preserves_newer_or_unreadable_codex_mappings(self):
+        for mode in ('codex-new-grant', 'codex-unreadable'):
+            with self.subTest(mode=mode):
+                r = self.run_script('restore.sh', A, '--yes', mode=mode)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn('用量归属待核对', r.stderr)
+                self.assertTrue(any(p.name in r.stderr for p in (self.root / 'run/codex/reconcile').glob('before_restore_*')))
+                self.assertFalse(any('dropdb' in ' '.join(c) for c in self.calls()))
 
     def test_failed_quota_reset_only_drops_the_staging_database(self):
         r = self.run_script('restore.sh', A, '--db-only', '--yes', mode='quota-reset-fails')

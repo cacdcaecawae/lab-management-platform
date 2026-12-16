@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Restore a backup snapshot: the database, and unless --db-only, the uploaded files (files added since are removed).
 # The site is stopped meanwhile. The database from before is kept (as before_restore_<time>) until the files are back
-# and the site answers.
+# and the site answers. Keep it longer if Codex usage mappings need reconciliation.
 # Usage, from the repository root on the server:
 #   scripts/restore.sh                                  list the snapshots
 #   scripts/restore.sh <snapshot|latest> [--db-only] [--yes]
@@ -127,6 +127,23 @@ fi
 # A full disk can stop the file restore halfway: keep the database from before until the end.
 trap 'rc=$?; rm -rf "$tmp"; [ $rc = 0 ] || echo "恢复没有完成，网站可能停着。恢复前的数据库保留为 $old：处理好原因（例如磁盘空间）后重新运行本脚本，确认无误后按 README 备份与恢复一节删掉它" >&2' EXIT
 
+# A member first authorized after the snapshot has no row to put on hold in the restored database.
+codex_mappings() {
+  dc exec -T -e SOURCE="$1" db sh -c 'psql -XqtA -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "${SOURCE:-$POSTGRES_DB}" -f -' <<'SQL' | LC_ALL=C sort
+SELECT to_regclass('public.codex_access_codexgrant') IS NOT NULL AS has_grants \gset
+\if :has_grants
+SELECT group_id, member_id, identity, caller FROM public.codex_access_codexgrant;
+\endif
+SQL
+}
+keep_old=''
+if ! codex_mappings "$old" >"$tmp/before" || ! codex_mappings '' >"$tmp/after" ||
+   ! LC_ALL=C comm -23 "$tmp/before" "$tmp/after" >"$tmp/missing" || [ -s "$tmp/missing" ]; then
+  keep_old=1
+  mkdir -p "run/codex/reconcile/$old" || die "无法标记本地 Codex 待核对状态，请保持关闭并核对 $old 的用量归属"
+  echo "保留原库 $old。本地 Codex 用量归属待核对，请按 README 对账后再开通。" >&2
+fi
+
 if [ -z "$db_only" ]; then
   echo "== 恢复上传的文件"
   restic restore "$snap:/data/files" --target /data/files --delete
@@ -135,5 +152,7 @@ fi
 echo "== 启动网站"
 dc up -d
 healthy || die "网站没有正常启动，请查看：docker compose --env-file $ENV_FILE logs backend"
-in_db 'dropdb -U "$POSTGRES_USER" "$OLD"'
+if [ -z "$keep_old" ]; then
+  in_db 'dropdb -U "$POSTGRES_USER" "$OLD"'
+fi
 echo "已恢复到快照 $snap"

@@ -258,7 +258,7 @@ model = "{{ models[0] }}"</pre>
           </el-table-column>
           <el-table-column fixed="right" label="操作" width="108">
             <template #default="{ row }">
-              <el-button v-if="row.active || row.monthly_tokens" type="primary" link @click="edit(row as Grant)">设置额度</el-button>
+              <el-button v-if="row.active || row.monthly_tokens" type="primary" link :disabled="busy" @click="edit(row as Grant)">设置额度</el-button>
             </template>
           </el-table-column>
         </el-table>

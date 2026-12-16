@@ -516,6 +516,21 @@ def test_delayed_disable_cannot_hit_a_replacement_key(api, advisor, student_a, g
     assert check(api(), issue(student).data["key"]) == 204 and not gateway[0]["off"]
 
 
+def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gateway, tmp_path, settings):
+    teacher = api(advisor)
+    settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
+    marker = tmp_path / "reconcile"
+    marker.mkdir()
+    assert api(student_a).get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
+    assert set_limit(teacher, student_a, 100).status_code == 409
+    assert not gateway and not CodexGrant.objects.exists()
+    call_command("hold_codex", "--confirm")
+    assert set_limit(teacher, student_a, 100).status_code == 409
+    marker.rmdir()
+    assert set_limit(teacher, student_a, 60).status_code == 200
+    assert len(gateway) == 1
+
+
 def test_restored_grant_needs_operator_before_reopening(api, advisor, student_a, gateway):
     teacher, student = api(advisor), api(student_a)
     set_limit(teacher, student_a, 100)

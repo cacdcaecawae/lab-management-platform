@@ -30,6 +30,17 @@ from .models import CodexGrant
 MAX_HELPER = 4 * 1024 * 1024
 
 
+def restore_pending():
+    # The host retains the pre-restore database when it has unmatched caller identities.
+    try:
+        settings.PHASE_CODEX_HELPER.with_name("reconcile").stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def windows_available():
     path = settings.PHASE_CODEX_HELPER
     try:
@@ -90,6 +101,7 @@ class Overview(PerGroup):
             except magpie.Unavailable:
                 available = False
         rows = []
+        restored = restore_pending()
         for member in people:
             grant = by_member.get(member.pk)
             entry = keys.get(grant.caller) if grant else None
@@ -100,7 +112,7 @@ class Overview(PerGroup):
                 "monthly_tokens": grant.monthly_tokens if grant else 0, "issued": issued,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
                 "sync_pending": bool(grant and grant.sync_pending),
-                "operator_required": bool(grant and grant.unconfirmed_tokens == 0),
+                "operator_required": restored or bool(grant and grant.unconfirmed_tokens == 0),
                 "missing": bool(grant and available and magpie.missing(grant, keys.values())),
                 "reset_at": grant.reset_at if grant else None,
             }
@@ -188,6 +200,8 @@ class SetLimit(PerGroup):
         amount = serializers.IntegerField(min_value=0, max_value=10**10).run_validation(request.data.get("monthly_tokens"))
         if amount and not member.is_active:
             raise ValidationError("只能为在籍成员开通本地使用")
+        if amount and restore_pending():
+            raise Conflict("恢复后的用量归属待核对，请联系运维后再设置额度。")
         grant, _ = CodexGrant.objects.select_for_update().get_or_create(
             group=member.group, member=member, defaults={"changed_by": request.user}
         )
