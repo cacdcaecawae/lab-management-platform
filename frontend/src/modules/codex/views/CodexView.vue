@@ -19,7 +19,6 @@ const member = ref<Grant>()
 const limit = ref(0)
 const secret = ref('')
 const reveal = ref(false)
-const downloaded = ref(false)
 const base = window.location.origin + '/codex/v1'
 const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
 const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending)
@@ -84,6 +83,10 @@ async function save() {
   busy.value = true
   try {
     const recover = member.value.missing && limit.value > 0
+    if (!limit.value && member.value.monthly_tokens > 0 && !await ElMessageBox.confirm(
+      `暂停后，${member.value.name} 的密钥和未激活的配置包都会失效。重新开通后需要重新配置。`,
+      '暂停本地 Codex', { type: 'warning', confirmButtonText: '暂停', cancelButtonText: '取消' },
+    ).then(() => true, () => false)) return
     if (recover && !await ElMessageBox.confirm(
       '重建会作废旧密钥，原用量不会计入新额度。请按本月剩余量设置，并在下月恢复正常上限。',
       '确认重建网关记录', { type: 'warning', confirmButtonText: '重建', cancelButtonText: '取消' },
@@ -101,6 +104,22 @@ async function save() {
   }
 }
 
+async function cancelSetup() {
+  if (busy.value || !await ElMessageBox.confirm(
+    '尚未激活的配置包将失效，已有密钥仍可使用。', '作废配置包',
+    { type: 'warning', confirmButtonText: '作废', cancelButtonText: '取消' },
+  ).then(() => true, () => false)) return
+  busy.value = true
+  try {
+    await codex.cancelSetup()
+  } catch (err) {
+    showActionError(err)
+  } finally {
+    if (active) await load()
+    busy.value = false
+  }
+}
+
 async function changeKey(action: 'issue' | 'revoke' | 'setup') {
   if (busy.value || !own.value) return
   const replace = own.value.issued
@@ -108,17 +127,15 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
   const setup = action === 'setup'
   const label = revoke ? '撤销密钥' : setup ? '下载配置助手' : '刷新密钥'
   if ((replace || revoke) && !await ElMessageBox.confirm(
-    revoke ? '所有已配置的设备都将无法继续使用这把密钥。' :
+    revoke ? '所有已配置的设备都将无法继续使用这把密钥，未激活的配置包也会失效。' :
       (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本月额度不会重置。',
     label, { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' },
   ).then(() => true, () => false)) return
   busy.value = true
   forget()
-  downloaded.value = false
   try {
     if (setup) {
       await codex.setup(replace)
-      downloaded.value = true
     } else if (revoke) {
       syncMessage((await codex.revoke()).synced)
     } else {
@@ -182,7 +199,10 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
               </el-button>
               <el-button v-if="own.issued" text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
             </div>
-            <p v-if="downloaded" role="status">请在 5 分钟内解压并运行 PhaseCodex.exe。激活码只能用一次，勿转发安装包。完成后点「刷新用量」。</p>
+            <p v-if="own.setup_pending" role="status">
+              请在下载后 5 分钟内解压并运行 PhaseCodex.exe。激活码只能用一次，勿转发安装包。完成后点「刷新用量」。
+              <el-button link type="danger" :disabled="busy" @click="cancelSetup">作废配置包</el-button>
+            </p>
           </section>
         </div>
         <p v-else class="hint">{{ auth.isAdvisor ? '如需本人使用，请在下方为自己设置月额度。' : '尚未开通。请由导师在本地 Codex 页面设置月额度。' }}</p>

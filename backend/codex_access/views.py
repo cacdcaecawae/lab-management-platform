@@ -95,6 +95,8 @@ class Overview(PerGroup):
             if member.pk == user.pk:
                 row["suffix"] = grant.suffix if issued else ""
                 row["issued_at"] = grant.issued_at if grant else None
+                row["setup_pending"] = bool(grant and grant.ticket_digest and grant.ticket_until
+                                            and grant.ticket_until > timezone.now())
             rows.append(row)
         return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
                          "windows": settings.PHASE_CODEX_HELPER.is_file()})
@@ -105,22 +107,33 @@ def revoke(grant):
     grant.suffix = ""
     grant.ticket_digest = grant.ticket_until = None
     grant.save()
-    # The site rejects the key even if the private gateway is down.
-    if grant.caller:
-        try:
-            magpie.owned(grant, magpie.request())
-            if magpie.change(grant, "off-key").get("off") is not True:
-                return False
-        except magpie.Unavailable:
-            return False
-    return True
+
+
+def sync_revocation(grant):
+    # Commit the local block before contacting Magpie. A replacement key may win the race.
+    if not grant.caller:
+        return True
+    try:
+        magpie.owned(grant, magpie.request())
+        with transaction.atomic():
+            current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
+            if current.digest or current.identity != grant.identity or current.caller != grant.caller:
+                return True
+            return magpie.change(current, "off-key").get("off") is True
+    except magpie.Unavailable:
+        return False
 
 
 class SetLimit(PerGroup):
     permission_classes = [IsActiveMember, IsAdvisor]
 
-    @transaction.atomic
     def patch(self, request, pk):
+        with transaction.atomic():
+            grant = self.update_limit(request, pk)
+        synced = not grant.sync_pending if grant.monthly_tokens else sync_revocation(grant)
+        return Response({"synced": synced})
+
+    def update_limit(self, request, pk):
         member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
         if not isinstance(request.data, dict):
             raise ValidationError("请输入月额度")
@@ -134,7 +147,8 @@ class SetLimit(PerGroup):
         grant.monthly_tokens = amount
         grant.sync_pending = False
         if not amount:
-            return Response({"synced": revoke(grant)})
+            revoke(grant)
+            return grant
         if not magpie.configured():
             raise magpie.Unavailable()
         if request.data.get("recover") is True:
@@ -153,7 +167,7 @@ class SetLimit(PerGroup):
             if grant.sync_pending:
                 grant.ticket_digest = grant.ticket_until = None
         grant.save()
-        return Response({"synced": not grant.sync_pending})
+        return grant
 
 
 def personal_grant(request):
@@ -188,13 +202,22 @@ class Key(PerGroup):
     def post(self, request):
         return issue(personal_grant(request))
 
-    @transaction.atomic
     def delete(self, request):
-        grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user, group=request.user.group)
-        return Response({"synced": revoke(grant)})
+        with transaction.atomic():
+            grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user, group=request.user.group)
+            revoke(grant)
+        return Response({"synced": sync_revocation(grant)})
 
 
 class Setup(PerGroup):
+    def delete(self, request):
+        canceled = CodexGrant.objects.filter(
+            member=request.user, group=request.user.group, ticket_digest__isnull=False,
+        ).update(ticket_digest=None, ticket_until=None)
+        if not canceled:
+            raise Conflict("配置包已失效或已激活，请刷新后核对密钥状态")
+        return Response(status=204)
+
     @transaction.atomic
     def post(self, request):
         grant = personal_grant(request)

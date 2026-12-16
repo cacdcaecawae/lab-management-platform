@@ -12,6 +12,7 @@ export type Grant = {
   missing: boolean
   reset_at: string | null
   suffix?: string
+  setup_pending?: boolean
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
@@ -24,5 +25,6 @@ export const codex = {
     api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens, recover }),
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
   setup: (replace: boolean) => downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace }),
+  cancelSetup: () => api.delete<void>(base + 'setup/'),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
 }

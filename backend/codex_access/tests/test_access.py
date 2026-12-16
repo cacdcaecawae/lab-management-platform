@@ -1,10 +1,13 @@
 import json
 import secrets
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import BytesIO
+from threading import Event
 
 import pytest
+from django.db import connections
 from django.utils import timezone
 
 from codex_access import magpie
@@ -146,6 +149,46 @@ def test_pause_survives_gateway_failure(api, advisor, student_a, gateway, monkey
     assert issue(api(student_a)).status_code == 403
 
 
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("pause", [True, False])
+def test_phase_blocks_old_key_before_gateway_reply(api, advisor, student_a, gateway, monkeypatch, pause):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 500)
+    key = issue(student).data["key"]
+    waiting, resume = Event(), Event()
+    request = magpie.request
+
+    def slow(*args, **kwargs):
+        if not waiting.is_set():
+            waiting.set()
+            assert resume.wait(10)
+        return request(*args, **kwargs)
+
+    def revoke():
+        try:
+            if pause:
+                return set_limit(api(advisor), student_a, 0)
+            return api(student_a).delete(BASE + "key/", secure=True)
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(magpie, "request", slow)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(revoke)
+        try:
+            assert waiting.wait(10)
+            assert check(api(), key) == 401
+            if not pause:
+                new = issue(student).data["key"]
+        finally:
+            resume.set()
+        assert result.result(timeout=10).data["synced"]
+    if pause:
+        assert gateway[0]["off"] and issue(student).status_code == 403
+    else:
+        assert not gateway[0].get("off") and check(api(), new) == 204
+
+
 def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_a, gateway, monkeypatch):
     set_limit(api(advisor), student_a, 500)
     original = magpie.request
@@ -190,6 +233,14 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     def activate(code):
         return api().post(BASE + "activate/", secure=True, HTTP_AUTHORIZATION="Bearer " + code)
 
+    canceled = ticket()
+    assert client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
+    assert all("setup_pending" not in m for m in teacher.get(BASE + "overview/", secure=True).data["members"]
+               if m["id"] == student_a.id)
+    assert api(student_b).delete(BASE + "setup/", secure=True).status_code == 409
+    assert client.delete(BASE + "setup/", secure=True).status_code == 204
+    assert not client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
+    assert activate(canceled).status_code == 403
     first, second = ticket(), ticket()
     assert not gateway
     assert activate(first).status_code == 403
@@ -205,7 +256,11 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     response = activate(active)
     assert response.status_code == 201 and response["Cache-Control"] == "private, no-store"
     assert activate(active).status_code == 403
+    assert client.delete(BASE + "setup/", secure=True).status_code == 409
     assert client.post(BASE + "setup/", secure=True).status_code == 409
+    canceled = ticket()
+    assert client.delete(BASE + "setup/", secure=True).status_code == 204
+    assert activate(canceled).status_code == 403
     new = ticket()
     assert check(api(), response.data["key"]) == 204
     set_limit(teacher, student_a, 0)
