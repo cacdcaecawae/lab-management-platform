@@ -98,6 +98,8 @@ class DatasetViewSet(viewsets.ModelViewSet):
     ordering_fields = ["updated_at"]  # not total_size: a project member's is of the files they read, not what SQL sums
 
     def get_queryset(self):
+        if self.action in ("files", "download_zip", "references"):  # they show none of the dataset's own numbers
+            return scope_datasets(Dataset.objects.all(), self.request.user)
         # Explicit order_by: Django drops Meta.ordering on aggregated (GROUP BY) querysets.
         queryset = (
             scope_datasets(Dataset.objects.select_related("project", "owner"), self.request.user)

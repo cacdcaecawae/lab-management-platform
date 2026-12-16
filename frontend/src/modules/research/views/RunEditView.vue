@@ -228,7 +228,8 @@ async function removeDraft() {
   let folders: [string, string | null][]
   saving.value = true // no save or submit while this is asked: the question is about the draft as it is now
   try {
-    folders = [['脚本', await scriptsAlsoIn()], ['结果', await resultsAlsoIn()]]
+    const [scripts, results] = await Promise.all([scriptsAlsoIn(), resultsAlsoIn()])
+    folders = [['脚本', scripts], ['结果', results]]
   } finally {
     saving.value = false
   }

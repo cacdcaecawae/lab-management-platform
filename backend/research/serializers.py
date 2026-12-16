@@ -114,6 +114,8 @@ class ExperimentSerializer(RecordSerializer):
             return 0
         if self.counts_itself(experiment):
             return experiment.file_count
+        if experiment.dataset.owner_id == self.context["request"].user.id:  # a record its owner just saved: all of them
+            return experiment.dataset.files.count()
         return len(read_now(self.context, [experiment.dataset_id])[experiment.dataset_id])
 
     def to_representation(self, experiment):
