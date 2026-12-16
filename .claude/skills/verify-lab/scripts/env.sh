@@ -52,6 +52,7 @@ temp = state.with_suffix("." + run)
 temp.mkdir()
 for flag in ("run", "preparing"):
     (temp / flag).write_bytes((run + "\n").encode("ascii"))
+print(f"Cleanup for this run only: bash .claude/skills/verify-lab/scripts/cleanup.sh {run}", flush=True)
 temp.rename(state)' "$STATE_W"
 }
 
@@ -67,9 +68,9 @@ export DATA_ROOT="$STATE_W/data"
 export DJANGO_CSRF_TRUSTED_ORIGINS="$APP_URL,http://localhost:$VITE_PORT"
 export VITE_BACKEND="http://127.0.0.1:$BACKEND_PORT"
 
-# Windows PID listening on a TCP port, or empty.
+# A Windows TCP listener has remote port zero. The state text is localized.
 # No early `exit` in awk: closing the pipe early can SIGPIPE netstat and, under pipefail, abort the caller silently.
-port_owner() { netstat -ano | awk -v p=":$1" '$1=="TCP" && $2 ~ p"$" && $4=="LISTENING" && !found {print $5; found=1}'; }
+port_owner() { netstat -ano | awk -v p=":$1" '$1=="TCP" && $2 ~ p"$" && $3 ~ /:0$/ && !found {print $NF; found=1}'; }
 
 # A listener may be a child of the cmd.exe started by launch.sh. Never kill by port.
 verify_process() {

@@ -30,13 +30,26 @@ class CleanupTests(unittest.TestCase):
             abandoned.mkdir(parents=True)
             command = [git_bash(), "-c", "source env.sh && check_state_path && create_run && load_run"]
             env = dict(os.environ, PYTHON=sys.executable)
-            subprocess.run(command, cwd=scripts, env=env, capture_output=True, check=True)
+            published = subprocess.run(command, cwd=scripts, env=env, capture_output=True, check=True)
             run = (state / "run").read_bytes()
+            self.assertIn(b"cleanup.sh " + run.strip(), published.stdout)
             self.assertEqual((state / "preparing").read_bytes(), run)
             self.assertRegex(run, rb"^[a-f0-9]{16}\n$")
             self.assertNotEqual(subprocess.run(command, cwd=scripts, env=env, capture_output=True).returncode, 0)
             self.assertEqual((state / "run").read_bytes(), run)
             self.assertTrue(abandoned.exists())
+
+    @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
+    def test_listener_pid_does_not_depend_on_windows_display_language(self):
+        command = """source env.sh
+netstat() {
+  echo 'TCP 127.0.0.1:8100 127.0.0.1:50123 ESTABLISHED 11'
+  echo 'TCP [::]:18100 [::]:0 LISTENING 22'
+  echo 'TCP [::]:8100 [::]:0 ABHÖREN 33'
+}
+port_owner 8100"""
+        result = subprocess.run([git_bash(), "-c", command], cwd=SCRIPT.parent, capture_output=True, check=True)
+        self.assertEqual(result.stdout.strip(), b"33")
 
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_redirected_var_is_rejected_before_writing(self):

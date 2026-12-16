@@ -22,7 +22,6 @@ lock_run
 [[ ! -e "$STATE.finished" ]] || { echo "Previous cleanup incomplete. No instance started." >&2; exit 1; }
 create_run
 load_run
-echo "Cleanup for this run only: bash .claude/skills/verify-lab/scripts/cleanup.sh $VERIFY_RUN"
 mkdir "$STATE/data" "$STATE/files"
 
 echo "== database $POSTGRES_DB: create, migrate, seed"
