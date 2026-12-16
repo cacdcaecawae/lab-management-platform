@@ -55,7 +55,7 @@
 
 平台只认 SMTP，所以任何提供 SMTP 的发信服务都能用，填的还是"系统管理 → 邮件"那一页。启用邮件后，学生注册要先用邮箱验证码核对邮箱，发信要稳定。下面的地址和名称以服务商后台当时显示的为准。
 
-1. **域名**：在 Brevo 的 Senders, domains, IPs 里添加自己的域名（建议用一个专门发信的子域名，例如 `mail.你的域名`），按它给出的值在域名解析里加记录：一条 `brevo-code` 的 TXT、DKIM（两条 CNAME 或一条 TXT）、一条 `_dmarc` 的 TXT。全部显示已验证后再往下做。
+1. **域名**：在 Brevo 的 Senders, domains, IPs 里添加自己的域名（建议用一个专门发信的子域名，例如 `mail.你的域名`），按它给出的值在域名解析里加记录：一条 `brevo-code` 的 TXT、DKIM（两条 CNAME 或一条 TXT）、一条 `_dmarc` 的 TXT。一个域名只能有一条 `_dmarc` 记录：已经有的话不要再加第二条，按 Brevo 的说明改原来那条。全部显示已验证后再往下做。
 2. **发件人**：添加一个这个域名下的发件人地址，例如 `noreply@mail.你的域名`。
 3. **SMTP 密钥**：在 SMTP & API 的 SMTP 一页生成一个 SMTP key，同一页写着登录名（形如 `xxxx@smtp-brevo.com`）。API key 不能用在这里。
 4. **填进平台**：

@@ -320,20 +320,34 @@ def test_with_mail_on_an_application_carries_the_code_mailed_to_its_address(api,
     assert register(code, username="s_twice", email_code=sent).status_code == 400  # used
 
 
-def test_a_code_guessed_wrong_too_often_is_void_and_a_failed_mail_can_be_asked_again(api, manager, mailoutbox, monkeypatch):
+def test_a_failed_mail_and_an_empty_field_leave_a_code_good_and_wrong_guesses_void_it(api, manager, mailoutbox, monkeypatch):
     code = open_link(api, manager)
     enable_mail()
     assert ask_code(code).status_code == 204
     sent = re.search(r"\d{6}", mailoutbox[0].body).group()
-    for _ in range(email_codes.TRIES):
-        assert register(code, email_code="000000" if sent != "000000" else "111111").status_code == 400
-    assert register(code, email_code=sent).status_code == 400  # the wrong guesses stayed counted
 
     def refuse(*args, **kwargs):
         raise OSError("smtp down")
 
+    # Asked again after the minute while the mail server is down: nothing goes out, and the code already received stays.
+    monkeypatch.setattr(email_codes, "COOLDOWN", 0)
     monkeypatch.setattr("core.mail.send", refuse)
-    failed = ask_code(code, "late@example.edu")
-    assert failed.status_code == 502 and failed.data["code"] == "mail_failed"
+    failed = ask_code(code)
+    assert failed.status_code == 502 and failed.data["code"] == "mail_failed" and len(mailoutbox) == 1
+    monkeypatch.undo()
+    for _ in range(email_codes.TRIES + 1):  # submitted with the field still empty: no guess
+        assert register(code).status_code == 400
+    for _ in range(email_codes.TRIES - 1):
+        assert register(code, email_code="000000" if sent != "000000" else "111111").status_code == 400
+    assert register(code, email_code=sent).status_code == 201
+
+    monkeypatch.setattr("core.mail.send", refuse)
+    assert ask_code(code, "late@example.edu").status_code == 502
     monkeypatch.undo()
     assert ask_code(code, "late@example.edu").status_code == 204  # at once: nothing was sent the first time
+    late = re.search(r"\d{6}", mailoutbox[-1].body).group()
+    for _ in range(email_codes.TRIES):
+        wrong = register(code, username="s_late", email="late@example.edu", email_code="000000" if late != "000000" else "111111")
+        assert wrong.status_code == 400
+    # the wrong guesses stayed counted, though each application was refused
+    assert register(code, username="s_late", email="late@example.edu", email_code=late).status_code == 400

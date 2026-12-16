@@ -22,11 +22,15 @@ def wait(email):
     return max(0, round(COOLDOWN - (time.time() - entry["at"]))) if entry else 0
 
 
-def issue(email):
-    """A new code for the address, replacing the one before."""
-    code = f"{secrets.randbelow(10**6):06d}"
+def fresh():
+    """A new code, nobody's yet: keep() it once the mail carrying it has gone out."""
+    return f"{secrets.randbelow(10**6):06d}"
+
+
+def keep(email, code):
+    """The code just mailed to the address. It replaces the one before; kept only now, so that a mail that fails
+    leaves the code the address already has good."""
     cache.set(_key(email), {"code": code, "at": time.time(), "tries": 0}, TTL)
-    return code
 
 
 def forget(email):
@@ -35,12 +39,13 @@ def forget(email):
 
 def matches(email, code):
     """Whether `code` is the one last sent to the address. A wrong guess is counted, and after TRIES of them the code is
-    void. Call outside a transaction that may roll back, or the count rolls back with it (the cache is a table)."""
-    key = _key(email)
+    void; a field left empty is no guess. Call outside a transaction that may roll back, or the count rolls back with
+    it (the cache is a table)."""
+    key, guess = _key(email), str(code).strip()
     entry = cache.get(key)
-    if not entry or entry["tries"] >= TRIES:
+    if not guess or not entry or entry["tries"] >= TRIES:
         return False
-    if secrets.compare_digest(entry["code"].encode(), str(code).strip().encode()):
+    if secrets.compare_digest(entry["code"].encode(), guess.encode()):
         return True
     entry["tries"] += 1
     cache.set(key, entry, max(1, TTL - (time.time() - entry["at"])))
