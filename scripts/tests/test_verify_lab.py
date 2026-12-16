@@ -8,16 +8,20 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 SCRIPT = Path(__file__).resolve().parents[2] / ".claude/skills/verify-lab/scripts/database.py"
 RUN = "abcdef0123456789"
 
 
+def git_bash():
+    return next(p / "bin/bash.exe" for p in Path(shutil.which("git")).parents if (p / "bin/bash.exe").is_file())
+
+
 class CleanupTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_redirected_var_is_rejected_before_writing(self):
-        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        bash = git_bash()
         with tempfile.TemporaryDirectory() as root:
             scripts = Path(root) / ".claude/skills/verify-lab/scripts"
             scripts.mkdir(parents=True)
@@ -38,7 +42,7 @@ class CleanupTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_cleanup_with_current_id_cannot_enter_another_cleanup(self):
-        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        bash = git_bash()
         with tempfile.TemporaryDirectory() as root:
             scripts = Path(root) / ".claude/skills/verify-lab/scripts"
             scripts.mkdir(parents=True)
@@ -91,7 +95,7 @@ class CleanupTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "verify-lab uses Git Bash on Windows")
     def test_unconfirmed_spawn_is_not_treated_as_an_idle_port(self):
-        bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        bash = git_bash()
         with tempfile.TemporaryDirectory() as root:
             command = 'source env.sh && STATE="$TEST_STATE" && verify_process backend ""'
             env = dict(os.environ, TEST_STATE=root)
@@ -113,6 +117,7 @@ class VerificationDatabaseTests(unittest.TestCase):
         self.db.connection.settings_dict = self.settings
         self.cursor = self.db.connection.cursor.return_value.__enter__.return_value
         self.cursor.fetchone.return_value = (123,)
+        self.cursor.fetchone.side_effect = lambda: (True,) if "pg_try_advisory_lock" in self.cursor.execute.call_args.args[0] else DEFAULT
 
     def run_script(self, action, run=RUN):
         env = {"VERIFY_STATE": str(self.state), "VERIFY_ACTION": action, "VERIFY_RUN": run}
@@ -136,10 +141,13 @@ class VerificationDatabaseTests(unittest.TestCase):
             self.run_script("drop")
 
     def test_unknown_create_result_preserves_state_and_never_drops_an_unverified_database(self):
-        self.cursor.fetchone.side_effect = ConnectionError
-        with self.assertRaises(ConnectionError):
-            self.run_script("create")
-        self.cursor.fetchone.side_effect = None
+        with patch.object(self.cursor, "fetchone", side_effect=[(True,), ConnectionError]):
+            with self.assertRaises(ConnectionError):
+                self.run_script("create")
+        with patch.object(self.cursor, "fetchone", return_value=(False,)):
+            with self.assertRaisesRegex(SystemExit, "in progress"):
+                self.run_script("cleanup")
+            self.cursor.execute.assert_called_with("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", ["lab_verify_" + RUN])
         with self.assertRaises(SystemExit):
             self.run_script("cleanup")
         with self.assertRaises(SystemExit):

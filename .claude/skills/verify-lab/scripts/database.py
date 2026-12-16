@@ -23,6 +23,10 @@ def record(oid, phase):
 
 
 with connection.cursor() as cursor:
+    # CREATE DATABASE can outlive a disconnected launcher. This manage.py process owns one DB session.
+    cursor.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", [name])
+    if not cursor.fetchone()[0]:
+        raise SystemExit("Database operation still in progress. Retry when it finishes.")
     if action == "create":
         if marker.exists():
             raise SystemExit("Verification database state already exists")
