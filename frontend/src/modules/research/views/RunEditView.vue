@@ -7,7 +7,7 @@ import { datasetsApi } from '@/modules/datasets/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi, runsApi } from '@/modules/research/api'
 import { confirmFailedUploads } from '@/modules/research/uploads'
-import type { CitedExperiment, DatasetRunRef, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
+import type { CitedExperiment, DatasetReferences, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { useAuthStore } from '@/stores/auth'
@@ -222,15 +222,18 @@ async function submit() {
 
 async function removeDraft() {
   if (!record.value) return
-  // The server deletes the files this run alone holds: a script folder other runs hold stays. Asked again now: the
-  // other run may have been deleted in another tab since the page opened, and then the scripts go with this one.
+  // The server deletes the folders this run alone holds: one another record holds stays. Asked again now: the other
+  // record may have been deleted in another tab since the page opened, and then its files go with this run.
   const here = route.fullPath
-  await askHolders()
+  const folders: [string, string | null][] = [['脚本', await scriptsAlsoIn()], ['结果', await resultsAlsoIn()]]
   // Meanwhile the owner left for another page (the question would open over that one) or began an upload.
   if (route.fullPath !== here || filesBusy.value) return
-  const goes = sharers.value?.length
-    ? `结果文件会一起删除，无法恢复；脚本文件与 ${sharedCodes.value} 共用，会保留。`
-    : sharers.value ? '它的脚本和结果文件会一起删除，无法恢复。' : '只属于它的脚本和结果文件会一起删除，无法恢复。'
+  const kept = folders.filter(([, others]) => others).map(([files, others]) => `${files}文件与 ${others} 共用`)
+  const deleted = folders.filter(([, others]) => !others).map(([files]) => files)
+  const goes = folders.some(([, others]) => others === null)
+    ? '只属于它的脚本和结果文件会一起删除，无法恢复。'
+    : [deleted.length && `它的${deleted.join('和')}文件会一起删除，无法恢复`, kept.length && `${kept.join('，')}，会保留`]
+        .filter(Boolean).join('；') + '。'
   try {
     await ElMessageBox.confirm(`确定删除这条记录？${goes}`, '删除记录', {
       type: 'warning',
@@ -283,30 +286,39 @@ const filesApi: DataFilesApi = {
 const prepareScripts = async () => (await save())?.script_dataset?.id ?? null
 const prepareResults = async () => (await save())?.output_dataset?.id ?? null
 
-// The other runs holding this run's script folder (a copy shares its source's): a script added or deleted here is added
-// or deleted there too, and deleting this run leaves the folder. Asked for the owner, who is the one writing.
-// null: not known (not asked yet, or the request failed).
-const holders = ref<DatasetRunRef[] | null>(null) // every run holding the folder, this one included once it is saved
-// Without this run, whichever it is now: following the link to the other run keeps the page and the folder.
-const sharers = computed(() => holders.value?.filter((r) => r.id !== record.value?.id) ?? null)
-const sharedCodes = computed(() => (sharers.value ?? []).map((r) => r.code).join('、'))
-const scriptFolder = computed(() => (isOwner.value ? (record.value?.script_dataset?.id ?? form.script_dataset_id) : undefined))
-async function askHolders() {
-  const folder = scriptFolder.value
-  if (!folder) return
+// Who else holds a folder of this run's files. A copy shares its source's script folder, and runs from before records
+// held their own files can share either folder: a file added or deleted here is added or deleted there too, and
+// deleting this run leaves a folder another record holds (research.views.used_by_this_record_only). Asked for the
+// owner, who is the one writing. null: not known (not asked yet, or the request failed).
+async function holdersOf(folder: number) {
   try {
-    const { runs } = await datasetsApi.references(folder)
-    if (folder === scriptFolder.value) holders.value = runs
+    return await datasetsApi.references(folder)
   } catch (e) {
-    if (folder === scriptFolder.value) holders.value = null
     showError(e)
+    return null
   }
 }
-watch(scriptFolder, () => ((holders.value = null), void askHolders()), { immediate: true })
-// For the script panel, before it deletes a file: asked again, a copy saved in another tab shares the folder by now.
-async function otherHolders() {
-  await askHolders()
-  return sharers.value ? sharedCodes.value : null
+// The other runs, whichever this one is now: following the link to another run keeps the page and the folder.
+const otherRuns = (held: DatasetReferences) => held.runs.filter((r) => r.id !== record.value?.id)
+// As a delete confirmation names them: '' nobody else, null not known.
+const alsoIn = (held: DatasetReferences | null) =>
+  held && [...otherRuns(held), ...held.experiments].map((r) => r.code).concat(held.reports.length ? ['周报'] : []).join('、')
+
+// The script folder's, kept for the row above the script files; asked again before a deletion (a copy saved or
+// deleted in another tab since the page opened).
+const scriptHolders = ref<DatasetReferences | null>(null)
+const sharers = computed(() => scriptHolders.value && otherRuns(scriptHolders.value))
+const scriptFolder = computed(() => (isOwner.value ? (record.value?.script_dataset?.id ?? form.script_dataset_id) : undefined))
+async function scriptsAlsoIn() {
+  const folder = scriptFolder.value
+  const held = folder ? await holdersOf(folder) : null
+  if (folder === scriptFolder.value) scriptHolders.value = held
+  return alsoIn(held)
+}
+watch(scriptFolder, () => ((scriptHolders.value = null), void scriptsAlsoIn()), { immediate: true })
+async function resultsAlsoIn() {
+  const folder = record.value?.output_dataset?.id
+  return folder ? alsoIn(await holdersOf(folder)) : '' // no folder yet: nothing in it
 }
 
 watch(
@@ -415,7 +427,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <DataFilesPanel
         ref="scriptFiles"
         :hold="submitting"
-        :also-in="otherHolders"
+        :also-in="scriptsAlsoIn"
         title="脚本文件"
         :dataset-id="record?.script_dataset?.id ?? null"
         :api="filesApi"
@@ -452,6 +464,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
       <DataFilesPanel
         ref="resultFiles"
         :hold="submitting"
+        :also-in="resultsAlsoIn"
         title="结果文件"
         :dataset-id="record?.output_dataset?.id ?? null"
         :api="filesApi"

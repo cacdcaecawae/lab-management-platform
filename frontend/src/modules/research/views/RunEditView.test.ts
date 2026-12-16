@@ -46,7 +46,8 @@ async function open(record: ProcessingRun, respond: (url: string) => unknown = (
   const fetchMock = vi.fn(async (url: string) => {
     const answer = url === '/api/runs/5/' ? record : await respond(url) // respond may hold a request back
     if (typeof answer === 'number') return new Response('oops', { status: answer })
-    const body = answer ?? (url.includes('/files/') ? [] : { count: 0, next: null, previous: null, results: [] })
+    const nobody = { experiments: [], runs: [], reports: [] } // a folder no other record holds
+    const body = answer ?? (url.includes('/files/') ? [] : url.includes('/references/') ? nobody : { count: 0, next: null, previous: null, results: [] })
     return new Response(JSON.stringify(body), { status: 200 })
   })
   vi.stubGlobal('fetch', fetchMock)
@@ -99,7 +100,7 @@ it('names the run sharing its script folder, on the page and before deleting a s
   expect(shared.get('a').attributes('href')).toBe('/r/4')
   // the file goes from the other run too; the run's deletion leaves the shared folder (the server keeps it)
   expect(await asks('删除')).toBe('删除文件“draft-only.py”？RUN-2026-0004 里也不再有它，删除后无法恢复。')
-  expect(await asks('删除记录')).toBe('确定删除这条记录？结果文件会一起删除，无法恢复；脚本文件与 RUN-2026-0004 共用，会保留。')
+  expect(await asks('删除记录')).toBe('确定删除这条记录？它的结果文件会一起删除，无法恢复；脚本文件与 RUN-2026-0004 共用，会保留。')
   // following the link keeps the page and the folder: the other run now names this one, not itself
   await router.push('/r/4')
   await flushPromises()
@@ -143,6 +144,19 @@ it.each(['leaves for another page', 'begins an upload'])('drops the delete quest
   await flushPromises()
   expect(confirm).not.toHaveBeenCalled()
   wrapper.unmount()
+})
+
+it('treats a result folder another record holds the same way (runs from before records held their own files)', async () => {
+  const older = { id: 9, code: 'RUN-2026-0009', title: '旧记录', status: 'submitted', roles: ['output'] }
+  const report = { id: 3, week_start: '2026-11-16', status: 'reviewed', owner: { id: 1, name: '学生甲' } }
+  const result = { ...script, id: 91, dataset_id: 51, name: 'result.csv' }
+  const { asks } = await open(copy, (url) =>
+    url === '/api/datasets/51/references/' ? { experiments: [], runs: [older], reports: [report] }
+      : url === '/api/datasets/50/references/' ? { experiments: [], runs: [source], reports: [] }
+        : url.startsWith('/api/datasets/51/files/') ? [result] : undefined)
+  expect(await asks('删除')).toBe('删除文件“result.csv”？RUN-2026-0009、周报 里也不再有它，删除后无法恢复。')
+  // both folders are held elsewhere: the server deletes neither, and the question says so
+  expect(await asks('删除记录')).toBe('确定删除这条记录？脚本文件与 RUN-2026-0004 共用，结果文件与 RUN-2026-0009、周报 共用，会保留。')
 })
 
 it('says the plain thing for a run holding its scripts alone, and promises nothing when that is not known', async () => {

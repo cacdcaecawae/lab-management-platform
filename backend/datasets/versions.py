@@ -37,18 +37,15 @@ def current_version(dataset):
 
 def files_read(reader, dataset_ids):
     """{dataset id: {(name, sha256, size)}}: the files `reader` reads in each dataset now. Every file of a dataset they
-    read as its owner or as an advisor, in one query for all of those; of the others the files of the versions shared
-    with them (queries.shared_versions), in three more queries however many, so that the numbers a project member is
-    shown (file count, size, current version, "changed") tell nothing of files they cannot open."""
-    files, partly = {pk: set() for pk in dataset_ids}, set()
-    rows = DataFile.objects.filter(dataset_id__in=list(files)).values_list(
-        "dataset_id", "name", "sha256", "size", private_flag(reader, "dataset__owner")
-    )
-    for dataset_id, name, sha256, size, private in rows:
-        if private:
-            files[dataset_id].add((name, sha256, size))
-        else:
-            partly.add(dataset_id)
+    read as its owner or as an advisor; of the others the files of the versions shared with them
+    (queries.shared_versions), so that the numbers a project member is shown (file count, size, current version,
+    "changed") tell nothing of files they cannot open. Two queries, and three more when some are read through a
+    project, however many datasets; the files nobody is shown are not fetched."""
+    files = {pk: set() for pk in dataset_ids}
+    whole = [pk for pk, private in Dataset.objects.filter(pk__in=list(files)).values_list("pk", private_flag(reader)) if private]
+    for dataset_id, *file in DataFile.objects.filter(dataset_id__in=whole).values_list("dataset_id", "name", "sha256", "size"):
+        files[dataset_id].add(tuple(file))
+    partly = set(files) - set(whole)
     if partly:
         shared = versions_shared_with(reader, partly)
         rows = DataFile.objects.filter(dataset_id__in=partly, snapshots__digest__in=set().union(*shared.values()))
