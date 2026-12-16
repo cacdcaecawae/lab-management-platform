@@ -140,7 +140,7 @@ def test_temporary_refusal_retries_but_ambiguous_delivery_does_not(student_a, st
     enable_mail()
     calls = []
 
-    def fail_then_accept(subject, body, recipients):
+    def fail_then_accept(subject, body, recipients, **kwargs):
         target = recipients[0]
         calls.append(target)
         if target == b.email:
@@ -166,7 +166,7 @@ def test_retry_budget_and_permanent_refusal(student_a, student_b, monkeypatch):
         borrow(user, user.username, MONDAY - timedelta(days=1))
     enable_mail()
 
-    def refuse(subject, body, recipients):
+    def refuse(subject, body, recipients, **kwargs):
         target = recipients[0]
         raise smtplib.SMTPRecipientsRefused({target: (450 if target == a.email else 550, b"refused")})
 
@@ -188,7 +188,7 @@ def test_parallel_runs_claim_one_delivery(student_a, monkeypatch):
     sending, release = Event(), Event()
     calls = []
 
-    def transport(subject, body, recipients):
+    def transport(subject, body, recipients, **kwargs):
         calls.extend(recipients)
         sending.set()
         assert release.wait(10)
