@@ -73,8 +73,10 @@ def messages(turn):
                 if len(image) != doc.size:
                     raise NotFound()
             except (NotFound, OSError):
-                raise NotFound(f"无法读取图片「{doc.name}」。请核对原件或新建对话，本次未扣次数。") from None
+                raise NotFound(f"无法读取图片「{doc.name}」。请核对原件或新建对话，本次未扣次数。",
+                               code="missing_image") from None
             payload = base64.b64encode(image).decode("ascii")
+            content.append({"type": "input_text", "text": f"图片《{doc.name}》"})
             content.append({"type": "input_image", "image_url": f"data:image/{mime};base64,{payload}"})
     content.append({"type": "input_text", "text": turn.question})
     return {"role": "user", "content": content}

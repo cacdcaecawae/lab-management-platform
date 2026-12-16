@@ -132,8 +132,8 @@ function suggest(text: string) {
             <AnswerText v-if="turn.answer" :text="turn.answer" />
             <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
               <span v-if="turn.state === 'stopping'">正在停止…</span>
-              <span v-if="generating">正在生成…</span>
-              <el-button v-else @click="open(current)">刷新回答</el-button>
+              <span v-else-if="generating">正在生成…</span>
+              <el-button v-if="!generating" @click="open(current)">刷新回答</el-button>
             </div>
             <div v-else-if="turn.state !== 'done'" class="warning">
               {{ turn.state === 'failed' ? '未收到回答' : '回答已中断' }}
@@ -146,7 +146,7 @@ function suggest(text: string) {
                 {{ i + 1 }}. {{ source.title }}
               </a>
             </div>
-            <div v-if="turn.state !== 'running' && turn.answer" class="turn-tools">
+            <div v-if="turn.state !== 'running' && turn.state !== 'stopping' && turn.answer" class="turn-tools">
               <IconButton :icon="CopyDocument" label="复制回答" @click="copy(turn.answer)" />
               <IconButton :icon="Download" label="下载 Word" @click="assistant.word(turn.id).catch(showActionError)" />
             </div>

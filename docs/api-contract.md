@@ -82,12 +82,12 @@
 | PATCH | `members/{id}/` | 导师修改 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
 | GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
-| POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。文档预览未配置或不可用时返回 503 |
+| POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。AI 请求体上限为 9 MiB，超出返回 413。文档预览未配置或不可用时返回 503 |
 | GET / DELETE | `files/{id}/` | 取原件，`?download=1` 强制下载，`?text=1` 取 `{text}`。仅未发附件能单独删除 |
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
 | GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
-| POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额 |
-| POST | `send/` | `{request_id, conversation_id?, last_turn_id?, model, effort?, question, files?}`。追问须同时带会话和最后看到的轮次编号。发现新轮次时返回 409 `stale_conversation`，不扣次数，核对对话后再发。请求编号用 UUID，模型须在白名单。深度为空串或 low / medium / high。问题至多 12000 字，至多 3 份附件，可用未发送的草稿或同一会话中失败、中断轮次的原件编号，按数组顺序提交，共 80000 字，每条会话最多 100 轮 |
+| POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额，等待结束帧后再重试 |
+| POST | `send/` | `{request_id, conversation_id?, last_turn_id?, model, effort?, question, files?}`。追问须同时带会话和最后看到的轮次编号。上下文所需图片无法读取时，返回 404 `missing_image`，提示本人核对文件，不扣次数。发现新轮次时返回 409 `stale_conversation`，不扣次数，核对对话后再发。请求编号用 UUID，模型须在白名单。深度为空串或 low / medium / high。问题至多 12000 字，至多 3 份附件，可用未发送的草稿或同一会话中失败、中断轮次的原件编号，按数组顺序提交，共 80000 字，每条会话最多 100 轮 |
 
 成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，收到停止请求为 stopping，结束后为 done / interrupted / failed。连接丢失应从历史核对。首帧未确认时，重发未改动的草稿沿用原请求编号。当前或历史上下文中的图片缺失返回 404，指出文件名，保留草稿且不扣次数。相同编号或本人并发返回 409，超额、站点忙或文档预览正忙返回 429，模型未配置返回 503。
 

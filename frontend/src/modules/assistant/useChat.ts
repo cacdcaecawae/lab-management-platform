@@ -210,16 +210,20 @@ export function useChat(scroll: (force?: boolean) => void) {
 
   async function stop() {
     if (stopping.value || runningId.value === undefined) return
-    const request = controller
+    const id = runningId.value
     stopping.value = true
     try {
-      const { stopped } = await assistant.stop(runningId.value)
-      if (stopped) request?.abort()
+      const { stopped } = await assistant.stop(id)
+      const turn = turns.value.at(-1)
+      if (stopped && id === runningId.value && turn?.id === id) {
+        // The final frame confirms that the worker has released this member's slot.
+        turn.state = 'stopping'
+        return
+      }
     } catch (e) {
       if (active) showActionError(e)
-    } finally {
-      stopping.value = false
     }
+    if (id === runningId.value) stopping.value = false
   }
 
   async function send() {
@@ -261,14 +265,15 @@ export function useChat(scroll: (force?: boolean) => void) {
       })
     } catch (e) {
       stale = e instanceof ApiError && e.body.code === 'stale_conversation'
-      if (received && controller.signal.aborted) received.state = 'interrupted'
-      else if (received) {
+      if (received) {
         // Missing the final frame doesn't tell us whether the server saved a full answer.
         stale = true
         if (active) ElMessage.warning('连接中断，正在核对已保存的回答')
-      } else if (active && !controller.signal.aborted) showActionError(e)
+      } else if (active && e instanceof ApiError && e.body.code === 'missing_image') ElMessage.error(e.message)
+      else if (active && !controller.signal.aborted) showActionError(e)
     } finally {
       runningId.value = undefined
+      stopping.value = false
       controller = undefined
       if (active) await refresh()
       generating.value = false

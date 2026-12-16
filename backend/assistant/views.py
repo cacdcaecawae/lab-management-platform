@@ -201,12 +201,16 @@ class Send(PrivateView):
 
 
 class Upload(PrivateView):
+    def initial(self, request, *args, **kwargs):
+        # Session authentication can parse multipart data when checking CSRF.
+        if int(request.META.get("CONTENT_LENGTH") or 0) > 9 * documents.MB:
+            raise FileTooLarge("单个附件不能超过 8 MB")
+        super().initial(request, *args, **kwargs)
+
     def post(self, request):
         grant = own(request.user).filter(enabled=True).first()
         if not grant:
             raise PermissionDenied("请先让导师开通 AI")
-        if int(request.META.get("CONTENT_LENGTH") or 0) > 9 * documents.MB:
-            raise FileTooLarge("单个附件不能超过 8 MB")
         ledger.cleanup(opportunistic=True)
         return Response(FileInfo(documents.upload(request, grant)).data, status=201)
 

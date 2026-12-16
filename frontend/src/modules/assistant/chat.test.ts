@@ -207,19 +207,23 @@ it('reads the canonical answer after a lost final frame and recovers files witho
   wrapper.unmount()
 })
 
-it('confirms cancellation with Phase before aborting the stream', async () => {
+it('keeps the turn locked after Stop until the server settles it', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
     configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
     documents: true, search: false, history_days: 14, drafts: [],
   })
   let signal!: AbortSignal
-  vi.spyOn(assistant, 'send').mockImplementation((_draft, request, receive) => new Promise((_, reject) => {
+  let settle!: () => void
+  vi.spyOn(assistant, 'send').mockImplementation((_draft, request, receive) => new Promise(resolve => {
     signal = request
     receive({
       conversation: { id: 1, title: '测试', updated_at: '' },
       turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
     })
-    signal.addEventListener('abort', () => reject(new Error('stopped')))
+    settle = () => {
+      receive({ state: 'interrupted', error: '', sources: [] })
+      resolve()
+    }
   }))
   const stop = vi.spyOn(assistant, 'stop').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ stopped: true })
   let chat!: ReturnType<typeof useChat>
@@ -232,9 +236,18 @@ it('confirms cancellation with Phase before aborting the stream', async () => {
   await chat.stop()
   expect(signal.aborted).toBe(false)
   await chat.stop()
-  await sent
   expect(stop).toHaveBeenCalledWith(5)
-  expect(signal.aborted).toBe(true)
+  expect(signal.aborted).toBe(false)
+  expect(chat.turns.value[0]?.state).toBe('stopping')
+  expect(chat.stopping.value).toBe(true)
+  chat.prompt.value = '再试'
+  expect(chat.canSend.value).toBe(false)
+  await chat.stop()
+  expect(stop).toHaveBeenCalledTimes(2)
+  settle()
+  await sent
+  expect(chat.canSend.value).toBe(true)
+  expect(chat.stopping.value).toBe(false)
   expect(chat.turns.value[0]?.state).toBe('interrupted')
   wrapper.unmount()
 })

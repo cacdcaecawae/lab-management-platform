@@ -15,6 +15,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.utils import timezone
 from docx import Document
+from rest_framework.test import APIClient
 
 from assistant import documents, gateway
 from assistant.models import Access, Attachment, Conversation, Usage
@@ -203,16 +204,30 @@ def text_upload(client):
     return result.data["id"]
 
 
+def test_large_multipart_rejected_before_session_csrf_reads_files(grant, student_a, monkeypatch):
+    client = APIClient(enforce_csrf_checks=True)
+    client.force_login(student_a)
+    client.get("/api/auth/csrf/")
+    monkeypatch.setattr("core.disk.DiskSpaceGuard.handle_raw_input", lambda *a, **kw: pytest.fail("parsed upload"))
+    response = client.post(BASE + "files/", {"file": SimpleUploadedFile("test.txt", b"x" * (9 * documents.MB))},
+                           HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value)
+    assert response.status_code == 413
+
+
 def test_missing_image_does_not_charge_for_follow_up(api, grant, student_a, provider):
     client = api(student_a)
     image = SimpleUploadedFile("缺失.png", documents.IMAGES[".png"] + b"sample")
     file = client.post(BASE + "files/", {"file": image}).data
     first = consume(client.post(BASE + "send/", prompt(files=[file["id"]]), format="json"))[0]
+    parts = provider[0]["input"][0]["content"]
+    assert parts[0] == {"type": "input_text", "text": "图片《缺失.png》"}
+    assert parts[1]["type"] == "input_image"
     Attachment.objects.get().original.delete(save=False)
     extra = text_upload(client)
     data = prompt(conversation_id=first["conversation"]["id"], last_turn_id=first["turn"]["id"], files=[extra])
     failed = client.post(BASE + "send/", data, format="json")
     assert failed.status_code == 404 and "缺失.png" in str(failed.data)
+    assert failed.data["code"] == "missing_image"
     assert len(provider) == Usage.objects.count() == 1
     assert Attachment.objects.get(pk=extra).turn_id is None
     consume(client.post(BASE + "send/", prompt(files=[extra]), format="json"))
