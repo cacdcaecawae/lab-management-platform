@@ -18,6 +18,7 @@ from codex_access import magpie
 from codex_access.models import CodexGrant
 
 BASE = "/api/codex/"
+GROUPS = [{"id": "k3v9qa", "name": "Demo", "accounts": []}, {"id": "p7x2md", "name": "New", "accounts": []}]
 
 
 @pytest.fixture
@@ -29,6 +30,9 @@ def gateway(group, settings, monkeypatch):
     settings.PHASE_CODEX_POOL = "Demo"
     keys = []
 
+    def kept(ref):  # like Magpie: a group is named by id or name in any case, and kept by its id
+        return "@" + next(g["id"] for g in GROUPS if ref[1:].lower() in (g["id"], g["name"].lower()))
+
     def fake(action="", **fields):
         secret = ""
         if action == "add-key":
@@ -39,14 +43,16 @@ def gateway(group, settings, monkeypatch):
             key_id = fields.pop("key")
             row = next(k for k in keys if k["id"] == key_id)
             if action == "rotate-key":
-                assert row["accounts"] == ["@" + settings.PHASE_CODEX_POOL] and row["mcp"] == ["-"]
+                assert row["accounts"] == [kept("@" + settings.PHASE_CODEX_POOL)] and row["mcp"] == ["-"]
                 assert row["models"] == settings.PHASE_CODEX_MODELS and row["readOnly"] is False
                 secret = secrets.token_hex()
             elif action in ("on-key", "off-key"):
                 row["off"] = action == "off-key"
             else:
+                if action == "accounts-key":
+                    fields["accounts"] = [kept(a) for a in fields["accounts"]]
                 row.update(fields)
-        return {"keys": keys, "secret": secret, "accountNames": {"private": "hidden"}}
+        return {"keys": keys, "secret": secret, "accountNames": {"private": "hidden"}, "accountGroups": GROUPS}
 
     monkeypatch.setattr(magpie, "request", fake)
     return keys
@@ -238,7 +244,26 @@ def test_policy_timeout_never_allows_a_later_policy_to_be_overwritten(
     call_command("hold_codex", "--pending-only", "--confirm")
     assert set_limit(api(advisor), student_a, 500).data["synced"]
     assert issue(api(student_a)).status_code == 201
-    assert len(gateway) == 1 and gateway[0]["models"] == ["test/new"] and gateway[0]["accounts"] == ["@New"]
+    assert len(gateway) == 1 and gateway[0]["models"] == ["test/new"] and gateway[0]["accounts"] == ["@p7x2md"]
+
+
+def test_account_group_is_named_in_settings_and_kept_by_its_gateway_id(api, advisor, student_a, gateway, settings):
+    student = api(student_a)
+    set_limit(api(advisor), student_a, 500)
+    settings.PHASE_CODEX_POOL = "demo"
+    assert issue(student).status_code == 201 and gateway[0]["accounts"] == ["@k3v9qa"]
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+    settings.PHASE_CODEX_POOL = "Typo"
+    assert issue(student, True).status_code == 503
+    grant = CodexGrant.objects.get()
+    assert grant.digest and grant.unconfirmed_tokens is None and not grant.sync_pending  # no operator hold
+    settings.PHASE_CODEX_POOL = "p7x2md"
+    assert issue(student, True).status_code == 201 and gateway[0]["accounts"] == ["@p7x2md"]
+    # A quota the gateway does not confirm still pauses the key, whatever the group setting says.
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+    settings.PHASE_CODEX_POOL = "Typo"
+    gateway[0]["limit"] = {"period": "month", "tokens": 501}
+    assert issue(student, True).data["code"] == "limit_unconfirmed" and CodexGrant.objects.get().sync_pending
 
 
 @pytest.mark.parametrize("late", [True, False])
@@ -281,7 +306,7 @@ def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, stud
 def test_worker_exit_during_rotation_leaves_a_committed_hold(api, advisor, student_a, gateway, monkeypatch):
     set_limit(api(advisor), student_a, 300)
 
-    def crash(grant, accounts):
+    def crash(*args):
         raise RuntimeError("worker stopped")
 
     monkeypatch.setattr(magpie, "rotate", crash)
@@ -295,7 +320,7 @@ def test_revoke_during_rotation_never_delivers_a_new_key(api, advisor, student_a
     set_limit(api(advisor), student_a, 300)
     rotate = magpie.rotate
 
-    def concurrent(grant, accounts):
+    def concurrent(*args):
         if change == "pause":
             set_limit(api(advisor), student_a, 0)
         elif change == "disable":
@@ -303,7 +328,7 @@ def test_revoke_during_rotation_never_delivers_a_new_key(api, advisor, student_a
             student_a.save(update_fields=["is_active"])
         else:
             api(student_a).delete(BASE + "key/", secure=True)
-        return rotate(grant, accounts)
+        return rotate(*args)
 
     monkeypatch.setattr(magpie, "rotate", concurrent)
     response = issue(api(student_a))

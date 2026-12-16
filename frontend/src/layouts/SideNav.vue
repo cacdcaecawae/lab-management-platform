@@ -52,7 +52,7 @@ async function logout() {
   <div class="side-nav" :class="{ folded }">
     <div class="head">
       <!-- folded, the logo opens the sidebar (showing the panel icon on hover); open, Phase goes to the home page -->
-      <el-tooltip v-if="folded" content="展开侧栏" placement="right" :show-after="300">
+      <el-tooltip v-if="folded" content="展开侧栏" placement="right" :show-after="300" :trigger-keys="[]">
         <button type="button" class="brand" aria-label="展开侧栏" @click="fold">
           <img :src="icon" alt="" /><el-icon class="open"><PanelIcon /></el-icon>
         </button>

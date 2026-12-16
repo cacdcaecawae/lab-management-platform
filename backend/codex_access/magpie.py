@@ -121,15 +121,27 @@ def write_limit(grant):
     return matches_limit(row, grant.monthly_tokens)
 
 
-def confirmed_caller(grant):
+def confirmed_caller(grant, snapshot):
     if not grant.caller:
         return None
-    row = owned(grant, request())
+    row = owned(grant, snapshot)
     return row if matches_limit(row, grant.monthly_tokens) else None
 
 
-def rotate(grant, row):
-    accounts = ["@" + settings.PHASE_CODEX_POOL] if settings.PHASE_CODEX_POOL else []
+def pool(snapshot):
+    # Magpie keeps an account group as "@<its random id>", whether the site names it by id or by name.
+    if not settings.PHASE_CODEX_POOL:
+        return []
+    ref = settings.PHASE_CODEX_POOL.lower()
+    groups = [g for g in snapshot.get("accountGroups") or [] if isinstance(g, dict) and isinstance(g.get("id"), str)]
+    found = [g["id"] for g in groups if g["id"].lower() == ref] or [
+        g["id"] for g in groups if str(g.get("name", "")).lower() == ref]
+    if len(found) != 1:
+        raise Unavailable()
+    return ["@" + found[0]]
+
+
+def rotate(grant, row, accounts):
     if row.get("mcp") != ["-"]:
         change(grant, "mcp-key", mcp=["-"])
     if row.get("models") != settings.PHASE_CODEX_MODELS:

@@ -32,6 +32,16 @@ describe('IconButton', () => {
     const link = mount(IconButton, { props: { icon: Printer, label: '导出 Excel' }, attrs: { tag: 'a', href: '/x.xlsx' }, global })
     expect(link.find('a').attributes()).toMatchObject({ href: '/x.xlsx', 'aria-label': '导出 Excel' })
   })
+
+  it('leaves Enter and Space to the button, so the keyboard can press it', () => {
+    const wrapper = mount(IconButton, { props: { icon: Printer, label: '打印标签' }, global, attachTo: document.body })
+    for (const code of ['Enter', 'Space']) {
+      const key = new KeyboardEvent('keydown', { code, key: code === 'Space' ? ' ' : code, bubbles: true, cancelable: true })
+      wrapper.find('button').element.dispatchEvent(key)
+      expect(key.defaultPrevented).toBe(false) // the tooltip around it would cancel the press
+    }
+    wrapper.unmount()
+  })
 })
 
 describe('PinnedDatasets', () => {

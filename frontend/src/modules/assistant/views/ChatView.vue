@@ -68,10 +68,21 @@ function paste(event: ClipboardEvent) {
 async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text)
-    ElMessage.success('已复制')
   } catch {
-    ElMessage.warning('无法访问剪贴板，请选中文字复制')
+    // Plain HTTP pages have no clipboard API (as in MemberSignups). The page shows the answer without its Markdown.
+    const button = document.activeElement
+    const field = document.createElement('textarea')
+    field.value = text
+    field.style.position = 'fixed'
+    field.style.opacity = '0'
+    document.body.append(field)
+    field.select()
+    const copied = document.execCommand('copy')
+    field.remove()
+    if (button instanceof HTMLElement) button.focus() // select() took the focus: Tab goes on from the button
+    if (!copied) return ElMessage.warning('无法访问剪贴板，请选中文字复制')
   }
+  ElMessage.success('已复制')
 }
 function suggest(text: string) {
   if (busy.value || generating.value) return

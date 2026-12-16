@@ -1,12 +1,13 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { ElMessageBox } from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { assistant, type Attachment, type Question } from './api'
 import AnswerText from './AnswerText.vue'
 import { useChat } from './useChat'
+import ChatView from './views/ChatView.vue'
 
 vi.mock('@/composables/useUnsavedGuard', () => ({ useUnsavedGuard: vi.fn() }))
 vi.mock('@/utils/errors', () => ({ showActionError: vi.fn(), showError: vi.fn() }))
@@ -281,4 +282,36 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
   expect(chat.prompt.value).toBe('在另一个窗口写到一半')
   expect(chat.canSend.value).toBe(true)
   wrapper.unmount()
+})
+
+it('copies the answer with its Markdown on a plain HTTP page, which has no clipboard API', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: false, search: false, history_days: 14, drafts: [],
+  })
+  vi.spyOn(assistant, 'send').mockImplementation(async (_draft, _signal, receive) => {
+    receive({
+      conversation: { id: 1, title: '测试', updated_at: '' },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+    })
+    receive({ delta: '**结论**' })
+    receive({ state: 'done', error: '', sources: [] })
+  })
+  expect(navigator.clipboard).toBeUndefined() // jsdom, like a browser on http://<LAN address>
+  let copied = ''
+  document.execCommand = vi.fn(() => {
+    copied = Array.from(document.querySelectorAll('textarea')).at(-1)!.value
+    return true
+  })
+  const wrapper = mount(ChatView, { attachTo: document.body, global: { plugins: [ElementPlus, createPinia()] } })
+  await flushPromises()
+  await wrapper.get('textarea').setValue('问题')
+  await wrapper.findAll('button').find(b => b.text().includes('发送'))!.trigger('click')
+  await flushPromises()
+  await wrapper.get('button[aria-label="复制回答"]').trigger('click')
+  await flushPromises()
+  expect(copied).toBe('**结论**')
+  expect(document.querySelectorAll('textarea')).toHaveLength(1) // only the composer is left
+  wrapper.unmount()
+  Reflect.deleteProperty(document, 'execCommand')
 })

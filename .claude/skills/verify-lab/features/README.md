@@ -6,7 +6,7 @@
 
 | 文件 | 范围 | 实际走通 |
 |---|---|---|
-| [ai.md](./ai.md) | 授权、用量、私人对话、Word 预览与导出 | 2026-12-16，基于 `ee6b2b6` 的 `feat/phase-ai`，模拟 Responses，真实隔离转换，320、390 与 1440 宽 |
+| [ai.md](./ai.md) | 授权、用量、私人对话、Word 预览与导出 | 2026-12-16，基于 `ee6b2b6` 的 `feat/phase-ai`，模拟 Responses，真实隔离转换，320、390 与 1440 宽。同日在 `33c22c5`（1440 宽，模拟 Responses）只走了开通、提问和键盘复制：把 `navigator.clipboard` 设为 `undefined` 来模拟内网 HTTP，真实的内网 HTTP 地址没有测 |
 
 ## 跨模块复查
 
