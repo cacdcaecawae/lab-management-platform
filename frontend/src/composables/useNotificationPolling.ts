@@ -30,11 +30,13 @@ export function useModulePolling(afterRefresh?: () => void) {
 
   onMounted(() => {
     document.addEventListener('visibilitychange', restart)
+    window.addEventListener('focus', tick)
     restart()
   })
   onUnmounted(() => {
     if (poll !== undefined) clearInterval(poll)
     document.removeEventListener('visibilitychange', restart)
+    window.removeEventListener('focus', tick)
   })
   return refreshIfVisible
 }

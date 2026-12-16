@@ -35,6 +35,20 @@ describe('RegisterView', () => {
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
+  it.each(['emailCode', 'register'] as const)('recognises a pause after opening the form on %s', async (action) => {
+    vi.mocked(authApi.registration).mockResolvedValue({ verify_email: action === 'emailCode' })
+    vi.mocked(authApi[action]).mockRejectedValueOnce(new ApiError(403, { code: 'module_disabled', message: '自助注册已暂停' }))
+    const wrapper = show('invite')
+    await flushPromises()
+    if (action === 'emailCode') {
+      await wrapper.findAll('input')[2].setValue('new@example.edu')
+      await wrapper.findAll('button').find(b => b.text() === '发送验证码')!.trigger('click')
+      await flushPromises()
+    } else await fill(wrapper)
+    expect(wrapper.text()).toContain('自助注册已暂停')
+    expect(wrapper.find('form').exists()).toBe(false)
+  })
+
   it('without a link explains where registration starts', () => {
     const wrapper = show()
     expect(wrapper.text()).toContain('注册要用课题组管理员发的注册链接打开')

@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { ApiError } from '@/api/client'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import StatusTag from '@/components/StatusTag.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import SpecimenFormDialog from '../components/SpecimenFormDialog.vue'
@@ -66,9 +67,13 @@ function openBorrow() {
 }
 
 async function borrow() {
+  if (saving.value) return
   saving.value = true
   try {
-    await specimensApi.borrow(id, { ...borrowForm, project_id: auth.showModule('projects') ? borrowForm.project_id : null, due_date: borrowForm.due_date || null })
+    const project_id = auth.showModule('projects') ? borrowForm.project_id : null
+    if (borrowForm.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (!borrowing.value || !auth.showModule('specimens')) return
+    await specimensApi.borrow(id, { ...borrowForm, project_id, due_date: borrowForm.due_date || null })
     borrowing.value = false
     ElMessage.success('已登记借用')
   } catch (e) {

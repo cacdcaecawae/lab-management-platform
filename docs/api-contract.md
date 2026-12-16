@@ -63,7 +63,7 @@
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
 | POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
-| GET | `/api/auth/register/` | 匿名。`{verify_email}` 在启用邮件时要求邮箱和验证码。关闭成员管理时返回 `{verify_email: false, open: false}`，暂停申请和验证码发送，保留原链接。不计入注册限速 |
+| GET | `/api/auth/register/` | 匿名。`{verify_email}` 在启用邮件时要求邮箱和验证码。关闭成员管理时返回 `{verify_email: false, open: false}`，暂停申请和验证码发送，保留原链接。已经打开的表单请求验证码或提交时返回 403 `module_disabled`，不消耗验证码的尝试次数。不计入注册限速 |
 | GET | `/api/auth/member-options/` | 已开放表单按原角色选择成员时使用。分页，仅返回本组非待审核成员的 `{id, name}`。可传 `is_active=true` |
 | POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |
 | POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, email_code?, password}` → 201。站点的邮件启用时 `email` 必填（否则 400 `errors.email`），`email_code` 是发到这个邮箱的验证码，没带、不对、过期或已用过都是 400（`errors.email_code`），同一个验证码猜错 5 次作废；邮件没启用时两者照旧不要求。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
@@ -253,7 +253,7 @@
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/datasets/?project=&kind=&owner=&search=` | 数据范围 | 可排序：`updated_at`（不再按 `total_size` 排：项目成员看到的大小是他读得到的文件的，和数据库里的合计不一样） |
-| POST | `/api/datasets/` | 登录成员 | `{project_id（可空）, name, kind, description}`；`owner` = 当前用户；项目必须在本组 |
+| POST | `/api/datasets/` | 登录成员 | `{project_id（可空）, name, kind, description}`；`owner` = 当前用户；项目必须在本组。关闭项目时可以省略 `project_id` 或传 `null`，指定项目返回 403 `module_disabled` |
 | GET | `/api/datasets/{id}/` | 数据范围 | |
 | PATCH | `/api/datasets/{id}/` | 本人 | 只可改 `name, description` |
 | DELETE | `/api/datasets/{id}/` | 本人 | 仅当没有文件、不是任何记录自己的文件、也未被实验/处理记录/周报引用；否则 409 `invalid_state`。记录自己的文件随记录删除 |

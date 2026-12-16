@@ -6,6 +6,7 @@ import { Edit } from '@element-plus/icons-vue'
 import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectFile, ProjectLog } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { formatTime, toDateStr } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
@@ -69,10 +70,12 @@ function more() {
 }
 
 const logForm = reactive({ date: toDateStr(new Date()), content: '' })
+useUnsavedGuard({}, () => canLog.value, () => !!logForm.content.trim())
 const logErrors = useFieldErrors(['date', 'content'])
 const addingLog = ref(false)
 
 async function addLog() {
+  if (!auth.showModule('projects')) return
   addingLog.value = true
   try {
     await projectsApi.addLog(id, logForm)
@@ -197,7 +200,8 @@ loadFiles()
             <el-input v-model="logForm.content" type="textarea" :autosize="{ minRows: 2 }" />
           </el-form-item>
           <el-alert v-for="msg in logErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
-          <el-button type="primary" :loading="addingLog" native-type="submit">添加进展</el-button>
+          <el-button type="primary" :loading="addingLog" :disabled="!auth.showModule('projects')" native-type="submit">添加进展</el-button>
+          <span v-if="!auth.showModule('projects')" class="muted">项目功能已关闭，请复制需要保留的内容。</span>
         </el-form>
         <el-empty v-if="!logs.length" description="暂无进展" />
         <el-timeline>

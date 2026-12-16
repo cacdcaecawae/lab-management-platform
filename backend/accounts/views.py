@@ -113,6 +113,17 @@ class EmailCodeRateThrottle(RegisterRateThrottle):
         return "throttle_email_code_" + hashlib.sha256((source_address(request) or "").encode()).hexdigest()
 
 
+def registration_open():
+    selected = modules.selection()
+    return selected is None or "members" in selected
+
+
+def registration_code(data):
+    if not registration_open():
+        raise PermissionDenied("自助注册已暂停，请稍后再试", code="module_disabled")
+    return data.get("code") if isinstance(data, dict) else None
+
+
 @method_decorator(csrf_protect, name="dispatch")
 class RegisterEmailCodeView(APIView):
     """While mail is on, an application needs the code mailed to its address (RegisterView). Only with a group's link:
@@ -122,9 +133,9 @@ class RegisterEmailCodeView(APIView):
     throttle_classes = [EmailCodeRateThrottle]
 
     def post(self, request):
-        code = request.data.get("code") if isinstance(request.data, dict) else None
+        code = registration_code(request.data)
         group = ResearchGroup.objects.filter(signup_code=code).first() if isinstance(code, str) and code else None
-        if group is None or "members" not in modules.for_group(group.pk, modules.selection()):
+        if group is None:
             raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
         data = EmailCodeSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -159,14 +170,13 @@ class RegisterView(APIView):
 
     def get(self, request):
         """What the registration page needs before its form: whether the address is checked with a mailed code."""
-        selected = modules.selection()
-        if selected is not None and "members" not in selected:
+        if not registration_open():
             return Response({"verify_email": False, "open": False})
         return Response({"verify_email": mail.enabled()})
 
     def post(self, request):
         body = request.data if isinstance(request.data, dict) else {}
-        code = body.get("code")
+        code = registration_code(body)
         verify = mail.enabled()
         # Before the transaction: a wrong guess stays counted when the application is refused below. Only with the
         # group's link: without one nobody can use up the guesses of a code somebody else is waiting for.
@@ -177,7 +187,7 @@ class RegisterView(APIView):
             # One application at a time per group, for the cap. Checked before the form, so without a valid link
             # nobody can probe which student numbers exist.
             group = ResearchGroup.objects.select_for_update().filter(signup_code=code).first() if isinstance(code, str) and code else None
-            if group is None or "members" not in modules.for_group(group.pk, modules.selection()):
+            if group is None:
                 raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
             data = RegisterSerializer(data=request.data)
             data.is_valid(raise_exception=True)

@@ -2,10 +2,12 @@ import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
+import { computed } from 'vue'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import type { Me } from '@/api/types'
 import EquipmentFormDialog from './EquipmentFormDialog.vue'
+import { moduleClosed } from '@/composables/useUnsavedGuard'
 import type { Equipment } from '@/api/types'
 import { ApiError } from '@/api/client'
 
@@ -36,6 +38,27 @@ describe('EquipmentFormDialog', () => {
     return { wrapper, field, save }
   }
 
+  it('keeps the arrived purchase preset when dropping the hidden link is cancelled', async () => {
+    const pinia = createPinia()
+    const auth = useAuthStore(pinia)
+    auth.user = { id: 1, modules: ['equipment', 'procurement'] } as Me
+    const initial = { name: '仪器', purchase: { id: 4, code: 'PR-4' } }
+    const wrapper = mount(EquipmentFormDialog, { props: { modelValue: true, initial }, global: { plugins: [ElementPlus, pinia] } })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    try {
+      await flushPromises()
+      auth.user!.modules = ['equipment']
+      await flushPromises()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(confirm.mock.calls[0][0]).toContain('采购申请功能已关闭')
+      expect(api.create).not.toHaveBeenCalled()
+      auth.user!.modules = ['equipment', 'procurement']
+      await flushPromises()
+      expect(wrapper.text()).toContain('PR-4')
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
+
   it('offers to stay with a dirty device after closure and blocks saving', async () => {
     const pinia = createPinia()
     const auth = useAuthStore(pinia)
@@ -45,7 +68,9 @@ describe('EquipmentFormDialog', () => {
       { path: '/', component: { template: '<div />' } },
     ] })
     await router.push('/device')
-    const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
+    const wrapper = mount(RouterView, { global: {
+      plugins: [ElementPlus, pinia, router], provide: { [moduleClosed]: computed(() => !auth.showModule('equipment')) },
+    } })
     const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
     try {
       await flushPromises()
@@ -58,6 +83,10 @@ describe('EquipmentFormDialog', () => {
       expect(router.currentRoute.value.path).toBe('/device')
       expect(input.element.value).toBe('B210')
       expect(wrapper.findAll('button').find(b => b.text() === '保存')!.attributes('disabled')).toBeDefined()
+      confirm.mockResolvedValue('confirm' as never)
+      await router.replace('/')
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(router.currentRoute.value.path).toBe('/')
     } finally { confirm.mockRestore(); wrapper.unmount() }
   })
 

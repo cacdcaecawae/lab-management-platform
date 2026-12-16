@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import type { Consumable, Me } from '@/api/types'
@@ -8,7 +8,7 @@ import { reactive } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import ConsumablesView from './ConsumablesView.vue'
 
-afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
 it('sends the displayed ledger version and reloads without retrying a stale stocktake', async () => {
   const item: Consumable = { id: 1, name: '线缆', spec: '', unit: '根', category: '', location: '', safety_stock: 0,
@@ -86,7 +86,7 @@ function purchaseLink(manager: boolean, detail: (url: string) => Promise<Respons
     attachTo: document.body,
   })
   const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)
-  return { wrapper, router, button }
+  return { wrapper, router, button, auth: useAuthStore(pinia) }
 }
 
 it('pins the verified order even when it is missing from the recent arrivals', async () => {
@@ -99,6 +99,25 @@ it('pins the verified order even when it is missing from the recent arrivals', a
   await button('入库')!.trigger('click')
   await flushPromises()
   expect(document.querySelector('.el-dialog .el-select')?.textContent).toContain('PR-03 补货')
+  wrapper.unmount()
+})
+
+it('keeps the verified arrival until the manager agrees to post an unlinked receipt', async () => {
+  const { auth, button, wrapper } = purchaseLink(true, async () => Response.json({ id: 3, code: 'PR-03', status: 'arrived' }))
+  await flushPromises()
+  await button('入库')!.trigger('click')
+  auth.user!.modules = ['inventory']
+  await flushPromises()
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm' as never)
+  const posted = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/txns/'))
+  await button('登记')!.trigger('click')
+  await flushPromises()
+  expect(confirm.mock.calls[0][0]).toContain('采购')
+  expect(posted()).toHaveLength(0)
+  await button('登记')!.trigger('click')
+  await flushPromises()
+  expect(posted()).toHaveLength(1)
+  expect(JSON.parse(posted()[0][1]!.body as string)).toMatchObject({ kind: 'in', purchase_id: null })
   wrapper.unmount()
 })
 

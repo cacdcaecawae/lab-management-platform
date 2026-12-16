@@ -150,10 +150,24 @@ def test_pausing_members_keeps_the_invitation_but_blocks_signup_and_email(api, o
     assert client.get(url).data == {"verify_email": False, "open": False}
     for path in (url, url + "email-code/"):
         response = client.post(path, {"code": group.signup_code}, format="json")
-        assert response.status_code == 400 and "code" in response.data["errors"]
+        assert response.status_code == 403 and response.data["code"] == "module_disabled"
+        assert "自助注册已暂停" in response.data["message"]
     assert save(site, ["members"], 1).status_code == 200
     assert client.get(url).data.get("open", True)
     assert "code" not in client.post(url, {"code": group.signup_code}, format="json").data["errors"]
+
+
+def test_dataset_creation_respects_the_projects_switch(api, ops, student_a, project):
+    site, member = api(ops), api(student_a)
+    assert save(site, ["research"]).status_code == 200
+    url = "/api/datasets/"
+    data = {"name": "原始波形", "project_id": project.pk}
+    blocked = member.post(url, data, format="json")
+    assert blocked.status_code == 403 and blocked.data["code"] == "module_disabled"
+    assert member.get(url).data["count"] == 0
+    assert member.post(url, {**data, "project_id": None}, format="json").status_code == 201
+    assert save(site, ["research", "projects"], 1).status_code == 200
+    assert member.post(url, data, format="json").data["project"]["id"] == project.id
 
 
 def test_cannot_add_or_clear_links_to_closed_modules(api, ops, student_a, project):

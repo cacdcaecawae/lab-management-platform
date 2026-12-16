@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import type { DialogInstance } from 'element-plus'
 import { phone } from '@/layouts/phone'
+import { useDialogGuard } from '@/composables/useUnsavedGuard'
 
 // Every dialog with a form (DESIGN.md): three widths, labels on top, 取消 + the main button at the bottom right.
 // #before / #after sit outside the form, so a read-only form does not grey them out; #extra goes bottom left.
@@ -21,15 +22,18 @@ const props = withDefaults(
 const emit = defineEmits<{ submit: [] }>()
 const WIDTHS = { sm: 'min(460px, 95vw)', md: 'min(620px, 95vw)', lg: 'min(800px, 95vw)' }
 const dialog = ref<DialogInstance>()
+const closed = useDialogGuard(() => open.value && !props.readonly)
 
 function submit() {
-  if (!props.readonly && !props.disabled && !props.loading) emit('submit')
+  if (!closed?.value && !props.readonly && !props.disabled && !props.loading) emit('submit')
 }
 </script>
 
 <template>
   <!-- phone: the whole screen, 取消 / 保存 stay at the bottom while the form scrolls (theme.css) -->
   <el-dialog ref="dialog" v-model="open" :title="title" :width="WIDTHS[size]" :fullscreen="phone">
+    <el-alert v-if="closed && !readonly && !disabled" type="warning" :closable="false"
+      title="此功能已关闭，请复制需要保留的内容，或等重新开放后再保存。" />
     <slot name="before" />
     <el-form label-position="top" :disabled="readonly" @submit.prevent="submit">
       <slot />
@@ -41,7 +45,7 @@ function submit() {
         <span class="grow" />
         <!-- handleClose goes through the dialog's before-close, like × and Esc -->
         <el-button @click="dialog?.handleClose()">{{ cancelText ?? (readonly ? '关闭' : '取消') }}</el-button>
-        <el-button v-if="!readonly" type="primary" :loading="loading" :disabled="disabled" @click="submit">{{ confirmText }}</el-button>
+        <el-button v-if="!readonly" type="primary" :loading="loading" :disabled="disabled || closed === true" @click="submit">{{ confirmText }}</el-button>
         <slot name="actions" />
       </div>
     </template>

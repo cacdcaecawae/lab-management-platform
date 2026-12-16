@@ -9,6 +9,7 @@ import { purchasesApi } from '@/modules/procurement/api'
 import type { Equipment, EquipmentStatus, EquipmentWrite, PurchaseRef, UserBrief } from '@/api/types'
 import { EQUIPMENT_STATUSES, STATUS, mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import { suggest } from '@/api/suggestions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -67,7 +68,7 @@ watch(visible, async (v) => {
 const value = (k: keyof EquipmentWrite) => form[k] ?? null
 
 async function save() {
-  if (!enabled.value) return
+  if (!enabled.value || saving.value) return
   const e = props.equipment
   const keys = (Object.keys(blank) as (keyof EquipmentWrite)[]).filter((k) => !e || value(k) !== (opened[k] ?? null))
   if (!keys.length) {
@@ -75,9 +76,17 @@ async function save() {
     return
   }
   const body = Object.fromEntries(keys.map((k) => [k, value(k)])) as Partial<EquipmentWrite>
-  if (!auth.showModule('purchases')) delete body.purchase_id
   saving.value = true
   try {
+    if (!auth.showModule('purchases')) {
+      if ('purchase_id' in body && (e || body.purchase_id) && !await confirmSkippedLinks('采购申请', '保存')) return
+      delete body.purchase_id
+      if (!Object.keys(body).length) {
+        visible.value = false
+        return
+      }
+    }
+    if (!visible.value || !enabled.value) return
     const saved = e
       ? // A status change says which status it was decided on, so the server refuses it if that moved (R1).
         await equipmentApi.update(e.id, keys.includes('status') ? { ...body, status_seen: opened.status } : body)

@@ -14,6 +14,7 @@ import { useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { DOC_CATEGORY_LABELS, formatSize, formatTime, mergeById } from '@/utils/format'
 import { showActionError, showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -68,9 +69,7 @@ function fields(doc: DocDetail | null): DocWrite {
 // Never send a stale, untouched field over another editor's change.
 function changesSince(base: DocWrite): Partial<DocWrite> {
   const keys = Object.keys(base) as (keyof DocWrite)[]
-  const changes = Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
-  if (!auth.showModule('equipment')) delete changes.equipment_id
-  return changes
+  return Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
 }
 
 const changes = computed(() => changesSince(fields(current.value)))
@@ -164,14 +163,25 @@ async function save() {
   if (busy.value || !editable()) return
   const generation = detailGeneration
   const id = current.value?.id
-  const payload = { ...form, tags: [...form.tags] }
-  if (!auth.showModule('equipment')) delete payload.equipment_id
+  const snapshot = { ...form, tags: [...form.tags] }
+  const patch = { ...changes.value }
+  const payload = { ...snapshot }
   saving.value = true
   try {
-    const saved = id ? await docsApi.update(id, changes.value) : await docsApi.create(payload)
+    if (!auth.showModule('equipment')) {
+      if ('equipment_id' in patch && !await confirmSkippedLinks('设备', '保存')) return
+      delete patch.equipment_id
+      delete payload.equipment_id
+    }
+    if (!isCurrent(generation) || !auth.showModule('knowledge')) return
+    if (id && !Object.keys(patch).length) {
+      form.equipment_id = current.value?.equipment?.id ?? null
+      return
+    }
+    const saved = id ? await docsApi.update(id, patch) : await docsApi.create(payload)
     load()
     if (!isCurrent(generation)) return
-    const typedWhileSaving = changesSince(payload)
+    const typedWhileSaving = changesSince(snapshot)
     fill(saved)
     Object.assign(form, typedWhileSaving)
     ElMessage.success(dirty.value ? '已保存，后续修改请再次保存' : id ? '已保存' : '已新建，可以上传文件')

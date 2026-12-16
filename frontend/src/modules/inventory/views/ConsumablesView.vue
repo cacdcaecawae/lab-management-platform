@@ -16,6 +16,7 @@ import { suggest, useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { TXN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
@@ -216,16 +217,20 @@ function openTxn(c: Consumable, kind: TxnKind) {
 
 async function saveTxn() {
   const c = txnTarget.value
-  if (!c) return
+  if (!c || saving.value || !auth.showModule('consumables')) return
   saving.value = true
   try {
     const quantity = txnForm.kind === 'adjust' ? diff.value : txnForm.quantity
-    const purchase_id = auth.showModule('purchases') && txnForm.kind === 'in' ? (txnForm.purchase_id ?? null) : null
+    const purchase_id = txnForm.kind === 'in' && auth.showModule('purchases') ? txnForm.purchase_id ?? null : null
+    const project_id = auth.showModule('projects') ? txnForm.project_id ?? null : null
+    const lost = txnForm.purchase_id && !purchase_id ? '采购申请' : txnForm.project_id && !project_id ? '项目' : ''
+    if (lost && !await confirmSkippedLinks(lost, '登记')) return
+    if (!txnOpen.value || !auth.showModule('consumables')) return
     const stock_version_seen = txnForm.kind === 'adjust' ? c.stock_version : undefined
     const batch = !c.tracks_batches ? {} : txnForm.kind === 'in'
       ? { batch_no: txnForm.batch_no, expires_on: txnForm.expires_on || undefined }
       : { batch_id: txnForm.batch_id ?? undefined }
-    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind: txnForm.kind, quantity, project_id: auth.showModule('projects') ? txnForm.project_id : null, purchase_id, note: txnForm.note })
+    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind: txnForm.kind, quantity, project_id, purchase_id, note: txnForm.note })
     ElMessage.success(`已登记${TXN_KIND_LABELS[txnForm.kind]}`)
     txnOpen.value = false
     load()

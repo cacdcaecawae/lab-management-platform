@@ -19,6 +19,12 @@ const paused = ref(false)
 const FIELDS = ['email', 'email_code']
 const under = ref<Record<string, string>>({})
 function report(e: unknown, offline: string, field = '') {
+  if (e instanceof ApiError && e.body.code === 'module_disabled') {
+    paused.value = true
+    form.password = form.confirm = form.email_code = ''
+    clearInterval(timer)
+    return
+  }
   const said = e instanceof ApiError ? (e.body.errors ?? { [field]: e.message }) : { [field]: offline }
   const texts = Object.entries(said).map(([key, text]) => [key, [text].flat().join('；')] as const)
   under.value = Object.fromEntries(texts.filter(([key]) => FIELDS.includes(key)))
@@ -35,7 +41,7 @@ onMounted(async () => {
   if (!code) return
   try {
     const status = await authApi.registration()
-    paused.value = status.open === false
+    if (status.open === false) paused.value = true
     verify.value = status.verify_email
   } catch {
     // the submit will tell

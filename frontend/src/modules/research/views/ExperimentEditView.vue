@@ -9,6 +9,7 @@ import { specimensApi } from '@/modules/specimens/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi } from '@/modules/research/api'
 import { confirmFailedUploads, confirmSavedProject } from '@/modules/research/confirm'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import type { DatasetReferences, EquipmentBrief, Experiment, ExperimentWrite, ProjectBrief, SpecimenBrief } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
@@ -186,8 +187,19 @@ const save = singleFlight(async (): Promise<Experiment | null> => {
       if ((body.project_id ?? null) !== (project?.id ?? null) && !await confirmSavedProject(project)) return null
       delete body.project_id
     }
-    if (!auth.showModule('equipment')) delete body.equipment_item_id
-    if (!auth.showModule('specimens')) delete body.specimen_item_ids
+    const skipped = []
+    if (!auth.showModule('equipment')) {
+      if ((body.equipment_item_id ?? null) !== (record.value?.equipment_item?.id ?? null)) skipped.push('设备')
+      delete body.equipment_item_id
+    }
+    if (!auth.showModule('specimens')) {
+      const saved = record.value?.specimen_items.map(s => s.id) ?? []
+      const selected = body.specimen_item_ids ?? []
+      if (saved.length !== selected.length || selected.some(id => !saved.includes(id))) skipped.push('试件')
+      delete body.specimen_item_ids
+    }
+    if (skipped.length && !await confirmSkippedLinks(skipped.join('和'), '保存')) return null
+    if (!auth.showModule('experiments')) return null
     const r = record.value ? await experimentsApi.update(record.value.id, body) : await experimentsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.

@@ -73,6 +73,21 @@ it('checks the current modules before refreshing a notification badge on return'
   host.unmount()
 })
 
+it('refreshes when a visible window regains focus, only while mounted', async () => {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const { pinia, global } = await setup()
+  const auth = useAuthStore(pinia)
+  auth.user!.modules = ['reports']
+  const refresh = vi.spyOn(auth, 'refreshModules').mockResolvedValue(true)
+  const host = mount(Host, { global })
+  window.dispatchEvent(new Event('focus'))
+  await flushPromises()
+  host.unmount()
+  expect(refresh).toHaveBeenCalledOnce()
+  window.dispatchEvent(new Event('focus'))
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
 it('does not poll while hidden and disposes its interval when unmounted', async () => {
   vi.useFakeTimers()
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')

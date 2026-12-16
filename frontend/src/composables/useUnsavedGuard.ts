@@ -1,10 +1,22 @@
-import { nextTick, onBeforeUnmount, onMounted } from 'vue'
+import { inject, nextTick, onBeforeUnmount, onMounted, provide, type InjectionKey, type Ref } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { isSavedEditorReplacement } from '@/router/saved-editor'
 
 type Page = { ask: () => true | Promise<boolean>; leave: () => void }
 const onScreen = new Set<Page>()
+export const moduleClosed: InjectionKey<Readonly<Ref<boolean>>> = Symbol('moduleClosed')
+const parentDirty: InjectionKey<() => boolean> = Symbol('parentDirty')
+
+// Only a forced move out of a disabled module needs a fallback for dialogs without their own draft checks.
+export function useDialogGuard(editing: () => boolean) {
+  const closed = inject(moduleClosed, null)
+  if (closed) {
+    const guarded = inject(parentDirty, null)
+    useUnsavedGuard({}, () => closed.value && editing(), () => !guarded?.())
+  }
+  return closed
+}
 
 // Logging out (SideNav): ask while the session can still save, because a logged-out page counts as read-only and
 // would no longer ask, then run `then`. Once it succeeds the pages stop asking, so the way to the login page does not
@@ -25,6 +37,7 @@ export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?:
   let saved = JSON.stringify(form)
   let left = false
   const dirty = () => !left && editable() && (JSON.stringify(form) !== saved || !!unsaved?.())
+  provide(parentDirty, dirty)
   function markSaved() {
     saved = JSON.stringify(form) // now: a save that moves to the new record's address must not ask
     void nextTick(() => (saved = JSON.stringify(form))) // and again once child editors have settled the form

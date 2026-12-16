@@ -5,6 +5,7 @@ from rest_framework import serializers
 from accounts.serializers import UserBriefSerializer
 from core.permissions import scope_group
 from core.preview import preview_kind
+from core.serializers import LinkedModelSerializer
 from projects.models import Project
 from projects.serializers import ProjectBriefSerializer
 
@@ -31,7 +32,8 @@ class PageOfRecords(serializers.ListSerializer):
         return super().to_representation(rows)
 
 
-class DatasetSerializer(serializers.ModelSerializer):
+class DatasetSerializer(LinkedModelSerializer):
+    linked_modules = {"project_id": "projects"}
     project = ProjectBriefSerializer(read_only=True)
     project_id = serializers.PrimaryKeyRelatedField(
         source="project", queryset=Project.objects.none(), write_only=True, required=False, allow_null=True

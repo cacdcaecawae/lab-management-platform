@@ -71,6 +71,19 @@ it('does not submit a draft to the old project after the user cleared it and pro
 const button = (w: { findAll: (s: string) => { text: () => string }[] }, text: string) => w.findAll('button').filter((b) => b.text() === text)
 
 describe('ExperimentEditView', () => {
+  it('asks before dropping a prefilled device when equipment closes', async () => {
+    const { wrapper, fetchMock, auth } = await open('/experiments/new?equipment=3')
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    try {
+      auth.user!.modules = ['research']
+      await flushPromises()
+      await wrapper.findAll('button').find(b => b.text() === '保存草稿')!.trigger('click')
+      await flushPromises()
+      expect(confirm.mock.calls[0][0]).toContain('设备功能已关闭')
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
+
   it('starts a new record from ?project= / ?equipment= / ?date=', async () => {
     const { wrapper, fetchMock } = await open('/experiments/new?project=2&equipment=3&date=2026-11-20')
     expect(wrapper.text()).toContain('新建实验与原始数据')
