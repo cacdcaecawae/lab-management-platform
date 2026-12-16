@@ -26,7 +26,11 @@ namespace PhaseCodex
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。为保留现有配置，请使用页面的手动配置。");
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Phase", "Codex");
-                Application.Run(Dialog(data, () => Install.Apply(home, folder, Application.ExecutablePath, data, data.Redeem)));
+                Application.Run(Dialog(data, () => {
+                    Install.CheckSystemConfig(Path.Combine(Environment.GetFolderPath(
+                        Environment.SpecialFolder.CommonApplicationData), "OpenAI", "Codex", "config.toml"));
+                    return Install.Apply(home, folder, Application.ExecutablePath, data, data.Redeem);
+                }));
                 return 0;
             }
             catch (Exception error)

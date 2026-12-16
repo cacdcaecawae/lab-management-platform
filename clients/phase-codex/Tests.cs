@@ -62,6 +62,16 @@ namespace PhaseCodex
                 Refused(install);
             }
             data.site = "https://phase.invalid/";
+            var system = Path.Combine(root, "system.toml");
+            Install.CheckSystemConfig(system);
+            foreach (var setting in new[] { "[model_providers.phase]\nenv_key = 'OTHER'", "profiles.phase = {}" })
+            {
+                File.WriteAllText(system, setting);
+                Refused(() => Install.CheckSystemConfig(system));
+                Check(File.ReadAllText(system) == setting, "changed system config");
+            }
+            File.WriteAllText(system, "[model_providers.personal]");
+            Install.CheckSystemConfig(system);
             var longName = new string('x', Math.Max(1, 214 - home.Length));
             var longFile = Path.Combine(home, longName);
             if (longFile.Length == 215)

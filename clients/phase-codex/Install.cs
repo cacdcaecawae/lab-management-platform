@@ -202,7 +202,7 @@ namespace PhaseCodex
             }
             catch (TargetInvocationException)
             {
-                throw new InvalidDataException("无法安全合并配置。请检查 .codex/config.toml，未激活。");
+                throw new InvalidDataException("无法安全合并配置。请检查系统和个人的 Codex 配置，未激活。");
             }
         }
 
@@ -211,13 +211,33 @@ namespace PhaseCodex
             object t;
             if (!parent.TryGetValue(name, out t)) return new Dictionary<string, object>();
             if (t is Table) return (Table)t;
-            throw new InvalidDataException("已有配置格式不兼容，请先检查 .codex/config.toml，未激活。");
+            throw new InvalidDataException("已有配置格式不兼容，请先检查系统和个人的 Codex 配置，未激活。");
         }
 
         static bool Matches(Table table, string key, string expected)
         {
             object value;
             return table.TryGetValue(key, out value) && expected.Equals(value);
+        }
+
+        public static void CheckSystemConfig(string path)
+        {
+            // Codex merges provider tables across config layers, including conflicting credentials.
+            try
+            {
+                using (var file = File.OpenRead(path))
+                using (var reader = new StreamReader(file, Utf8, false))
+                {
+                    if (file.Length > 4 * 1024 * 1024)
+                        throw new InvalidDataException("系统 Codex 配置超过 4 MiB，请手动配置。未激活。");
+                    var config = Parse(EmbeddedParser(), reader.ReadToEnd());
+                    if (Section(config, "model_providers").ContainsKey("phase") ||
+                        Section(config, "profiles").ContainsKey("phase"))
+                        throw new InvalidDataException("系统 Codex 配置中已有同名设置。请联系管理员，未激活。");
+                }
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
         }
 
         static bool SetProvider(Edit config, string site, string executable)
@@ -279,6 +299,15 @@ namespace PhaseCodex
                 try
                 {
                     foreach (var edit in edits) edit.CheckReplace();
+                    try
+                    {
+                        var probe = ProtectedData.Protect(new byte[1], null, DataProtectionScope.CurrentUser);
+                        ProtectedData.Unprotect(probe, null, DataProtectionScope.CurrentUser);
+                    }
+                    catch (CryptographicException)
+                    {
+                        throw new InvalidDataException("当前 Windows 用户无法加密或读取密钥。请检查登录状态，未激活。");
+                    }
                     access = redeem();
                     var model = access.ClientModel();
                     profile.After = Utf8.GetBytes(prefix + model + "\"\n");
