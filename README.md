@@ -289,7 +289,13 @@ CRON_TZ=Asia/Shanghai
 
 一次最多 3 份，每份至多 8 MiB。DOC、DOCX、PDF 最多展示前 12 页。正文从整份文档提取，每份最多送出 48000 字，单次合计最多 80000 字。预览不调用模型。字体差异可能改变分页，内嵌图表不做图像识别，纯扫描件可改传图片。
 
-**清理**按最近提问时间计算。到期后不再可见，未发送的附件保留 24 小时。有人发送或上传时会分批清理。低频站点建议每天在原 Compose 配置下执行 `exec -T backend python manage.py prune_ai`。删除对话也删除关联文件，保留用量。备份和外部服务各有自己的保留期。
+**开通前设置每日清理。** 在安装目录用原站点的 Compose 配置先手动执行一次 `exec -T backend python manage.py prune_ai`，再把同一命令加入部署用户的定时任务并检查执行结果。可用下面的 crontab 示例，把目录和 Docker 所在的 PATH 换成实际配置。现有备份任务不会执行它。
+
+```cron
+15 4 * * * cd /path/to/phase && bash -ec 'source scripts/server-env.sh && dc exec -T backend python manage.py prune_ai'
+```
+
+对话按最近提问时间计算，到期后不再可见。未发送的附件保留 24 小时。停用 AI 后仍要运行到最后一批过期清理完毕。发送或上传时只顺带清理一小批。删除对话也删除关联文件，保留用量。备份和外部服务各有自己的保留期。
 
 ## 目录
 

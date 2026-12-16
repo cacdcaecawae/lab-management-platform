@@ -174,10 +174,13 @@ def word_file(turn):
             table = None
             continue
         if len(line) >= 2 and line.startswith("|") and line.endswith("|") and (cells := table_cells(line)):
-            if all(re.fullmatch(r":?-+:?", s) for s in cells):
-                continue
             if table is None or len(table.columns) != len(cells):
                 table = doc.add_table(rows=0, cols=len(cells), style="Light Shading Accent 1")
+                after_header = True
+            elif after_header:
+                after_header = False
+                if all(re.fullmatch(r":?-+:?", s) for s in cells):
+                    continue
             for cell, value in zip(table.add_row().cells, cells):
                 cell.text = value
             continue

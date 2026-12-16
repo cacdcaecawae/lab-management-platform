@@ -83,7 +83,7 @@
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
 | GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
 | POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。文档预览未配置或不可用时返回 503 |
-| GET / DELETE | `files/{id}/` | 取原件或加 `?text=1` 取 `{text}`。仅未发附件能单独删除 |
+| GET / DELETE | `files/{id}/` | 取原件，`?download=1` 强制下载，`?text=1` 取 `{text}`。仅未发附件能单独删除 |
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
 | GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
 | POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额 |

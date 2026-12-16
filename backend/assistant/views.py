@@ -217,7 +217,7 @@ class FileDetail(PrivateView):
             return documents.page_image(file, page)
         if request.query_params.get("text") == "1":
             return Response({"text": file.text})
-        return download(file.original, file.name)
+        return download(file.original, file.name, as_attachment=request.query_params.get("download") == "1")
 
     @transaction.atomic
     def delete(self, request, pk):

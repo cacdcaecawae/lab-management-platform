@@ -31,6 +31,7 @@ import { Clock, CopyDocument } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
+const back = computed(() => ({ name: auth.focused ? 'reports' : 'experiments' }))
 const route = useRoute()
 const router = useRouter()
 
@@ -334,12 +335,12 @@ else prefillFromQuery()
 
 <template>
   <el-result v-if="loadError" icon="warning" :title="loadError">
-    <template #extra><el-button @click="router.push({ name: 'experiments' })">返回实验与原始数据</el-button></template>
+    <template #extra><el-button @click="router.push(back)">返回{{ auth.focused ? '周报' : '实验与原始数据' }}</el-button></template>
   </el-result>
   <template v-else>
     <el-card v-loading="loading" class="card">
       <template #header>
-        <PageHeader :back="{ name: auth.focused ? 'reports' : 'experiments' }">
+        <PageHeader :back="back">
           <template #title><template v-if="record"><span class="code">{{ record.code }}</span> {{ record.title }}</template><template v-else-if="isNew">新建实验与原始数据</template></template>
           <template v-if="record" #tags><StatusTag :status="record.status" /></template>
           <IconButton v-if="record && !auth.focused" :icon="CopyDocument" label="复制为新草稿" @click="copyAsDraft" />

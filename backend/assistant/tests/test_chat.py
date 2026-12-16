@@ -72,7 +72,7 @@ def provider(monkeypatch, settings):
             ]}]}],
         }
         stream = BytesIO(b": keepalive\n\n" + event("response.output_text.delta", delta="# 对比\n")
-                         + event("response.output_text.delta", delta="|试件|强度|\n|---|---|\n|A\\|B|42|\n|C\\\\|28|")
+                         + event("response.output_text.delta", delta="|试件|强度|\n|---|---|\n|A\\|B|42|\n|C\\\\|28|\n| - | - |")
                          + event("response.completed", response=final))
         stream.status = 200
         yield stream
@@ -132,6 +132,7 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert out.tables[0].cell(1, 0).text == "A|B"
     assert out.tables[0].cell(2, 0).text == "C\\"
     assert out.tables[0].cell(1, 1).text == "42"
+    assert [cell.text for cell in out.tables[0].rows[3].cells] == ["-", "-"]
     assert any("来源" in p.text for p in out.paragraphs)
     assert client.delete(f"{BASE}conversations/{pk}/").status_code == 204
     assert not Conversation.objects.exists() and Usage.objects.count() == 2
@@ -144,32 +145,37 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
 
 
 def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkeypatch):
-    reader, writer = socket.socketpair()
-    with reader, writer:
-        reader.settimeout(3)
-        monkeypatch.setattr(socket, "create_connection", lambda *args, **kwargs: reader)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        server.settimeout(3)
         monkeypatch.setattr(gateway, "RESPONSE_DEADLINE", 0.2)
-        writer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {")
         stop = Event()
 
         def trickle():
-            for _ in range(60):
-                if stop.wait(.05):
-                    return
-                try:
-                    writer.sendall(b" ")
-                except OSError:
-                    return
+            writer, _ = server.accept()
+            with writer:
+                writer.settimeout(3)
+                assert writer.recv(1024).startswith(b"POST ")
+                writer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {")
+                for _ in range(60):
+                    if stop.wait(.05):
+                        return
+                    try:
+                        writer.sendall(b" ")
+                    except OSError:
+                        return
 
         start = time.monotonic()
         with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(trickle)
+            task = pool.submit(trickle)
             try:
-                with gateway.post("http://gateway.invalid/responses", b"{}", "application/json") as response:
+                with gateway.post(f"http://127.0.0.1:{server.getsockname()[1]}/responses", b"{}", "application/json") as response:
                     with pytest.raises((gateway.Unavailable, ValueError, OSError)):
                         list(gateway.events(response))
             finally:
                 stop.set()
+                task.result(timeout=4)
         assert time.monotonic() - start < 2
 
 
@@ -244,6 +250,17 @@ def test_limits_and_disconnected_stream(api, grant, student_a, provider):
     assert len(provider) == 1
 
 
+@pytest.mark.parametrize("name", ["图片.png", "相片.jpg", "文章.pdf"])
+def test_inline_preview_and_explicit_original_download(api, grant, student_a, name):
+    file = Attachment.objects.create(access=grant, name=name, size=3, original=SimpleUploadedFile(name, b"abc"))
+    client = api(student_a)
+    url = f"{BASE}files/{file.pk}/"
+    for query, mode in [("", "inline"), ("?download=1", "attachment")]:
+        result = client.get(url + query)
+        assert result["Content-Disposition"].startswith(mode + ";")
+        assert b"".join(result.streaming_content) == b"abc"
+
+
 def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, settings, provider, django_capture_on_commit_callbacks):
     client = api(student_a)
     settings.PHASE_AI_PREVIEW_URL = "http://converter.invalid"
@@ -283,6 +300,7 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     assert client.get(url).status_code == 404
     assert not client.get(BASE + "overview/").data["drafts"]
     assert client.get(BASE + "conversations/").data["count"] == 0
+    settings.PHASE_AI_MODE = "off"
     with django_capture_on_commit_callbacks(execute=True):
         call_command("prune_ai")
     assert all(not f.storage.exists(f.name) for f in blobs)
