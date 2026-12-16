@@ -51,7 +51,8 @@ else
     done
   done
   for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
-    [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
+    owner=$(port_owner "$port")
+    [[ -z "$owner" ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
   done
   mark_complete "$STATE/released"
 fi

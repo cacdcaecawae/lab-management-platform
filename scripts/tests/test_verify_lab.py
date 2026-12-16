@@ -115,14 +115,19 @@ port_owner 8100"""
             # An interrupted publication must not leave an empty marker that prevents retry.
             with (scripts / "env.sh").open("a", newline="\n") as env:
                 env.write("\nreserve_ports() { :; }\nport_owner() { :; }\n"
+                          "if [[ -n ${FAIL_SWEEP:-} ]]; then\n"
+                          "  port_owner() { [[ ! -e $STATE/stopped ]]; }\n"
+                          "  verify_process() { if [[ $1 == backend && $3 == stop ]]; then touch \"$STATE/stopped\"; fi; }\n"
+                          "fi\n"
                           "if [[ -n ${BLOCK_RENAME:-} ]]; then mv() { return 1; }; fi\n")
             state.mkdir()
             (state / "run").write_text(RUN + "\n", newline="\n")
-            interrupted = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True,
-                                         env=dict(os.environ, BLOCK_RENAME="1"))
-            self.assertNotEqual(interrupted.returncode, 0)
-            self.assertTrue((state / "run").exists())
-            self.assertFalse((state / "released").exists())
+            for failure in ("FAIL_SWEEP", "BLOCK_RENAME"):
+                interrupted = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True,
+                                             env={**os.environ, failure: "1"})
+                self.assertNotEqual(interrupted.returncode, 0)
+                self.assertTrue((state / "run").exists())
+                self.assertFalse((state / "released").exists())
             retry = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
             self.assertEqual(retry.returncode, 0, retry.stderr)
             self.assertFalse(state.exists())
