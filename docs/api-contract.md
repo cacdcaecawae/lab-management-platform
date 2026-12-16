@@ -576,7 +576,7 @@
 | 方法 | 路径 | 约定 |
 |---|---|---|
 | GET | `/api/codex/overview/` | `{available, windows, models, members}`。导师可看本组在册成员，其余人仅看本人。行含 id、name、active、monthly_tokens、issued、needs_refresh、usage、sync_pending、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 tokens。重建后仅统计 reset_at 之后的用量 |
-| PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens, recover?}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停。目标额度待同步时请重新保存。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
+| PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens, recover?}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
 | POST | `/api/codex/key/` | 本人领取，替换时须提交 `{replace:true}`。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份 |
 | DELETE | `/api/codex/key/` | 本人撤销，后续可以重新领取。返回 `{synced}` |
 | POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效。助手文件缺失、为空或超过 4 MiB 时返回 404 |
@@ -584,7 +584,7 @@
 | POST | `/api/codex/activate/` | 配置助手以 Bearer 激活码换取本人 `{key, model}`，检查最新成员状态。重复、过期、已暂停返回 403 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部 GET `/api/codex/check/` 校验凭证及当前组。有效为 204，失效为 401。只转发授权后的 Responses 请求，不开放管理接口 |
 
-领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。网关轮换结果不确定时本站已作废旧凭证及激活码，请本人重新领取。轮换前失败不会作废原密钥。
+领取或激活时，503 `limit_unconfirmed` 表示网关额度写入结果不确定，已暂停使用。导师核对后再保存。领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。网关轮换结果不确定时本站已作废旧凭证及激活码，请本人重新领取。轮换前失败不会作废原密钥。
 
 ## 系统管理 `/api/system/`
 

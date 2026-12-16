@@ -349,6 +349,56 @@ def test_ambiguous_limit_change_is_confirmed_or_blocked(api, advisor, student_a,
     assert check(api(), key) == 204
 
 
+def test_late_increase_cannot_overwrite_a_reduced_quota_even_after_pause(
+    api, advisor, student_a, gateway, monkeypatch,
+):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 250)
+    key = issue(student).data["key"]
+    request = magpie.request
+    writes = []
+
+    def delayed(action="", **kwargs):
+        if action == "limit-key":
+            writes.append(kwargs)
+            if len(writes) == 1:
+                raise magpie.Unavailable()
+        return request(action, **kwargs)
+
+    monkeypatch.setattr(magpie, "request", delayed)
+    assert not set_limit(teacher, student_a, 800).data["synced"]
+    assert check(api(), key) == 401
+    assert set_limit(teacher, student_a, 90).status_code == 409
+    assert set_limit(teacher, student_a, 0).status_code == 200
+    assert set_limit(teacher, student_a, 90).status_code == 409
+    assert len(writes) == 1
+    request("limit-key", **writes[0])
+    assert set_limit(teacher, student_a, 90).data["synced"]
+    assert check(api(), key) == 401
+    assert issue(student).status_code == 201
+    assert len(writes) == 2 and gateway[0]["limit"]["tokens"] == 90
+
+
+def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, student_a, gateway, monkeypatch):
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 700)
+    request = magpie.request
+
+    def lost(action="", **kwargs):
+        if action == "limit-key":
+            raise magpie.Unavailable()
+        return request(action, **kwargs)
+
+    monkeypatch.setattr(magpie, "request", lost)
+    assert issue(student).status_code == 503
+    assert issue(student).status_code == 409
+    monkeypatch.setattr(magpie, "request", request)
+    assert set_limit(teacher, student_a, 300).status_code == 409
+    call_command("hold_codex", "--confirm")
+    assert set_limit(teacher, student_a, 300).data["synced"]
+    assert issue(student).status_code == 201 and len(gateway) == 1
+
+
 def test_recover_missing_caller_requires_explicit_advisor_and_confirmed_absence(
         api, advisor, student_a, other_advisor, gateway, monkeypatch):
     teacher, student = api(advisor), api(student_a)

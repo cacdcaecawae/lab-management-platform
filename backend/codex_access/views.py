@@ -165,6 +165,7 @@ class SetLimit(PerGroup):
             if not magpie.missing(grant, magpie.request()["keys"]):
                 raise Conflict("网关记录已变化，请刷新后核对")
             grant.identity = uuid.uuid4()
+            grant.unconfirmed_tokens = None
             grant.caller = grant.policy = grant.suffix = ""
             grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
             grant.reset_at = timezone.now()
@@ -172,10 +173,7 @@ class SetLimit(PerGroup):
             snapshot = magpie.request()
             if magpie.missing(grant, snapshot["keys"]):
                 raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
-            magpie.owned(grant, snapshot)
-            grant.sync_pending = not magpie.sync_limit(grant)
-            if grant.sync_pending:
-                grant.ticket_digest = grant.ticket_until = None
+            magpie.sync_limit(grant, magpie.owned(grant, snapshot))
         grant.save()
         return grant
 
@@ -198,6 +196,9 @@ def issue(grant):
     if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
         raise Throttled(detail="密钥刚刚刷新，请稍后再试")
     accounts = magpie.prepare(grant)
+    if accounts is None:
+        grant.save()
+        return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
     try:
         key = magpie.rotate(grant, accounts)
     except magpie.Unavailable:

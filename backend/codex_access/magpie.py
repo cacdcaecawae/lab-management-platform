@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 from django.conf import settings
 from rest_framework.exceptions import APIException
 
+from core.exceptions import Conflict
+
 
 class Unavailable(APIException):
     status_code = 503
@@ -76,29 +78,28 @@ def change(grant, action, **fields):
     return owned(grant, result)
 
 
-def set_limit(grant):
-    # Like spend.month, exclude cached input from the monthly limit.
-    row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
-    check_limit(grant, row)
-
-
-def sync_limit(grant):
-    try:
-        set_limit(grant)
-    except Unavailable:
-        # The write may have succeeded. Verify the intended value before allowing further requests.
-        try:
-            check_limit(grant, owned(grant, request()))
-        except Unavailable:
-            return False
-    return True
-
-
-def check_limit(grant, row):
+def matches_limit(row, tokens):
     limit = row.get("limit")
-    if (not isinstance(limit, dict) or limit.get("period") != "month" or limit.get("cacheReads")
-            or limit.get("tokens") != grant.monthly_tokens):
-        raise Unavailable()
+    return (isinstance(limit, dict) and limit.get("period") == "month" and not limit.get("cacheReads")
+            and type(limit.get("tokens")) is int and limit["tokens"] == tokens)
+
+
+def sync_limit(grant, row):
+    # Magpie has no conditional writes. A timed-out operation could still finish after a later one.
+    if grant.unconfirmed_tokens and not matches_limit(row, grant.unconfirmed_tokens):
+        raise Conflict("上次额度仍未确认，已暂停。请稍后重试，持续不一致时联系运维核对网关。")
+    if not matches_limit(row, grant.monthly_tokens):
+        try:
+            row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
+        except Unavailable:
+            try:
+                row = owned(grant, request())
+            except Unavailable:
+                row = {}
+    grant.sync_pending = not matches_limit(row, grant.monthly_tokens)
+    grant.unconfirmed_tokens = grant.monthly_tokens if grant.sync_pending else None
+    if grant.sync_pending:
+        grant.ticket_digest = grant.ticket_until = None
 
 
 def prepare(grant):
@@ -112,7 +113,9 @@ def prepare(grant):
     change(grant, "mcp-key", mcp=["-"])
     change(grant, "models-key", models=settings.PHASE_CODEX_MODELS)
     change(grant, "accounts-key", accounts=accounts)
-    set_limit(grant)
+    sync_limit(grant, row)
+    if grant.sync_pending:
+        return None
     if row.get("readOnly"):
         change(grant, "access-key", readOnly=False)
     if row.get("off"):
@@ -123,7 +126,8 @@ def prepare(grant):
 def rotate(grant, accounts):
     result = request("rotate-key", key=grant.caller)
     row = owned(grant, result)
-    check_limit(grant, row)
+    if not matches_limit(row, grant.monthly_tokens):
+        raise Unavailable()
     secret = result.get("secret")
     models = row.get("models")
     if (row.get("off") or row.get("readOnly") or row.get("mcp") != ["-"]

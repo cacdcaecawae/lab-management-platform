@@ -1,12 +1,15 @@
 # 系统架构
 
-依据：`../2026-11-16_课题组管理平台研讨_会议纪要.md`（业务意图）、`../2026-11-16_课题组管理平台_开发手册_v0.1.md`（功能细节）。冲突时以会议纪要和最新开发指令为准（例：[AI 模块本期不做](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)）。
+依据：`../2026-11-16_课题组管理平台研讨_会议纪要.md`（业务意图）、`../2026-11-16_课题组管理平台_开发手册_v0.1.md`（功能细节）。冲突时以会议纪要和最新开发指令为准。
 
 ## 总体
 
 模块化单体：一个 Django 项目 + 一个 Vue SPA + 一个 PostgreSQL。
 
 ```
+本地 Codex（可选）──HTTPS──> Nginx ──┬── 内部鉴权 /api/codex/check/ ──> Django（仅密钥）
+                                      └── 放行 /codex/v1/responses ──> 私网 Magpie ──> 获准的模型服务
+
 浏览器 ──HTTPS──> Nginx ──┬── /            Vue 打包后的静态文件
                           ├── /api/  ──> Gunicorn ──> Django ──> PostgreSQL
                           │   （/admin/ 只在服务器本机的 127.0.0.1:8091，见 infra/nginx.admin.inc）
@@ -15,7 +18,7 @@
 
 开发环境：PostgreSQL 用 Docker 启动；Django（`runserver`）和 Vite 在本机运行；Vite 把 `/api`、`/admin` 代理到 Django，浏览器只看到一个源，Session 和 CSRF Cookie 的行为与生产环境一致。
 
-AI 网关（Magpie）是独立系统，本期不开发，平台中不留 AI 相关代码。
+AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)的决定已经调整，试用功能默认关闭，按组单独开通。
 
 ## 后端 Django Apps
 
