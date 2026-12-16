@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { datasetsApi } from '@/modules/datasets/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi, runsApi } from '@/modules/research/api'
-import { confirmFailedUploads } from '@/modules/research/uploads'
+import { confirmFailedUploads, confirmSavedProject } from '@/modules/research/confirm'
 import type { CitedExperiment, DatasetReferences, Experiment, ProcessingRun, ProjectBrief, RunWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
@@ -187,7 +187,11 @@ const save = singleFlight(async (): Promise<ProcessingRun | null> => {
   try {
     const source = router.currentRoute?.value
     const body = { ...form }
-    if (!auth.showModule('projects')) delete body.project_id
+    if (!auth.showModule('projects')) {
+      const project = record.value?.project
+      if ((body.project_id ?? null) !== (project?.id ?? null) && !await confirmSavedProject(project)) return null
+      delete body.project_id
+    }
     const r = record.value ? await runsApi.update(record.value.id, body) : await runsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.

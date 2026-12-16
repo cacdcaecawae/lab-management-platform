@@ -3,15 +3,13 @@ import { useRoute } from 'vue-router'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useAuthStore } from '@/stores/auth'
 
-// Keeps the unread count behind the menu's 通知 badge fresh: every minute while the tab is visible, and on navigation.
-export function useNotificationPolling() {
-  const route = useRoute()
-  const store = useNotificationsStore()
+// The standalone print preview has no sidebar but must also follow module changes.
+export function useModulePolling(afterRefresh?: () => void) {
   const auth = useAuthStore()
   let poll: ReturnType<typeof setInterval> | undefined
 
   function refreshIfVisible() {
-    if (document.visibilityState === 'visible') void store.refresh()
+    if (document.visibilityState === 'visible') afterRefresh?.()
   }
 
   async function tick() {
@@ -37,7 +35,14 @@ export function useNotificationPolling() {
   onUnmounted(() => {
     if (poll !== undefined) clearInterval(poll)
     document.removeEventListener('visibilitychange', restart)
-    store.reset()
   })
+  return refreshIfVisible
+}
+
+export function useNotificationPolling() {
+  const route = useRoute()
+  const store = useNotificationsStore()
+  const refreshIfVisible = useModulePolling(() => void store.refresh())
+  onUnmounted(() => store.reset())
   watch(() => route.fullPath, refreshIfVisible)
 }

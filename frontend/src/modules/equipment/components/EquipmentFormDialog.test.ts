@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import type { Me } from '@/api/types'
 import EquipmentFormDialog from './EquipmentFormDialog.vue'
 import type { Equipment } from '@/api/types'
 import { ApiError } from '@/api/client'
@@ -32,6 +35,31 @@ describe('EquipmentFormDialog', () => {
     const save = () => wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
     return { wrapper, field, save }
   }
+
+  it('offers to stay with a dirty device after closure and blocks saving', async () => {
+    const pinia = createPinia()
+    const auth = useAuthStore(pinia)
+    auth.user = { id: 1, modules: ['equipment'] } as Me
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/device', component: EquipmentFormDialog, props: { modelValue: true, equipment: device } },
+      { path: '/', component: { template: '<div />' } },
+    ] })
+    await router.push('/device')
+    const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    try {
+      await flushPromises()
+      const input = wrapper.findAll('input').find(i => i.element.value === 'A305')!
+      await input.setValue('B210')
+      auth.user!.modules = []
+      await router.replace('/')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(router.currentRoute.value.path).toBe('/device')
+      expect(input.element.value).toBe('B210')
+      expect(wrapper.findAll('button').find(b => b.text() === '保存')!.attributes('disabled')).toBeDefined()
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
 
   it('sends only the changed fields: no status, no custodian (F1)', async () => {
     const { field, save } = await openEdit()

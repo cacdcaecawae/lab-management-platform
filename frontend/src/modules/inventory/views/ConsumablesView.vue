@@ -326,7 +326,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
         <template #default="{ row }">
           <span class="stock" :class="{ low: row.low }">{{ row.stock }} {{ row.unit }}</span>
           <el-tag v-if="row.low" class="status-tag low-tag" type="danger" disable-transitions>不足</el-tag>
-          <el-button v-if="row.low" link type="primary" @click="orderMore(row as Consumable)">发起采购</el-button>
+          <el-button v-if="row.low && auth.showModule('purchases')" link type="primary" @click="orderMore(row as Consumable)">发起采购</el-button>
         </template>
       </el-table-column>
       <el-table-column label="最近到期" prop="nearest_expiry_on" sortable="custom" min-width="120">

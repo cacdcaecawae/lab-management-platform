@@ -1,5 +1,8 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { createPinia } from 'pinia'
+import { useAuthStore } from '@/stores/auth'
+import type { Me } from '@/api/types'
 import { beforeEach, expect, it, vi } from 'vitest'
 import LabelsView from './LabelsView.vue'
 
@@ -10,11 +13,16 @@ vi.mock('@/modules/inventory/api', () => ({ consumablesApi: { list: mocks.consum
 vi.mock('qrcode', () => ({ default: { toDataURL: mocks.encode } }))
 
 async function show(path: string) {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.user = { id: 1, group: { id: 1 }, modules: ['equipment', 'specimens', 'inventory'] } as Me
+  const refresh = vi.spyOn(auth, 'refreshModules').mockResolvedValue(true)
   const empty = { template: '<span />' }
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
       { path: '/labels', component: LabelsView },
+      { path: '/', name: 'workbench', component: empty },
       { path: '/equipment', name: 'equipment', component: empty },
       { path: '/specimens', name: 'specimens', component: empty },
       { path: '/equipment/:id', name: 'equipment-detail', component: empty },
@@ -24,14 +32,14 @@ async function show(path: string) {
   })
   await router.push(path)
   const wrapper = mount(LabelsView, { global: {
-    plugins: [router],
+    plugins: [router, pinia],
     stubs: {
       'el-alert': { props: ['title'], template: '<p>{{ title }}</p>' },
       'el-button': { props: ['disabled'], template: '<button :disabled="disabled"><slot /></button>' },
     },
   } })
   await flushPromises()
-  return { wrapper, router }
+  return { wrapper, router, auth, refresh }
 }
 
 beforeEach(() => {
@@ -51,9 +59,32 @@ it('encodes real detail destinations with no label metadata, retaining selection
   expect(wrapper.text()).toContain('示波器')
   const print = vi.spyOn(window, 'print').mockImplementation(() => {})
   await wrapper.find('button').trigger('click')
+  await flushPromises()
   expect(print).toHaveBeenCalledOnce()
   print.mockRestore()
   wrapper.unmount()
+})
+
+it('checks the current module at print time and clears a disabled batch', async () => {
+  const { wrapper, auth, refresh } = await show('/labels?type=equipment&ids=1')
+  const print = vi.spyOn(window, 'print').mockImplementation(() => {})
+  try {
+    expect(wrapper.findAll('.label')).toHaveLength(1)
+    refresh.mockImplementationOnce(async () => {
+      auth.user!.modules = []
+      return true
+    })
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(print).not.toHaveBeenCalled()
+    expect(wrapper.find('.label').exists()).toBe(false)
+    expect(wrapper.text()).toContain('该功能已关闭')
+    expect(wrapper.get('button').attributes('disabled')).toBeDefined()
+    auth.user!.modules = ['equipment']
+    await flushPromises()
+    expect(mocks.equipment).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.label')).toHaveLength(1)
+  } finally { wrapper.unmount(); print.mockRestore() }
 })
 
 it('renders 24 labels per sheet, with specimen names and codes only', async () => {

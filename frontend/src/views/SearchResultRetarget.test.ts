@@ -16,9 +16,28 @@ vi.mock('@/modules/members/api', () => ({ membersApi: { list: api.other } }))
 vi.mock('@/modules/projects/api', () => ({ projectsApi: { list: api.other } }))
 vi.mock('@/modules/procurement/api', () => ({ purchasesApi: { list: api.other } }))
 const projects = ref(true)
+const purchases = ref(true)
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
-  showModule: (key: string) => key !== 'projects' || projects.value, user: { id: 1 }, isManager: false,
+  showModule: (key: string) => key === 'projects' ? projects.value : key !== 'purchases' || purchases.value,
+  user: { id: 1 }, isManager: false,
 }) }))
+
+it('shows the low-stock purchase action only while purchasing is open', async () => {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/consumables', component: ConsumablesView }] })
+  await router.push('/consumables')
+  api.other.mockResolvedValue({ results: [], count: 0 })
+  api.consumables.mockResolvedValue({ results: [{ id: 1, name: '线缆', stock: 0, low: true, safety_stock: 5 }], count: 1 })
+  purchases.value = false
+  const view = mount(ConsumablesView, { global: { plugins: [router, ElementPlus], stubs: { HistoryDrawer: true } } })
+  try {
+    await flushPromises()
+    expect(view.text()).toContain('不足')
+    expect(view.text()).not.toContain('发起采购')
+    purchases.value = true
+    await flushPromises()
+    expect(view.text()).toContain('发起采购')
+  } finally { view.unmount(); purchases.value = true }
+})
 
 it.each([
   ['/experiments', ExperimentsView, api.other], ['/runs', RunsView, api.other], ['/consumables', ConsumablesView, api.consumables],

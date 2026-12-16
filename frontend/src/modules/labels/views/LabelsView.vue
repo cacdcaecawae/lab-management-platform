@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import QRCode from 'qrcode'
+import { ElMessage } from 'element-plus'
+import { useAuthStore } from '@/stores/auth'
+import { useModulePolling } from '@/composables/useNotificationPolling'
 import { equipmentApi } from '@/modules/equipment/api'
 import { specimensApi } from '@/modules/specimens/api'
 import { consumablesApi } from '@/modules/inventory/api'
@@ -10,6 +13,8 @@ const perSheet = 24
 const maxLabels = perSheet * 4
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
+useModulePolling()
 const origin = window.location.origin
 const KINDS = ['equipment', 'specimen', 'consumable'] as const
 type Kind = (typeof KINDS)[number]
@@ -29,10 +34,11 @@ const SOURCES = {
     back: '耗材库存',
   },
 } as const
+const disabled = computed(() => !!kind.value && !auth.showModule(SOURCES[kind.value].list))
 const request = computed(() => {
   const input = route.query.ids
   // Bound both raw input and the number of network requests, even for a hand-edited URL.
-  if (!kind.value || typeof input !== 'string' || input.length > maxLabels * 17) return null
+  if (disabled.value || !kind.value || typeof input !== 'string' || input.length > maxLabels * 17) return null
   const parts = input.split(',')
   if (parts.length > maxLabels || parts.some((part) => !/^[1-9]\d{0,15}$/.test(part) || !Number.isSafeInteger(Number(part)))) return null
   return { kind: kind.value, ids: [...new Set(parts.map(Number))] }
@@ -81,21 +87,31 @@ watch([request, attempts], async ([input], _previous, onCleanup) => {
   loading.value = false
 }, { immediate: true })
 
-function printLabels() {
-  if (ready.value) window.print()
+const checking = ref(false)
+onBeforeUnmount(() => { labels.value = [] })
+async function printLabels() {
+  if (!ready.value || checking.value) return
+  const batch = labels.value
+  checking.value = true
+  const verified = await auth.refreshModules()
+  checking.value = false
+  if (!verified) return ElMessage.warning('无法确认打印权限，请检查网络后重试。')
+  if (!disabled.value && ready.value && labels.value === batch) window.print()
 }
 </script>
 
 <template>
   <main class="label-print">
     <header class="label-toolbar">
-      <router-link :to="{ name: SOURCES[kind ?? 'equipment'].list }">返回{{ SOURCES[kind ?? 'equipment'].back }}</router-link>
+      <router-link v-if="disabled" :to="{ name: auth.home }">返回首页</router-link>
+      <router-link v-else :to="{ name: SOURCES[kind ?? 'equipment'].list }">返回{{ SOURCES[kind ?? 'equipment'].back }}</router-link>
       <h1>打印二维码标签</h1>
       <p>二维码使用当前站点地址 <strong>{{ origin }}</strong>。请先在正式域名下小批试印，扫码确认后再批量打印；打印请选择 A4、实际大小，并关闭浏览器页眉页脚。建议使用覆膜标签纸。</p>
-      <el-alert v-if="!request" title="标签参数无效。请从列表或详情打开，每次最多打印 96 项。" type="warning" :closable="false" />
+      <el-alert v-if="disabled" title="该功能已关闭，暂时无法打印标签。" type="warning" :closable="false" />
+      <el-alert v-else-if="!request" title="标签参数无效。请从列表或详情打开，每次最多打印 96 项。" type="warning" :closable="false" />
       <el-alert v-else-if="failed.length" :title="`有 ${failed.length} 项未能生成标签（可能已删除、无权查看或加载失败）。请重试或重新选择。`" type="error" :closable="false" />
       <el-button v-if="failed.length" @click="attempts++">重试</el-button>
-      <el-button type="primary" :loading="loading" :disabled="!ready" @click="printLabels">打印标签</el-button>
+      <el-button type="primary" :loading="loading || checking" :disabled="!ready || checking" @click="printLabels">打印标签</el-button>
     </header>
     <div v-if="ready" class="label-pages">
       <section v-for="(sheet, index) in sheets" :key="index" class="label-sheet" :aria-label="`第 ${index + 1} 页`">

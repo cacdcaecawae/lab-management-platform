@@ -44,24 +44,26 @@ export const useAuthStore = defineStore('auth', () => {
   const searchable = computed(() => !focused.value && startPages.some(name =>
     !['workbench', 'ai', 'codex', 'notifications'].includes(name) && showModule(name)))
 
-  let refreshing: Promise<void> | undefined
+  let refreshing: Promise<boolean> | undefined
   function refreshModules() {
     return refreshing ??= readModules().finally(() => { refreshing = undefined })
   }
 
   async function readModules() {
     const current = user.value
-    if (!current?.group || !current.modules) return
+    if (!current?.group || !current.modules) return false
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
       const next = await authApi.me(controller.signal)
-      if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return
+      if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return false
       if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode) {
         Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled })
       }
+      return true
     } catch {
       // Keep any work in progress. Permissions are always checked by the server.
+      return false
     } finally {
       clearTimeout(timer)
     }

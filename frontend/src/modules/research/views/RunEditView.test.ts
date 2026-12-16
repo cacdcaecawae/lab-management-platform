@@ -72,8 +72,20 @@ async function open(record: ProcessingRun, respond: (url: string) => unknown = (
     await flushPromises()
     return confirm.mock.lastCall![0]
   }
-  return { wrapper, fetchMock, asks, router, confirm }
+  return { wrapper, fetchMock, asks, router, confirm, auth: useAuthStore(pinia) }
 }
+
+it('checks the retained sharing audience before a draft save loses a project change', async () => {
+  const { wrapper, fetchMock, asks, auth } = await open(copy)
+  try {
+    wrapper.findAllComponents({ name: 'ElSelect' }).find(s => s.props('modelValue') === 2)!.vm.$emit('update:modelValue', 9)
+    auth.user!.modules = ['research']
+    await flushPromises()
+    fetchMock.mockClear()
+    expect(await asks('保存草稿')).toContain('导波螺栓松动')
+    expect(fetchMock).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
 
 it('links every version a submitted run pinned of an older experiment, not only its empty raw data', async () => {
   const { wrapper, fetchMock } = await open(run)
