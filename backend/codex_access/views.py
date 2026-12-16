@@ -249,17 +249,17 @@ def issue(request, ticket=None):
         grant = activation_grant(ticket) if ticket else personal_grant(request)
         if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
             raise Throttled(detail="密钥刚刚刷新，请稍后再试")
-        accounts = magpie.prepare(grant)
+        row = magpie.confirmed_caller(grant)
         grant.sync_pending = True
-        if accounts is None:
+        if row is None:
             grant.ticket_digest = grant.ticket_until = None
             grant.save()
             return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
-        # A delayed rotation would invalidate a replacement, even if this worker dies before saving the result.
+        # Policy changes and rotation can both arrive late, including after a worker exit.
         grant.unconfirmed_tokens = 0
         revoke(grant)
     try:
-        key = magpie.rotate(grant, accounts)
+        key = magpie.rotate(grant, row)
     except magpie.Unavailable:
         return Response({"code": "rotation_unconfirmed",
                          "message": "未能确认密钥刷新，旧配置已停用。请联系运维核对网关。"}, status=503)

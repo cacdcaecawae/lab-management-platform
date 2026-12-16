@@ -88,10 +88,10 @@ def stage_limit(grant):
     snapshot = request()
     if missing(grant, snapshot["keys"]):
         raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
-    if not grant.caller and not any(k.get("name") == grant.label for k in snapshot["keys"]):
-        snapshot = request("add-key", name=grant.label, readOnly=True)
-    row = owned(grant, snapshot)
-    grant.caller = row["id"]
+    row = {}
+    if grant.caller or any(k.get("name") == grant.label for k in snapshot["keys"]):
+        row = owned(grant, snapshot)
+        grant.caller = row["id"]
     # An earlier write may still be in flight, including after a local pause.
     if grant.unconfirmed_tokens and not matches_limit(row, grant.unconfirmed_tokens):
         raise Conflict("上次额度仍未确认，已暂停。请稍后重试，持续不一致时联系运维核对网关。")
@@ -100,6 +100,17 @@ def stage_limit(grant):
 
 
 def write_limit(grant):
+    if not grant.caller:
+        # Names are not unique in Magpie. Only create after the hold is committed.
+        try:
+            row = owned(grant, request("add-key", name=grant.label, readOnly=True))
+        except Unavailable:
+            try:
+                row = owned(grant, request())
+            except Unavailable:
+                grant.unconfirmed_tokens = 0
+                return False
+        grant.caller = row["id"]
     try:
         row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
     except Unavailable:
@@ -110,24 +121,25 @@ def write_limit(grant):
     return matches_limit(row, grant.monthly_tokens)
 
 
-def prepare(grant):
+def confirmed_caller(grant):
     if not grant.caller:
         return None
     row = owned(grant, request())
-    if not matches_limit(row, grant.monthly_tokens):
-        return None
+    return row if matches_limit(row, grant.monthly_tokens) else None
+
+
+def rotate(grant, row):
     accounts = ["@" + settings.PHASE_CODEX_POOL] if settings.PHASE_CODEX_POOL else []
-    change(grant, "mcp-key", mcp=["-"])
-    change(grant, "models-key", models=settings.PHASE_CODEX_MODELS)
-    change(grant, "accounts-key", accounts=accounts)
+    if row.get("mcp") != ["-"]:
+        change(grant, "mcp-key", mcp=["-"])
+    if row.get("models") != settings.PHASE_CODEX_MODELS:
+        change(grant, "models-key", models=settings.PHASE_CODEX_MODELS)
+    if (row.get("accounts") or []) != accounts:
+        change(grant, "accounts-key", accounts=accounts)
     if row.get("readOnly"):
         change(grant, "access-key", readOnly=False)
     if row.get("off"):
         change(grant, "on-key")
-    return accounts
-
-
-def rotate(grant, accounts):
     result = request("rotate-key", key=grant.caller)
     row = owned(grant, result)
     if not matches_limit(row, grant.monthly_tokens):

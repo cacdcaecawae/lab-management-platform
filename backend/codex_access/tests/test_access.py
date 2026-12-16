@@ -38,8 +38,8 @@ def gateway(group, settings, monkeypatch):
             key_id = fields.pop("key")
             row = next(k for k in keys if k["id"] == key_id)
             if action == "rotate-key":
-                assert row["accounts"] == ["@Demo"] and row["mcp"] == ["-"]
-                assert row["models"] == ["test/model"] and row["readOnly"] is False
+                assert row["accounts"] == ["@" + settings.PHASE_CODEX_POOL] and row["mcp"] == ["-"]
+                assert row["models"] == settings.PHASE_CODEX_MODELS and row["readOnly"] is False
                 secret = secrets.token_hex()
             elif action in ("on-key", "off-key"):
                 row["off"] = action == "off-key"
@@ -212,12 +212,16 @@ def test_overlapping_revocations_do_not_send_a_second_disable(api, advisor, stud
     assert gateway[0]["off"] and actions.count("off-key") == 1
 
 
-def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_a, gateway, monkeypatch):
+@pytest.mark.parametrize("failed", ["models-key", "accounts-key"])
+def test_policy_timeout_never_allows_a_later_policy_to_be_overwritten(
+        api, advisor, student_a, gateway, monkeypatch, settings, failed):
     set_limit(api(advisor), student_a, 500)
     original = magpie.request
+    delayed = {}
 
     def reject(action="", **kwargs):
-        if action == "accounts-key":
+        if action == failed:
+            delayed.update(kwargs)
             raise magpie.Unavailable()
         return original(action, **kwargs)
 
@@ -225,8 +229,15 @@ def test_pool_rejection_never_returns_an_unrestricted_key(api, advisor, student_
     assert issue(api(student_a)).status_code == 503
     assert not CodexGrant.objects.get().digest and gateway[0]["readOnly"]
     monkeypatch.setattr(magpie, "request", original)
+    settings.PHASE_CODEX_MODELS = ["test/new"]
+    settings.PHASE_CODEX_POOL = "New"
+    assert issue(api(student_a)).status_code == 409
+    assert set_limit(api(advisor), student_a, 500).status_code == 409
+    original(failed, **delayed)
+    call_command("hold_codex", "--pending-only", "--confirm")
+    assert set_limit(api(advisor), student_a, 500).data["synced"]
     assert issue(api(student_a)).status_code == 201
-    assert len(gateway) == 1
+    assert len(gateway) == 1 and gateway[0]["models"] == ["test/new"] and gateway[0]["accounts"] == ["@New"]
 
 
 @pytest.mark.parametrize("late", [True, False])
@@ -246,7 +257,7 @@ def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, stud
         return result
 
     monkeypatch.setattr(magpie, "request", drop_reply)
-    failure = "mcp-key"
+    failure = ""  # Preflight read before any writes
     assert issue(student, True).status_code == 503
     assert check(api(), old) == 204
     failure = "rotate-key"
@@ -518,6 +529,32 @@ def test_restored_grant_needs_operator_before_reopening(api, advisor, student_a,
     assert not student.get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
     assert set_limit(teacher, student_a, 90).data["synced"]
     assert gateway[0]["limit"]["tokens"] == 90 and issue(student).status_code == 201
+
+
+@pytest.mark.parametrize("late", [True, False])
+def test_uncertain_first_caller_is_never_created_twice(api, advisor, student_a, gateway, monkeypatch, late):
+    teacher = api(advisor)
+    set_limit(teacher, student_a, 0)
+    original = magpie.request
+    attempts = []
+
+    def delay(action="", **kwargs):
+        if action == "add-key":
+            attempts.append(kwargs)
+            if not late:
+                original(action, **kwargs)
+            raise magpie.Unavailable()
+        return original(action, **kwargs)
+
+    monkeypatch.setattr(magpie, "request", delay)
+    assert set_limit(teacher, student_a, 800).data["synced"] is not late
+    if late:
+        assert set_limit(teacher, student_a, 800).status_code == 409
+        original("add-key", **attempts[0])
+        call_command("hold_codex", "--pending-only", "--confirm")
+    assert set_limit(teacher, student_a, 900).data["synced"]
+    assert len(attempts) == len(gateway) == 1
+    assert check(api(), issue(api(student_a)).data["key"]) == 204
 
 
 def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, student_a, gateway, monkeypatch):

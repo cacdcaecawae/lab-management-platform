@@ -96,7 +96,7 @@ async function save() {
       '确认重建网关记录', { type: 'warning', confirmButtonText: '重建', cancelButtonText: '取消' },
     ).then(() => true, () => false)) return
     const result = await codex.change(member.value.id, limit.value, recover)
-    if (!result.synced && limit.value) ElMessage.warning('无法确认网关额度，已暂停使用。请在网关恢复后重新保存额度。')
+    if (!result.synced && limit.value) ElMessage.warning('无法确认网关额度，已暂停使用。请按成员状态核对后再开通。')
     else syncMessage(result.synced)
     if (member.value.id === own.value?.id && (!limit.value || recover)) forget()
     visible.value = false
