@@ -11,7 +11,7 @@
 ## 基线前提
 
 - 已运行 `bash .claude/skills/verify-lab/scripts/launch.sh`，并且 `doctor.sh` 全部为 ok。
-- 应用地址 `http://127.0.0.1:5273`，数据库 `lab_verify`，种子账号和项目见 `../SKILL.md`。
+- 应用地址 `http://127.0.0.1:5273`，数据库 `lab_verify_<运行编号>`，种子账号和项目见 `../SKILL.md`。保留本次启动输出的清理命令。
 - 每个功能文件都从刚启动的状态开始，除非文件里另写了前提。
 - 只驱动本次 launch.sh 启动的实例。
 

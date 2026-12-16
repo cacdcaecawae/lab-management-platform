@@ -19,7 +19,14 @@ STATE_W="$REPO_W/backend/var/verify"
 EVIDENCE_W="$REPO_W/backend/var/verify-evidence"
 
 # Read by Django settings (real env vars win over .env) and by Vite.
-export POSTGRES_DB=lab_verify
+load_run() {
+  local id
+  if [[ -L "$STATE" || ! -f "$STATE/run" ]] || ! read -r id <"$STATE/run" || [[ ! $id =~ ^[0-9a-f]{16}$ ]]; then
+    echo "No verified run in this checkout. Nothing changed." >&2
+    return 1
+  fi
+  export VERIFY_RUN=$id POSTGRES_DB="lab_verify_$id"
+}
 export DATA_ROOT="$STATE_W/data"
 export DJANGO_CSRF_TRUSTED_ORIGINS="$APP_URL,http://localhost:$VITE_PORT"
 export VITE_BACKEND="http://127.0.0.1:$BACKEND_PORT"
@@ -27,5 +34,26 @@ export VITE_BACKEND="http://127.0.0.1:$BACKEND_PORT"
 # Windows PID listening on a TCP port, or empty.
 # No early `exit` in awk: closing the pipe early can SIGPIPE netstat and, under pipefail, abort the caller silently.
 port_owner() { netstat -ano | awk -v p=":$1" '$1=="TCP" && $2 ~ p"$" && $4=="LISTENING" && !found {print $5; found=1}'; }
-# Run Python inside Django against lab_verify: dj 'from accounts.models import User; print(User.objects.count())'
+
+# A listener may be a child of the cmd.exe started by launch.sh. Never kill by port.
+verify_process() {
+  local name=$1 owner=$2 pid ticks
+  if [[ ! -f "$STATE/$name.winpid" ]]; then
+    [[ -z "$owner" && ! -f "$STATE/$name.port-pid" ]]
+    return
+  fi
+  read -r pid ticks <"$STATE/$name.winpid" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $ticks =~ ^[0-9]+$ ]] || return 1
+  if [[ -n "$owner" && -f "$STATE/$name.port-pid" ]]; then
+    [[ $(cat "$STATE/$name.port-pid") == "$owner" ]] || return 1
+  fi
+  powershell.exe -NoProfile -File "$HERE/owner.ps1" "$pid" "$ticks" "${owner:-0}" "${3:-check}"
+}
+
+# Run Python inside Django against this run's database.
 dj() { (cd "$REPO/backend" && "$PY" manage.py shell -c "$1"); }
+
+verify_database() {
+  (cd "$REPO/backend" && POSTGRES_DB=postgres VERIFY_ACTION="$1" VERIFY_STATE="$STATE_W" \
+    "$PY" manage.py shell -c "import runpy; runpy.run_path('../.claude/skills/verify-lab/scripts/database.py')")
+}

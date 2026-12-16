@@ -1,0 +1,53 @@
+"""Verification cleanup must never operate on a shared database or someone else's run."""
+import os
+import runpy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+SCRIPT = Path(__file__).resolve().parents[2] / ".claude/skills/verify-lab/scripts/database.py"
+RUN = "abcdef0123456789"
+
+
+class VerificationDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        (self.state / "run").write_text(RUN)
+        self.db = MagicMock()
+        self.settings = {"HOST": "localhost", "PORT": "5432", "USER": "test"}
+        self.db.connection.settings_dict = self.settings
+        self.cursor = self.db.connection.cursor.return_value.__enter__.return_value
+        self.cursor.fetchone.return_value = (123,)
+
+    def run_script(self, action, run=RUN):
+        env = {"VERIFY_STATE": str(self.state), "VERIFY_ACTION": action, "VERIFY_RUN": run}
+        with patch.dict(os.environ, env), patch.dict(sys.modules, {"django.db": self.db}):
+            runpy.run_path(str(SCRIPT))
+
+    def test_only_the_database_created_by_this_run_can_be_dropped(self):
+        self.run_script("create")
+        self.cursor.execute.assert_any_call(f'CREATE DATABASE "lab_verify_{RUN}"')
+        self.run_script("check")
+        self.run_script("drop")
+        self.cursor.execute.assert_called_with(f'DROP DATABASE "lab_verify_{RUN}"')
+        self.assertFalse((self.state / "database.json").exists())
+
+    def test_failed_launch_changed_database_and_stale_run_never_drop(self):
+        with self.assertRaises(FileNotFoundError):
+            self.run_script("drop")
+        self.run_script("create")
+        with self.assertRaises(SystemExit):
+            self.run_script("drop", "0" * 16)
+        self.settings["PORT"] = "5433"
+        with self.assertRaises(SystemExit):
+            self.run_script("drop")
+        self.settings["PORT"] = "5432"
+        self.cursor.fetchone.return_value = (456,)
+        with self.assertRaises(SystemExit):
+            self.run_script("drop")
+        self.assertFalse(any("DROP" in call.args[0] for call in self.cursor.execute.call_args_list))
+        self.assertTrue((self.state / "database.json").exists())

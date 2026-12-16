@@ -1,23 +1,33 @@
 #!/usr/bin/env bash
-# Stop what launch.sh started (by recorded PID, never by process name), drop lab_verify, remove run state.
-# Evidence under backend/var/verify-evidence/ is kept.
-# Usage: .claude/skills/verify-lab/scripts/cleanup.sh
-set -uo pipefail
+# Usage: bash .claude/skills/verify-lab/scripts/cleanup.sh <run id printed by launch.sh>
+set -euo pipefail
 source "$(dirname "$0")/env.sh"
+load_run
+[[ $# == 1 && $1 == "$VERIFY_RUN" ]] || { echo "Expected this launch's run id. Nothing changed." >&2; exit 1; }
+[[ "$(cd "$STATE" && pwd -P)" == "$(cd "$REPO" && pwd -P)/backend/var/verify" ]] || exit 1
 
-for name in chrome vite backend; do
-  for f in winpid port-pid; do  # tree root (cmd.exe / chrome) and the process that owned the port
-    pid=$(cat "$STATE/$name.$f" 2>/dev/null || true)
-    [ -n "$pid" ] && taskkill //PID "$pid" //T //F >/dev/null 2>&1 && echo "stopped $name (PID $pid)"
+if [[ -f "$STATE/database.json" ]]; then
+  verify_database check >/dev/null
+elif compgen -G "$STATE/*.winpid" >/dev/null; then
+  echo "Missing database identity. Nothing changed." >&2
+  exit 1
+fi
+
+# Check all three before stopping any. Recheck immediately before each stop.
+for action in check stop; do
+  for pair in chrome:$CHROME_PORT vite:$VITE_PORT backend:$BACKEND_PORT; do
+    name=${pair%%:*}
+    owner=$(port_owner "${pair##*:}")
+    verify_process "$name" "$owner" "$action" || { echo "Cannot verify $name. Cleanup aborted." >&2; exit 1; }
   done
 done
-
-(cd "$REPO/backend" && POSTGRES_DB=postgres "$PY" manage.py shell -c "
-from django.db import connection
-with connection.cursor() as c:
-    c.execute('DROP DATABASE IF EXISTS lab_verify WITH (FORCE)')
-") && echo "dropped database lab_verify"
-
-for _ in $(seq 20); do rm -rf "$STATE" 2>/dev/null && break; sleep 0.5; done  # Chrome may hold the profile briefly
-[ -e "$STATE" ] && echo "could not remove $STATE" || echo "removed $STATE"
+for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
+  [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
+done
+if [[ -f "$STATE/database.json" ]]; then
+  verify_database drop >/dev/null
+  echo "dropped database $POSTGRES_DB"
+fi
+[[ $(cat "$STATE/run") == "$VERIFY_RUN" ]] || exit 1
+rm -rf -- "$STATE"
 echo "evidence kept in $EVIDENCE_W"

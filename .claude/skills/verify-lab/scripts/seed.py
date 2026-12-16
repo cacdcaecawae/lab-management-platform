@@ -1,14 +1,21 @@
-"""Verification seed for verify-lab: scaffolding, not product code. Runs only against the lab_verify database.
+"""Verification seed for verify-lab: scaffolding, not product code.
 
 Run through launch.sh (manage.py shell). Every account uses PASSWORD below.
 """
+
+import os
+import re
 
 from django.conf import settings
 
 from accounts.models import ResearchGroup, User
 from projects.models import Project
 
-assert settings.DATABASES["default"]["NAME"] == "lab_verify", "seed.py only runs against lab_verify"
+name = settings.DATABASES["default"]["NAME"]
+run = os.environ.get("VERIFY_RUN", "")
+ci = os.environ.get("GITHUB_ACTIONS") == "true" and name == "lab_verify" and not run
+if not ci and not (re.fullmatch("[0-9a-f]{16}", run) and name == f"lab_verify_{run}"):
+    raise SystemExit("seed.py only runs against a verification database")
 
 PASSWORD = "Verify-2026!"
 
