@@ -1,6 +1,6 @@
 # 系统架构
 
-依据：`../2026-11-16_课题组管理平台研讨_会议纪要.md`（业务意图）、`../2026-11-16_课题组管理平台_开发手册_v0.1.md`（功能细节）。冲突时以会议纪要和最新开发指令为准（例：[AI 模块本期不做](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)）。
+依据：`../2026-11-16_课题组管理平台研讨_会议纪要.md`（业务意图）、`../2026-11-16_课题组管理平台_开发手册_v0.1.md`（功能细节）。冲突时以会议纪要和最新开发指令为准。
 
 ## 总体
 
@@ -15,7 +15,7 @@
 
 开发环境：PostgreSQL 用 Docker 启动；Django（`runserver`）和 Vite 在本机运行；Vite 把 `/api`、`/admin` 代理到 Django，浏览器只看到一个源，Session 和 CSRF Cookie 的行为与生产环境一致。
 
-AI 网关（Magpie）是独立系统，本期不开发，平台中不留 AI 相关代码。
+Phase AI 延续[第一期的边界](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)，Magpie 单独部署。现在可以按组试用[网页对话](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)。浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。Word / PDF 预览交给可选的隔离容器，它没有模型凭证、共享文件卷或外网。
 
 ## 后端 Django Apps
 
@@ -38,6 +38,7 @@ AI 网关（Magpie）是独立系统，本期不开发，平台中不留 AI 相�
 | 业务 | `reports` | 周报、反馈、状态流转、未交统计 | research、datasets、projects 及以下 |
 | 汇总 | `workbench` | 工作台与存储汇总接口、每日提醒发送去重账本 | 所有业务模块 |
 | 汇总 | `system` | 系统管理 `/api/system/`：邮件配置、课题组、所有组的账号（无模型） | accounts、core |
+| 可选 | `assistant` | `/api/ai/` 网页对话、附件、导师授权及按组用量。会话只按本人及当前组过滤，导师没有内容读取权 | accounts、core |
 
 模块的对外部分：别的模块只能引用 `models`、`serializers`（简要序列化器、"本组对象"选择字段）、`mixins` 和专门给别人用的文件（`versions.py`、`queries.py`）；`views`、`urls`、`admin` 属于模块内部。被几个模块共用的查询放进 `queries.py`，例如"哪些采购单等我审批"（`procurement/queries.py`）由采购列表和工作台共用。测试、迁移、`conftest.py` 不受这些规则限制。
 

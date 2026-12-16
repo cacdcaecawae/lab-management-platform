@@ -46,6 +46,11 @@ ResearchGroup 1─* Consumable ─* StockTxn *─1 User (handler)   StockTxn *�
 | `UsageReport` 使用登记 | equipment | booking（一对一）, condition（正常 / 异常）, description, photo, reported_at | 每个预约最多一条；照片存 `usage-photos/<uuid>.<扩展名>` |
 | `Consumable` 耗材 | inventory | group, name, spec, unit, location, safety_stock, notes | (group, name, spec) 唯一；库存不入库，等于流水 quantity 之和 |
 | `StockTxn` 出入库流水 | inventory | consumable, kind（入库 / 领用 / 退回 / 盘点调整）, quantity（带符号整数）, handler, project, note, created_at | quantity ≠ 0；只增不改 |
+| `Access` AI 权限 | assistant | group, member, enabled, monthly_requests, changed_by, changed_at | (group, member) 唯一。零表示不另限网页请求次数，换组不带走授权 |
+| `Usage` 网页用量 | assistant | access, request_id, model, state, created_at, input_tokens, cached_tokens, output_tokens | (access, request_id) 唯一。未知用量为空，缓存属于输入。无正文，删除会话后保留 |
+| `Conversation` 对话 | assistant | access, title, updated_at | 以最近发问时间计算保留期 |
+| `Turn` 问答 | assistant | conversation, usage, question, effort, answer, sources | 一次请求一轮，删除会话时级联删除 |
+| `Attachment` 附件 | assistant | access, turn, created_at, name, size, original, preview, pages, text, truncated | 发送前 turn 为空。文件存储路径随机，删行提交后清理原件和预览 |
 
 ## 约定
 

@@ -67,9 +67,30 @@
 | POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |
 | POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, email_code?, password}` → 201。站点的邮件启用时 `email` 必填（否则 400 `errors.email`），`email_code` 是发到这个邮箱的验证码，没带、不对、过期或已用过都是 400（`errors.email_code`），同一个验证码猜错 5 次作废；邮件没启用时两者照旧不要求。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
 
-`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url}`（`is_supervisor`：导师或管理员）（`is_superuser`：运维账号；`avatar_url`：本人头像，每次上传都会变，没有头像为 `null`）
+`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, must_change_password, avatar_url, ai_mode}`（`is_supervisor`：导师或管理员）（`is_superuser`：运维账号；`avatar_url`：本人头像，每次上传都会变，没有头像为 `null`）
 
 `role`（基础角色）: `student` | `advisor`；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
+
+## Phase AI `/api/ai/`
+
+`ai_mode` 可为 `off`、`full`、`ai` 或 `ai-reports`。关闭时本组所有 AI 接口返回 404。其余模式按现有登录、改密、在组和 CSRF 规则校验。只有导师可在本组管理成员用量。所有内容及文件接口均限本人、当前组，其他人访问返回 404。暂停授权会阻止后续上传和发送，本人仍可读、删既有对话。
+
+| 方法 | 相对路径 | 约定 |
+|---|---|---|
+| GET | `overview/` | `{enabled, monthly_requests, configured, models, search, documents, history_days, usage, drafts}`，未发送附件保留 24 小时 |
+| GET | `usage/?month=YYYY-MM` | 导师查看本组，默认本站时区本月，返回 `{month, members: [{id, name, active, enabled, monthly_requests, usage}]}`。用量按产生时的组保留，已转组成员不返回身份 |
+| PATCH | `members/{id}/` | 导师修改 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
+| GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
+| GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
+| POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。文档预览未配置或不可用时返回 503 |
+| GET / DELETE | `files/{id}/` | 取原件或加 `?text=1` 取 `{text}`。仅未发附件能单独删除 |
+| GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
+| GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
+| POST | `send/` | `{request_id, conversation_id?, model, effort?, question, files?}`。请求编号用 UUID，模型须在白名单。深度为空串或 low / medium / high。问题至多 12000 字，至多 3 份未发附件，共 80000 字，每条会话最多 100 轮 |
+
+成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，结束后为 done / interrupted / failed。连接丢失应从历史核对，避免重复扣次。相同编号或本人并发返回 409，超额或站点忙返回 429，模型未配置返回 503。
+
+`usage` 为空或 `{requests, completed, unmetered, input_tokens, cached_tokens, output_tokens}`。次数包括已受理但失败或中断的请求。缓存已包含在输入中。缺少输入或输出统计的次数计入 unmetered，合计只加已知值。
 
 ## 工作台 `/api/dashboard/`（主代理，集成阶段实现）
 

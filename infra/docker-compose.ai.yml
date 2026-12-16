@@ -1,0 +1,28 @@
+# Optional, local document rendering. No published port, credentials, storage mounts or internet access.
+services:
+  backend:
+    environment:
+      PHASE_AI_PREVIEW_URL: http://ai-preview:8090
+    networks: [default, rendering]
+  ai-preview:
+    init: true
+    build:
+      context: ./ai-preview
+    networks: [rendering]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    mem_limit: 900m
+    cpus: 1.5
+    pids_limit: 96
+    restart: unless-stopped
+    logging:
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+networks:
+  rendering:
+    internal: true

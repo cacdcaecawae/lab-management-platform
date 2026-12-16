@@ -1,0 +1,224 @@
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useAuthStore } from '@/stores/auth'
+import { showActionError, showError } from '@/utils/errors'
+import { assistant, type Attachment, type Chat, type Overview, type Turn } from './api'
+
+function requestId() {
+  if (crypto.randomUUID) return crypto.randomUUID()
+  // HTTP trial sites still have getRandomValues.
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6] & 15) | 64
+  b[8] = (b[8] & 63) | 128
+  const hex = Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
+  return hex.replace(/(.{8})(....)(....)(....)(.*)/, '$1-$2-$3-$4-$5')
+}
+
+export function useChat(scroll: (force?: boolean) => void) {
+  const auth = useAuthStore()
+  const overview = ref<Overview>()
+  const loadError = ref(false)
+  const busy = ref(false)
+  const generating = ref(false)
+  const sendingFiles = ref('')
+  const failed = ref<string[]>([])
+  const historyOpen = ref(false)
+  const chats = ref<Chat[]>([])
+  const current = ref<Chat>()
+  const turns = ref<Turn[]>([])
+  const prompt = ref('')
+  const model = ref('')
+  const effort = ref('')
+  const files = ref<Attachment[]>([])
+  const preview = ref<Attachment>()
+  const more = ref(false)
+  const page = ref(0)
+  const locked = computed(() => generating.value || !!sendingFiles.value || busy.value)
+  const ready = computed(() => !!overview.value?.enabled && overview.value.configured)
+  const canSend = computed(() => ready.value && !locked.value && !!model.value && !failed.value.length && !!prompt.value.trim())
+  let active = true
+  let controller: AbortController | undefined
+  useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!sendingFiles.value || generating.value)
+
+  async function refresh() {
+    try {
+      const result = await assistant.overview()
+      overview.value = result
+      if (!result.models.includes(model.value)) model.value = result.models[0] ?? ''
+      loadError.value = false
+    } catch (e) {
+      if (!overview.value) loadError.value = true
+      if (active) showError(e)
+    }
+  }
+
+  async function history(append = false, show = true) {
+    if (locked.value) return
+    historyOpen.value = show
+    busy.value = true
+    try {
+      const n = append ? page.value + 1 : 1
+      const result = await assistant.history(n)
+      chats.value = append ? chats.value.concat(result.results) : result.results
+      more.value = !!result.next
+      page.value = n
+    } catch (e) {
+      showError(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function open(chat?: Chat) {
+    if (locked.value) return
+    if ((prompt.value.trim() || files.value.length) && !await ElMessageBox.confirm(
+      '切换对话会清空未发送的文字，附件可在最近对话里找回。', '切换对话',
+      { confirmButtonText: '切换', cancelButtonText: '留下' },
+    ).then(() => true, () => false)) return
+    busy.value = true
+    try {
+      const data = chat && await assistant.open(chat.id)
+      current.value = chat
+      turns.value = data?.turns ?? []
+      historyOpen.value = false
+      prompt.value = ''
+      files.value = []
+      preview.value = undefined
+      failed.value = []
+      scroll(true)
+    } catch (e) {
+      showError(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function remove(chat: Chat) {
+    if (locked.value || !await ElMessageBox.confirm('这条对话和其中的附件将永久删除。', '删除对话', {
+      confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+    }).then(() => true, () => false)) return
+    busy.value = true
+    try {
+      await assistant.remove(chat.id)
+      if (chat.id === current.value?.id) {
+        turns.value = []
+        preview.value = undefined
+        current.value = undefined
+      }
+      chats.value = chats.value.filter(c => c.id !== chat.id)
+    } catch (e) {
+      showActionError(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function upload(list: File[]) {
+    if (!ready.value || locked.value || !list.length) return
+    if (files.value.length + list.length > 3) {
+      ElMessage.warning('每次最多添加 3 个附件')
+      return
+    }
+    try {
+      for (const file of list) {
+        if (!active) return
+        sendingFiles.value = file.name
+        try {
+          if (file.size > 8 * 1024 ** 2) {
+            ElMessage.warning('单个文件不能超过 8 MB')
+            failed.value.push(file.name)
+            continue
+          }
+          const item = await assistant.upload(file)
+          files.value.push(item)
+          const retry = failed.value.indexOf(file.name)
+          if (retry !== -1) failed.value.splice(retry, 1)
+          overview.value?.drafts.unshift(item)
+        } catch (e) {
+          failed.value.push(file.name)
+          showActionError(e)
+        }
+      }
+    } finally {
+      sendingFiles.value = ''
+    }
+  }
+
+  async function discard(file: Attachment) {
+    if (locked.value) return
+    busy.value = true
+    try {
+      await assistant.discard(file.id)
+      files.value = files.value.filter(f => f.id !== file.id)
+      if (overview.value) overview.value.drafts = overview.value.drafts.filter(f => f.id !== file.id)
+      if (preview.value?.id === file.id) preview.value = undefined
+    } catch (e) {
+      showError(e)
+    } finally {
+      busy.value = false
+    }
+  }
+
+  function restore(file: Attachment) {
+    if (locked.value) return
+    if (files.value.length >= 3) {
+      ElMessage.warning('每次最多添加 3 个附件')
+      return
+    }
+    if (!files.value.some(f => f.id === file.id)) files.value.push(file)
+    historyOpen.value = false
+  }
+
+  async function send() {
+    if (!canSend.value) return
+    generating.value = true
+    controller = new AbortController()
+    let received: Turn | undefined
+    try {
+      await assistant.send({
+        question: prompt.value.trim(), request_id: requestId(), conversation_id: current.value?.id,
+        files: files.value.map(f => f.id), model: model.value, effort: effort.value,
+      }, controller.signal, event => {
+        if ('conversation' in event) {
+          current.value = event.conversation
+          chats.value = [event.conversation, ...chats.value.filter(c => c.id !== event.conversation.id)]
+          turns.value.push(event.turn)
+          received = turns.value.at(-1)!
+          if (overview.value) overview.value.drafts = overview.value.drafts.filter(f => !files.value.some(used => used.id === f.id))
+          files.value = []
+          prompt.value = ''
+          scroll(true)
+        } else if (received && 'delta' in event) {
+          received.answer += event.delta
+          scroll()
+        } else if (received && 'state' in event) {
+          received.state = event.state
+          received.sources = event.sources
+          if (event.error) ElMessage.warning(event.error)
+          scroll()
+        }
+      })
+    } catch (e) {
+      if (received) received.state = 'interrupted'
+      if (active && !controller.signal.aborted) showActionError(e)
+    } finally {
+      controller = undefined
+      if (active) await refresh()
+      generating.value = false
+      await nextTick()
+      scroll()
+    }
+  }
+
+  onMounted(async () => {
+    if (auth.focused) await history(false, false)
+    if (active) await refresh()
+  })
+  onBeforeUnmount(() => { active = false; controller?.abort() })
+  return {
+    overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
+    historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
+    upload, files, discard, restore, preview, send, stop: () => controller?.abort(),
+  }
+}

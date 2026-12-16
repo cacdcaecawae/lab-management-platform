@@ -1,0 +1,370 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, Delete, Download, MagicStick, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import dayjs from 'dayjs'
+import phase from '@/assets/phase-icon.png'
+import IconButton from '@/components/IconButton.vue'
+import { useAuthStore } from '@/stores/auth'
+import { phone } from '@/layouts/phone'
+import AnswerText from '../AnswerText.vue'
+import AttachmentCard from '../AttachmentCard.vue'
+import PreviewPane from '../PreviewPane.vue'
+import { wordUrl } from '../api'
+import { useChat } from '../useChat'
+
+const auth = useAuthStore()
+const input = ref<HTMLTextAreaElement>()
+const picker = ref<HTMLInputElement>()
+const body = ref<HTMLElement>()
+const dragging = ref(false)
+const query = window.matchMedia?.('(max-width: 1024px)')
+const narrow = ref(query?.matches ?? false)
+const resize = () => { narrow.value = query.matches }
+query?.addEventListener('change', resize)
+onBeforeUnmount(() => query?.removeEventListener('change', resize))
+const depths: Record<string, string> = { '': '默认', low: '轻量', medium: '标准', high: '深入' }
+const {
+  overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
+  historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
+  upload, files, discard, restore, preview, send, stop,
+} = useChat(scroll)
+const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
+const usage = computed(() => overview.value?.usage)
+const total = computed(() => ((usage.value?.input_tokens ?? 0) + (usage.value?.output_tokens ?? 0)).toLocaleString('zh-CN'))
+const suggestions = [
+  { label: '读一篇论文', prompt: '请梳理这篇论文的研究问题、方法和主要证据，并指出还需要验证的地方。' },
+  { label: '核对实验数据', prompt: '请核对数据中的单位、异常值和可能的记录错误，列出检查依据。' },
+  { label: '润色英文摘要', prompt: '请在保留原意和所有数值的前提下润色这段英文摘要，并说明关键修改。' },
+]
+
+function scroll(force = false) {
+  const el = body.value
+  if (el && (force || el.scrollHeight - el.scrollTop - el.clientHeight < 96)) {
+    void nextTick(() => { el.scrollTop = el.scrollHeight })
+  }
+}
+function key(event: KeyboardEvent) {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !narrow.value) {
+    event.preventDefault()
+    void send()
+  }
+}
+function choose(event: Event) {
+  const target = event.target as HTMLInputElement
+  void upload(Array.from(target.files ?? []))
+  target.value = ''
+}
+function drop(event: DragEvent) {
+  dragging.value = false
+  void upload(Array.from(event.dataTransfer?.files ?? []))
+}
+function paste(event: ClipboardEvent) {
+  if (!event.clipboardData?.files.length) return
+  event.preventDefault()
+  void upload(Array.from(event.clipboardData.files))
+}
+async function copy(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+    ElMessage.success('已复制')
+  } catch {
+    ElMessage.warning('无法访问剪贴板，请选中文字复制')
+  }
+}
+function suggest(text: string) {
+  if (!prompt.value.trim()) prompt.value = text
+  input.value?.focus()
+}
+</script>
+
+<template>
+  <Teleport v-if="auth.focused && !phone && chats.length" defer to="#ai-recent">
+    <nav class="recent" aria-label="最近对话">
+      <h3>最近对话</h3>
+      <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
+              :title="chat.title" :aria-current="current?.id === chat.id" @click="open(chat)">{{ chat.title }}</button>
+      <button v-if="chats.length > 8 || more" type="button" @click="history()">查看更多</button>
+    </nav>
+  </Teleport>
+  <el-result v-if="loadError" icon="warning" title="暂时无法打开 Phase AI">
+    <template #extra><el-button @click="refresh">重试</el-button></template>
+  </el-result>
+  <section v-else class="chat-card" v-loading="!overview" :class="{ split: preview && !narrow }">
+    <div class="chat" :class="{ empty: !turns.length, dragging }"
+         @dragover.prevent="dragging = ready && !locked" @dragleave.self="dragging = false" @drop.prevent="drop">
+      <div class="chat-tools">
+        <el-dropdown v-if="overview?.models.length" trigger="click" :disabled="locked" @command="value => model = value">
+          <button class="choice model" type="button" aria-label="选择模型">
+            <strong>{{ model }}</strong><el-icon><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="item in overview.models" :key="item" :command="item">{{ item }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <span class="grow" />
+        <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
+        <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
+      </div>
+      <div ref="body" class="transcript">
+        <div v-if="!turns.length && overview" class="intro">
+          <img :src="phase" alt="" />
+          <h2>{{ ready ? '今天想研究什么？' : 'Phase AI' }}</h2>
+          <template v-if="!ready">
+            <p>{{ !overview.configured ? '模型服务尚未配置' : '导师开通后即可使用网页对话' }}</p>
+            <el-button v-if="auth.isAdvisor" :icon="Setting" @click="$router.push({ name: 'ai-usage' })">设置成员权限</el-button>
+            <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+          </template>
+        </div>
+        <div v-else class="messages" role="log" aria-label="对话内容">
+          <article v-for="turn in turns" :key="turn.id">
+            <div class="attachments end" v-if="turn.files.length">
+              <AttachmentCard v-for="file in turn.files" :key="file.id" :file="file" @open="preview = file" />
+            </div>
+            <div class="question">{{ turn.question }}</div>
+            <div class="who"><img :src="phase" alt="" />{{ turn.model }}</div>
+            <AnswerText v-if="turn.answer" :text="turn.answer" />
+            <div v-if="turn.state === 'running'" class="muted" role="status">
+              <span v-if="generating">正在生成…</span>
+              <el-button v-else @click="open(current)">刷新回答</el-button>
+            </div>
+            <div v-else-if="turn.state !== 'done'" class="warning">
+              {{ turn.state === 'failed' ? '未收到回答' : '回答已中断' }}
+              <el-button link type="primary" @click="suggest(turn.question)">取回问题</el-button>
+            </div>
+            <div v-if="turn.sources.length" class="sources">
+              <a v-for="(source, i) in turn.sources" :key="source.url" :href="source.url" target="_blank" rel="noreferrer noopener">
+                {{ i + 1 }}. {{ source.title }}
+              </a>
+            </div>
+            <div v-if="turn.state !== 'running' && turn.answer" class="turn-tools">
+              <IconButton :icon="CopyDocument" label="复制回答" @click="copy(turn.answer)" />
+              <IconButton :icon="Download" label="下载 Word" tag="a" :href="wordUrl(turn.id)" />
+            </div>
+          </article>
+        </div>
+      </div>
+      <div v-if="ready" class="editor-wrap">
+        <div class="editor" @paste="paste">
+          <div class="attachments" v-if="files.length || sendingFiles">
+            <AttachmentCard v-for="file in files" :key="file.id" :file="file" :removable="!locked" @open="preview = file" @remove="discard(file)" />
+            <span class="muted processing" v-if="sendingFiles" role="status">正在处理 {{ sendingFiles }}…</span>
+          </div>
+          <div v-if="failed.length" class="warning" role="alert">
+            未上传 {{ failed.join('、') }} <IconButton :icon="Close" label="忽略失败的附件" @click="failed = []" />
+          </div>
+          <div v-if="files.length" class="muted">发送后，模型将收到附件文字或图片。请确认可以分享这些内容。</div>
+          <textarea ref="input" v-model="prompt" aria-label="问题" :placeholder="phone ? '输入问题，或添加附件…' : '输入问题，或拖入文件…'" rows="2"
+                    maxlength="12000" :readonly="generating" @keydown="key" />
+          <div class="compose-tools">
+            <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />
+            <IconButton :icon="Paperclip" label="添加附件" :disabled="locked || files.length >= 3" @click="picker?.click()" />
+            <el-dropdown trigger="click" :disabled="locked" @command="value => effort = value">
+              <button type="button" class="choice depth" aria-label="思考深度">
+                <el-icon><MagicStick /></el-icon>{{ effort ? depths[effort] : '思考深度' }}<el-icon><ArrowDown /></el-icon>
+              </button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-for="(label, value) in depths" :key="value" :command="value">{{ label }}</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+            <span class="grow" />
+            <el-button v-if="generating" @click="stop">停止</el-button>
+            <el-button v-else type="primary" :disabled="!canSend" @click="send">发送<el-icon class="send-icon"><ArrowUp /></el-icon></el-button>
+          </div>
+        </div>
+        <div v-if="!turns.length && !prompt && !files.length" class="suggestions">
+          <button v-for="item in suggestions" :key="item.label" type="button" @click="suggest(item.prompt)">{{ item.label }}</button>
+        </div>
+        <p class="muted note">
+          <span>本月 {{ total }} token{{ usage?.unmetered ? '（部分用量未知）' : '' }}</span>
+          <span v-if="overview?.monthly_requests">已用 {{ usage?.requests ?? 0 }} / {{ overview.monthly_requests }} 次</span>
+          <span>对话闲置 {{ overview?.history_days }} 天后清理</span>
+        </p>
+      </div>
+      <div v-if="dragging" class="drop-zone" @dragleave="dragging = false">松开添加文件</div>
+    </div>
+    <PreviewPane v-if="preview && !narrow" :file="preview" :overlay="false" @close="preview = undefined" />
+  </section>
+  <el-dialog v-if="narrow && preview" :model-value="true" title="文档预览" fullscreen class="document-overlay" :show-close="false" @close="preview = undefined">
+    <PreviewPane :file="preview" overlay @close="preview = undefined" />
+  </el-dialog>
+  <el-drawer v-model="historyOpen" title="最近对话" :size="'min(380px, 100vw)'" direction="rtl">
+    <div v-loading="busy">
+      <template v-if="overview?.drafts.length">
+        <h3>未发送的附件</h3>
+        <div v-for="file in overview.drafts" :key="file.id" class="history-row">
+          <button type="button" :title="file.name" @click="restore(file)">添加 {{ file.name }}</button>
+          <IconButton :icon="Delete" label="删除未发送附件" @click="discard(file)" />
+        </div>
+        <el-divider />
+      </template>
+      <el-empty v-if="!busy && !chats.length" description="暂无对话" />
+      <div v-for="chat in chats" :key="chat.id" class="history-row">
+        <button type="button" @click="open(chat)">
+          {{ chat.title }}
+          <small class="muted">{{ dayjs(chat.updated_at).format('M 月 D 日 HH:mm') }}</small>
+        </button>
+        <IconButton :icon="Delete" :label="'删除对话 ' + chat.title" @click="remove(chat)" />
+      </div>
+      <el-button v-if="more" :disabled="busy" @click="history(true)">查看更多</el-button>
+    </div>
+  </el-drawer>
+</template>
+
+<style scoped>
+.chat-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: calc(100dvh - 76px);
+  min-height: 360px;
+  background: var(--lab-bg-card);
+  border-radius: var(--lab-radius-lg);
+  box-shadow: var(--lab-shadow-card);
+  overflow: hidden;
+}
+.split { grid-template-columns: minmax(0, 1fr) 46%; }
+.split .chat { border-right: 1px solid var(--lab-border); }
+.chat { position: relative; display: flex; flex-direction: column; min-width: 0; }
+.chat-tools, .compose-tools, .who, .choice, .turn-tools, .suggestions, .note, .history-row, .attachments, .sources {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.chat-tools { padding: 16px 20px; }
+.grow { flex: 1; }
+.send-icon { margin-left: 4px; }
+.recent { margin: 24px 12px 0; contain: inline-size; }
+.recent h3 { font-weight: 500; padding-left: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
+.recent button {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  background: transparent;
+  border: none;
+  border-radius: 12px;
+  text-align: left;
+  color: var(--lab-text-2);
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.recent button[aria-current="true"], .recent button:hover { background: var(--lab-bg-hover); }
+.choice, .suggestions button, .history-row button {
+  background: transparent;
+  color: var(--lab-text-2);
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 20px;
+  cursor: pointer;
+  font: inherit;
+}
+.choice:hover, .suggestions button:hover, .history-row:hover { background: var(--lab-bg); }
+.model strong { max-width: min(32vw, 320px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--lab-heading); }
+.transcript { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
+.empty .transcript { flex: none; overflow: visible; }
+.empty { overflow: auto; }
+.empty .intro { margin: 0 auto; text-align: center; padding: 24px 16px 28px; }
+.intro img { width: 68px; height: 68px; }
+.intro h2 { font-size: var(--lab-display); margin: 16px 0 0; font-weight: 600; letter-spacing: -0.02em; }
+.intro p { color: var(--lab-text-3); margin: 12px 0 20px; }
+.empty .chat-tools { margin-bottom: auto; }
+.empty::after { content: ''; flex: 0 0 10%; margin-top: auto; }
+.messages, .editor-wrap { box-sizing: border-box; width: min(100%, 824px); margin: 0 auto; padding: 0 24px; }
+.messages { padding-top: 24px; }
+.messages article { margin-bottom: 36px; }
+.question {
+  width: fit-content;
+  max-width: 84%;
+  margin-left: auto;
+  padding: 12px 16px;
+  background: var(--lab-selected-bg);
+  border-radius: 20px 20px 4px 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.7;
+}
+.who { margin: 24px 0 12px; font-weight: 600; font-size: var(--lab-caption); }
+.who img { width: 24px; height: 24px; }
+.turn-tools { margin-left: -8px; gap: 0; }
+.editor-wrap { padding-bottom: 16px; }
+.editor {
+  background: var(--lab-bg-card);
+  box-shadow: var(--lab-composer-shadow);
+  border: 1px solid var(--lab-border);
+  border-radius: 24px;
+  padding: 16px;
+  margin-top: 8px;
+}
+.editor:focus-within { border-color: var(--el-color-primary-light-3); }
+.editor textarea {
+  box-sizing: border-box;
+  resize: none;
+  width: 100%;
+  field-sizing: content;
+  max-height: min(28dvh, 220px);
+  min-height: 64px;
+  line-height: 1.6;
+  font-family: inherit;
+  font-size: var(--lab-heading);
+  color: var(--lab-text);
+  background: transparent;
+  border: 0;
+  outline: none;
+  padding: 4px;
+}
+.editor textarea::placeholder { color: var(--lab-text-3); }
+.compose-tools :deep(.el-button.icon-only) { font-size: var(--lab-heading); }
+.suggestions, .note, .attachments, .sources { flex-wrap: wrap; }
+.suggestions, .note { margin: 20px auto 0; justify-content: center; }
+.note { font-size: var(--lab-caption); margin-top: 12px; gap: 4px 16px; }
+.suggestions button, .depth { font-size: var(--lab-caption); }
+.suggestions button { background: var(--lab-bg-subtle); padding: 8px 16px; }
+.muted { color: var(--lab-text-3); font-size: var(--lab-caption); }
+.attachments { margin: 0 0 8px; }
+.attachments.end { justify-content: flex-end; }
+.processing, .warning, .sources { overflow-wrap: anywhere; }
+.warning { color: var(--el-color-warning); }
+.sources { font-size: var(--lab-caption); margin: 12px 0; }
+.sources a { color: var(--lab-link); }
+.history-row { border-radius: 12px; margin-bottom: 4px; }
+.history-row > button:first-child { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
+.history-row small { display: block; margin-top: 4px; }
+.drop-zone {
+  position: absolute;
+  inset: 8px;
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--el-color-primary);
+  border-radius: var(--lab-radius-lg);
+}
+@media (max-width: 768px) {
+  .chat-card { height: calc(100dvh - 128px - env(safe-area-inset-bottom)); min-height: 280px; }
+  .chat-tools { padding: 8px; gap: 4px; }
+  .model { padding: 8px; }
+  .messages, .editor-wrap { padding: 8px 12px; }
+  .editor { padding: 8px 12px; border-radius: var(--lab-radius-lg); }
+  .editor .attachments { flex-wrap: nowrap; overflow-x: auto; }
+  .editor .attachment { flex-shrink: 0; }
+  .editor textarea { min-height: 56px; }
+  .suggestions { gap: 4px; margin: 12px 0; }
+  .suggestions button { padding: 8px; }
+  .note { margin-top: 8px; }
+  .empty .intro { padding-bottom: 12px; }
+  .intro img { width: 52px; height: 52px; }
+  .depth { padding: 8px 4px; }
+}
+</style>
+<style>
+.el-dialog.document-overlay { display: flex; padding: 0; }
+.document-overlay > .el-dialog__header { display: none; }
+.document-overlay > .el-dialog__body { min-height: 0; flex: 1; padding: 0 0 env(safe-area-inset-bottom); }
+</style>

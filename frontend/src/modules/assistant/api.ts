@@ -1,0 +1,114 @@
+import { api, checkedFetch, csrfToken, type Page } from '@/api/client'
+
+export interface Usage {
+  requests: number
+  completed: number
+  unmetered: number
+  input_tokens: number
+  output_tokens: number
+  cached_tokens: number
+}
+export interface Member {
+  id: number | null
+  name: string
+  active: boolean
+  enabled: boolean
+  monthly_requests: number
+  usage: Usage | null
+}
+export interface Attachment {
+  id: number
+  name: string
+  size: number
+  pages: number
+  truncated: boolean
+}
+export interface Overview {
+  configured: boolean
+  enabled: boolean
+  monthly_requests: number
+  usage: Usage | null
+  models: string[]
+  documents: boolean
+  search: boolean
+  history_days: number
+  drafts: Attachment[]
+}
+export type Chat = { id: number; title: string; updated_at: string }
+export type Source = { title: string; url: string }
+export type State = 'running' | 'done' | 'failed' | 'interrupted'
+export type Turn = {
+  id: number
+  model: string
+  question: string
+  effort: string
+  answer: string
+  files: Attachment[]
+  state: State
+  sources: Source[]
+}
+export type Question = {
+  request_id: string
+  conversation_id?: number
+  model: string
+  effort: string
+  files: number[]
+  question: string
+}
+type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
+  state: State; error: string; sources: Source[]
+}
+
+const base = '/api/ai/'
+export const fileUrl = (id: number) => base + 'files/' + id + '/'
+export const previewUrl = (file: Attachment, page = 1) =>
+  file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
+export const wordUrl = (id: number) => base + 'turns/' + id + '/word/'
+export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
+
+export const assistant = {
+  overview: () => api.get<Overview>(base + 'overview/'),
+  usage: (month: string, signal?: AbortSignal) => api.get<{ members: Member[] }>(base + 'usage/', { month }, signal),
+  change: (id: number, enabled: boolean, monthly_requests: number) =>
+    api.patch(base + 'members/' + id + '/', { enabled, monthly_requests }),
+  history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),
+  open: (id: number) => api.get<Chat & { turns: Turn[] }>(base + 'conversations/' + id + '/'),
+  remove: (id: number) => api.delete(base + 'conversations/' + id + '/'),
+  upload: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return api.post<Attachment>(base + 'files/', form)
+  },
+  discard: (id: number) => api.delete(fileUrl(id)),
+  text: (id: number) => api.get<{ text: string }>(fileUrl(id), { text: 1 }),
+  async send(body: Question, signal: AbortSignal, receive: (part: Frame) => void) {
+    const result = await checkedFetch(base + 'send/', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken() },
+      body: JSON.stringify(body),
+      signal,
+    })
+    if (!result.body) throw new Error('未收到回答')
+    const reader = result.body.pipeThrough(new TextDecoderStream()).getReader()
+    let buffer = ''
+    let finished = false
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        const lines = (buffer + value).split('\n')
+        buffer = lines.pop()!
+        for (const line of lines) {
+          if (!line) continue
+          const frame: Frame = JSON.parse(line)
+          if ('state' in frame) finished = true
+          receive(frame)
+        }
+      }
+      if (!finished) throw new Error('连接中断，请查看历史对话')
+    } finally {
+      reader.releaseLock()
+    }
+  },
+}

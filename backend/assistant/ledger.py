@@ -1,0 +1,116 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.core.cache import cache
+from django.db import connection, transaction
+from django.db.models import Count, Q, Sum
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
+
+from core.exceptions import Conflict
+
+from .models import Access, Attachment, Conversation, Turn, Usage
+
+
+def month_start():
+    return timezone.localdate().replace(day=1)
+
+
+def summary(access, month):
+    end = (month + timedelta(days=32)).replace(day=1)
+    rows = Usage.objects.filter(access__in=access, created_at__date__gte=month, created_at__date__lt=end)
+    return {row.pop("access__member_id"): row for row in rows.values("access__member_id").annotate(
+        requests=Count("id"), completed=Count("id", filter=Q(state=Usage.State.DONE)),
+        unmetered=Count("id", filter=Q(input_tokens=None) | Q(output_tokens=None)),
+        input_tokens=Sum("input_tokens", default=0), output_tokens=Sum("output_tokens", default=0),
+        cached_tokens=Sum("cached_tokens", default=0),
+    )}
+
+
+def expire_running():
+    Usage.objects.filter(state=Usage.State.RUNNING, created_at__lt=timezone.now() - timedelta(minutes=5)).update(
+        state=Usage.State.INTERRUPTED
+    )
+
+
+def draft_since():
+    return timezone.now() - timedelta(days=1)
+
+
+def conversation_since():
+    return timezone.now() - timedelta(days=settings.PHASE_AI_HISTORY_DAYS)
+
+
+def prune(rows, batches=None):
+    count = 0
+    while batches is None or batches > 0:
+        with transaction.atomic():
+            ids = list(rows.select_for_update(skip_locked=True).order_by("pk").values_list("id", flat=True)[:50])
+            if not ids:
+                break
+            rows.filter(pk__in=ids).delete()
+            count += len(ids)
+        if batches is not None:
+            batches -= 1
+    return count
+
+
+def cleanup(*, opportunistic=False):
+    # A busy site also reclaims space without a scheduler. Limit work in the interactive request.
+    if opportunistic and not cache.add("assistant:cleanup", True, 3600):
+        return 0, 0
+    batches = 1 if opportunistic else None
+    drafts = prune(Attachment.objects.filter(turn=None, created_at__lt=draft_since()), batches)
+    chats = prune(Conversation.objects.filter(updated_at__lt=conversation_since()), batches)
+    return chats, drafts
+
+
+@transaction.atomic
+def reserve(user, prompt):
+    # Short cross-worker critical section only. Never keep a database lock during inference.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(718503, 1)")
+    access = Access.objects.select_for_update().filter(group=user.group, member=user, enabled=True).first()
+    if not access:
+        raise PermissionDenied("请先让导师开通 AI")
+    if prompt["model"] not in settings.PHASE_AI_MODELS:
+        raise ValidationError({"model": "请选择允许使用的模型"})
+    expire_running()
+    running = Usage.objects.filter(state=Usage.State.RUNNING)
+    if Usage.objects.filter(access=access, request_id=prompt["request_id"]).exists():
+        raise Conflict("这条消息已经发送，请打开历史对话查看")
+    if running.filter(access=access).exists():
+        raise Conflict("已有回答正在生成，请稍后再试")
+    if running.count() >= settings.PHASE_AI_PARALLEL:
+        raise Throttled(detail="当前生成任务较多，请稍后再试")
+    if access.monthly_requests and Usage.objects.filter(
+        access=access, created_at__date__gte=month_start()
+    ).count() >= access.monthly_requests:
+        raise Throttled(detail="本月网页请求次数已用完")
+    ids = prompt["files"]
+    files = Attachment.objects.select_for_update().filter(access=access, turn=None, pk__in=ids, created_at__gte=draft_since())
+    if len(files) != len(ids):
+        raise NotFound("附件已使用、已过期或不存在")
+    if sum(len(f.text) for f in files) > 80000:
+        raise ValidationError({"files": "附件文字合计超过 80000 字，请分开发送"})
+    if "conversation_id" in prompt:
+        conversation = get_object_or_404(Conversation.objects.select_for_update(), access=access,
+                                         pk=prompt["conversation_id"], updated_at__gte=conversation_since())
+        if conversation.turns.count() >= 100:
+            raise ValidationError({"conversation_id": "这条对话已有 100 轮，请新建对话"})
+        conversation.save(update_fields=["updated_at"])
+    else:
+        conversation = Conversation.objects.create(access=access, title=" ".join(prompt["question"].split())[:48])
+    request = Usage.objects.create(access=access, model=prompt["model"], request_id=prompt["request_id"])
+    turn = Turn.objects.create(conversation=conversation, usage=request, question=prompt["question"], effort=prompt["effort"])
+    files.update(turn=turn)
+    return turn
+
+
+@transaction.atomic
+def settle(turn, state, usage):
+    updated = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING).update(state=state, **usage)
+    if updated:
+        turn.save(update_fields=["answer", "sources"])
+    return updated

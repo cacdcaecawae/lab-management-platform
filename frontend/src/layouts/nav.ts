@@ -2,7 +2,7 @@ import { computed, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import {
   Bell, Box, ChatDotRound, Collection, House, Key, Memo, Message, Monitor, Notebook, OfficeBuilding, Promotion, Setting, User,
-  Wallet,
+  Wallet, MagicStick, DataAnalysis,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -15,6 +15,8 @@ type Module = {
 }
 const MODULES: Module[] = [
   { key: 'workbench', label: '工作台', icon: House, pages: [{ name: 'workbench', label: '工作台' }] },
+  { key: 'ai', label: 'Phase AI', icon: MagicStick, color: true, pages: [{ name: 'ai', label: 'Phase AI' }] },
+  { key: 'ai-usage', label: 'AI 用量', icon: DataAnalysis, pages: [{ name: 'ai-usage', label: 'AI 用量' }] },
   { key: 'notifications', label: '通知', icon: Bell, pages: [{ name: 'notifications', label: '通知' }] },
   { key: 'projects', label: '项目', icon: Collection, color: true, gap: true, pages: [{ name: 'projects', label: '项目' }] },
   {
@@ -185,13 +187,17 @@ export function useNav() {
     if (!r) return false
     if (r.meta.superuser) return auth.isSuperuser
     return (
-      !!auth.user?.group && (!r.meta.supervisor || auth.isSupervisor) && (!r.meta.manager || auth.isManager)
+      !!auth.user?.group && auth.showModule(name) && (!r.meta.supervisor || auth.isSupervisor) && (!r.meta.manager || auth.isManager)
       && (!r.meta.finance || auth.isFinance)
     )
   }
   // computed: the role is known only after login, and the layout outlives a logout / login as someone else
   const modules = computed(() => {
-    const shown = MODULES.map((m) => ({ ...m, pages: m.pages.filter((p) => allowed(p.name)) })).filter((m) => m.pages.length)
+    const shown = MODULES.map((m) => ({
+      ...m,
+      label: auth.focused && m.key === 'reporting' ? '周报' : m.label,
+      pages: m.pages.filter((p) => allowed(p.name)),
+    })).filter((m) => m.pages.length)
     // Ops without a group sees only 系统管理: its pages are the whole sidebar, so each stands on its own, with its icon.
     const only = shown.length === 1 ? shown[0]! : undefined
     if (!only || only.pages.length < 2) return shown

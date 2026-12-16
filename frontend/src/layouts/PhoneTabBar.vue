@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { Bell, Calendar, House, Menu } from '@element-plus/icons-vue'
+import { Bell, Calendar, House, Menu, MagicStick, DataAnalysis, Notebook } from '@element-plus/icons-vue'
+import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 
 // Phone only (DESIGN.md "手机"): the three pages people open most, then 菜单 for the sidebar (Phase and search, every
@@ -9,18 +10,23 @@ import { useNotificationsStore } from '@/stores/notifications'
 const emit = defineEmits<{ menu: [] }>()
 const route = useRoute()
 const notes = useNotificationsStore()
-const TABS = [
+const auth = useAuthStore()
+const tabs = computed(() => auth.focused ? [
+  { name: 'ai', label: 'Phase AI', icon: MagicStick },
+  { name: 'ai-usage', label: 'AI 用量', icon: DataAnalysis },
+  { name: 'reports', label: '周报', icon: Notebook },
+].filter(t => auth.showModule(t.name)) : [
   { name: 'workbench', label: '工作台', icon: House },
   { name: 'bookings', label: '预约', icon: Calendar },
   { name: 'notifications', label: '通知', icon: Bell },
-]
-const current = computed(() => TABS.find((t) => t.name === route.name)?.name ?? 'menu')
+])
+const current = computed(() => tabs.value.find((t) => t.name === route.name)?.name ?? 'menu')
 </script>
 
 <template>
   <nav class="tab-bar" aria-label="常用页面">
     <RouterLink
-      v-for="t in TABS"
+      v-for="t in tabs"
       :key="t.name"
       :to="{ name: t.name }"
       class="item"

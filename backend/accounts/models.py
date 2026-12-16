@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -94,6 +95,14 @@ class User(AbstractUser):
     @property
     def is_advisor(self):
         return self.role == self.Role.ADVISOR
+
+    @property
+    def ai_mode(self):
+        groups = settings.PHASE_AI_GROUPS
+        if not self.group_id or (groups and str(self.group_id) not in groups):
+            return "off"
+        mode = settings.PHASE_AI_MODE
+        return mode if mode in {"full", "ai", "ai-reports"} else "off"
 
     @property
     def is_supervisor(self):

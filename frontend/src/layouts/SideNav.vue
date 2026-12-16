@@ -60,10 +60,13 @@ async function logout() {
       <RouterLink v-else :to="{ name: 'login' }" class="brand" aria-label="Phase 首页" @click="emit('close')">
         <img :src="icon" alt="" /><span>Phase</span>
       </RouterLink>
-      <SiteSearch v-if="auth.user?.group && !auth.user.must_change_password" />
+      <SiteSearch v-if="auth.user?.group && !auth.user.must_change_password && !auth.focused" />
       <IconButton v-if="foldable && !folded" :icon="PanelIcon" label="收起侧栏" @click="fold" />
     </div>
-    <div class="menu-scroll"><AppMenu :collapse="folded" /></div>
+    <div class="menu-scroll">
+      <AppMenu :collapse="folded" />
+      <div v-if="foldable && auth.focused" v-show="!folded" id="ai-recent" />
+    </div>
     <!-- pops up above the button, over the menu; a click outside closes it -->
     <el-dropdown trigger="click" placement="top-start" :show-arrow="false" :offset="4" popper-class="me-popper" class="me-menu">
       <button type="button" class="me" :aria-label="folded ? name : undefined">

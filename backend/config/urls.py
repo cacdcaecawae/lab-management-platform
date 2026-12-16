@@ -14,6 +14,7 @@ admin.site.has_permission = lambda request: _admin_permission(request) and not r
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
+    path("api/ai/", include("assistant.urls")),
     path("api/dashboard/", DashboardView.as_view()),
     path("api/", include("core.notification_urls")),
     path("api/search/", SearchView.as_view(), name="global-search"),

@@ -1,0 +1,327 @@
+import json
+import uuid
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import timedelta
+from io import BytesIO
+from threading import Barrier
+
+import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
+from django.db import connections
+from django.utils import timezone
+from docx import Document
+
+from assistant import documents, gateway
+from assistant.models import Access, Attachment, Conversation, Usage
+
+BASE = "/api/ai/"
+MODEL = "lab-model"
+
+
+@pytest.fixture(autouse=True)
+def config(settings):
+    settings.PHASE_AI_MODE = "full"
+    settings.PHASE_AI_MODELS = [MODEL]
+    settings.PHASE_AI_BASE_URL = "https://provider.invalid/v1"
+    settings.PHASE_AI_API_KEY = uuid.uuid4().hex
+    settings.PHASE_AI_GROUPS = []
+    settings.PHASE_AI_SEARCH = False
+    settings.PHASE_AI_HISTORY_DAYS = 14
+
+
+@pytest.fixture
+def grant(group, student_a, advisor):
+    return Access.objects.create(group=group, member=student_a, enabled=True, changed_by=advisor)
+
+
+def prompt(**extra):
+    return {"question": "对比试件", "request_id": str(uuid.uuid4()), "model": MODEL, **extra}
+
+
+def consume(result):
+    assert result.status_code == 200
+    assert result["Cache-Control"] == "private, no-store"
+    return [json.loads(line) for line in result.streaming_content]
+
+
+def event(kind, **data):
+    return f"event: {kind}\r\ndata: {json.dumps(dict(type=kind, **data))}\r\n\r\n".encode()
+
+
+@pytest.fixture
+def provider(monkeypatch, settings):
+    calls = []
+
+    @contextmanager
+    def fake(url, data, content_type, key):
+        assert url == settings.PHASE_AI_BASE_URL + "/responses"
+        assert key == settings.PHASE_AI_API_KEY
+        calls.append(json.loads(data))
+        final = {
+            "usage": {"input_tokens": 103, "input_tokens_details": {"cached_tokens": 30}, "output_tokens": 18},
+            "output": [{"type": "message", "content": [{"annotations": [
+                {"type": "url_citation", "url": "https://example.org/paper", "title": "来源"},
+                {"type": "url_citation", "url": "javascript:noop()"},
+            ]}]}],
+        }
+        stream = BytesIO(b": keepalive\n\n" + event("response.output_text.delta", delta="# 对比\n")
+                         + event("response.output_text.delta", delta="|试件|强度|\n|---|---|\n|A|42|")
+                         + event("response.completed", response=final))
+        stream.status = 200
+        yield stream
+
+    monkeypatch.setattr(gateway, "post", fake)
+    return calls
+
+
+def test_approval_group_and_config(api, student_a, advisor, other_advisor, manager, ops, settings):
+    client = api(student_a)
+    assert client.get(BASE + "overview/").data["enabled"] is False
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
+    assert api(ops).get(BASE + "overview/").status_code == 403
+    assert api().get(BASE + "overview/").status_code == 403
+    url = f"{BASE}members/{student_a.id}/"
+    for user in (student_a, manager):
+        assert api(user).patch(url, {"enabled": True}, format="json").status_code == 403
+        assert api(user).get(BASE + "usage/").status_code == 403
+    assert api(other_advisor).patch(url, {"enabled": True}, format="json").status_code == 404
+    assert api(advisor).patch(url, {"enabled": True}, format="json").data["enabled"]
+    assert client.get(BASE + "overview/").data["enabled"]
+    assert api(advisor).patch(url, {"enabled": False}, format="json").status_code == 200
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
+    assert api(advisor).get(BASE + "usage/?month=xx").status_code == 400
+    settings.PHASE_AI_GROUPS = [str(other_advisor.group_id)]
+    assert client.get(BASE + "overview/").status_code == 404
+    assert client.get("/api/auth/me/").data["ai_mode"] == "off"
+    settings.PHASE_AI_MODE = "off"
+    assert api(other_advisor).get(BASE + "usage/").status_code == 404
+
+
+def test_thread_context_export_and_stats(api, grant, advisor, student_a, provider, settings):
+    client = api(student_a)
+    data = prompt(effort="high")
+    settings.PHASE_AI_SEARCH = True
+    frames = consume(client.post(BASE + "send/", data, format="json"))
+    item = frames[0]
+    assert frames[-1]["state"] == "done"
+    assert frames[-1]["sources"] == [{"url": "https://example.org/paper", "title": "来源"}]
+    assert item["turn"]["question"] == data["question"]
+    assert "".join(x.get("delta", "") for x in frames).startswith("# 对比")
+    assert provider[0]["stream"] and not provider[0]["store"] and provider[0]["reasoning"]["effort"] == "high"
+    assert provider[0]["tools"] == [{"type": "web_search"}]
+    assert client.post(BASE + "send/", data, format="json").status_code == 409
+    assert len(provider) == 1
+    pk = item["conversation"]["id"]
+    consume(client.post(BASE + "send/", prompt(conversation_id=pk, question="单位呢？"), format="json"))
+    assert [x["role"] for x in provider[1]["input"]] == ["user", "assistant", "user"]
+    detail = client.get(f"{BASE}conversations/{pk}/").data
+    assert len(detail["turns"]) == 2
+    word = client.get(f"{BASE}turns/{item['turn']['id']}/word/")
+    out = Document(BytesIO(b"".join(word.streaming_content)))
+    assert out.tables[0].cell(1, 1).text == "42"
+    assert any("来源" in p.text for p in out.paragraphs)
+    assert client.delete(f"{BASE}conversations/{pk}/").status_code == 204
+    assert not Conversation.objects.exists() and Usage.objects.count() == 2
+    stats = client.get(BASE + "overview/").data["usage"]
+    assert stats == dict(requests=2, completed=2, input_tokens=206, cached_tokens=60, output_tokens=36, unmetered=0)
+    result = api(advisor).get(BASE + "usage/")
+    assert next(m for m in result.data["members"] if m["id"] == student_a.id)["usage"] == stats
+    assert "对比" not in result.content.decode()
+    assert settings.PHASE_AI_API_KEY not in result.content.decode()
+
+
+def text_upload(client):
+    result = client.post(BASE + "files/", {"file": SimpleUploadedFile("记录.txt", b"the values")})
+    assert result.status_code == 201
+    return result.data["id"]
+
+
+def test_chat_and_attachment_privacy(api, grant, student_a, student_b, manager, advisor, other_advisor, provider):
+    owner = api(student_a)
+    file = text_upload(owner)
+    for user in [student_b, advisor, manager, other_advisor]:
+        Access.objects.create(group=user.group, member=user, enabled=True, changed_by=advisor)
+        stranger = api(user)
+        link = f"{BASE}files/{file}/"
+        for path in [link, link + "?text=1", link + "pages/1/"]:
+            assert stranger.get(path).status_code == 404
+        assert stranger.delete(link).status_code == 404
+        assert stranger.post(BASE + "send/", prompt(files=[file]), format="json").status_code == 404
+    assert not Usage.objects.exists()
+    start = consume(owner.post(BASE + "send/", prompt(files=[file]), format="json"))[0]
+    assert "the values" in provider[0]["input"][-1]["content"][0]["text"]
+    pk = start["conversation"]["id"]
+    assert owner.delete(f"{BASE}files/{file}/").status_code == 404
+    for user in [student_b, advisor, manager, other_advisor]:
+        stranger = api(user)
+        assert stranger.get(BASE + "conversations/").data["count"] == 0
+        assert stranger.get(f"{BASE}conversations/{pk}/").status_code == 404
+        assert stranger.get(f"{BASE}turns/{start['turn']['id']}/word/").status_code == 404
+        assert stranger.delete(f"{BASE}conversations/{pk}/").status_code == 404
+        assert stranger.post(BASE + "send/", prompt(conversation_id=pk), format="json").status_code == 404
+    student_a.group = other_advisor.group
+    student_a.save()
+    assert owner.get(f"{BASE}conversations/{pk}/").status_code == 404
+    assert not owner.get(BASE + "overview/").data["usage"]
+    assert not any(m["usage"] for m in api(other_advisor).get(BASE + "usage/").data["members"])
+    assert any(m["id"] is None and m["usage"]["requests"] == 1 for m in api(advisor).get(BASE + "usage/").data["members"])
+
+
+@pytest.mark.django_db(transaction=True)
+def test_limits_and_disconnected_stream(api, grant, student_a, provider):
+    client = api(student_a)
+    assert client.post(BASE + "send/", prompt(model="not-enabled"), format="json").status_code == 400
+    result = client.post(BASE + "send/", prompt(), format="json")
+    stream = iter(result.streaming_content)
+    pk = json.loads(next(stream))["conversation"]["id"]
+    next(stream)
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 409
+    assert client.delete(f"{BASE}conversations/{pk}/").status_code == 409
+    result.close()
+    row = Usage.objects.get()
+    assert row.state == "interrupted" and row.turn.answer == "# 对比\n"
+    grant.monthly_requests = 1
+    grant.save()
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 429
+    assert len(provider) == 1
+
+
+def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, settings, provider, django_capture_on_commit_callbacks):
+    client = api(student_a)
+    settings.PHASE_AI_PREVIEW_URL = "http://converter.invalid"
+    assert client.post(BASE + "files/", {"file": SimpleUploadedFile("bad.png", b"not an image")}).status_code == 400
+    assert client.post(BASE + "files/", {"file": SimpleUploadedFile("doc.html", b"<h1>")}).status_code == 400
+    assert client.post(BASE + "files/", {"file": SimpleUploadedFile("doc.txt", b"x" * (8 * 1024**2 + 1))}).status_code == 413
+
+    @contextmanager
+    def convert(url, data, mime):
+        assert url.endswith("/docx")
+        stream = BytesIO()
+        with zipfile.ZipFile(stream, "w") as z:
+            z.writestr("text", "首页\f第二页")
+            z.writestr("1.jpg", b"first")
+            z.writestr("2.jpg", b"second")
+        stream.seek(0)
+        stream.status = 200
+        yield stream
+
+    monkeypatch.setattr(documents, "post", convert)
+    file = client.post(BASE + "files/", {"file": SimpleUploadedFile("test.docx", b"example")}).data
+    url = f"{BASE}files/{file['id']}/"
+    assert not provider and file["pages"] == 2
+    assert client.get(url + "pages/1/").content == b"first"
+    assert client.get(url + "pages/2/").content == b"second"
+    assert client.get(url + "pages/3/").status_code == 404
+    assert b"".join(client.get(url).streaming_content) == b"example"
+    consume(client.post(BASE + "send/", prompt(files=[file["id"]]), format="json"))
+    assert "第二页" in provider[0]["input"][-1]["content"][0]["text"]
+    text_upload(client)
+    blobs = [f for obj in Attachment.objects.all() for f in [obj.original, obj.preview] if f]
+    past = timezone.now() - timedelta(days=15)
+    Attachment.objects.update(created_at=past)
+    Conversation.objects.update(updated_at=past)
+    assert client.get(url).status_code == 404
+    assert not client.get(BASE + "overview/").data["drafts"]
+    assert client.get(BASE + "conversations/").data["count"] == 0
+    with django_capture_on_commit_callbacks(execute=True):
+        call_command("prune_ai")
+    assert all(not f.storage.exists(f.name) for f in blobs)
+    assert not Attachment.objects.exists()
+    assert Usage.objects.count() == 1
+
+
+def test_failure_no_leak_or_retry(api, grant, student_a, monkeypatch):
+    @contextmanager
+    def fake(*args):
+        stream = BytesIO(event("response.output_text.delta", delta="已收到") + b"data: bad secret\n\n")
+        stream.status = 200
+        yield stream
+
+    monkeypatch.setattr(gateway, "post", fake)
+    frames = consume(api(student_a).post(BASE + "send/", prompt(), format="json"))
+    assert frames[-1]["state"] == "interrupted" and "secret" not in str(frames)
+    assert Usage.objects.get().turn.answer == "已收到"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_windows_share_one_slot(api, grant, student_a, provider):
+    barrier = Barrier(2, timeout=10)
+
+    def submit():
+        try:
+            client = api(student_a)
+            barrier.wait()
+            return client.post(BASE + "send/", prompt(), format="json")
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = [job.result() for job in [pool.submit(submit) for _ in range(2)]]
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    consume(next(r for r in responses if r.status_code == 200))
+    assert Usage.objects.get().state == "done" and len(provider) == 1
+
+
+@pytest.mark.django_db(transaction=True)
+def test_recovery_and_budget(api, student_a, student_b, grant, advisor, provider, settings):
+    settings.PHASE_AI_PARALLEL = 1
+    Access.objects.create(group=grant.group, member=student_b, enabled=True, changed_by=advisor)
+    client = api(student_a)
+    other = api(student_b)
+    first = client.post(BASE + "send/", prompt(), format="json")
+    assert other.post(BASE + "send/", prompt(), format="json").status_code == 429
+    first.close()
+    Usage.objects.update(created_at=timezone.now() - timedelta(minutes=6))
+    consume(other.post(BASE + "send/", prompt(), format="json"))
+    assert Usage.objects.get(access=grant).state == "interrupted"
+    assert client.get(BASE + "overview/").data["usage"]["unmetered"] == 1
+    assert len(provider) == 1
+    settings.PHASE_AI_API_KEY = ""
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 503
+    assert Usage.objects.count() == 2
+
+
+def test_unmetered_and_non_xml_text(api, grant, student_a, monkeypatch):
+    @contextmanager
+    def fake(*args):
+        stream = BytesIO(event("response.output_text.delta", delta="\x00数\udc10值\uffff")
+                         + event("response.completed", response={}))
+        stream.status = 200
+        yield stream
+
+    monkeypatch.setattr(gateway, "post", fake)
+    client = api(student_a)
+    frames = consume(client.post(BASE + "send/", prompt(question="问题\x01"), format="json"))
+    assert frames[1]["delta"] == "数值"
+    assert client.get(BASE + "overview/").data["usage"]["unmetered"] == 1
+    word = client.get(f"{BASE}turns/{frames[0]['turn']['id']}/word/")
+    assert Document(BytesIO(b"".join(word.streaming_content))).paragraphs[1].text == "数值"
+
+
+def test_preview_error_and_draft_ownership(api, grant, student_a, settings, monkeypatch):
+    client = api(student_a)
+    settings.PHASE_AI_PREVIEW_URL = ""
+
+    def upload():
+        return client.post(BASE + "files/", {"file": SimpleUploadedFile("file.docx", b"bad")})
+
+    assert upload().status_code == 503
+
+    @contextmanager
+    def bad(*_):
+        stream = BytesIO()
+        stream.status = 422
+        yield stream
+
+    settings.PHASE_AI_PREVIEW_URL = "http://converter.invalid"
+    monkeypatch.setattr(documents, "post", bad)
+    assert upload().status_code == 400
+    assert not Attachment.objects.exists()
+    draft = text_upload(client)
+    assert client.post(BASE + "send/", prompt(files=[draft, draft]), format="json").status_code == 404
+    assert client.get(BASE + "overview/").data["drafts"][0]["id"] == draft
+    assert client.delete(f"{BASE}files/{draft}/").status_code == 204
+    assert not Usage.objects.exists()
