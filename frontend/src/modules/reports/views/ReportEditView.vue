@@ -78,6 +78,10 @@ const revisionNote = computed(() => feedback.value.find((f) => f.verdict === 'ne
 // is the owner.
 const mine = (search: string) => ({ owner: auth.user?.id, search, page_size: 20 })
 const research = () => auth.showModule('experiments', 'experiment-edit')
+const pendingLinks = computed(() => !research() && (
+  form.experiment_ids.join() !== (record.value?.experiments ?? []).map(x => x.id).join()
+  || form.run_ids.join() !== (record.value?.runs ?? []).map(x => x.id).join()
+))
 const experiments = useRemoteOptions<ExperimentBrief>((search) => experimentsApi.list(mine(search)), research)
 const runs = useRemoteOptions<RunBrief>((search) => runsApi.list(mine(search)), research)
 const brought = ref<WeekRecords>({ experiments: [], runs: [] }) // labels for what 一键带入本周记录 ticked
@@ -177,12 +181,17 @@ async function bringWeekRecords() {
   }
 }
 
-async function save(): Promise<WeeklyReport | null> {
+async function save(submitting = false): Promise<WeeklyReport | null> {
   saving.value = true
   try {
+    const withLinks = research()
+    if (pendingLinks.value && !await ElMessageBox.confirm(
+      '科研记录已关闭。继续将放弃这次未保存的关联修改，保留上次保存的关联。', '关联记录有变更', {
+        type: 'warning', confirmButtonText: submitting ? '继续提交' : '只保存正文', cancelButtonText: '取消',
+      }).then(() => true, () => false)) return null
     const source = router.currentRoute?.value
     const { week_start, goals, done, findings, next_plan } = form
-    const body = research() ? form : { week_start, goals, done, findings, next_plan }
+    const body = withLinks ? form : { week_start, goals, done, findings, next_plan }
     const r = record.value ? await reportsApi.update(record.value.id, body) : await reportsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this report instead of creating another one.
@@ -206,7 +215,7 @@ async function saveDraft() {
 
 async function submit() {
   if (filesBusy.value) return
-  const r = await save()
+  const r = await save(true)
   if (!r) return
   saving.value = true
   try {
@@ -360,6 +369,8 @@ if (route.params.id) load(Number(route.params.id))
         <pre v-if="revisionNote" class="pre">{{ revisionNote.content }}</pre>
       </el-alert>
       <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
+      <el-alert v-if="editable && pendingLinks" type="warning" :closable="false" class="notice"
+        title="科研记录已关闭，这次关联修改还未保存。重新开放后可继续编辑。" />
 
       <el-form v-if="editable" class="form-page" label-position="top" :disabled="saving">
         <el-form-item label="周一日期" :error="errors.fe('week_start')" required>

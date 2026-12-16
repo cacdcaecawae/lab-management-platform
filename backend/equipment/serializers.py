@@ -7,7 +7,8 @@ from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
-from core.permissions import scope_group, scope_reference
+from core.permissions import scope_group
+from core.serializers import LinkedModelSerializer
 from procurement.serializers import ArrivedPurchaseField, PurchaseRefSerializer
 from projects.serializers import GroupMemberField, GroupProjectField, ProjectBriefSerializer
 
@@ -34,10 +35,11 @@ class GroupEquipmentField(serializers.PrimaryKeyRelatedField):
     """An equipment id from the requesting user's research group."""
 
     def get_queryset(self):
-        return scope_reference(Equipment.objects.all(), self.context["request"])
+        return scope_group(Equipment.objects.all(), self.context["request"].user)
 
 
-class EquipmentSerializer(serializers.ModelSerializer):
+class EquipmentSerializer(LinkedModelSerializer):
+    linked_modules = {"purchase_id": "procurement"}
     custodian = UserBriefSerializer(read_only=True)
     custodian_id = GroupMemberField(source="custodian", write_only=True, required=False, allow_null=True)
     in_use = serializers.SerializerMethodField()
@@ -120,7 +122,8 @@ class UsageReportSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class BookingSerializer(serializers.ModelSerializer):
+class BookingSerializer(LinkedModelSerializer):
+    linked_modules = {"project_id": "projects"}
     equipment = EquipmentBriefSerializer(read_only=True)
     equipment_id = GroupEquipmentField(source="equipment", write_only=True)
     user = UserBriefSerializer(read_only=True)

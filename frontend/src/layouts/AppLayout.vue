@@ -17,7 +17,7 @@ const drawer = ref(false)
 useNotificationPolling()
 watch(() => auth.user?.modules, modules => {
   if (!modules || route.meta.superuser) return
-  if (!auth.showModule(String(route.meta.menu ?? route.name)) && route.name !== auth.home) {
+  if (!auth.showModule(String(route.meta.menu ?? route.name), String(route.name)) && route.name !== auth.home) {
     void router.replace({ name: auth.home })
   }
 })
@@ -147,8 +147,7 @@ watch(
         <div id="phone-actions" class="phone-actions" />
       </header>
       <main class="main" :class="{ 'chat-page': route.name === 'ai' }">
-        <el-empty v-if="route.name === 'workbench' && !auth.showModule('workbench')" description="暂未开放功能，请联系运维人员。" />
-        <RoutePage v-else />
+        <RoutePage />
       </main>
     </div>
     <PhoneTabBar v-if="tabBar" @menu="drawer = true" />

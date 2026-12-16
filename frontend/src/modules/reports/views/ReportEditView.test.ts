@@ -35,6 +35,7 @@ async function mountReport(reportStatus = 200, asOwner = false) {
     let body: unknown = { count: 0, next: null, previous: null, results: [] }
     if (url === '/api/reports/8/' && reportStatus !== 200) return Promise.resolve(new Response('oops', { status: reportStatus }))
     if (url === '/api/reports/8/') body = asOwner ? { ...report, status: 'draft' } : report
+    if (url === '/api/reports/8/submit/') body = report
     if (url === '/api/reports/8/feedback/') {
       const sent = JSON.parse(init.body as string)
       body = {
@@ -62,8 +63,38 @@ async function mountReport(reportStatus = 200, asOwner = false) {
     : { id: 1, name: '王老师', role: 'advisor', is_supervisor: true }) as Me
   const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
   await flushPromises()
-  return { wrapper, fetchMock }
+  return { wrapper, fetchMock, auth: useAuthStore(pinia) }
 }
+
+it('confirms unapplied citation edits before submission and keeps them when cancelled', async () => {
+  const { wrapper, fetchMock, auth } = await mountReport(200, true)
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+  try {
+    auth.user!.modules = ['reports', 'research']
+    await flushPromises()
+    const picker = () => wrapper.findAllComponents({ name: 'ElSelect' })[0]!
+    expect(picker().props('modelValue')).toEqual([3])
+    picker().vm.$emit('update:modelValue', [])
+    auth.user!.modules = ['reports']
+    await flushPromises()
+    const submit = () => wrapper.findAll('button').find(b => b.text() === '提交')!.trigger('click')
+    await submit()
+    await flushPromises()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(fetchMock.mock.calls.some(([, init]) => init.method === 'PATCH' || init.method === 'POST')).toBe(false)
+    auth.user!.modules = ['reports', 'research']
+    await flushPromises()
+    expect(picker().props('modelValue')).toEqual([])
+    auth.user!.modules = ['reports']
+    await flushPromises()
+    await submit()
+    await flushPromises()
+    const patch = fetchMock.mock.calls.find(([, init]) => init.method === 'PATCH')!
+    expect(JSON.parse(String(patch[1].body))).not.toHaveProperty('experiment_ids')
+    expect(fetchMock.mock.calls.some(([url]) => url === '/api/reports/8/submit/')).toBe(true)
+  } finally { confirm.mockRestore(); wrapper.unmount() }
+})
 
 it('saves report text with research off, without requesting, linking or replacing the cited records', async () => {
   const { wrapper, fetchMock } = await mountReport(200, true)

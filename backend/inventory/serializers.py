@@ -5,6 +5,7 @@ from rest_framework import serializers
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
 from core.permissions import scope_group
+from core.serializers import LinkedModelSerializer
 from procurement.serializers import ArrivedPurchaseField, PurchaseRefSerializer
 from projects.serializers import GroupProjectField, ProjectBriefSerializer
 
@@ -85,10 +86,11 @@ class ConsumableSerializer(serializers.ModelSerializer):
             raise Conflict("本组已有同名同规格的耗材")
 
 
-class StockTxnSerializer(serializers.ModelSerializer):
+class StockTxnSerializer(LinkedModelSerializer):
     """Clients send a positive quantity for in / out / return and the signed difference for adjust;
     the stored (and returned) quantity is signed: out is negative."""
 
+    linked_modules = {"project_id": "projects", "purchase_id": "procurement"}
     batch = OpeningBatchSerializer(read_only=True)
     batch_id = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False, write_only=True)
     batch_no = serializers.CharField(max_length=50, required=False, write_only=True)

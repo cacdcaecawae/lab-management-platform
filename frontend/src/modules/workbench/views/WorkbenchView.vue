@@ -11,7 +11,7 @@ import StatusTag from '@/components/StatusTag.vue'
 
 const auth = useAuthStore()
 const data = ref<Dashboard | null>(null)
-const loading = ref(true)
+const loading = ref(false)
 const now = new Date()
 const localToday = toDateStr(now)
 const todayStr = labDate(now)
@@ -19,11 +19,11 @@ const pastDue = (item: { due_date: string | null }) => !!item.due_date && item.d
 const today = now.toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
 
 watch(() => auth.user?.modules, async (_, __, onCleanup) => {
-  if (!auth.showModule('workbench')) return
+  data.value = null
+  loading.value = auth.showModule('workbench')
+  if (!loading.value) return
   let active = true
   onCleanup(() => { active = false })
-  data.value = null
-  loading.value = true
   try {
     const next = await dashboardApi.get()
     if (active) data.value = next
@@ -291,7 +291,8 @@ function drag(e: PointerEvent) {
 </script>
 
 <template>
-  <div v-loading="loading" class="wb">
+  <el-empty v-if="!auth.showModule('workbench')" description="暂未开放功能，请联系运维人员。" />
+  <div v-else v-loading="loading" class="wb">
     <header class="wb-head">
       <div>
         <h1 class="hello">你好，{{ auth.user?.name || auth.user?.username }}</h1>

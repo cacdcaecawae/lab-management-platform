@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import type { MenuInstance } from 'element-plus'
 import { ArrowDown } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
@@ -45,7 +45,10 @@ watch(
   (next, prev) => {
     if (props.collapse) return // folded, a group opens only as the pop-out under the pointer
     if (prev && prev !== next && !pinnedGroups.has(prev.slice(2))) menu.value?.close(prev)
-    if (next) menu.value?.open(next)
+    // Switching modules can turn a flat entry back into a group. Let its submenu register first.
+    if (next) void nextTick(() => {
+      if (!props.collapse && currentGroup.value === next) menu.value?.open(next)
+    })
   },
   { flush: 'post' },
 )

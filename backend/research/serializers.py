@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
 from core.permissions import scope_research
+from core.serializers import LinkedModelSerializer
 from datasets.models import Dataset
 from datasets.serializers import DatasetBriefSerializer, PageOfRecords
 from datasets.versions import add_pinned_versions, pinned_ids, read_now
@@ -48,9 +49,10 @@ class CitableExperimentField(serializers.PrimaryKeyRelatedField):
         return Experiment.objects.filter(citable)
 
 
-class RecordSerializer(serializers.ModelSerializer):
+class RecordSerializer(LinkedModelSerializer):
     """Fields shared by experiments and processing runs."""
 
+    linked_modules = {"project_id": "projects"}
     project = ProjectBriefSerializer(read_only=True)
     project_id = GroupProjectField(source="project", write_only=True, required=False, allow_null=True)
     owner = UserBriefSerializer(read_only=True)
@@ -78,6 +80,7 @@ class ExperimentPhotoSerializer(serializers.ModelSerializer):
 
 
 class ExperimentSerializer(RecordSerializer):
+    linked_modules = {**RecordSerializer.linked_modules, "equipment_item_id": "equipment", "specimen_item_ids": "specimens"}
     dataset = DatasetBriefSerializer(read_only=True)  # the record's own raw data files
     datasets = DatasetBriefSerializer(many=True, read_only=True)  # linked before records held their own files
     dataset_ids = OwnDatasetField(source="datasets", many=True, write_only=True, required=False)

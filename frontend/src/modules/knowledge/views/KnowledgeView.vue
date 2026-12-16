@@ -30,7 +30,7 @@ const routeEquipment = () => (auth.showModule('equipment') && Number(route.query
 const filters = reactive({ search: '', category: '', tag: '', equipment: routeEquipment() })
 const tags = useSuggestions('doc.tags')
 // another device's 资料, or 知识库 in the menu (no device), while the page is open: the view is reused
-watch(routeEquipment, value => (filters.equipment = value))
+watch([routeEquipment, () => auth.showModule('equipment')], ([value]) => (filters.equipment = value))
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load, sort } = usePagedList(docsApi.list, filters)
 const devices = useOptions(() => equipmentApi.list({ page_size: 100 }), () => auth.showModule('equipment'))
@@ -68,7 +68,9 @@ function fields(doc: DocDetail | null): DocWrite {
 // Never send a stale, untouched field over another editor's change.
 function changesSince(base: DocWrite): Partial<DocWrite> {
   const keys = Object.keys(base) as (keyof DocWrite)[]
-  return Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
+  const changes = Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
+  if (!auth.showModule('equipment')) delete changes.equipment_id
+  return changes
 }
 
 const changes = computed(() => changesSince(fields(current.value)))

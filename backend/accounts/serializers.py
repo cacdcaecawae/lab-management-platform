@@ -19,6 +19,14 @@ class UserBriefSerializer(serializers.ModelSerializer):
         fields = ["id", "name"]
 
 
+class MemberOptionSerializer(UserBriefSerializer):
+    # A selector must never fall back to the login name for a member without a display name.
+    name = serializers.SerializerMethodField()
+
+    def get_name(self, member):
+        return member.name.strip() or f"成员 {member.pk}"
+
+
 class EmailCodeSerializer(serializers.Serializer):
     """The address a registration code is mailed to."""
 

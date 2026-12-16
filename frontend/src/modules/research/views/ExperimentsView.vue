@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, reactive, ref } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { experimentsApi } from '@/modules/research/api'
 import { projectsApi } from '@/modules/projects/api'
@@ -24,6 +24,7 @@ const filters = reactive({
   status: query.status === 'draft' || query.status === 'submitted' ? query.status : '',
   search: '',
 })
+watch(() => auth.showModule('projects'), on => { if (!on) filters.project = '' })
 const keyword = useLiveSearch(filters)
 // Students also see their teammates' submitted records of shared projects; 只看我的 narrows to their own.
 const mine = computed({

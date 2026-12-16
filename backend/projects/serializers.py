@@ -4,7 +4,7 @@ from rest_framework import serializers
 from accounts.models import User
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
-from core.permissions import scope_group, scope_reference
+from core.permissions import scope_group
 
 from .models import Project, ProjectFile, ProjectLog, Task
 
@@ -56,7 +56,7 @@ class GroupProjectField(serializers.PrimaryKeyRelatedField):
     """A project id from the requesting user's research group."""
 
     def get_queryset(self):
-        return scope_reference(Project.objects.all(), self.context["request"])
+        return scope_group(Project.objects.all(), self.context["request"].user)
 
 
 class ProjectSerializer(serializers.ModelSerializer):

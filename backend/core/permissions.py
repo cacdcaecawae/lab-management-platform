@@ -102,13 +102,6 @@ def scope_group(queryset, user, group_field="group"):
     return queryset.filter(**{group_field: user.group_id})
 
 
-def scope_reference(queryset, request, scope=scope_group):
-    """A form in an open module cannot add a link to a closed one."""
-    if modules.model_key(queryset.model) not in request.modules:
-        raise PermissionDenied("关联功能已关闭", code="module_disabled")
-    return scope(queryset, request.user)
-
-
 class IsActiveMember(permissions.BasePermission):
     """Default for all API views: logged in, and the initial password has been changed."""
 

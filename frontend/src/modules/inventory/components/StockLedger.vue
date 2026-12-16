@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watchEffect } from 'vue'
 import { Download } from '@element-plus/icons-vue'
 import { consumablesApi } from '@/modules/inventory/api'
 import { membersApi } from '@/modules/members/api'
@@ -20,6 +20,7 @@ const auth = useAuthStore()
 const filters = reactive({
   consumable: '' as number | '', kind: '', handler: '' as number | '', project: props.project ?? ('' as number | ''), from: '', to: '',
 })
+watchEffect(() => { if (!auth.showModule('projects')) filters.project = '' })
 const dates = computed({
   get: () => (filters.from && filters.to ? [filters.from, filters.to] : null),
   set: (range: string[] | null) => Object.assign(filters, { from: range?.[0] ?? '', to: range?.[1] ?? '' }),

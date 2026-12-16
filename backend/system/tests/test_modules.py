@@ -6,8 +6,12 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from core.models import ModuleSettings, Notification
 from core.modules import MODULES
+from equipment.models import Equipment
+from knowledge.models import Doc
+from procurement.models import PurchaseRequest
 from reports.models import WeeklyReport
 from research.models import Experiment
+from specimens.models import Specimen
 from workbench.reminders import build_digests
 
 
@@ -127,6 +131,14 @@ def test_reports_remain_editable_without_research_or_directory(api, ops, student
     assert client.get(url).data["done"] == "完成试验"
 
 
+def test_member_options_do_not_expose_an_unnamed_teammates_login(api, ops, student_a, advisor):
+    advisor.name = ""
+    advisor.save(update_fields=["name"])
+    assert save(api(ops), ["projects"]).status_code == 200
+    rows = api(student_a).get("/api/auth/member-options/").data["results"]
+    assert {"id": advisor.id, "name": f"成员 {advisor.id}"} in rows
+
+
 def test_pausing_members_keeps_the_invitation_but_blocks_signup_and_email(api, ops, student_a):
     group = student_a.group
     group.signup_code = secrets.token_urlsafe(9)
@@ -144,18 +156,43 @@ def test_pausing_members_keeps_the_invitation_but_blocks_signup_and_email(api, o
     assert "code" not in client.post(url, {"code": group.signup_code}, format="json").data["errors"]
 
 
-def test_cannot_add_links_to_closed_modules_but_existing_links_survive(api, ops, student_a, project):
-    record = Experiment.objects.create(owner=student_a, project=project, title="原记录", date="2026-12-14")
+def test_cannot_add_or_clear_links_to_closed_modules(api, ops, student_a, project):
+    group = student_a.group
+    device = Equipment.objects.create(group=group, code="E", name="仪器")
+    sample = Specimen.objects.create(group=group, code="S", name="试件")
+    record = Experiment.objects.create(owner=student_a, project=project, equipment_item=device, title="原记录", date="2026-12-14")
+    record.specimen_items.add(sample)
+    doc = Doc.objects.create(group=group, author=student_a, category="manual", title="说明", equipment=device)
     client = api(student_a)
-    assert save(api(ops), ["research"]).status_code == 200
+    assert save(api(ops), ["research", "knowledge"]).status_code == 200
     url = f"/api/experiments/{record.pk}/"
-    for link in ({"project_id": project.id}, {"equipment_item_id": 1}, {"specimen_item_ids": [1]}):
+    for link in ({"project_id": project.id}, {"equipment_item_id": 1}, {"specimen_item_ids": [1]},
+                 {"project_id": None}, {"equipment_item_id": None}, {"specimen_item_ids": []}):
         response = client.patch(url, link, format="json")
         assert response.status_code == 403
         assert response.data["code"] == "module_disabled"
     assert client.patch(url, {"title": "修改正文"}, format="json").status_code == 200
     record.refresh_from_db()
-    assert record.project == project
+    assert record.project == project and record.equipment_item == device and list(record.specimen_items.all()) == [sample]
+    url = f"/api/docs/{doc.pk}/"
+    assert client.patch(url, {"equipment_id": None}, format="json").status_code == 403
+    assert client.patch(url, {"title": "修改说明"}, format="json").status_code == 200
+    doc.refresh_from_db()
+    assert doc.equipment == device
+
+
+def test_equipment_preserves_purchase_while_procurement_is_closed(api, ops, manager):
+    purchase = PurchaseRequest.objects.create(owner=manager, status=PurchaseRequest.Status.ARRIVED)
+    device = Equipment.objects.create(group=manager.group, name="仪器", code="E", purchase=purchase)
+    client = api(manager)
+    site = api(ops)
+    url = f"/api/equipment/{device.pk}/"
+    assert save(site, ["equipment"]).status_code == 200
+    for value in (None, purchase.pk):
+        assert client.patch(url, {"purchase_id": value}, format="json").status_code == 403
+    assert client.patch(url, {"location": "新位置"}, format="json").data["purchase"]["id"] == purchase.id
+    assert save(site, ["equipment", "procurement"], 1).status_code == 200
+    assert client.patch(url, {"purchase_id": None}, format="json").data["purchase"] is None
 
 
 def test_aggregate_views_and_reminders_filter_closed_features(api, ops, student_a, project):

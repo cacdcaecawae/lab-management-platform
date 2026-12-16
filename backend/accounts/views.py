@@ -22,7 +22,7 @@ from . import email_codes
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
-from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, PasswordChangeSerializer, UserBriefSerializer
+from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, MemberOptionSerializer, PasswordChangeSerializer
 
 PENDING_LIMIT = 30  # per group: a leaked link cannot bury the managers in applications
 
@@ -30,7 +30,7 @@ PENDING_LIMIT = 30  # per group: a leaked link cannot bury the managers in appli
 class MemberOptions(ListAPIView):
     """Name selectors in enabled forms never need the member directory's contact details."""
     module_key = None
-    serializer_class = UserBriefSerializer
+    serializer_class = MemberOptionSerializer
 
     def get_queryset(self):
         user = self.request.user
@@ -40,7 +40,7 @@ class MemberOptions(ListAPIView):
                 or user.is_supervisor and "inventory" in enabled
                 or (user.is_manager or user.is_approver) and "procurement" in enabled):
             raise PermissionDenied("此功能已关闭", code="module_disabled")
-        rows = User.objects.filter(group_id=user.group_id, pending=False).order_by("id")
+        rows = User.objects.filter(group_id=user.group_id, pending=False).only("id", "name").order_by("id")
         return rows.filter(is_active=True) if self.request.query_params.get("is_active") == "true" else rows
 
 

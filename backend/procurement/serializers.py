@@ -7,7 +7,7 @@ from rest_framework import serializers
 from accounts.models import ResearchGroup
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
-from core.permissions import scope_finance, scope_group, scope_reference
+from core.permissions import scope_finance, scope_group
 from projects.serializers import GroupMemberField
 
 from .models import Approval, Attachment, Fund, PurchaseItem, PurchaseRequest, Reimbursement
@@ -248,8 +248,8 @@ class ArrivedPurchaseField(serializers.PrimaryKeyRelatedField):
     """An arrived purchase request of the requesting manager's group (equipment and stock-in forms link one)."""
 
     def get_queryset(self):
-        return scope_reference(
-            PurchaseRequest.objects.filter(status=PurchaseRequest.Status.ARRIVED), self.context["request"], scope_finance
+        return scope_finance(
+            PurchaseRequest.objects.filter(status=PurchaseRequest.Status.ARRIVED), self.context["request"].user
         )
 
 
