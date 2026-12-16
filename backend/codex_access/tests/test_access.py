@@ -259,6 +259,11 @@ def test_account_group_is_named_in_settings_and_kept_by_its_gateway_id(api, advi
     assert grant.digest and grant.unconfirmed_tokens is None and not grant.sync_pending  # no operator hold
     settings.PHASE_CODEX_POOL = "p7x2md"
     assert issue(student, True).status_code == 201 and gateway[0]["accounts"] == ["@p7x2md"]
+    # A quota the gateway does not confirm still pauses the key, whatever the group setting says.
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+    settings.PHASE_CODEX_POOL = "Typo"
+    gateway[0]["limit"] = {"period": "month", "tokens": 501}
+    assert issue(student, True).data["code"] == "limit_unconfirmed" and CodexGrant.objects.get().sync_pending
 
 
 @pytest.mark.parametrize("late", [True, False])
