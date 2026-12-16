@@ -9,7 +9,8 @@ defineProps<{ icon: Component; label: string }>()
 </script>
 
 <template>
-  <el-tooltip :content="label" placement="bottom" :show-after="300">
+  <!-- trigger-keys: by default the tooltip takes Enter and Space (preventDefault), and the keyboard cannot press the button -->
+  <el-tooltip :content="label" placement="bottom" :show-after="300" :trigger-keys="[]">
     <!-- the span takes the hover, so a disabled button still says what it does -->
     <span class="icon-button"><el-button v-bind="$attrs" class="icon-only" :icon="icon" :aria-label="label" text circle /></span>
   </el-tooltip>
