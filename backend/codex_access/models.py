@@ -31,6 +31,20 @@ class CodexGrant(models.Model):
         return f"Phase-{self.identity.hex}"
 
 
+class Handoff(models.Model):
+    """One foreground connection. Only the two clients have the key for its packets."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    grant = models.ForeignKey(CodexGrant, on_delete=models.CASCADE)
+    key_issued_at = models.DateTimeField()
+    label = models.CharField(max_length=32)
+    credential = models.CharField(max_length=64, editable=False)
+    expires_at = models.DateTimeField(db_index=True)
+    seen_at = models.DateTimeField(null=True)
+    snapshot = models.TextField(blank=True)
+    pending = models.TextField(blank=True)
+    pending_until = models.DateTimeField(null=True)
+
+
 @receiver(post_save, sender="accounts.User")
 def invalidate_credentials(sender, instance, created, raw, update_fields, **kwargs):
     if created or raw or (update_fields and not {"is_active", "group", "group_id", "must_change_password"} & update_fields):

@@ -571,7 +571,7 @@
 
 ## 本地 Codex
 
-`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除激活和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。
+`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除激活、电脑连接程序和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
@@ -585,6 +585,20 @@
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部 GET `/api/codex/check/` 校验凭证及当前组。有效为 204，失效为 401。只转发授权后的 Responses 请求，不开放管理接口 |
 
 领取或激活时，503 `limit_unconfirmed` 表示网关额度写入结果不确定，已暂停使用。导师核对后再保存。领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。网关轮换结果不确定时本站已作废旧凭证及激活码，请本人重新领取。轮换前失败不会作废原密钥。
+
+### 可选的手机接续
+
+本地概览的 `handoff` 字段表示组内已打开试用。以下路径均在 `/api/codex/handoffs/` 下。仅本人，必须持有本组有效的本地授权。导师不能读取其他人的连接。详见[接续说明](codex-handoff.md)。
+
+| 方法 | 相对路径 | 约定 |
+|---|---|---|
+| POST | 根路径 | `{label}` 1 至 32 字，返回 201 和 `{id, ticket, expires_at}`。最多四条，两分钟内配对 |
+| GET | 根路径 | 返回 `[{id, label, paired, online, expires_at, snapshot}]`。只对查询参数 `device` 指定的编号返回最新密文 |
+| POST | `{id}/` | `{command}` 加密操作，202 只表示等待电脑领取。十秒过期，至多一条，离线或已有操作返回 409 |
+| DELETE | `{id}/` | 断开并删除本站的连接记录，204。已被电脑接收的操作可能继续 |
+| POST | `{id}/agent/` | 不用登录 Cookie。以 Bearer 一次性配对码发送 `{claim:true}`，换取 `{token, member, label, model}`。之后用 Bearer 连接凭证提交 `{snapshot?}`，取回 `{command}`，只取一次。发送 `{close:true}` 结束。未授权或已过期返回 403 |
+
+密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
 
 ## 系统管理 `/api/system/`
 

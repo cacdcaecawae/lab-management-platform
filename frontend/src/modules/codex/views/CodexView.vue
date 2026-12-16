@@ -8,6 +8,7 @@ import IconButton from '@/components/IconButton.vue'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { codex, type Grant, type Overview } from '../api'
+import PhoneLink from '../PhoneLink.vue'
 
 const auth = useAuthStore()
 const overview = ref<Overview>()
@@ -222,6 +223,7 @@ model = "{{ models[0] }}"</pre>
           </el-collapse-item>
         </el-collapse>
       </el-card>
+      <PhoneLink v-if="overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh" />
       <el-card v-if="auth.isAdvisor" shadow="never">
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">

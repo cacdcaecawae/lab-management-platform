@@ -256,6 +256,7 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 |---|---|
 | `PHASE_CODEX_NETWORK` | 上一步私有网络的名称 |
 | `PHASE_CODEX_GROUPS` | 明确允许的课题组数字编号，逗号分隔 |
+| `PHASE_CODEX_HANDOFF_GROUPS` | 另行试用[手机接续](docs/codex-handoff.md)的组编号，逗号分隔。留空即关闭。须同时开通本地 Codex |
 | `PHASE_CODEX_MODELS` | 逗号分隔的准确模型 ID，格式 `提供商/模型`，首项用于配置助手，不能用通配符。使用客户端内置的模型名称，先测试网关按名称能准确路由，避免同名歧义 |
 | `PHASE_CODEX_POOL` | 可选，已有 Magpie 账号组名，不带 @。省略时可用指定模型对应的全部网关账号，建议只在专用实例省略 |
 | `PHASE_CODEX_ADMIN_KEY` | 私网管理凭证。只交给后端。禁止给学生、打包到镜像、写进仓库或发给浏览器 |

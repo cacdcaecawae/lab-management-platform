@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import test from 'node:test'
+
+import { pairing, task } from '../../frontend/public/phase-handoff.mjs'
+import { command, readTask, secret } from '../../frontend/src/modules/codex/handoff.ts'
+
+test('only the matching device and direction can read each encrypted packet', async () => {
+  const id = randomUUID()
+  const key = secret()
+  const code = 'https://phase.invalid/api/codex/handoffs/' + id + '/agent/#' + secret() + '.' + key
+  const link = pairing(code)
+  assert.equal(link.url.hash, '')
+  assert.throws(() => pairing(code.replace('https:', 'http:')))
+  assert.throws(() => pairing(code.replace('/agent/', '/login/')))
+  assert.throws(() => pairing(code.replace('phase.invalid', 'user@phase.invalid')))
+  const packet = link.encode({ question: '试件温度' })
+  assert.deepEqual(await readTask(key, id, packet), { question: '试件温度' })
+  await assert.rejects(readTask(key, randomUUID(), packet))
+  await assert.rejects(readTask(secret(), id, packet))
+  assert.throws(() => link.decode(packet))
+  const op = { kind: 'steer', revision: randomUUID(), id: randomUUID(), text: '核对温度' }
+  assert.deepEqual(link.decode(await command(key, id, op)), op)
+  const other = await command(key, randomUUID(), op)
+  assert.throws(() => link.decode(other))
+})
+
+function mock() {
+  const calls = []
+  const thread = { id: 'local', cwd: 'project', modelProvider: 'phase', path: 'rollout', preview: '', status: { type: 'idle' } }
+  const turn = {
+    id: 'current', status: 'inProgress',
+    items: [
+      { type: 'userMessage', content: [{ type: 'text', text: '42' }, { type: 'localImage', path: 'hidden' }] },
+      { type: 'agentMessage', text: '测量值' },
+      { type: 'reasoning', text: 'hidden' }, { type: 'commandExecution', text: 'hidden' },
+    ],
+  }
+  async function rpc(method, params) {
+    if (method === 'thread/read') return { thread }
+    if (method === 'thread/resume') { assert.ok(thread.preview); return thread }
+    if (method === 'thread/turns/list') return { data: [turn] }
+    calls.push({ method, params })
+  }
+  const client = task('project', rpc, reply => calls.push(reply))
+  const send = (kind, revision = client.view.revision) => client.apply({
+    id: randomUUID(), kind, revision, text: '补充', threadId: 'other', turnId: 'other', cwd: 'other',
+  })
+  const start = t => client.observe({ method: 'thread/started', params: { thread: t } })
+  start(thread)
+  return { ...client, send, start, calls, turn, thread }
+}
+
+test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
+  const c = mock()
+  await c.refresh()
+  assert.equal(c.view.state, 'waiting')
+  c.thread.preview = '42'
+  await c.refresh()
+  assert.equal(c.view.question, '42')
+  assert.equal(c.view.answer, '测量值')
+  assert.ok(!JSON.stringify(c.view).includes('hidden'))
+  const first = c.view.revision
+  await c.send('steer')
+  await c.send('steer', first)
+  await c.send('turn/start')
+  assert.deepEqual(c.calls, [{
+    method: 'turn/steer', params: { threadId: 'local', expectedTurnId: 'current', input: [{ type: 'text', text: '补充' }] },
+  }])
+  const before = c.view.revision
+  c.turn.id = 'new'
+  await c.refresh()
+  await c.send('stop', before)
+  assert.equal(c.calls.length, 1)
+  await c.send('stop')
+  assert.deepEqual(c.calls.at(-1), { method: 'turn/interrupt', params: { threadId: 'local', turnId: 'new' } })
+  c.turn.status = 'completed'
+  await c.refresh()
+  await c.send('steer')
+  assert.equal(c.calls.length, 2)
+})
+
+test('approval belongs to this device and turn, only an outstanding request can be declined', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  await c.refresh()
+  const request = (threadId, turnId, id) => c.observe({
+    method: 'item/commandExecution/requestApproval', params: { threadId, turnId, command: 'hidden' }, id,
+  })
+  request('other', 'current', 8)
+  request('local', 'past', 8)
+  assert.equal(c.view.state, 'running')
+  request('local', 'current', 9)
+  assert.equal(c.view.state, 'command')
+  const before = c.view.revision
+  c.observe({ method: 'serverRequest/resolved', params: { threadId: 'local', requestId: 9 } })
+  request('local', 'current', 10)
+  await c.send('decline', before)
+  await c.send('accept')
+  await c.send('steer')
+  assert.equal(c.calls.length, 0)
+  await c.send('decline')
+  assert.deepEqual(c.calls, [{ id: 10, result: { decision: 'decline' } }])
+})
+
+test('in-flight answer and requests requiring local input remain visible without exposing tools', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  c.observe({ method: 'item/agentMessage/delta', params: { threadId: 'local', turnId: 'current', itemId: 'reply', delta: '42 MPa' } })
+  c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: { activeFlags: ['waitingOnUserInput'] } } })
+  await c.refresh()
+  assert.equal(c.view.state, 'attention')
+  assert.equal(c.view.answer, '测量值\n42 MPa')
+  await c.send('steer')
+  await c.send('decline')
+  assert.deepEqual(c.calls, [])
+  c.turn.id = 'next'
+  await c.refresh()
+  assert.equal(c.view.answer, '测量值')
+})
+
+test('another thread, directory or personal provider ends control', async () => {
+  for (const change of [{ cwd: 'elsewhere' }, { id: 'unrelated' }, { modelProvider: 'other' }]) {
+    const c = mock()
+    c.thread.preview = '42'
+    await c.refresh()
+    c.start({ ...c.thread, ...change })
+    await c.refresh()
+    await c.send('steer')
+    assert.equal(c.view.state, 'detached')
+    assert.deepEqual(c.calls, [])
+  }
+})

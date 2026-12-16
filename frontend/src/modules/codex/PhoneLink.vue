@@ -1,0 +1,283 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Cellphone, CopyDocument, Download, Plus, Refresh } from '@element-plus/icons-vue'
+import FormDialog from '@/components/FormDialog.vue'
+import IconButton from '@/components/IconButton.vue'
+import { showActionError } from '@/utils/errors'
+import { codex, handoffs, type Device } from './api'
+import { command, readTask, secret, takeHandoff, type Action, type Task } from './handoff'
+
+const incoming = takeHandoff()
+const devices = ref<Device[]>([])
+const selected = ref(incoming?.id ?? '')
+const current = computed(() => devices.value.find(d => d.id === selected.value))
+const keyring = new Map<string, string>()
+if (incoming) keyring.set(incoming.id, incoming.secret)
+const task = ref<Task>()
+const question = ref('')
+const label = ref('')
+const adding = ref(false)
+const saving = ref(false)
+const pairCode = ref('')
+const qr = ref('')
+const showQR = ref(false)
+const error = ref('')
+const states = { waiting: '等待提问', running: '正在处理', command: '等待审批', file: '等待审批', attention: '等待确认', done: '已完成', stopped: '已中断' }
+const approval = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
+const pending = ref<{ id: string; until: number; text: string }>()
+const status = computed(() => {
+  if (error.value) return '连接异常'
+  if (!current.value?.paired) return '等待配对'
+  if (!current.value.online) return '电脑离线'
+  return task.value ? states[task.value.state] : '已连接'
+})
+let controller: AbortController | undefined
+let timer: number | undefined
+let active = true
+
+function select(id: string) {
+  task.value = pending.value = undefined
+  question.value = pairCode.value = qr.value = ''
+  showQR.value = false
+  selected.value = id
+  void refresh()
+}
+
+async function refresh() {
+  if (!active) return
+  clearTimeout(timer)
+  controller?.abort()
+  controller = new AbortController()
+  const { signal } = controller
+  const id = selected.value
+  try {
+    const rows = await codex.devices(id, signal)
+    if (signal.aborted) return
+    devices.value = rows
+    error.value = ''
+    if (id && !current.value) {
+      keyring.delete(id)
+      ElMessage.info('这台电脑的连接已结束，或当前账号无法访问')
+    }
+    if (!current.value && (id || rows.length)) return select(rows[0]?.id ?? '')
+    if (current.value?.paired) pairCode.value = ''
+    const packet = current.value?.snapshot
+    const key = keyring.get(id)
+    if (packet && key) {
+      const view = await readTask(key, id, packet)
+      if (signal.aborted) return
+      task.value = view
+      if (pending.value && pending.value.id === view.receipt) {
+        if (view.note === '已补充到当前任务' && pending.value.text === question.value) question.value = ''
+        ElMessage.info(view.note)
+        pending.value = undefined
+      }
+    }
+  } catch {
+    if (!signal.aborted) {
+      task.value = undefined
+      error.value = '无法读取连接，请检查网络、登录状态或重新扫码。'
+    }
+  } finally {
+    if (!signal.aborted) {
+      if (pending.value && Date.now() > pending.value.until) {
+        pending.value = undefined
+        ElMessage.warning('电脑尚未确认，请先核对任务再操作')
+      }
+      if (devices.value.length && !document.hidden) timer = window.setTimeout(refresh, 2000)
+    }
+  }
+}
+function onVisible() { if (!document.hidden) void refresh() }
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisible)
+  void refresh()
+})
+onBeforeUnmount(() => {
+  active = false
+  controller?.abort()
+  clearTimeout(timer)
+  document.removeEventListener('visibilitychange', onVisible)
+  keyring.clear()
+})
+
+async function add() {
+  if (saving.value || !label.value.trim()) return
+  saving.value = true
+  try {
+    const key = secret()
+    const { id, ticket } = await codex.pair(label.value.trim())
+    if (!active) return
+    keyring.set(id, key)
+    select(id)
+    pairCode.value = location.origin + handoffs + id + '/agent/#' + ticket + '.' + key
+    label.value = ''
+    adding.value = false
+  } catch (err) {
+    showActionError(err)
+  } finally {
+    saving.value = false
+  }
+}
+
+async function copyPair() {
+  try {
+    await navigator.clipboard.writeText(pairCode.value)
+    ElMessage.success('配对码已复制，请只粘贴到自己的连接程序中')
+  } catch {
+    ElMessage.warning('请允许此站点写入剪贴板后再试')
+  }
+}
+
+async function displayQR() {
+  const id = selected.value
+  const key = keyring.get(id)
+  if (!key) return
+  try {
+    const { default: QRCode } = await import('qrcode')
+    const image = await QRCode.toDataURL(location.origin + '/codex#phase=' + id + '.' + key, { width: 276, margin: 4 })
+    if (active && id === selected.value) {
+      qr.value = image
+      showQR.value = true
+    }
+  } catch (err) {
+    showActionError(err)
+  }
+}
+
+async function act(kind: Action | 'disconnect') {
+  const id = selected.value
+  const revision = task.value?.revision
+  if (kind !== 'steer') {
+    const heading = { disconnect: '断开这台电脑', stop: '停止当前任务', decline: '拒绝本次请求' }[kind]
+    const hint = kind === 'disconnect' ? '手机将停止接收内容，电脑上的任务可以继续。' :
+      '这会影响电脑上正在处理的任务。'
+    if (!await ElMessageBox.confirm(hint, heading, {
+      type: 'warning', confirmButtonText: heading, cancelButtonText: '取消',
+    }).then(() => true, () => false)) return
+  }
+  if (saving.value || !active || id !== selected.value) return
+  saving.value = true
+  try {
+    if (kind === 'disconnect') {
+      await codex.disconnect(id)
+      keyring.delete(id)
+      if (selected.value === id) select('')
+      return
+    }
+    const key = keyring.get(id)
+    const text = kind === 'steer' ? question.value.trim() : ''
+    if (!key || !revision || revision !== task.value?.revision || pending.value || !current.value?.online || error.value) {
+      ElMessage.warning('电脑状态已变化，请重新核对')
+      return
+    }
+    const op = { id: crypto.randomUUID(), kind, revision, text }
+    const packet = await command(key, id, op)
+    if (active && id === selected.value) {
+      await codex.send(id, packet)
+      if (selected.value === id) pending.value = { id: op.id, until: Date.now() + 14000, text }
+    }
+  } catch (err) {
+    showActionError(err)
+  } finally {
+    saving.value = false
+    void refresh()
+  }
+}
+</script>
+
+<template>
+  <el-card shadow="never" :class="{ landing: incoming }">
+    <section aria-label="手机接续">
+      <div class="bar">
+        <el-icon class="mark"><Cellphone /></el-icon>
+        <h2>手机接续</h2>
+        <IconButton :icon="Refresh" label="刷新连接" @click="refresh" />
+        <el-button v-if="!incoming" :icon="Plus" :disabled="devices.length >= 4" @click="adding = true">连接电脑</el-button>
+      </div>
+      <el-alert v-if="error" type="warning" :title="error" :closable="false" />
+      <p v-else-if="!current">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
+      <template v-if="current">
+        <div class="bar narrow">
+          <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving" @change="select">
+            <el-option v-for="d in devices" :key="d.id" :value="d.id" :label="d.label" />
+          </el-select>
+          <el-tag :type="current.online && !error ? 'success' : 'info'" role="status">{{ status }}</el-tag>
+        </div>
+        <template v-if="pairCode">
+          <p>在电脑运行连接程序，按提示粘贴配对码。核对电脑上显示的本人账号和目录，确认后再发起任务。</p>
+          <el-button type="primary" :icon="CopyDocument" @click="copyPair">复制配对码</el-button>
+        </template>
+        <p v-else-if="!current.paired">请在生成配对码的电脑页面完成连接。</p>
+        <p v-else-if="!keyring.has(selected)">请用手机扫描连接电脑页面上的二维码，并登录本人账号。</p>
+        <p v-else-if="!current.online">等待电脑重新连接。超过一分钟未恢复，本次共享将结束。</p>
+        <p v-else-if="!task || task.state === 'waiting'">等待电脑发出第一条消息。请保持这次打开的 Codex 命令行运行。</p>
+        <template v-else>
+          <div class="thread" role="log" aria-label="当前任务">
+            <div v-if="task.question" class="bubble">{{ task.question }}</div>
+            <div class="answer">{{ task.answer || (task.state === 'running' ? '正在处理…' : '') }}</div>
+          </div>
+          <el-alert v-if="approval" type="warning" show-icon :closable="false"
+            :title="task.state === 'file' ? '电脑上有文件修改请求' : '电脑上有命令执行请求'"
+            description="请在电脑核对内容并批准。手机只能拒绝。" />
+          <el-alert v-else-if="task.state === 'attention'" type="warning" show-icon :closable="false"
+            title="Codex 需要你在电脑上确认或回答问题" />
+          <el-input v-else-if="task.state === 'running'" v-model="question" type="textarea" aria-label="补充要求"
+            :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="800" placeholder="给当前任务补充要求…" />
+          <div v-if="approval || task.state === 'attention' || task.state === 'running'" class="bar actions">
+            <el-button text type="danger" :disabled="!!pending || saving" @click="act('stop')">停止任务</el-button>
+            <span v-if="pending" role="status">等待电脑确认…</span>
+            <el-button v-else-if="approval" :disabled="saving" @click="act('decline')">拒绝请求</el-button>
+            <el-button v-else-if="task.state === 'running'" type="primary" :disabled="!question.trim() || saving" @click="act('steer')">发送补充</el-button>
+          </div>
+          <p v-else>显示最近一轮的文字节选。请在电脑上开始下一轮。</p>
+        </template>
+        <div class="bar actions">
+          <small>{{ current.paired ? '共享' : '配对码' }}至 {{ new Date(current.expires_at).toLocaleTimeString('zh-CN') }}</small>
+          <el-button v-if="!incoming && keyring.has(selected) && current.paired" type="primary" link @click="displayQR">手机扫码</el-button>
+          <el-button link type="danger" :disabled="saving" @click="act('disconnect')">断开</el-button>
+        </div>
+      </template>
+    </section>
+  </el-card>
+
+  <FormDialog v-model="adding" title="连接这台电脑" size="sm" confirm-text="生成配对码" :loading="saving"
+    :disabled="!label.trim()" @submit="add">
+    <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 需要已安装官方桌面版。</p>
+    <el-button tag="a" href="/phase-handoff.mjs" download="phase-handoff.mjs" :icon="Download">下载连接程序</el-button>
+    <p>在你信任的工作目录打开终端，输入 <code>node </code>，把下载的文件拖进终端后回车。等程序提示配对时，再生成两分钟有效的配对码。</p>
+    <el-form-item label="设备名称">
+      <el-input v-model="label" maxlength="32" placeholder="例如，实验室电脑" />
+    </el-form-item>
+    <p>仅接续本次命令行的第一条任务，最长 4 小时。请保留当前页面，刷新或关闭后需重新扫码。不要转发配对码或二维码。</p>
+  </FormDialog>
+  <FormDialog v-model="showQR" title="在手机上接续" size="sm" readonly>
+    <template #after>
+      <img class="qr" :src="qr" alt="使用本人手机扫码接续当前电脑" />
+      <p>请用本人手机浏览器扫码，登录同一个 Phase 账号。请勿截图或转发。</p>
+    </template>
+  </FormDialog>
+</template>
+
+<style scoped>
+.landing { order: -1; }
+.bar { display: flex; align-items: center; gap: 10px; }
+.bar .el-button { margin: 0; }
+h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; flex: 1; }
+.mark { color: var(--el-color-primary); font-size: var(--el-font-size-extra-large); }
+.narrow, .actions { margin-top: 16px; }
+.narrow .el-select { max-width: 260px; min-width: 0; }
+.actions { justify-content: space-between; flex-wrap: wrap; }
+small, .actions span, p { color: var(--lab-text-3); line-height: 1.6; }
+small { flex: 1; font-size: var(--el-font-size-small); }
+p { margin: 12px 0; }
+.thread { display: grid; gap: 14px; max-height: 42dvh; overflow: auto; margin: 20px 0; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble { justify-self: end; max-width: 90%; background: var(--lab-selected-bg); border-radius: var(--lab-radius-lg); padding: 10px 14px; }
+.answer:empty { display: none; }
+.qr { display: block; max-width: 100%; margin: auto; }
+@media (max-width: 520px) {
+  .mark { display: none; }
+  .bar { gap: 6px; }
+}
+</style>

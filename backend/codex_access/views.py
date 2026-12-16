@@ -109,7 +109,8 @@ class Overview(PerGroup):
                                             and grant.ticket_until > timezone.now())
             rows.append(row)
         return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
-                         "windows": windows_available()})
+                         "windows": windows_available(),
+                         "handoff": str(user.group_id) in settings.PHASE_CODEX_HANDOFF_GROUPS})
 
 
 def revoke(grant):

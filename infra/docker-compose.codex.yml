@@ -6,6 +6,7 @@ services:
       - ../run/codex:/app/var/codex:ro
     environment:
       PHASE_CODEX_GROUPS: ${PHASE_CODEX_GROUPS:?select groups for Codex}
+      PHASE_CODEX_HANDOFF_GROUPS: ${PHASE_CODEX_HANDOFF_GROUPS:-}
       PHASE_CODEX_MODELS: ${PHASE_CODEX_MODELS:?select models for Codex}
       PHASE_CODEX_ADMIN_KEY: ${PHASE_CODEX_ADMIN_KEY:?configure private gateway management}
       PHASE_CODEX_POOL: ${PHASE_CODEX_POOL:-}
