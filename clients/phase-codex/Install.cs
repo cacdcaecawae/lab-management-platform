@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using Table = System.Collections.Generic.IDictionary<string, object>;
@@ -45,6 +46,16 @@ namespace PhaseCodex
             return Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         }
 
+        static FileStream PrivateFile(string path)
+        {
+            // The original config can be more restricted than its directory.
+            var acl = new FileSecurity();
+            acl.SetAccessRuleProtection(true, false);
+            using (var user = WindowsIdentity.GetCurrent())
+                acl.AddAccessRule(new FileSystemAccessRule(user.User, FileSystemRights.FullControl, AccessControlType.Allow));
+            return new FileStream(path, FileMode.CreateNew, FileSystemRights.Write, FileShare.Read, 4096, FileOptions.None, acl);
+        }
+
         public void CheckReplace()
         {
             if (Before != null && After != null && Before.SequenceEqual(After)) return;
@@ -58,7 +69,7 @@ namespace PhaseCodex
                     FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
                 if (After != null)
                 {
-                    staged = new FileStream(TempPath(), FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+                    staged = PrivateFile(TempPath());
                     staged.Write(After, 0, After.Length);
                     staged.Flush(true);
                 }
@@ -96,7 +107,8 @@ namespace PhaseCodex
                     staged.Dispose();
                     staged = null;
                 }
-                else if (value != null) File.WriteAllBytes(temp, value);
+                else if (value != null)
+                    using (var output = PrivateFile(temp)) output.Write(value, 0, value.Length);
                 if (expected == null) { File.Move(temp, Path); return; }
                 var saved = temp + ".recovery";
                 if (value == null) File.Move(Path, saved);

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Text;
 using System.Windows.Forms;
 
@@ -110,6 +111,11 @@ namespace PhaseCodex
             Refused(() => Install.Apply(home, folder, binary, data, () => {
                 var appStage = Directory.GetFiles(folder, Install.ProgramName + ".*.tmp").Single();
                 var configStage = Directory.GetFiles(home, "config.toml.*.tmp").Single();
+                var acl = File.GetAccessControl(configStage);
+                var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
+                using (var user = WindowsIdentity.GetCurrent())
+                    Check(acl.AreAccessRulesProtected && rules.Count == 1 && rules[0].IdentityReference.Equals(user.User),
+                        "staged configuration is readable by another account");
                 using (var appData = new BinaryReader(File.Open(appStage, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
                 using (var text = new StreamReader(File.Open(configStage, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)))
                     staged = appData.ReadBytes((int)appData.BaseStream.Length).SequenceEqual(File.ReadAllBytes(binary)) &&
