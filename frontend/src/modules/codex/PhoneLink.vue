@@ -87,13 +87,15 @@ async function refresh() {
   if (!active) return
   clearTimeout(timer)
   controller?.abort()
-  controller = new AbortController()
-  const { signal } = controller
+  const request = new AbortController()
+  controller = request
+  const { signal } = request
+  const timeout = window.setTimeout(() => request.abort(), 8000)
   const id = selected.value
   try {
     const key = keyring.get(id)
-    const rows = await codex.devices(key ? id : '', task.value ? version : '', AbortSignal.any([signal, AbortSignal.timeout(8000)]))
-    if (signal.aborted) return
+    const rows = await codex.devices(key ? id : '', task.value ? version : '', signal)
+    if (signal.aborted || !Array.isArray(rows) || rows.some(row => !row?.id)) throw new Error('未收到完整设备列表')
     devices.value = rows
     error.value = ''
     if (id && !current.value) {
@@ -122,12 +124,14 @@ async function refresh() {
       }
     }
   } catch {
-    if (!signal.aborted) {
+    if (active && controller === request) {
       task.value = undefined
       error.value = '无法读取连接，请检查网络、登录状态或重新扫码。'
     }
   } finally {
-    if (!signal.aborted && devices.value.length && !document.hidden) timer = window.setTimeout(refresh, 2000)
+    clearTimeout(timeout)
+    if (active && controller === request && (devices.value.length || id) && !document.hidden)
+      timer = window.setTimeout(refresh, 2000)
   }
 }
 function onVisible() { if (!document.hidden) void refresh() }
@@ -315,7 +319,7 @@ async function act(kind: Action | 'disconnect') {
     <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 需要已安装官方桌面版。</p>
     <el-button tag="a" href="/phase-handoff.mjs" download="phase-handoff.mjs" :icon="Download">下载连接程序</el-button>
     <p>在你信任的工作目录打开终端，输入 <code>node </code>，把下载的文件拖进终端后回车。等程序提示配对时，再生成两分钟有效的配对码。</p>
-    <el-form-item label="设备名称">
+    <el-form-item label="设备名称" required>
       <el-input v-model="label" maxlength="32" placeholder="例如，实验室电脑" />
     </el-form-item>
     <p>仅接续本次命令行的第一条任务，最长 4 小时。请保留当前页面，刷新或关闭后需重新扫码。不要转发配对码或二维码。</p>
