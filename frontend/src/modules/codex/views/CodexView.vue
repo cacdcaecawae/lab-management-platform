@@ -83,7 +83,7 @@ async function save() {
   busy.value = true
   try {
     const recover = member.value.missing && limit.value > 0
-    if (!limit.value && member.value.monthly_tokens > 0 && !await ElMessageBox.confirm(
+    if (!limit.value && !await ElMessageBox.confirm(
       `暂停后，${member.value.name} 的密钥和未激活的配置包都会失效。重新开通后需要重新配置。`,
       '暂停本地 Codex', { type: 'warning', confirmButtonText: '暂停', cancelButtonText: '取消' },
     ).then(() => true, () => false)) return
@@ -200,7 +200,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
               <el-button v-if="own.issued" text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
             </div>
             <p v-if="own.setup_pending" role="status">
-              请在下载后 5 分钟内解压并运行 PhaseCodex.exe。激活码只能用一次，勿转发安装包。完成后点「刷新用量」。
+              助手仅支持 Windows 原生代理，WSL 请使用手动配置。请在下载后 5 分钟内解压并运行 PhaseCodex.exe。激活码只能用一次，勿转发安装包。完成后点「刷新用量」。
               <el-button link type="danger" :disabled="busy" @click="cancelSetup">作废配置包</el-button>
             </p>
           </section>
@@ -226,7 +226,7 @@ model = "{{ models[0] }}"</pre>
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">
           <el-table-column prop="name" label="成员" min-width="104" />
-          <el-table-column label="本地使用" min-width="120">
+          <el-table-column label="状态" min-width="120">
             <template #default="{ row }">
               <el-tag class="status-tag" :type="tone(row as Grant)" disable-transitions>{{ status(row as Grant) }}</el-tag>
             </template>
