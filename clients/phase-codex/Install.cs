@@ -114,7 +114,11 @@ namespace PhaseCodex
                     staged = null;
                 }
                 else if (value != null)
-                    using (var output = PrivateFile(temp)) output.Write(value, 0, value.Length);
+                    using (var output = PrivateFile(temp))
+                    {
+                        output.Write(value, 0, value.Length);
+                        output.Flush(true);
+                    }
                 if (expected == null) { File.Move(temp, Path); return; }
                 var saved = temp + ".recovery";
                 if (value == null) File.Move(Path, saved);
@@ -239,6 +243,9 @@ namespace PhaseCodex
                     if (file.Length > 4 * 1024 * 1024)
                         throw new InvalidDataException("其他 Codex 配置超过 4 MiB，请手动配置。未激活。");
                     var config = Parse(parser ?? EmbeddedParser(), reader.ReadToEnd());
+                    if (Path.GetFileName(path) == "requirements.toml" &&
+                        config.ContainsKey("model_provider") && !Matches(config, "model_provider", "phase"))
+                        throw new InvalidDataException("系统要求使用其他模型提供商。请联系管理员核对，未激活。");
                     if (Section(config, "model_providers").ContainsKey("phase") ||
                         Section(config, "profiles").ContainsKey("phase"))
                         throw new InvalidDataException("其他 Codex 配置已有同名设置，请核对 " + Path.GetFileName(path) + "。未激活。");

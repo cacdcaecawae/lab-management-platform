@@ -15,6 +15,7 @@
 - 检查来源、签名并验证最终的 `PhaseCodex.exe`。只将这一个文件放到部署目录的 `run/codex/`。助手不会自行更新。测试程序、预置密钥、激活码和站点配置都不随二进制分发。
 - 站点按当前成员生成 ZIP，包含助手和 `setup.json`。配置只包含站点根地址、一次性激活码及过期时间。助手只向原站的 `POST /api/codex/activate/` 提交 Bearer 激活码，不跟随重定向。先用测试数据检查当前 Windows 用户的 DPAPI 加解密，收到 201 后再用它保护个人密钥。能以同一 Windows 身份运行的程序仍可能访问它。
 - 使用 [Codex 官方网关配置](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway) 的提供商认证命令。网关按完整的供应商和模型名限制调用，客户端使用斜杠后的内置模型名。只配置实际可用、客户端列出且网关能按原名正确路由的模型。自定义别名需要另备官方格式的模型目录，当前助手不提供目录。
+- 若本机 `%ProgramData%\OpenAI\Codex\requirements.toml` 要求其他提供商，助手在激活前停止。组织通过云端下发的限制需另向管理员确认。首次使用前请核对当前提供商确实为 Phase。
 - 程序只读检查 `%ProgramData%\OpenAI\Codex\config.toml` 和用户命名配置 `~/.codex/*.config.toml` 中的同名提供商，再用 UTF-8 读取默认的 `%USERPROFILE%\.codex\config.toml`，追加带标记的提供商。另写 `phase.config.toml`。若有 `profile = "phase"` 或 `[profiles.phase]`，参照上面的官方说明迁移旧配置。检测到同名配置、手改的配置段、文件冲突或站点变化时停止。先在目标目录写好程序和合并后的配置，再激活并保存返回的模型和密钥。网络中断或激活成功后写盘失败，应到网站核对密钥状态，必要时撤销后重新下载。激活和本地写盘无法组成同一个事务。
 
 使用 Windows EFS 加密的文件请保留加密并手动配置。助手检测到加密属性后会在创建临时副本和激活前停止。

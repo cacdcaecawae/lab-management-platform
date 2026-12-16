@@ -27,8 +27,10 @@ namespace PhaseCodex
                 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                     "Phase", "Codex");
                 Application.Run(Dialog(data, () => {
-                    Install.CheckOtherConfig(Path.Combine(Environment.GetFolderPath(
-                        Environment.SpecialFolder.CommonApplicationData), "OpenAI", "Codex", "config.toml"));
+                    var system = Path.Combine(Environment.GetFolderPath(
+                        Environment.SpecialFolder.CommonApplicationData), "OpenAI", "Codex");
+                    Install.CheckOtherConfig(Path.Combine(system, "requirements.toml"));
+                    Install.CheckOtherConfig(Path.Combine(system, "config.toml"));
                     return Install.Apply(home, folder, Application.ExecutablePath, data, data.Redeem);
                 }));
                 return 0;

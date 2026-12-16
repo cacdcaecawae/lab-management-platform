@@ -72,6 +72,11 @@ namespace PhaseCodex
             }
             File.WriteAllText(system, "[model_providers.personal]");
             Install.CheckOtherConfig(system);
+            var requirements = Path.Combine(root, "requirements.toml");
+            File.WriteAllText(requirements, "model_provider = 'openai'");
+            Refused(() => Install.CheckOtherConfig(requirements));
+            File.WriteAllText(requirements, "model_provider = 'phase'");
+            Install.CheckOtherConfig(requirements);
             var work = Path.Combine(home, "work.config.toml");
             File.WriteAllText(work, "[model_providers.phase]\nenv_key='WORK'");
             Refused(install);
