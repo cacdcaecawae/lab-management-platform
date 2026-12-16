@@ -36,7 +36,7 @@ export interface Overview {
 }
 export type Chat = { id: number; title: string; updated_at: string }
 export type Source = { title: string; url: string }
-export type State = 'running' | 'done' | 'failed' | 'interrupted'
+export type State = 'running' | 'stopping' | 'done' | 'failed' | 'interrupted'
 export type Turn = {
   id: number
   model: string
@@ -80,6 +80,7 @@ export const assistant = {
     return api.post<Attachment>(base + 'files/', form)
   },
   discard: (id: number) => api.delete(fileUrl(id)),
+  stop: (id: number) => api.post<{ stopped: boolean }>(base + 'turns/' + id + '/stop/', {}),
   text: (id: number) => api.get<{ text: string }>(fileUrl(id), { text: 1 }),
   async send(body: Question, signal: AbortSignal, receive: (part: Frame) => void) {
     const result = await checkedFetch(base + 'send/', {

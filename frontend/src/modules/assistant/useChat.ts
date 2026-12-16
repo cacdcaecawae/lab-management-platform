@@ -1,5 +1,6 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
@@ -21,6 +22,8 @@ export function useChat(scroll: (force?: boolean) => void) {
   const loadError = ref(false)
   const busy = ref(false)
   const generating = ref(false)
+  const runningId = ref<number>()
+  const stopping = ref(false)
   const sendingFiles = ref('')
   const failed = ref<string[]>([])
   const historyOpen = ref(false)
@@ -39,6 +42,7 @@ export function useChat(scroll: (force?: boolean) => void) {
   const canSend = computed(() => ready.value && !locked.value && !!model.value && !failed.value.length && !!prompt.value.trim())
   let active = true
   let controller: AbortController | undefined
+  let unconfirmed: { fingerprint: string; id: string } | undefined
   useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!sendingFiles.value || generating.value)
 
   async function refresh() {
@@ -80,6 +84,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     try {
       const data = chat && await assistant.open(chat.id)
       current.value = chat
+      unconfirmed = undefined
       turns.value = data?.turns ?? []
       historyOpen.value = false
       prompt.value = ''
@@ -149,7 +154,9 @@ export function useChat(scroll: (force?: boolean) => void) {
     if (locked.value) return
     busy.value = true
     try {
-      await assistant.discard(file.id)
+      await assistant.discard(file.id).catch(e => {
+        if (!(e instanceof ApiError && e.status === 404)) throw e
+      })
       files.value = files.value.filter(f => f.id !== file.id)
       if (overview.value) overview.value.drafts = overview.value.drafts.filter(f => f.id !== file.id)
       if (preview.value?.id === file.id) preview.value = undefined
@@ -170,17 +177,36 @@ export function useChat(scroll: (force?: boolean) => void) {
     historyOpen.value = false
   }
 
+  async function stop() {
+    if (stopping.value || runningId.value === undefined) return
+    const request = controller
+    stopping.value = true
+    try {
+      const { stopped } = await assistant.stop(runningId.value)
+      if (stopped) request?.abort()
+    } catch (e) {
+      if (active) showActionError(e)
+    } finally {
+      stopping.value = false
+    }
+  }
+
   async function send() {
     if (!canSend.value) return
     generating.value = true
     controller = new AbortController()
     let received: Turn | undefined
     try {
-      await assistant.send({
-        question: prompt.value.trim(), request_id: requestId(), conversation_id: current.value?.id,
+      const draft = {
+        question: prompt.value.trim(), conversation_id: current.value?.id,
         files: files.value.map(f => f.id), model: model.value, effort: effort.value,
-      }, controller.signal, event => {
+      }
+      const fingerprint = JSON.stringify(draft)
+      if (unconfirmed?.fingerprint !== fingerprint) unconfirmed = { fingerprint, id: requestId() }
+      await assistant.send({ ...draft, request_id: unconfirmed.id }, controller.signal, event => {
         if ('conversation' in event) {
+          unconfirmed = undefined
+          runningId.value = event.turn.id
           current.value = event.conversation
           chats.value = [event.conversation, ...chats.value.filter(c => c.id !== event.conversation.id)]
           turns.value.push(event.turn)
@@ -193,6 +219,7 @@ export function useChat(scroll: (force?: boolean) => void) {
           received.answer += event.delta
           scroll()
         } else if (received && 'state' in event) {
+          runningId.value = undefined
           received.state = event.state
           received.sources = event.sources
           if (event.error) ElMessage.warning(event.error)
@@ -203,6 +230,7 @@ export function useChat(scroll: (force?: boolean) => void) {
       if (received) received.state = 'interrupted'
       if (active && !controller.signal.aborted) showActionError(e)
     } finally {
+      runningId.value = undefined
       controller = undefined
       if (active) await refresh()
       generating.value = false
@@ -219,6 +247,6 @@ export function useChat(scroll: (force?: boolean) => void) {
   return {
     overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
     historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-    upload, files, discard, restore, preview, send, stop: () => controller?.abort(),
+    upload, files, discard, restore, preview, send, stop, runningId, stopping,
   }
 }

@@ -85,7 +85,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', key))
   background: var(--lab-bg-card);
 }
 .controls { display: flex; align-items: center; gap: 4px; padding: 12px; }
-.controls strong { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.controls strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .sheet { flex: 1; overflow: auto; padding: 12px; background: var(--lab-bg); }
 img, pre { display: block; margin: auto; box-shadow: var(--lab-shadow-card); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--lab-bg-card); padding: 16px; }

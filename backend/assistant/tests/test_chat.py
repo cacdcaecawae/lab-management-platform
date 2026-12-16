@@ -65,6 +65,8 @@ def provider(monkeypatch, settings):
             "output": [{"type": "message", "content": [{"annotations": [
                 {"type": "url_citation", "url": "https://example.org/paper", "title": "来源"},
                 {"type": "url_citation", "url": "javascript:noop()"},
+                {"type": "url_citation", "url": "https://[bad/"},
+                {"type": "url_citation", "url": "https://example.org:bad/"},
             ]}]}],
         }
         stream = BytesIO(b": keepalive\n\n" + event("response.output_text.delta", delta="# 对比\n")
@@ -325,3 +327,67 @@ def test_preview_error_and_draft_ownership(api, grant, student_a, settings, monk
     assert client.get(BASE + "overview/").data["drafts"][0]["id"] == draft
     assert client.delete(f"{BASE}files/{draft}/").status_code == 204
     assert not Usage.objects.exists()
+
+
+def test_only_owner_can_stop_even_when_next_event_is_completion(api, grant, student_a, student_b, advisor,
+                                                                other_advisor, provider):
+    client = api(student_a)
+    result = client.post(BASE + "send/", prompt(), format="json")
+    stream = iter(result.streaming_content)
+    first = json.loads(next(stream))
+    path = f"{BASE}turns/{first['turn']['id']}/stop/"
+    for other in [student_b, advisor, other_advisor]:
+        assert api(other).post(path).status_code == 404
+    assert json.loads(next(stream))["delta"]
+    assert json.loads(next(stream))["delta"]
+    assert client.post(path).data["stopped"]
+    assert client.post(path).data["stopped"]
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 409
+    assert client.delete(f"{BASE}conversations/{first['conversation']['id']}/").status_code == 409
+    assert json.loads(next(stream))["state"] == "interrupted"
+    row = Usage.objects.get()
+    assert row.state == "interrupted" and row.input_tokens == 103
+    assert row.turn.answer.startswith("# 对比") and row.turn.sources == []
+    assert not client.post(path).data["stopped"]
+
+
+def test_stop_before_upstream_call_and_late_stop(api, grant, student_a, provider):
+    client = api(student_a)
+    stream = iter(client.post(BASE + "send/", prompt(), format="json").streaming_content)
+    turn = json.loads(next(stream))["turn"]["id"]
+    assert client.post(f"{BASE}turns/{turn}/stop/").data["stopped"]
+    assert json.loads(next(stream))["state"] == "interrupted" and not provider
+    first = consume(client.post(BASE + "send/", prompt(), format="json"))[0]
+    assert not client.post(f"{BASE}turns/{first['turn']['id']}/stop/").data["stopped"]
+    assert Usage.objects.filter(state="done").count() == 1
+
+
+def test_word_preserves_indentation_inside_fenced_blocks(api, grant, student_a, provider):
+    client = api(student_a)
+    consume(client.post(BASE + "send/", prompt(), format="json"))
+    turn = Usage.objects.get().turn
+    turn.answer = "## 说明\n```py\n# 注释\nif True:\n    pass\n\n|原文|\n```\n- 结束"
+    result = documents.word_file(turn)
+    doc = Document(BytesIO(b"".join(result.streaming_content)))
+    assert [p.text for p in doc.paragraphs[1:-2]] == ["说明", "# 注释", "if True:", "    pass", "", "|原文|", "结束"]
+    assert doc.paragraphs[-2].text == "参考来源" and doc.paragraphs[-1].text.endswith("example.org/paper")
+    assert not doc.tables and doc.paragraphs[2].style.name == "Normal"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_preview_slot_returns_busy_without_calling_converter(api, grant, student_a, monkeypatch):
+    monkeypatch.setattr(documents, "render", lambda *_: pytest.fail("unexpected conversion"))
+
+    def upload():
+        try:
+            return api(student_a).post(BASE + "files/", {"file": SimpleUploadedFile("file.docx", b"test")}).status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with documents.preview_slot():
+            assert pool.submit(upload).result(timeout=10) == 429
+        for _ in range(12):
+            text_upload(api(student_a))
+        assert pool.submit(upload).result(timeout=10) == 400
+    assert not Attachment.objects.filter(name="file.docx").exists()

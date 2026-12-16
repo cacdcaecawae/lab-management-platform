@@ -86,9 +86,10 @@
 | GET / DELETE | `files/{id}/` | 取原件或加 `?text=1` 取 `{text}`。仅未发附件能单独删除 |
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
 | GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
+| POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额 |
 | POST | `send/` | `{request_id, conversation_id?, model, effort?, question, files?}`。请求编号用 UUID，模型须在白名单。深度为空串或 low / medium / high。问题至多 12000 字，至多 3 份未发附件，共 80000 字，每条会话最多 100 轮 |
 
-成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，结束后为 done / interrupted / failed。连接丢失应从历史核对，避免重复扣次。相同编号或本人并发返回 409，超额或站点忙返回 429，模型未配置返回 503。
+成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，收到停止请求为 stopping，结束后为 done / interrupted / failed。连接丢失应从历史核对。首帧未确认时，重发未改动的草稿沿用原请求编号。相同编号或本人并发返回 409，超额、站点忙或文档预览正忙返回 429，模型未配置返回 503。
 
 `usage` 为空或 `{requests, completed, unmetered, input_tokens, cached_tokens, output_tokens}`。次数包括已受理但失败或中断的请求。缓存已包含在输入中。缺少输入或输出统计的次数计入 unmetered，合计只加已知值。
 

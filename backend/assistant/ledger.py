@@ -29,7 +29,7 @@ def summary(access, month):
 
 
 def expire_running():
-    Usage.objects.filter(state=Usage.State.RUNNING, created_at__lt=timezone.now() - timedelta(minutes=5)).update(
+    Usage.objects.filter(state__in=Usage.ACTIVE, created_at__lt=timezone.now() - timedelta(minutes=5)).update(
         state=Usage.State.INTERRUPTED
     )
 
@@ -77,7 +77,7 @@ def reserve(user, prompt):
     if prompt["model"] not in settings.PHASE_AI_MODELS:
         raise ValidationError({"model": "请选择允许使用的模型"})
     expire_running()
-    running = Usage.objects.filter(state=Usage.State.RUNNING)
+    running = Usage.objects.filter(state__in=Usage.ACTIVE)
     if Usage.objects.filter(access=access, request_id=prompt["request_id"]).exists():
         raise Conflict("这条消息已经发送，请打开历史对话查看")
     if running.filter(access=access).exists():
@@ -110,7 +110,12 @@ def reserve(user, prompt):
 
 @transaction.atomic
 def settle(turn, state, usage):
-    updated = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING).update(state=state, **usage)
-    if updated:
-        turn.save(update_fields=["answer", "sources"])
-    return updated
+    row = Usage.objects.select_for_update().get(pk=turn.usage_id)
+    if row.state not in Usage.ACTIVE:
+        return row.state
+    if row.state == Usage.State.STOPPING:
+        state = Usage.State.INTERRUPTED
+        turn.sources = []
+    Usage.objects.filter(pk=row.pk).update(state=state, **usage)
+    turn.save(update_fields=["answer", "sources"])
+    return state

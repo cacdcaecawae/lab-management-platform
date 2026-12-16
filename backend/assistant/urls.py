@@ -9,6 +9,7 @@ urlpatterns = [
     path("conversations/", views.History.as_view()),
     path("conversations/<int:pk>/", views.ConversationDetail.as_view()),
     path("send/", views.Send.as_view()),
+    path("turns/<int:pk>/stop/", views.Stop.as_view()),
     path("files/", views.Upload.as_view()),
     path("files/<int:pk>/", views.FileDetail.as_view()),
     path("files/<int:pk>/pages/<int:page>/", views.FileDetail.as_view(http_method_names=["get", "head"])),

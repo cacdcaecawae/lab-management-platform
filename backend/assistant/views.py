@@ -1,4 +1,5 @@
 import json
+import time
 from datetime import datetime
 
 from django.conf import settings
@@ -127,9 +128,9 @@ class ConversationDetail(PrivateView):
 
     @transaction.atomic
     def delete(self, request, pk):
-        obj = get_object_or_404(conversations(request.user).select_for_update(), pk=pk)
         ledger.expire_running()
-        if obj.turns.filter(usage__state=Usage.State.RUNNING).exists():
+        obj = get_object_or_404(conversations(request.user).select_for_update(), pk=pk)
+        if obj.turns.filter(usage__state__in=Usage.ACTIVE).exists():
             raise Conflict("回答正在生成，请稍后再删除")
         obj.delete()
         return Response(status=204)
@@ -143,8 +144,15 @@ def stream(turn):
     state, usage, error = Usage.State.INTERRUPTED, {}, "生成已中断"
     try:
         yield line(conversation=ConversationInfo(turn.conversation).data, turn=TurnInfo(turn).data)
-        for event in gateway.generate(turn):
+        running = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING)
+        next_check = time.monotonic() + 0.5
+        events = gateway.generate(turn) if running.exists() else ()
+        for event in events:
             if "delta" in event:
+                if time.monotonic() >= next_check:
+                    if not running.exists():
+                        break
+                    next_check = time.monotonic() + 0.5
                 if len(turn.answer) + len(event["delta"]) > 100000:
                     error = "回答太长，已暂停"
                     break
@@ -159,8 +167,17 @@ def stream(turn):
                 state, error, turn.sources = Usage.State.DONE, "", event["sources"]
             break
     finally:
-        ledger.settle(turn, state, usage)
+        final = ledger.settle(turn, state, usage)
+        if final != state:
+            state, error = final, "生成已中断"
     yield line(state=state, error=error, sources=turn.sources)
+
+
+class Stop(PrivateView):
+    def post(self, request, pk):
+        turn = get_object_or_404(Turn.objects.filter(conversation__in=conversations(request.user)), pk=pk)
+        updated = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING).update(state=Usage.State.STOPPING)
+        return Response({"stopped": bool(updated) or turn.usage.state == Usage.State.STOPPING})
 
 
 class GatewayUnavailable(APIException):

@@ -109,16 +109,24 @@ def events(response):
 
 def sources(response):
     refs = {}
-    for item in response.get("output", []):
+    def objects(data):
+        return (row for row in data if isinstance(row, dict)) if isinstance(data, list) else ()
+
+    for item in objects(response.get("output")):
         if item.get("type") != "message":
             continue
-        for part in item.get("content", []):
-            for ref in part.get("annotations", []):
+        for part in objects(item.get("content")):
+            for ref in objects(part.get("annotations")):
                 url = ref.get("url", "")
                 if (ref.get("type") == "url_citation" and isinstance(url, str) and len(url) <= 2048
                         and url == clean_text(url) and not any(c.isspace() for c in url)):
-                    parsed = urlsplit(url)
-                    if parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None:
+                    try:
+                        parsed = urlsplit(url)
+                        port = parsed.port
+                    except ValueError:
+                        continue
+                    if (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None
+                            and port != 0 and "\\" not in parsed.netloc):
                         refs[url] = clean_text(str(ref.get("title") or parsed.hostname))[:180]
     return [{"url": url, "title": title} for url, title in list(refs.items())[:16]]
 

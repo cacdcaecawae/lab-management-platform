@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import { ApiError } from '@/api/client'
 import { assistant, type Attachment, type Question } from './api'
 import AnswerText from './AnswerText.vue'
 import { useChat } from './useChat'
@@ -77,5 +78,47 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   expect(send.mock.calls[0]![0]).toMatchObject({ files: [7], question: '问题' })
   expect(chat.prompt.value).toBe('问题')
   expect(chat.files.value).toEqual([file])
+  await chat.send()
+  expect(send.mock.calls[1]![0].request_id).toBe(send.mock.calls[0]![0].request_id)
+  vi.spyOn(assistant, 'discard').mockRejectedValue(new ApiError(404, { code: 'not_found', message: '已删除' }))
+  chat.preview.value = file
+  await chat.discard(file)
+  expect(chat.preview.value).toBeUndefined()
+  expect(chat.files.value).toHaveLength(0)
+  expect(chat.prompt.value).toBe('问题')
+  await chat.send()
+  expect(send.mock.calls[2]![0].request_id).not.toBe(send.mock.calls[1]![0].request_id)
+  wrapper.unmount()
+})
+
+it('confirms cancellation with Phase before aborting the stream', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  let signal!: AbortSignal
+  vi.spyOn(assistant, 'send').mockImplementation((_draft, request, receive) => new Promise((_, reject) => {
+    signal = request
+    receive({
+      conversation: { id: 1, title: '测试', updated_at: '' },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+    })
+    signal.addEventListener('abort', () => reject(new Error('stopped')))
+  }))
+  const stop = vi.spyOn(assistant, 'stop').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ stopped: true })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({
+    setup() { chat = useChat(vi.fn()); return () => null },
+  }, { global: { plugins: [createPinia()] } })
+  await flushPromises()
+  chat.prompt.value = '问题'
+  const sent = chat.send()
+  await chat.stop()
+  expect(signal.aborted).toBe(false)
+  await chat.stop()
+  await sent
+  expect(stop).toHaveBeenCalledWith(5)
+  expect(signal.aborted).toBe(true)
+  expect(chat.turns.value[0]?.state).toBe('interrupted')
   wrapper.unmount()
 })

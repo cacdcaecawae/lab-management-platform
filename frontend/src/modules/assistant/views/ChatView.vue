@@ -27,7 +27,7 @@ const depths: Record<string, string> = { '': '默认', low: '轻量', medium: '�
 const {
   overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
   historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
-  upload, files, discard, restore, preview, send, stop,
+  upload, files, discard, restore, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
 const usage = computed(() => overview.value?.usage)
@@ -128,7 +128,8 @@ function suggest(text: string) {
             <div class="question">{{ turn.question }}</div>
             <div class="who"><img :src="phase" alt="" />{{ turn.model }}</div>
             <AnswerText v-if="turn.answer" :text="turn.answer" />
-            <div v-if="turn.state === 'running'" class="muted" role="status">
+            <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
+              <span v-if="turn.state === 'stopping'">正在停止…</span>
               <span v-if="generating">正在生成…</span>
               <el-button v-else @click="open(current)">刷新回答</el-button>
             </div>
@@ -147,6 +148,10 @@ function suggest(text: string) {
             </div>
           </article>
         </div>
+      </div>
+      <div v-if="turns.length && overview && !ready" class="editor-wrap" role="status">
+        {{ overview.configured ? '使用权限已暂停，未发送的内容仍保留在本页。' : '模型服务尚未配置。' }}
+        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
       </div>
       <div v-if="ready" class="editor-wrap">
         <div class="editor" @paste="paste">
@@ -174,7 +179,7 @@ function suggest(text: string) {
               </template>
             </el-dropdown>
             <span class="grow" />
-            <el-button v-if="generating" @click="stop">停止</el-button>
+            <el-button v-if="generating" :disabled="!runningId" :loading="stopping" @click="stop">停止</el-button>
             <el-button v-else type="primary" :disabled="!canSend" @click="send">发送<el-icon class="send-icon"><ArrowUp /></el-icon></el-button>
           </div>
         </div>

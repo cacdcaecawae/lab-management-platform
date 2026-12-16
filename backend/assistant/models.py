@@ -23,9 +23,12 @@ class Usage(models.Model):
 
     class State(models.TextChoices):
         RUNNING = "running"
+        STOPPING = "stopping"
         DONE = "done"
         INTERRUPTED = "interrupted"
         FAILED = "failed"
+
+    ACTIVE = (State.RUNNING, State.STOPPING)
 
     access = models.ForeignKey(Access, on_delete=models.PROTECT)
     request_id = models.UUIDField()

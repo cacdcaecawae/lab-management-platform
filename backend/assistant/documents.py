@@ -1,17 +1,18 @@
 import re
 import zipfile
+from contextlib import contextmanager
 from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import connection, transaction
 from django.http import FileResponse, HttpResponse
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
-from rest_framework.exceptions import APIException, NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 
 from core.files import checked_upload, open_stored
 
@@ -30,6 +31,19 @@ class PreviewUnavailable(APIException):
     status_code = 503
     default_code = "preview_unavailable"
     default_detail = "文档预览暂时不可用，请稍后再试或上传纯文本"
+
+
+@contextmanager
+def preview_slot():
+    # One renderer for all Gunicorn workers. Never queue their request threads for conversion.
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(718503, 2)")
+        if not cursor.fetchone()[0]:
+            raise Throttled(detail="正在处理另一份文档，请稍后再上传")
+        try:
+            yield
+        finally:
+            cursor.execute("SELECT pg_advisory_unlock(718503, 2)")
 
 
 def render(data, ext):
@@ -57,7 +71,13 @@ def render(data, ext):
         raise PreviewUnavailable() from None
 
 
+def check_drafts(access):
+    if not access.enabled or access.attachment_set.filter(turn=None, created_at__gte=draft_since()).count() >= 12:
+        raise ValidationError({"file": "请确认已开通并清理未发送的附件"})
+
+
 def upload(request, access):
+    check_drafts(access)
     uploaded, name = checked_upload(request, max_size=8 * MB, types=PAPERS | TEXT | set(IMAGES))
     if len(name) > 255 or "\x00" in name:
         raise ValidationError({"file": "文件名无效"})
@@ -66,7 +86,8 @@ def upload(request, access):
     file = Attachment(access=access, name=name, size=len(data))
     text, bundle = "", None
     if ext in PAPERS:
-        bundle, file.pages, text = render(data, ext)
+        with preview_slot():
+            bundle, file.pages, text = render(data, ext)
     elif ext in TEXT:
         try:
             text = data.decode("utf-8-sig").strip()
@@ -81,8 +102,7 @@ def upload(request, access):
     # Bound pending drafts even when the user closes the browser without sending.
     with transaction.atomic():
         grant = Access.objects.select_for_update().get(pk=access.pk)
-        if not grant.enabled or grant.attachment_set.filter(turn=None, created_at__gte=draft_since()).count() >= 12:
-            raise ValidationError({"file": "请确认已开通并清理未发送的附件"})
+        check_drafts(grant)
         try:
             file.original.save(name, ContentFile(data), save=False)
             if bundle:
@@ -121,8 +141,22 @@ def word_file(turn):
     doc.styles["Normal"].font.size = Pt(11)
     doc.add_heading(clean_text(turn.conversation.title), 0)
     table = None
+    fence = ""
     for line in turn.answer.splitlines():
-        line = clean_text(line).strip()
+        line = clean_text(line)
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().strip(fence[0]):
+                fence = ""
+            else:
+                code = doc.add_paragraph()
+                code.paragraph_format.space_after = Pt(0)
+                code.add_run(line).font.name = "Consolas"
+            continue
+        line = line.strip()
+        if marker := re.match(r"^(`{3,}|~{3,})", line):
+            fence = marker[1]
+            table = None
+            continue
         if not line:
             table = None
             continue
