@@ -6,6 +6,13 @@ source "$(dirname "$0")/env.sh"
 check_state_path
 lock_run
 
+mark_complete() {
+  local temp
+  temp=$(mktemp "$STATE/.marker.XXXXXXXX")
+  echo "$VERIFY_RUN" >"$temp"
+  mv -T -- "$temp" "$1"
+}
+
 remove_files() {
   [[ $(cat "$STATE.finished") == "$1" ]] || exit 1
   [[ ! -f "$STATE/run" || $(cat "$STATE/run") == "$1" ]] || exit 1
@@ -46,12 +53,12 @@ else
   for port in "$BACKEND_PORT" "$VITE_PORT" "$CHROME_PORT"; do
     [[ -z $(port_owner "$port") ]] || { echo "Port $port still occupied. Keeping database." >&2; exit 1; }
   done
-  echo "$VERIFY_RUN" >"$STATE/released"
+  mark_complete "$STATE/released"
 fi
 if [[ -f "$STATE/database.json" ]]; then
   verify_database drop >/dev/null
   echo "dropped database $POSTGRES_DB"
 fi
 [[ $(cat "$STATE/run") == "$VERIFY_RUN" ]] || exit 1
-echo "$VERIFY_RUN" >"$STATE.finished"
+mark_complete "$STATE.finished"
 remove_files "$VERIFY_RUN"

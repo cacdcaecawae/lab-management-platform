@@ -4,6 +4,7 @@
 # Example: query.sh 'from datasets.models import DataFile; print(list(DataFile.objects.values_list("name", "sha256")))'
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
+check_state_path
 load_run
 verify_database check >/dev/null
 dj "$1"

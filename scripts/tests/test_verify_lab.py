@@ -56,6 +56,14 @@ class CleanupTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(b"resolves outside", result.stderr)
                 self.assertEqual(list(target.iterdir()), [])
+                (target / "verify").mkdir()
+                (target / "verify/run").write_text(RUN + "\n", newline="\n")
+                for name in ("query.sh", "doctor.sh"):
+                    shutil.copy(SCRIPT.parent / name, scripts)
+                    result = subprocess.run([bash, name], cwd=scripts, env=dict(os.environ, PYTHON=sys.executable),
+                                            capture_output=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(b"resolves outside", result.stderr)
             finally:
                 link.rmdir()
 
@@ -90,6 +98,21 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(retry.returncode, 0, retry.stderr)
             self.assertFalse(state.exists())
             self.assertFalse(state.with_suffix(".finished").exists())
+
+            # An interrupted publication must not leave an empty marker that prevents retry.
+            with (scripts / "env.sh").open("a", newline="\n") as env:
+                env.write("\nreserve_ports() { :; }\nport_owner() { :; }\n"
+                          "if [[ -n ${BLOCK_RENAME:-} ]]; then mv() { return 1; }; fi\n")
+            state.mkdir()
+            (state / "run").write_text(RUN + "\n", newline="\n")
+            interrupted = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True,
+                                         env=dict(os.environ, BLOCK_RENAME="1"))
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertTrue((state / "run").exists())
+            self.assertFalse((state / "released").exists())
+            retry = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertFalse(state.exists())
 
             # Another checkout owns the ports after this run failed during preparation.
             with (scripts / "env.sh").open("a", newline="\n") as env:

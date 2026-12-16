@@ -3,6 +3,7 @@
 # Usage: .claude/skills/verify-lab/scripts/doctor.sh
 set -uo pipefail
 source "$(dirname "$0")/env.sh"
+check_state_path || exit 1
 load_run || exit 1
 verify_database check >/dev/null || exit 1
 fail=0
