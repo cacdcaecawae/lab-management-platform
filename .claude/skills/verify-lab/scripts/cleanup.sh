@@ -3,9 +3,23 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 lock_run
+[[ $# == 1 && $1 =~ ^[0-9a-f]{16}$ ]] || { echo "Expected this launch's run id. Nothing changed." >&2; exit 1; }
+[[ ! -L "$STATE" && ! -L "$STATE.finished" ]] || exit 1
+[[ ! -e "$STATE" || "$(cd "$STATE" && pwd -P)" == "$(cd "$REPO" && pwd -P)/backend/var/verify" ]] || exit 1
+
+remove_files() {
+  [[ $(cat "$STATE.finished") == "$1" ]] || exit 1
+  [[ ! -f "$STATE/run" || $(cat "$STATE/run") == "$1" ]] || exit 1
+  rm -rf -- "$STATE" || { echo "File still locked. Retry this same cleanup command." >&2; exit 1; }
+  rm -- "$STATE.finished"
+  echo "evidence kept in $EVIDENCE_W"
+}
+if [[ -f "$STATE.finished" ]]; then
+  remove_files "$1"
+  exit 0
+fi
 load_run
-[[ $# == 1 && $1 == "$VERIFY_RUN" ]] || { echo "Expected this launch's run id. Nothing changed." >&2; exit 1; }
-[[ "$(cd "$STATE" && pwd -P)" == "$(cd "$REPO" && pwd -P)/backend/var/verify" ]] || exit 1
+[[ $1 == "$VERIFY_RUN" ]] || { echo "Wrong run id. Nothing changed." >&2; exit 1; }
 
 if [[ -f "$STATE/database.json" ]]; then
   verify_database check >/dev/null
@@ -30,5 +44,5 @@ if [[ -f "$STATE/database.json" ]]; then
   echo "dropped database $POSTGRES_DB"
 fi
 [[ $(cat "$STATE/run") == "$VERIFY_RUN" ]] || exit 1
-rm -rf -- "$STATE"
-echo "evidence kept in $EVIDENCE_W"
+echo "$VERIFY_RUN" >"$STATE.finished"
+remove_files "$VERIFY_RUN"

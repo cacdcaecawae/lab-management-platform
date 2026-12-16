@@ -1,5 +1,20 @@
-param([int]$RootPid, [long]$StartTicks, [int]$Listener, [ValidateSet('check','stop')][string]$Action)
+param([int]$RootPid, [long]$StartTicks, [int]$Listener, [ValidateSet('check','stop','launch')][string]$Action)
 $ErrorActionPreference = 'Stop'
+if ($Action -eq 'launch') {
+    $mutex = [Threading.Mutex]::new($false, 'Global\PhaseVerifyLabStartup')
+    try { $acquired = $mutex.WaitOne(0) }
+    catch [Threading.AbandonedMutexException] { $acquired = $true }
+    if (-not $acquired) { throw 'Another verification launch is already in progress' }
+    try {
+        if (-not (Get-CimInstance Win32_Process -Filter "ProcessId = $PID")) { throw 'Cannot verify processes' }
+        [Console]::WriteLine('ready')
+        [void][Console]::ReadLine() # The launch shell owns the other end of the pipe.
+    } finally {
+        $mutex.ReleaseMutex()
+        $mutex.Dispose()
+    }
+    exit 0
+}
 $root = Get-Process -Id $RootPid -ErrorAction SilentlyContinue
 if (-not $root) {
     if ($Listener) { throw 'Process root no longer exists' }

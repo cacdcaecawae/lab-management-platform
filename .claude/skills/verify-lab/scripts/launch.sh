@@ -6,6 +6,13 @@
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 
+# All worktrees use the same ports. Test the PowerShell helper before allocating anything.
+coproc OWNER { powershell.exe -NoProfile -File "$HERE/owner.ps1" 0 0 0 launch; }
+if ! read -r -t 15 ready <&"${OWNER[0]}" || [[ ${ready%$'\r'} != ready ]]; then
+  echo "Could not reserve verification ports or check process ownership. No instance started." >&2
+  exit 1
+fi
+
 for port in $BACKEND_PORT $VITE_PORT $CHROME_PORT; do
   owner=$(port_owner "$port")
   if [ -n "$owner" ]; then
@@ -17,6 +24,7 @@ done
 run=$("$PY" -c 'import secrets; print(secrets.token_hex(8))' | tr -d '\r')
 mkdir -p "$EVIDENCE"
 lock_run
+[[ ! -e "$STATE.finished" ]] || { echo "Previous cleanup incomplete. No instance started." >&2; exit 1; }
 mkdir "$STATE" || { echo "Existing run state. No instance started. Do not run cleanup." >&2; exit 1; }
 echo "$run" >"$STATE/run"
 load_run

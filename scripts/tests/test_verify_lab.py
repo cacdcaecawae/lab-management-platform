@@ -32,6 +32,19 @@ class CleanupTests(unittest.TestCase):
             self.assertTrue((state / "run").exists())
             self.assertTrue(state.with_suffix(".lock").exists())
 
+            # A partial cleanup can lose its inner run file while an open profile blocks removal.
+            state.with_suffix(".lock").rmdir()
+            state.with_suffix(".finished").write_text(RUN + "\n")
+            (state / "run").unlink()
+            (state / "profile").touch()
+            stale = subprocess.run([bash, "cleanup.sh", "0" * 16], cwd=scripts, capture_output=True)
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertTrue((state / "profile").exists())
+            retry = subprocess.run([bash, "cleanup.sh", RUN], cwd=scripts, capture_output=True)
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertFalse(state.exists())
+            self.assertFalse(state.with_suffix(".finished").exists())
+
 
 class VerificationDatabaseTests(unittest.TestCase):
     def setUp(self):

@@ -32,6 +32,8 @@ bash .claude/skills/verify-lab/scripts/launch.sh
 
 启动与清理互斥。提示正在操作时等原命令结束，勿抢占。整机中断后若留下空的 `backend/var/verify.lock`，先核实原进程已结束、无人操作，再由原启动者移除这个空目录。
 
+同机不同工作目录的启动也互斥。若 PowerShell 策略限制本地脚本或无法核实进程，就在建库前退出。清理时若浏览器文件仍被占用，脚本会保留 `backend/var/verify.finished`。关闭占用本次文件的程序后，用本次原命令重新清理，勿手动删除标记。
+
 种子数据，密码都是 `Verify-2026!`：
 
 | 账号 | 姓名 | 角色 | 课题组 |
