@@ -1,0 +1,116 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+namespace PhaseCodex
+{
+    static class Tests
+    {
+        static void Check(bool condition, string message)
+        {
+            if (!condition) throw new Exception(message);
+        }
+
+        static void Refused(Action action)
+        {
+            try { action(); }
+            catch (InvalidDataException) { return; }
+            throw new Exception("unsafe operation was accepted");
+        }
+
+        static string ReadToken(string folder)
+        {
+            var start = new ProcessStartInfo(Path.Combine(folder, Install.ProgramName), "token") {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true
+            };
+            using (var child = Process.Start(start))
+            {
+                var token = child.StandardOutput.ReadToEnd().Trim();
+                Check(child.WaitForExit(5000) && child.ExitCode == 0, "credential helper failed");
+                return token;
+            }
+        }
+
+        static void Run(string root, string binary)
+        {
+            var folder = Path.Combine(root, "测试 用户", "App");
+            var home = Directory.CreateDirectory(Path.Combine(root, "home")).FullName;
+            var config = Path.Combine(home, "config.toml");
+            var profile = Path.Combine(home, "phase.config.toml");
+            var personal = Path.Combine(home, "auth.json");
+            var before = "# 用户配置\r\nmodel_provider = \"personal\"\r\n[model_providers.personal]\r\nname = \"other\"";
+            File.WriteAllText(config, before);
+            File.WriteAllText(personal, "untouched");
+            var data = new Activation { site = "https://phase.invalid/", ticket = new string('a', 43),
+                expires = DateTimeOffset.UtcNow.AddMinutes(5).ToString("o") };
+            int calls = 0;
+            var access = new Access { model = "test/gpt-5.4", key = Guid.NewGuid().ToString("N") };
+            Action install = () => Install.Apply(home, folder, binary, data, () => { calls++; return access; });
+
+            foreach (var url in new[] { "http://phase.invalid/", "https://a@phase.invalid/", "https://phase.invalid/path/" })
+            {
+                data.site = url;
+                Refused(install);
+            }
+            data.site = "https://phase.invalid/";
+            var expires = data.expires;
+            data.expires = DateTimeOffset.UtcNow.AddSeconds(-1).ToString("o");
+            Refused(install);
+            data.expires = expires;
+            File.WriteAllText(profile, "my own profile");
+            Refused(install);
+            File.Delete(profile);
+            File.WriteAllText(config, before + "\r\n[model_providers.\"phase\"]\n");
+            Refused(install);
+            Check(calls == 0, "redeemed before validation");
+            File.WriteAllText(config, before);
+            Refused(() => Install.Apply(home, folder, binary, data, () => { throw new InvalidDataException(); }));
+            Check(File.ReadAllText(config) == before && !File.Exists(profile), "changed files on failure");
+            install();
+            var after = File.ReadAllText(config);
+            Check(after.StartsWith(before) && after.Contains("phase.invalid/codex/v1"), "changed original provider");
+            Check(File.ReadAllText(profile).Contains("\"gpt-5.4\""), "wrong model");
+            Check(!after.Contains(access.key) && !File.ReadAllText(profile).Contains(access.key) &&
+                !Encoding.ASCII.GetString(File.ReadAllBytes(Path.Combine(folder, "phase.key"))).Contains(access.key),
+                "stored unprotected secret");
+            Check(ReadToken(folder) == access.key, "wrong token");
+            access.key = Guid.NewGuid().ToString("N");
+            install();
+            Check(ReadToken(folder) == access.key && File.ReadAllText(config) == after, "rotation not idempotent");
+
+            var oldProfile = File.ReadAllText(profile);
+            var previous = ReadToken(folder);
+            access.key = Guid.NewGuid().ToString("N");
+            Refused(() => Install.Apply(home, folder, binary, data, () => {
+                File.WriteAllText(config, after + "# concurrent edit");
+                return access;
+            }));
+            Check(File.ReadAllText(config) == after + "# concurrent edit" && File.ReadAllText(profile) == oldProfile &&
+                ReadToken(folder) == previous, "rollback overwrote a concurrent edit");
+            var fresh = Path.Combine(root, "new");
+            Refused(() => Install.Apply(fresh, Path.Combine(fresh, "apps"), binary, data, () => {
+                File.WriteAllText(Path.Combine(fresh, "phase.config.toml"), "concurrent");
+                return access;
+            }));
+            Check(!File.Exists(Path.Combine(fresh, "config.toml")) &&
+                !File.Exists(Path.Combine(fresh, "apps", Install.ProgramName)), "rollback left partial installation");
+            Check(File.ReadAllText(personal) == "untouched", "personal sign-in modified");
+            Check(oldProfile.StartsWith("# Phase Codex"), "profile marker missing");
+        }
+
+        public static void Main()
+        {
+            var dir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory);
+            var root = Directory.CreateDirectory(Path.Combine(dir, "test-" + Guid.NewGuid().ToString("N"))).FullName;
+            try { Run(root, Path.Combine(dir, Install.ProgramName)); }
+            finally
+            {
+                if (!root.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) throw new IOException();
+                Directory.Delete(root, true);
+            }
+            Console.WriteLine("Isolated configuration and credential checks passed.");
+        }
+    }
+}

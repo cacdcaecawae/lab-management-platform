@@ -116,6 +116,10 @@
 
 报销说明、采购用途、项目最新进展等按手机卡片的可用宽度换行。电脑上仍可悬停查看全文。验证尺寸和示例见[决策笔记](../.agents/notes/implemented/bug-fix/2026-12-14-mobile-card-text.md)。
 
+## Windows 上配置本地 Codex（2026-12-16）
+
+- [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。需要站点提供本地 Codex 授权和一次性激活接口。构建产物单独审核、签名和部署。见[决策记录](../.agents/notes/implemented/feature/2026-12-16-codex-windows.md)。
+
 ## 本机试用与学校邮箱（2026-11-17）
 
 方案见 [本机试用与学校邮箱](../.agents/notes/implemented/process/2026-11-17-local-trial-and-school-mail.md)。
