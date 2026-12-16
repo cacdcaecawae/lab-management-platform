@@ -25,10 +25,19 @@ namespace PhaseCodex
             FileAttributes flags;
             try { flags = File.GetAttributes(Path); }
             catch (FileNotFoundException) { return; }
-            if ((flags & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0 ||
-                new FileInfo(Path).Length > 4 * 1024 * 1024)
-                throw new InvalidDataException("无法写入 " + name + "，请检查同名目录、文件大小和权限。未激活。");
+            CheckAttributes(flags, name);
+            if (new FileInfo(Path).Length > 4 * 1024 * 1024)
+                throw new InvalidDataException(name + " 超过 4 MiB，请手动配置。未激活。");
             Before = File.ReadAllBytes(Path);
+        }
+
+        internal static void CheckAttributes(FileAttributes flags, string name)
+        {
+            // An adjacent temporary file need not inherit the original file's EFS encryption.
+            if ((flags & FileAttributes.Encrypted) != 0)
+                throw new InvalidDataException(name + " 使用 Windows 文件加密，请保留加密并手动配置。未激活。");
+            if ((flags & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0)
+                throw new InvalidDataException("无法写入 " + name + "，请检查同名目录、链接和权限。未激活。");
         }
 
         string TempPath()

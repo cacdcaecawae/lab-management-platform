@@ -85,6 +85,7 @@ namespace PhaseCodex
                 Refused(install);
                 Directory.Delete(path);
             }
+            Refused(() => Edit.CheckAttributes(FileAttributes.Encrypted | FileAttributes.Archive, "config.toml"));
             File.SetAttributes(config, FileAttributes.ReadOnly);
             try { Refused(install); }
             finally { File.SetAttributes(config, FileAttributes.Normal); }
