@@ -72,6 +72,15 @@ def version_of(files):
     return digest_of((name, sha256) for name, sha256, _ in files)
 
 
+def version_read(context, dataset_id):
+    """The version code of what the viewer reads of a dataset now, worked out once per response (a page's rows, or a
+    run's cited experiments, can show the same dataset many times)."""
+    known = context.setdefault("versions_read", {})
+    if dataset_id not in known:
+        known[dataset_id] = version_of(read_now(context, [dataset_id])[dataset_id])
+    return known[dataset_id]
+
+
 def pinned_ids(record):
     return [int(pk) for pk in record.data_versions or {}]
 
@@ -128,15 +137,15 @@ def embedded(data, path):
 def add_pinned_versions(data, record, fields, context):
     """Datasets embedded in `fields` get "version" (the code pinned when the record was submitted; None for
     drafts and records submitted before versions existed) and "changed" (whoever is looking at the record reads files
-    added since: read_now with the serializer's `context`).
+    added since: version_read with the serializer's `context`).
     A field may be a dotted path (the datasets of a run's cited experiments), or (name, key): the embedded objects
     carry their dataset's id under `key` (a cited experiment's "dataset_id")."""
     pins = record.data_versions or {}
-    read = read_now(context, pinned_ids(record)) if pins else {}
+    read_now(context, pinned_ids(record))  # all the record pins in one go, not dataset by dataset
     for field in fields:
         field, key = field if isinstance(field, tuple) else (field, "id")
         for item in embedded(data, field):
             pinned = pins.get(str(item[key]))
             item["version"] = pinned
-            item["changed"] = pinned is not None and version_of(read[item[key]]) != pinned
+            item["changed"] = pinned is not None and version_read(context, item[key]) != pinned
     return data

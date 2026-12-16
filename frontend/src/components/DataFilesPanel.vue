@@ -91,7 +91,10 @@ const step = ref({ at: 0, of: 0 }) // the file going up now, within this batch
 // uploading something else must not hide that an earlier file is still missing.
 const failed = computed(() => queue.value.filter((q) => q.status === 'error'))
 const dismiss = (item: Item) => (queue.value = queue.value.filter((q) => q !== item))
-defineExpose({ reload: load, busy, failed: computed(() => failed.value.length) })
+// A deletion finding out where else its file is held (alsoIn): the page holds its submit for that moment too, or the
+// question would be about a file the submit has just pinned.
+const asking = ref(false)
+defineExpose({ reload: load, busy: computed(() => busy.value || asking.value), failed: computed(() => failed.value.length) })
 useUnsavedGuard({}, () => uploading.value, () => uploading.value) // leaving now would drop the files not sent yet
 
 const picker = ref<HTMLInputElement>()
@@ -157,7 +160,16 @@ async function upload(picked: DroppedFile[]) {
 let gone = false
 onBeforeUnmount(() => (gone = true))
 async function remove(row: DataFile) {
-  const others = props.alsoIn ? await props.alsoIn() : ''
+  if (asking.value || props.hold) return // one question at a time, and none while the page submits the record
+  let others: string | null = ''
+  if (props.alsoIn) {
+    asking.value = true
+    try {
+      others = await props.alsoIn()
+    } finally {
+      asking.value = false
+    }
+  }
   if (gone) return // the page was left while that was asked: no question over the next one
   try {
     const elsewhere = others ? `${others} 里也不再有它，`

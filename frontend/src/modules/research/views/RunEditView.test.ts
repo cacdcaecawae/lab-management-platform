@@ -159,6 +159,25 @@ it('treats a result folder another record holds the same way (runs from before r
   expect(await asks('删除记录')).toBe('确定删除这条记录？脚本文件与 RUN-2026-0004 共用，结果文件与 RUN-2026-0009、周报 共用，会保留。')
 })
 
+it('holds the submit while a script deletion finds out who else holds the folder', async () => {
+  let answer: ((body: unknown) => void) | null = null
+  let held = false
+  const { wrapper, confirm } = await open(copy, (url) =>
+    url === '/api/datasets/50/references/' && held ? new Promise((resolve) => { answer = resolve })
+      : url.startsWith('/api/datasets/50/files/') ? [script] : undefined)
+  const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)!
+  held = true
+  await button('删除').trigger('click')
+  await flushPromises()
+  expect(button('提交').attributes('disabled')).toBe('') // as during an upload: a submit now would pin the file asked about
+  await button('删除').trigger('click') // and one question at a time
+  answer!({ experiments: [], runs: [], reports: [] })
+  await flushPromises()
+  expect(confirm).toHaveBeenCalledOnce()
+  expect(button('提交').attributes('disabled')).toBeUndefined()
+  wrapper.unmount()
+})
+
 it('takes no save or submit while the delete question is being prepared', async () => {
   let answer: ((body: unknown) => void) | null = null
   let held = false

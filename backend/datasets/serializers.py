@@ -9,7 +9,7 @@ from projects.models import Project
 from projects.serializers import ProjectBriefSerializer
 
 from .models import DataFile, Dataset
-from .versions import current_version, read_now, version_of
+from .versions import current_version, read_now, version_read
 
 
 class DatasetBriefSerializer(serializers.ModelSerializer):
@@ -64,7 +64,7 @@ class DatasetSerializer(serializers.ModelSerializer):
             # A project member gets the numbers of the files they read, not of all the dataset holds.
             files = read_now(self.context, [dataset.pk])[dataset.pk]
             data["file_count"], data["total_size"] = len(files), sum(size for _, _, size in files)
-            data["version"] = version_of(files)
+            data["version"] = version_read(self.context, dataset.pk)
         return data
 
     def get_fields(self):
