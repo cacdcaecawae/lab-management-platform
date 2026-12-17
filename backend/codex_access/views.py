@@ -24,7 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
-from core import ai_gateway, ai_service, modules
+from core import ai_gateway, ai_service, audit, modules
 from core.exceptions import Conflict
 from core.permissions import IsActiveMember, IsSupervisor
 
@@ -289,15 +289,40 @@ def parse_quota(data):
     return int(value * 100), period
 
 
+def budget(grant):
+    if not grant.quota_amount:
+        return {"授权": "停用"}
+    if not grant.quota_period:
+        return {"授权": "启用", "每月 Token 上限（旧版）": grant.quota_amount}
+    return {"授权": "启用", "上限": f"${grant.quota_amount / 100:.2f}",
+            "周期": "每月" if grant.quota_period == "month" else "每周"}
+
+
 class SetLimit(BudgetView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
     def patch(self, request, pk):
-        # Commit the hold before Magpie can increase the quota, even if the worker exits mid-write.
-        with transaction.atomic(durable=True):
-            grant = self.update_limit(request, pk)
+        data = request.data if isinstance(request.data, dict) else {}
+        batch = serializers.UUIDField().run_validation(data["batch"]) if "batch" in data else None
+        action = "recover" if data.get("recover") is True and data.get("quota") else "budget"
+        try:
+            # Commit the hold and its event before Magpie can increase the quota, even if the worker exits.
+            with transaction.atomic(durable=True):
+                member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+                grant, before = self.update_limit(request, member)
+                pending = grant.sync_pending or not grant.quota_amount
+                event = audit.record(request.user, action, target=member, before=before, after=budget(grant),
+                                     outcome="pending" if pending else "applied", batch=batch)
+        except (Conflict, ValidationError, magpie.Unavailable) as exc:
+            audit.record(request.user, action, target=member, batch=batch,
+                         outcome="conflict" if isinstance(exc, Conflict) else "failed")
+            raise
         if not grant.quota_amount:
-            return Response({"synced": sync_revocation(grant)})
+            synced = sync_revocation(grant)
+            if synced:
+                event.outcome = "applied"
+                event.save(update_fields=["outcome"])
+            return Response({"synced": synced})
         if grant.sync_pending:
             with transaction.atomic():
                 current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
@@ -313,11 +338,14 @@ class SetLimit(BudgetView):
                 else:
                     current.ticket_digest = current.ticket_until = None
                 current.save()
-                return Response({"synced": current.pending_amount is None and bool(current.quota_amount)})
+                synced = current.pending_amount is None and bool(current.quota_amount)
+                if synced:
+                    event.outcome = "applied"
+                    event.save(update_fields=["outcome"])
+                return Response({"synced": synced})
         return Response({"synced": True})
 
-    def update_limit(self, request, pk):
-        member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+    def update_limit(self, request, member):
         amount, period = parse_quota(request.data)
         service = ai_service.current()
         if request.data.get("unified", False) is not service.unified or (service.unified and "monthly_tokens" in request.data):
@@ -329,6 +357,7 @@ class SetLimit(BudgetView):
         grant, created = CodexGrant.objects.select_for_update().get_or_create(
             group=member.group, member=member, defaults={"changed_by": request.user}
         )
+        before = budget(grant)
         revision = None if created else grant.changed_at.isoformat()
         if "monthly_tokens" in request.data:
             if grant.quota_period:
@@ -345,7 +374,7 @@ class SetLimit(BudgetView):
             grant.quota_amount = 0
             grant.sync_pending = False
             revoke(grant)
-            return grant
+            return grant, before
         if not magpie.configured():
             raise magpie.Unavailable()
         if grant.pending_amount == 0:
@@ -360,7 +389,7 @@ class SetLimit(BudgetView):
             grant.reset_at = timezone.now()
         magpie.stage_limit(grant, amount, period)
         grant.save()
-        return grant
+        return grant, before
 
 
 def lock_for_ticket(request, key):

@@ -9,6 +9,7 @@ import urllib.request
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import mixins, serializers, viewsets
@@ -16,9 +17,9 @@ from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.mixins import ResetPasswordMixin
+from accounts.mixins import ManagedAccountMixin
 from accounts.models import ResearchGroup, User
-from core import mail
+from core import audit, mail
 from core.exceptions import Conflict, MailFailed
 from core.history import serialize_history
 from core.models import SiteSettings
@@ -40,10 +41,16 @@ class MailSettingsView(APIView):
     def get(self, request):
         return Response(MailSettingsSerializer(SiteSettings.load()).data)
 
+    @transaction.atomic
     def put(self, request):
-        serializer = MailSettingsSerializer(SiteSettings.load(), data=request.data)
+        settings = SiteSettings.objects.select_for_update().get_or_create(pk=1)[0]
+        serializer = MailSettingsSerializer(settings, data=request.data)
         serializer.is_valid(raise_exception=True)
+        changed = [settings._meta.get_field(k).verbose_name for k, v in serializer.validated_data.items()
+                   if v != getattr(settings, k) and (k != "mail_password" or v)]
         serializer.save()
+        if changed:
+            audit.record(request.user, "mail", modified=changed)
         return Response(serializer.data)
 
 
@@ -155,12 +162,30 @@ class SystemGroupViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.
     permission_classes = [IsSuperuser]
     serializer_class = SystemGroupSerializer
 
+    @transaction.atomic
+    def perform_create(self, serializer):
+        group = serializer.save()
+        audit.record(self.request.user, "group", group=group, after={"名称": group.name},
+                     modified=["财务邮箱"] if group.finance_email else [])
+
+    @transaction.atomic
+    def perform_update(self, serializer):
+        # PostgreSQL cannot lock the annotated member count. Lock the base row for this edit.
+        group = ResearchGroup.objects.select_for_update().get(pk=serializer.instance.pk)
+        group.member_count = serializer.instance.member_count
+        serializer.instance = group
+        name, email = group.name, group.finance_email
+        serializer.save()
+        if name != group.name or email != group.finance_email:
+            audit.record(self.request.user, "group", group=group, before={"名称": name}, after={"名称": group.name},
+                         modified=["财务邮箱"] if email != group.finance_email else [])
+
     def get_queryset(self):
         active = Count("members", filter=Q(members__is_active=True))
         return ResearchGroup.objects.annotate(member_count=active).order_by("id")
 
 
-class AccountViewSet(ResetPasswordMixin, mixins.ListModelMixin, mixins.CreateModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
+class AccountViewSet(ManagedAccountMixin, mixins.ListModelMixin, mixins.CreateModelMixin, mixins.UpdateModelMixin, viewsets.GenericViewSet):
     """Member accounts of every group. Ops (superuser) accounts are not listed and cannot be changed here."""
 
     http_method_names = ["get", "post", "patch", "head", "options"]
@@ -175,8 +200,8 @@ class AccountViewSet(ResetPasswordMixin, mixins.ListModelMixin, mixins.CreateMod
 
     def get_queryset(self):
         accounts = User.objects.filter(is_superuser=False).select_related("group").order_by("group_id", "id")
-        if self.action != "list":  # list filters must not turn detail URLs into 404s
-            return accounts
+        if self.action in ("partial_update", "update", "reset_password"):
+            return accounts.select_for_update(of=("self",))
         params = self.request.query_params
         if params.get("group"):
             accounts = accounts.filter(group_id=params["group"]) if plain_int(params["group"]) else accounts.none()

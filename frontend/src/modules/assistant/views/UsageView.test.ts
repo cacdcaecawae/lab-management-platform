@@ -119,7 +119,10 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     modal.vm.$emit('submit')
     await flushPromises()
     expect(change.mock.calls.map(([r]) => r.id)).toEqual([4, 5])
-    expect(change.mock.calls[0]!.slice(1)).toEqual([{ period: 'month', amount: 2.25 }, false, true])
+    const batch = change.mock.calls[0]![4]
+    expect(batch).toMatch(/^[a-f\d-]{36}$/)
+    expect(change.mock.calls[0]!.slice(1)).toEqual([{ period: 'month', amount: 2.25 }, false, true, batch])
+    expect(change.mock.calls[1]![4]).toBe(batch)
     expect(wrapper.get('.batch').text()).toContain('已选 1 人')
     expect(wrapper.get('.failed').element.closest('tr')?.textContent).toContain('甲二')
     await wrapper.get('[aria-label="批量启用"]').trigger('click')
@@ -133,7 +136,8 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     expect(change).toHaveBeenCalledTimes(2)
     wrapper.getComponent(FormDialog).vm.$emit('submit')
     await flushPromises()
-    expect(change.mock.calls[2]).toEqual([active, null, false, true])
+    expect(change.mock.calls[2]).toEqual([active, null, false, true, expect.any(String)])
+    expect(change.mock.calls[2]![4]).not.toBe(batch)
   } finally { wrapper.unmount() }
 })
 

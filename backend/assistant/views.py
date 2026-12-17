@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from codex_access import shared
-from core import ai_service
+from core import ai_service, audit
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
 from core.modules import web_configured
@@ -98,6 +98,10 @@ class GroupUsage(PrivateView):
         return Response({"month": month.strftime("%Y-%m"), "members": rows, "daily": list(daily.order_by("day"))})
 
 
+def web_access(access):
+    return {"启用": audit.flag(access and access.enabled), "每月次数": (access.monthly_requests or "不限") if access else None}
+
+
 class Grant(PrivateView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
@@ -110,9 +114,12 @@ class Grant(PrivateView):
         form.is_valid(raise_exception=True)
         if not form.validated_data or (form.validated_data.get("enabled") and not user.is_active):
             raise ValidationError("请确认成员在籍并选择要修改的授权")
+        before = web_access(Access.objects.filter(member=user, group=user.group).first())
         access, _ = Access.objects.update_or_create(
             member=user, group=user.group, defaults={**form.validated_data, "changed_by": request.user}
         )
+        if before != web_access(access):
+            audit.record(request.user, "web", target=user, before=before, after=web_access(access))
         return Response(allowance(access))
 
 

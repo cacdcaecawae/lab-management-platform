@@ -4,7 +4,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core import ai_service, modules
+from core import ai_service, audit, modules
 from core.exceptions import Conflict
 from core.permissions import IsSuperuser
 
@@ -53,8 +53,16 @@ class ModulesView(APIView):
         row = modules.lock_settings()
         if data.validated_data["revision"] != row.revision:
             raise Conflict("其他运维已修改开放范围，请重新加载后再保存", code="modules_changed")
+        previous = row.enabled
         row.enabled = data.validated_data["enabled"]
         row.revision += 1
         row.changed_by = request.user
         row.save()
+        if previous != row.enabled:
+            audit.record(request.user, "modules", before=selection(previous), after=selection(row.enabled))
         return panel(row)
+
+
+def selection(keys):
+    value = "跟随部署" if keys is None else "、".join(modules.MODULES.get(k, k) for k in keys) or "全部关闭"
+    return {"开放功能": value}

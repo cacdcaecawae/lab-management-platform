@@ -19,4 +19,5 @@ export const routes: RouteRecordRaw[] = [
   page('mail', 'system-mail', '邮件'),
   page('version', 'system-version', '版本'),
   page('logins', 'system-logins', '登录记录'),
+  page('events', 'system-events', '操作日志'),
 ]

@@ -64,3 +64,22 @@ class Notification(models.Model):
             models.Index(fields=["recipient", "group", "read_at"], name="notify_rec_group_read"),
             models.Index(fields=["read_at"], name="notify_retention"),
         ]
+
+
+class AdminEvent(models.Model):
+    """Immutable identities at the time of a management action, including accounts later removed."""
+    at = models.DateTimeField(auto_now_add=True, db_index=True)
+    actor_id = models.PositiveBigIntegerField()
+    actor = models.CharField(max_length=50)
+    group_id = models.PositiveBigIntegerField(null=True)
+    group = models.CharField(max_length=100, blank=True)
+    target_id = models.PositiveBigIntegerField(null=True)
+    target = models.CharField(max_length=50, blank=True)
+    action = models.CharField(max_length=32)
+    outcome = models.CharField(max_length=12)
+    batch = models.CharField(max_length=24, blank=True)
+    changes = models.JSONField()
+
+    class Meta:
+        ordering = ("-at", "-pk")
+        indexes = [models.Index(fields=["group_id", "-at"], name="admin_event_by_group")]
