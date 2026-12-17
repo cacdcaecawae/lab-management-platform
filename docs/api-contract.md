@@ -606,12 +606,12 @@
 |---|---|---|
 | GET | `/api/codex/overview/` | `{available, windows, models, members}`。导师可看本组在册成员，其余人仅看本人。行含 id、name、active、monthly_tokens、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 tokens。重建后仅统计 reset_at 之后的用量 |
 | PATCH | `/api/codex/members/{id}/` | 导师设本组成员 `{monthly_tokens, recover?}`，1 到 100 亿，0 暂停并撤销已有密钥和激活码。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
-| POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 是在作废之前返回的（网关读不到，或站点配置的账号组在网关里找不到）：这次请求不作废旧密钥和配置包，排除原因后可以直接重试。旧密钥能不能用仍按当前配置判断，站点改过模型或账号组设置后它本来就要刷新 |
+| POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 表示网关不可读、指定账号组不存在或未覆盖全部已配置提供商。这次请求不会作废旧密钥和配置包，排除原因后可以重试。旧密钥能不能用仍按当前配置判断，站点改过模型或账号组设置后它本来就要刷新 |
 | DELETE | `/api/codex/key/` | 本人撤销，立即在本站作废密钥和配置包。返回 `{synced}`。false 表示网关未确认停用，可能需要运维先核对，期间重新领取返回 409，不可继续使用旧密钥 |
 | POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效。助手文件缺失、为空或超过 4 MiB 时返回 404 |
 | DELETE | `/api/codex/setup/` | 本人作废待激活的配置包，保留当前密钥。成功 204，已过期、已激活或不存在时 409 |
 | POST | `/api/codex/activate/` | 配置助手以 Bearer 激活码换取本人 `{key, model}`，检查最新成员状态。重复、过期、已暂停返回 403。503 `rotation_unconfirmed` 时与手动领取一样暂停重领。503 `codex_gateway_unavailable` 时激活码没有用掉，有效期内可以重试 |
-| POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部 GET `/api/codex/check/` 校验凭证及当前组。有效为 204，失效为 401。只转发授权后的 Responses 请求，不开放管理接口 |
+| POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部 GET `/api/codex/check/` 校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。指定账号组时，每次通过本地校验后还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
 
 领取或激活时，503 `limit_unconfirmed` 表示网关额度与本站不符，已暂停使用。导师核对后再保存。领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。核对成功后先暂停并作废旧凭证及激活码，再写入模型权限、账号池并轮换密钥。任一写入结果不明时阻止重领，先由运维离线核对。最初的只读查询失败不会作废旧密钥。
 

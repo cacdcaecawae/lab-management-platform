@@ -65,7 +65,9 @@ def check(request):
         unconfirmed_tokens__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
-    return HttpResponse(status=204 if grant and "codex" in modules.for_user(grant.member) else 401)
+    if not grant or "codex" not in modules.for_user(grant.member):
+        return HttpResponse(status=401)
+    return HttpResponse(status=204 if magpie.pool_allows(grant) else 403)
 
 
 class PerGroup(APIView):
