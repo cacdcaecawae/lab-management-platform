@@ -18,7 +18,8 @@ from codex_access import magpie
 from codex_access.models import CodexGrant
 
 BASE = "/api/codex/"
-GROUPS = [{"id": "k3v9qa", "name": "Demo", "accounts": []}, {"id": "p7x2md", "name": "New", "accounts": []}]
+GROUPS = [{"id": "k3v9qa", "name": "Demo", "accounts": ["test/one"]},
+          {"id": "p7x2md", "name": "New", "accounts": ["test/two"]}]
 
 
 @pytest.fixture
@@ -43,7 +44,9 @@ def gateway(group, settings, monkeypatch):
             key_id = fields.pop("key")
             row = next(k for k in keys if k["id"] == key_id)
             if action == "rotate-key":
-                assert row["accounts"] == [kept("@" + settings.PHASE_CODEX_POOL)] and row["mcp"] == ["-"]
+                pool = settings.PHASE_CODEX_POOL
+                assert (row.get("accounts") or []) == ([kept("@" + pool)] if pool else [])
+                assert row["mcp"] == ["-"]
                 assert row["models"] == settings.PHASE_CODEX_MODELS and row["readOnly"] is False
                 secret = secrets.token_hex()
             elif action in ("on-key", "off-key"):
@@ -282,6 +285,71 @@ def test_account_group_is_named_in_settings_and_kept_by_its_gateway_id(api, advi
     assert issue(student, True).data["code"] == "limit_unconfirmed" and CodexGrant.objects.get().sync_pending
 
 
+def test_pool_must_cover_all_providers_before_issuing_and_on_each_request(
+        api, advisor, student_a, gateway, settings, monkeypatch):
+    settings.PHASE_CODEX_MODELS = ["test/model", "second/other"]
+    student = api(student_a)
+    set_limit(api(advisor), student_a, 500)
+    before = deepcopy(gateway)
+    assert issue(student).status_code == 503
+    assert gateway == before and not CodexGrant.objects.get().sync_pending
+
+    accounts = ["Test/one", "second/two"]
+    monkeypatch.setitem(GROUPS[0], "accounts", accounts)
+    key = issue(student).data["key"]
+    assert check(api(), key) == 204
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+    before = deepcopy(gateway)
+    for invalid in ([], ["test/one"], ["test/one", "second/"], ["second/!two", "test/one"], None):
+        monkeypatch.setitem(GROUPS[0], "accounts", invalid)
+        assert check(api(), key) == 403
+        assert issue(student, True).status_code == 503
+    assert gateway == before
+    monkeypatch.setitem(GROUPS[0], "accounts", accounts)
+    assert check(api(), key) == 204
+    gateway[0]["accounts"] = ["@p7x2md"]
+    assert check(api(), key) == 403
+    gateway[0]["accounts"] = ["@k3v9qa"]
+    gateway[0]["models"] = [*gateway[0]["models"], "extra/model"]
+    assert check(api(), key) == 403
+
+
+def test_pool_removed_during_rotation_keeps_the_new_key_on_hold(api, advisor, student_a, gateway, monkeypatch):
+    set_limit(api(advisor), student_a, 500)
+    original = magpie.request
+
+    def remove(action="", **fields):
+        result = original(action, **fields)
+        if action == "rotate-key":
+            result["accountGroups"] = []
+        return result
+
+    monkeypatch.setattr(magpie, "request", remove)
+    response = issue(api(student_a))
+    assert response.status_code == 503 and response.data["code"] == "rotation_unconfirmed"
+    grant = CodexGrant.objects.get()
+    assert not grant.digest and grant.sync_pending and grant.unconfirmed_tokens == 0
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+def test_gateway_read_is_only_required_for_valid_scoped_requests(
+        api, advisor, student_a, gateway, settings, monkeypatch, scoped):
+    if not scoped:
+        settings.PHASE_CODEX_POOL = ""
+    set_limit(api(advisor), student_a, 500)
+    key = issue(api(student_a)).data["key"]
+    reads = []
+
+    def unavailable():
+        reads.append(True)
+        raise magpie.Unavailable()
+
+    monkeypatch.setattr(magpie, "request", unavailable)
+    assert check(api(), secrets.token_hex()) == 401 and not reads
+    assert check(api(), key) == (403 if scoped else 204)
+    assert len(reads) == int(scoped)
+
+
 @pytest.mark.parametrize("late", [True, False])
 def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, student_a, gateway, monkeypatch, late):
     student = api(student_a)
@@ -301,8 +369,9 @@ def test_unconfirmed_rotation_retires_old_key_but_keeps_usage(api, advisor, stud
     monkeypatch.setattr(magpie, "request", drop_reply)
     failure = ""  # Preflight read before any writes
     assert issue(student, True).status_code == 503
-    assert check(api(), old) == 204
+    assert check(api(), old) == 403  # Group membership cannot be confirmed during the outage.
     failure = "rotate-key"
+    assert check(api(), old) == 204
     lost = issue(student, True)
     assert lost.status_code == 503 and lost.data["code"] == "rotation_unconfirmed"
     assert check(api(), old) == 401
@@ -437,6 +506,9 @@ def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_
     assert activate(second).status_code == 403
     assert client.delete(BASE + "setup/", secure=True).status_code == 409
     active = ticket()
+    settings.PHASE_CODEX_MODELS = ["other/model"]
+    assert activate(active).status_code == 503
+    settings.PHASE_CODEX_MODELS = ["test/model"]
     response = activate(active)
     assert response.status_code == 201 and response["Cache-Control"] == "private, no-store"
     assert activate(active).status_code == 403

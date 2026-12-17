@@ -128,12 +128,40 @@ def pool(snapshot):
     if not settings.PHASE_CODEX_POOL:
         return []
     ref = settings.PHASE_CODEX_POOL.lower()
-    groups = [g for g in snapshot.get("accountGroups") or [] if isinstance(g, dict) and isinstance(g.get("id"), str)]
-    found = [g["id"] for g in groups if g["id"].lower() == ref] or [
-        g["id"] for g in groups if str(g.get("name", "")).lower() == ref]
-    if len(found) != 1:
+    groups = snapshot.get("accountGroups")
+    if not isinstance(groups, list):
         raise Unavailable()
-    return ["@" + found[0]]
+    groups = [g for g in groups if isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"]]
+    found = [g for g in groups if g["id"].lower() == ref] or [
+        g for g in groups if isinstance(g.get("name"), str) and g["name"].lower() == ref]
+    if len(found) != 1 or not isinstance(found[0].get("accounts"), list):
+        raise Unavailable()
+    # Magpie permits every account of a provider absent from a nonempty group.
+    providers = {a.partition("/")[0].lower() for a in found[0]["accounts"]
+                 if isinstance(a, str) and re.fullmatch(r"[\w.-]+/[^!\s].*", a)}
+    if any(m.partition("/")[0].lower() not in providers for m in settings.PHASE_CODEX_MODELS):
+        raise Unavailable()
+    return ["@" + found[0]["id"]]
+
+
+def matches_access(row, accounts):
+    models = row.get("models")
+    return (not row.get("off") and not row.get("readOnly") and row.get("mcp") == ["-"]
+            and isinstance(models, list) and all(isinstance(m, str) for m in models)
+            and sorted(models) == sorted(settings.PHASE_CODEX_MODELS)
+            and (row.get("accounts") or []) == accounts)
+
+
+def pool_allows(grant):
+    if not settings.PHASE_CODEX_POOL:
+        return True
+    # Editing a group also changes the routing of keys already in use.
+    try:
+        snapshot = request()
+        row = confirmed_caller(grant, snapshot)
+        return row is not None and matches_access(row, pool(snapshot))
+    except Unavailable:
+        return False
 
 
 def rotate(grant, row, accounts):
@@ -152,11 +180,7 @@ def rotate(grant, row, accounts):
     if not matches_limit(row, grant.monthly_tokens):
         raise Unavailable()
     secret = result.get("secret")
-    models = row.get("models")
-    if (row.get("off") or row.get("readOnly") or row.get("mcp") != ["-"]
-            or not isinstance(models, list) or not all(isinstance(m, str) for m in models)
-            or sorted(models) != sorted(settings.PHASE_CODEX_MODELS)
-            or (row.get("accounts") or []) != accounts or not isinstance(secret, str)
+    if (pool(result) != accounts or not matches_access(row, accounts) or not isinstance(secret, str)
             or not re.fullmatch(r"[!-~]{32,192}", secret) or secret == settings.PHASE_CODEX_ADMIN_KEY):
         raise Unavailable()
     return secret
