@@ -302,8 +302,10 @@ async function main() {
     console.log('审批请留在电脑。切换任务、退出或超过 4 小时即结束共享。')
     if (await ask('确认是本人账号和授权目录后输入 YES 开始 ') !== 'YES') return
     const secret = randomBytes(32).toString('base64url')
-    server = spawn(exe, ['-c', 'model_provider="phase"', '-c', 'model=' + JSON.stringify(model),
-      '-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"',
+    // The 0.134 terminal reads its own provider and model even when using --remote.
+    const config = ['-c', 'model_provider="phase"', '-c', 'model=' + JSON.stringify(model),
+      '-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"']
+    server = spawn(exe, [...config,
       'app-server', '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token',
       '--ws-token-sha256', createHash('sha256').update(secret).digest('hex')],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -314,7 +316,7 @@ async function main() {
     }
     clearInterval(keep)
     await exchange(link.url, token, {})
-    const tui = spawn(exe, ['--remote', local.url, '--remote-auth-token-env', 'PHASE_LOCAL_SOCKET'],
+    const tui = spawn(exe, [...config, '--remote', local.url, '--remote-auth-token-env', 'PHASE_LOCAL_SOCKET'],
       { stdio: 'inherit', env: { ...process.env, PHASE_LOCAL_SOCKET: secret } })
     const completed = new Promise((resolve, reject) => { tui.once('exit', resolve); tui.once('error', reject) })
     // A phone disconnect only ends sharing. The local task stays in this terminal.
