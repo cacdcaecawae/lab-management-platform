@@ -729,7 +729,7 @@
 
 `GET /api/system/events/` 仅运维。按操作时间倒序，标准分页，最近 730 天。可选参数 `actor`、`target`（姓名包含，或精确的内部编号，可带 #）、`group`（课题组编号）、`action`、`outcome` 和 `from`、`to`（北京时间 YYYY-MM-DD，含首尾日）。返回分页数据和字典 `actions, outcomes` 及课题组列表 `groups`。结果为 applied、pending、conflict 或 failed。
 
-每行含 `id, at, actor_id, actor, group_id, group, target_id, target, action, outcome, changes, batch`。changes 按字段给出 `field, old, new`，凭证或地址仅标明发生变动。站级操作无课题组，无目标成员时 target_id 为空。批次在分页前折叠，返回符合筛选的最近一项和整批的 `totals`。单传 `batch` 可分页查整批。只记录操作时的结果，后续重试另计。
+每行含 `id, at, actor_id, actor, group_id, group, target_id, target, action, outcome, changes, batch`。changes 按字段给出 `field, old, new`，凭证或地址仅标明发生变动。站级操作无课题组，无目标成员时 target_id 为空。批次在分页前折叠，返回符合筛选的最近一项和整批的 `totals`。额度批次附 `batch_label`，按已生效和待同步记录区分批量启用、停用或调整额度。混合操作或全部失败时保留通用标签。单传 `batch` 可分页查整批。只记录操作时的结果，后续重试另计。
 
 ### 登录记录
 

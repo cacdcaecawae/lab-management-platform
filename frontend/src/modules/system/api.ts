@@ -61,6 +61,7 @@ export type AdminEvent = {
   group: string; group_id: number | null; action: string; outcome: EventResult; batch: string
   changes: { field: string; old: string | number | null; new: string | number | null }[]
   totals?: Partial<Record<EventResult, number>>
+  batch_label?: string
 }
 export type EventPage = Page<AdminEvent> & {
   groups: { id: number; name: string }[]; actions: Record<string, string>; outcomes: Record<EventResult, string>

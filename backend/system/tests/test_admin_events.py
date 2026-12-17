@@ -45,6 +45,7 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
     assert "no-store" in filtered["Cache-Control"] and filtered.data["count"] == 1
     group = filtered.data["results"][0]
     assert group["totals"] == {"applied": 1, "failed": 1, "pending": 1, "conflict": 1}
+    assert group["batch_label"] == "批量设置额度"  # mixed enable and adjust
     assert group["actor_id"] == advisor.pk and group["group"] == advisor.group.name
     assert group["batch"] != batch["batch"]
     items = viewer.get(URL, {"batch": group["batch"]})
@@ -57,9 +58,22 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
     ]
     assert save_quota(api(manager), student_a, None, **batch).data["synced"]
     assert AdminEvent.objects.first().batch != group["batch"]
+    assert viewer.get(URL).data["results"][0]["batch_label"] == "批量停用 AI"
     assert viewer.get(URL, {"action": "budget"}).data["count"] == 3
     assert viewer.get(URL, {"group": other_manager.group_id}).data["count"] == 0
     assert save_quota(actor, student_a, BUDGET, batch="bad", unified=True).status_code == 400
+
+
+def test_batch_label_uses_the_whole_batch_when_filtered_by_conflict(api, site, advisor, student_a, student_b, ops):
+    actor, viewer = api(advisor), api(ops)
+    batch = {"unified": True, "batch": str(uuid.uuid4())}
+    assert save_quota(actor, student_a, BUDGET, **batch).data["synced"]
+    assert save_quota(actor, student_b, BUDGET, revision="stale", **batch).status_code == 409
+    row = viewer.get(URL, {"outcome": "conflict"}).data["results"][0]
+    assert row["batch_label"] == "批量启用 AI" and row["totals"] == {"applied": 1, "conflict": 1}
+    batch["batch"] = str(uuid.uuid4())
+    assert save_quota(actor, student_a, {"amount": 12, "period": "month"}, **batch).data["synced"]
+    assert viewer.get(URL).data["results"][0]["batch_label"] == "批量调整额度"
 
 
 def test_site_group_model_and_credential_changes_are_safe(api, ops, manager, student_a, site):

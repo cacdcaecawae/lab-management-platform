@@ -1,4 +1,6 @@
-from django.db.models import Count, Max, Q
+from collections import Counter, defaultdict
+
+from django.db.models import Case, Count, Max, Q, Value, When
 from rest_framework import serializers
 from rest_framework.views import APIView
 
@@ -53,13 +55,27 @@ class AdminEventsView(APIView):
             "action", "outcome", "changes", "batch",
         ), request)
         if not batch:
-            batches = {row["batch"]: {} for row in page if row["batch"]}
-            totals = visible.filter(batch__in=batches).order_by().values("batch", "outcome").annotate(n=Count("pk"))
+            batches = {row["batch"]: Counter() for row in page if row["batch"]}
+            # Infer the operation from every committed change, never a client label or the last matching row.
+            labels = defaultdict(set)
+            operation = Case(
+                When(changes__contains=[{"field": "授权", "new": "启用"}], then=Value("批量启用 AI")),
+                When(changes__contains=[{"field": "授权", "new": "停用"}], then=Value("批量停用 AI")),
+                default=Value("批量调整额度"),
+            )
+            totals = visible.filter(batch__in=batches).order_by().values(
+                "batch", "outcome", label=operation,
+            ).annotate(n=Count("pk"))
             for item in totals:
-                batches[item["batch"]][item["outcome"]] = item["n"]
+                batches[item["batch"]][item["outcome"]] += item["n"]
+                if item["outcome"] in ("applied", "pending"):
+                    labels[item["batch"]].add(item["label"])
             for row in page:
                 if row["batch"]:
-                    row["totals"] = batches[row["batch"]]
+                    row["totals"] = dict(batches[row["batch"]])
+                    if row["action"] == "budget":
+                        choices = labels[row["batch"]]
+                        row["batch_label"] = next(iter(choices)) if len(choices) == 1 else "批量设置额度"
         response = pager.get_paginated_response(page)
         response.data.update(actions=audit.ACTIONS, outcomes=audit.OUTCOMES,
                              groups=list(ResearchGroup.objects.order_by("id").values("id", "name")))

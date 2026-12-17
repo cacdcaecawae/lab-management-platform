@@ -13,7 +13,7 @@ const batch = 'a'.repeat(24)
 const events: EventPage = {
   count: 2, next: null, previous: null, groups: [{ id: 1, name: '一组' }], actions: { budget: 'AI 额度' },
   outcomes: { applied: '已生效', pending: '待同步', conflict: '冲突未修改', failed: '失败' },
-  results: [single, { ...single, id: 3, batch, totals: { applied: 1, conflict: 1 } }],
+  results: [single, { ...single, id: 3, batch, batch_label: '批量启用 AI', totals: { applied: 1, conflict: 1 } }],
 }
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -27,6 +27,7 @@ it('shows before and after, loading batch members only on expansion', async () =
     const rows = page.findAll('article > button')
     expect(rows[0]!.text()).toContain('$8.00 / 周 → $10.00 / 月')
     expect(rows[0]!.text()).toContain('00:05:01')
+    expect(rows[1]!.text()).toContain('批量启用 AI')
     expect(rows[1]!.text()).toContain('1 人冲突未修改')
     await rows[0]!.trigger('click')
     expect(page.get('[aria-label="操作详情"]').text()).toContain('每周 → 每月')

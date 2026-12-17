@@ -78,7 +78,7 @@ function summary(row: AdminEvent) {
             @click="expanded = expanded === row.id ? undefined : row.id">
             <time :datetime="row.at">{{ when.format(new Date(row.at)) }}</time>
             <span class="actor"><b>{{ row.actor }}</b><small>{{ row.group || '全站' }}</small></span>
-            <span class="action">{{ row.totals ? (row.action === 'budget' ? '批量设置额度' : '批量' + options.actions[row.action]) : options.actions[row.action] }}</span>
+            <span class="action">{{ row.batch_label ?? ((row.totals ? '批量' : '') + options.actions[row.action]) }}</span>
             <span class="change">
               <b v-if="row.target_id && !row.totals">{{ row.target || '#' + row.target_id }}</b>
               {{ summary(row) }}
