@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, Throttled, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -14,7 +14,7 @@ from accounts.models import ResearchGroup
 from core import ai_gateway, ai_service, modules
 from core.ai_service import LOCAL, Service
 from core.exceptions import Conflict
-from core.permissions import IsSuperuser
+from core.permissions import IsActiveMember, IsSupervisor, IsSuperuser
 
 from . import ai_checks
 from .models import AIProbe
@@ -32,6 +32,7 @@ def credential():
 
 class Configuration(serializers.Serializer):
     url = serializers.CharField(max_length=300)
+    unified = serializers.BooleanField(default=False)
     web_key = credential()
     admin_key = credential()
     models = many(ai_checks.MODEL)
@@ -41,6 +42,11 @@ class Configuration(serializers.Serializer):
     web_groups = many(r"[0-9]+", 20)
     codex_groups = many(r"[0-9]+", 20)
     handoff_groups = many(r"[0-9]+", 20)
+
+    def to_internal_value(self, data):
+        if isinstance(data, dict) and data.get("unified") is True:
+            data = {**data, "codex_models": data.get("models"), "codex_groups": data.get("web_groups")}
+        return super().to_internal_value(data)
 
     def validate_url(self, value):
         try:
@@ -55,6 +61,12 @@ class Configuration(serializers.Serializer):
 
     def validate(self, data):
         old = self.context["service"]
+        if old.unified and not data["unified"]:
+            raise ValidationError("本站已使用统一额度，请刷新页面")
+        if data["unified"]:
+            if data["models"] != data["codex_models"] or data["web_groups"] != data["codex_groups"]:
+                raise ValidationError("网页和本地应使用相同的模型和课题组")
+            data["group_models"] = old.group_models
         for field, url in (("web_key", old.url), ("admin_key", old.codex_url)):
             if data[field] == "" and getattr(old, field):
                 if data["url"] != url:
@@ -62,7 +74,7 @@ class Configuration(serializers.Serializer):
                 data[field] = getattr(old, field)
             data[field] = data[field] or ""
         if data["web_key"] and data["web_key"] == data["admin_key"]:
-            raise ValidationError("网页调用和网关管理请使用不同的密钥")
+            raise ValidationError("调用密钥和管理密钥不能相同")
         for field, values in data.items():
             if isinstance(values, list) and len(set(values)) != len(values):
                 raise ValidationError({field: "不能重复选择"})
@@ -140,10 +152,10 @@ class AIServiceView(OpsAI):
             raise ValidationError("课题组已变化，请刷新后重试")
         if not set(service.handoff_groups) <= set(service.codex_groups):
             raise ValidationError("手机接续需要先为该课题组开放本地 Codex")
-        if service.web_groups and not (service.web_key and service.models):
+        if service.web_groups and not service.unified and not (service.web_key and service.models):
             raise ValidationError("开放网页 AI 需要网页密钥和模型")
         if service.codex_groups and not (service.admin_key and service.codex_models):
-            raise ValidationError("开放本地 Codex 需要管理密钥和供应商/模型")
+            raise ValidationError("请填写网关管理密钥并选择模型")
         old = Service.load(row.ai)
         ai_service.service_changed.send(sender=Service, previous=old, service=service)
         if old.url != service.url or old.web_key != service.web_key:
@@ -155,6 +167,45 @@ class AIServiceView(OpsAI):
         else:
             row.next_probe_at = None
         return save(row, service, request.user)
+
+
+class GroupAI(OpsAI):
+    module_key = None
+    permission_classes = [IsActiveMember, IsSupervisor]
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if not request.modules.intersection({"ai", "codex"}):
+            raise NotFound(code="module_disabled")
+
+
+class GroupModels(GroupAI):
+    def get(self, request):
+        service = ai_service.current()
+        if not service.unified:
+            raise NotFound()
+        return Response({"revision": ai_service.site().revision, "models": service.models,
+                         "selected": service.allowed_models(request.user.group_id)})
+
+    @transaction.atomic
+    def put(self, request):
+        row = modules.lock_settings()
+        check_revision(request.data, row)
+        service = ai_service.current()
+        group = str(request.user.group_id)
+        if not service.unified or not modules.for_user(request.user).intersection({"ai", "codex"}):
+            raise NotFound()
+        selected = many(ai_checks.QUALIFIED).run_validation(request.data.get("selected"))
+        if not selected or len(selected) != len(set(selected)) or not set(selected) <= set(service.models):
+            raise ValidationError("请选择已接入的模型")
+        if selected != service.allowed_models(group):
+            updated = replace(service, group_models={**service.group_models, group: selected})
+            ai_service.service_changed.send(sender=Service, previous=service, service=updated)
+            row.ai["group_models"] = updated.group_models
+            row.revision += 1
+            row.save(update_fields=["ai", "revision", "changed_at"])
+            ai_service.site(lock=True)
+        return self.get(request)
 
 
 class CheckView(OpsAI):

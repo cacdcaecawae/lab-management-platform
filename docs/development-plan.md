@@ -180,7 +180,7 @@
 
 ## Phase AI 网页试用
 
-导师按组开通成员和查看网页请求、token。学生在网页上选择模型和思考深度、看文档首页、提问和下载 Word。对话仅本人可见。入口默认关闭，可只显示 AI 或同时保留周报。参见[接入与清理](../README.md#phase-ai)与[浏览器清单](../.claude/skills/verify-lab/features/ai.md)。
+管理员或导师按组开通成员和查看网页请求、token。学生在网页上选择模型和思考深度、看文档首页、提问和下载 Word。对话仅本人可见。入口默认关闭，可只显示 AI 或同时保留周报。参见[接入与清理](../README.md#phase-ai)与[浏览器清单](../.claude/skills/verify-lab/features/ai.md)。
 
 隔离环境下用模拟网关跑通双页文档、追问、停止、导出、授权和记账。验证桌面与手机宽度，独立转换容器断网处理 DOC、DOCX、PDF。未验证真实手机、生产 HTTPS 和外部付费调用。真实网关的模型能力、合同、可用额度与搜索费用要在试用前核实。
 
@@ -188,7 +188,7 @@
 
 ## 本地 Codex 试点
 
-按组启用，导师在 Phase 管理成员月额度。本人可领取、刷新或撤销密钥。网关独立运行，Nginx 只把授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
+按组启用，本组管理员和导师在「AI 管理」中查看流量、批量启停，指定本组模型并管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
 
 通过隔离浏览器、临时 PostgreSQL、真实 Nginx 和 Magpie 验证成员操作、权限失效和流量记账。用模拟上游验证 Codex CLI 的独立配置。未接入个人订阅、生产域名或付费供应商，未验证真实账单和长期容量。
 

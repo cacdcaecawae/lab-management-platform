@@ -120,7 +120,7 @@ describe('route guard', () => {
     }
     await router.push({ name: 'experiment-edit', params: { id: 42 } })
     expect(router.currentRoute.value.name).toBe('ai')
-    auth.user = { ...student, ai_mode: 'ai-reports', role: 'advisor' }
+    auth.user = { ...student, ai_mode: 'ai-reports', role: 'advisor', is_supervisor: true }
     await router.push('/reports/new')
     expect(router.currentRoute.value.name).toBe('report-new')
     for (const name of ['experiment-edit', 'run-edit', 'dataset-detail']) {
@@ -160,6 +160,19 @@ describe('route guard', () => {
     auth.user.must_change_password = false
     await router.replace(postAuthTarget(router, router.currentRoute.value.query.next)!)
     expect(router.currentRoute.value.fullPath).toBe(target)
+  })
+
+  it('keeps AI management available to group managers with only local Codex', async () => {
+    const local = { ...student, codex_enabled: true, modules: ['codex'] }
+    me.mockResolvedValue(local)
+    await router.push('/ai/usage')
+    expect(router.currentRoute.value.name).toBe('codex')
+    const auth = useAuthStore()
+    auth.user = { ...local, is_manager: true, is_supervisor: true }
+    await router.push('/ai/usage?tab=keys')
+    expect(router.currentRoute.value.name).toBe('ai-usage')
+    auth.user!.modules = []
+    expect(auth.showModule('ai-usage')).toBe(false)
   })
 
   it('only opens local Codex for selected groups', async () => {

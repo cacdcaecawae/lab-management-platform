@@ -6,7 +6,7 @@ import type { Me } from '@/api/types'
 
 // Detail pages already point to a menu item. A few menu items share one site switch.
 const moduleKeys: Record<string, string> = {
-  'ai-usage': 'ai', experiments: 'research', runs: 'research', bookings: 'equipment',
+  experiments: 'research', runs: 'research', bookings: 'equipment',
   consumables: 'inventory', purchases: 'procurement', 'purchase-reviews': 'procurement',
   reimbursements: 'procurement', funds: 'procurement',
 }
@@ -30,12 +30,12 @@ export const useAuthStore = defineStore('auth', () => {
   const aiEnabled = computed(() => !!user.value?.ai_mode && user.value.ai_mode !== 'off')
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
-  function showModule(name: string, page?: string) {
-    if (name === 'ai-usage' && !isAdvisor.value) return false
+  function showModule(name: string, page?: string): boolean {
+    if (name === 'ai-usage') return isSupervisor.value && (showModule('ai') || showModule('codex'))
     if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false
     if (name === 'codex') return !!user.value?.codex_enabled
     if (name === 'handoff') return true
-    if (name === 'ai' || name === 'ai-usage') return aiEnabled.value
+    if (name === 'ai') return aiEnabled.value
     return !focused.value || (user.value?.ai_mode === 'ai-reports' &&
       (name === 'reports' || ['experiment-edit', 'run-edit', 'dataset-detail'].includes(page ?? '')))
   }
@@ -57,8 +57,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const next = await authApi.me(controller.signal)
       if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return false
-      if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode) {
-        Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled })
+      if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode || current.ai_unified !== next.ai_unified) {
+        Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled, ai_unified: next.ai_unified })
       }
       return true
     } catch {

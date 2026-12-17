@@ -70,6 +70,14 @@ class Service:
     monitor_model: str = ""
     interval: int = 0
     managed: bool = True
+    unified: bool = False
+    group_models: dict = field(default_factory=dict)
+
+    def allowed_models(self, group_id):
+        if not self.unified:
+            return self.codex_models
+        allowed = self.group_models.get(str(group_id), self.models)
+        return [m for m in allowed if m in self.models]
 
     @property
     def codex_url(self):
@@ -98,11 +106,15 @@ class Service:
         return {
             "url": self.url, "models": self.models, "web_groups": self.web_groups, "search": self.search,
             "codex_models": self.codex_models, "codex_groups": self.codex_groups, "handoff_groups": self.handoff_groups,
-            "pool": self.pool, "monitor_model": self.monitor_model, "interval": self.interval,
+            "pool": self.pool, "monitor_model": self.monitor_model, "interval": self.interval, "unified": self.unified,
         }
 
     def encrypted(self):
         values = self.options()
+        if self.unified:
+            values["group_models"] = self.group_models
+        else:
+            values.pop("unified")
         for key in ("web_key", "admin_key"):
             plain = getattr(self, key)
             values[key] = cipher(self.url, key).encrypt(plain.encode()).decode() if plain else ""

@@ -19,8 +19,8 @@ from core.disk import check_write_space
 from core.files import checked_upload, delete_on_commit, open_stored
 
 from .gateway import Unavailable, clean_text, post
-from .ledger import draft_since
-from .models import Access, Attachment
+from .ledger import draft_since, writable
+from .models import Attachment
 
 MB = 1024 * 1024
 TEXT_LIMIT = 48000
@@ -74,7 +74,7 @@ def render(data, ext):
 
 
 def check_drafts(access):
-    if not access.enabled or access.attachment_set.filter(turn=None, created_at__gte=draft_since()).count() >= 12:
+    if access.attachment_set.filter(turn=None, created_at__gte=draft_since()).count() >= 12:
         raise ValidationError({"file": "请确认已开通并清理未发送的附件"})
 
 
@@ -119,7 +119,9 @@ def upload(request, access):
     # Bound pending drafts even when the user closes the browser without sending.
     try:
         with transaction.atomic():
-            grant = Access.objects.select_for_update().get(pk=access.pk)
+            grant = writable(request.user)
+            if grant.pk != access.pk:
+                raise NotFound()
             check_drafts(grant)
             if bundle:
                 check_write_space(len(data) + len(bundle))

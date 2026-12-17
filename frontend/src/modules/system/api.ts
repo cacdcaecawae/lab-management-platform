@@ -23,6 +23,7 @@ export type GatewayOptions = {
   url: string
   models: string[]
   web_groups: string[]
+  unified?: boolean
   search: boolean
   codex_models: string[]
   codex_groups: string[]

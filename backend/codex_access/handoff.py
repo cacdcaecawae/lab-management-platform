@@ -34,7 +34,7 @@ def devices(now):
     return Handoff.objects.filter(
         Q(seen_at__isnull=True) | Q(seen_at__gt=now - OFFLINE),
         expires_at__gt=now, key_issued_at=F("grant__issued_at"), grant__digest__isnull=False,
-        grant__monthly_tokens__gt=0, grant__sync_pending=False, grant__unconfirmed_tokens__isnull=True,
+        grant__quota_amount__gt=0, grant__sync_pending=False, grant__pending_amount__isnull=True,
         grant__policy=magpie.policy(),
         grant__group_id=F("grant__member__group_id"),
     )
@@ -81,8 +81,8 @@ class Devices(Owner):
             raise ValidationError("请填写 1 至 32 字的设备名称")
         lock_for_ticket(request, "handoff")
         grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user,
-                                  group=request.user.group, monthly_tokens__gt=0, sync_pending=False,
-                                  digest__isnull=False, issued_at__isnull=False, unconfirmed_tokens__isnull=True,
+                                  group=request.user.group, quota_amount__gt=0, sync_pending=False,
+                                  digest__isnull=False, issued_at__isnull=False, pending_amount__isnull=True,
                                   policy=magpie.policy())
         now = timezone.now()
         Handoff.objects.filter(Q(expires_at__lte=now) | Q(seen_at__lte=now - OFFLINE)).delete()
@@ -146,7 +146,7 @@ class Connector(APIView):
             changed = ["credential", "expires_at"]
             user = row.grant.member
             result = {"token": token, "member": f"{user.display_name} ({user.username})", "label": row.label,
-                      "model": ai_service.current().codex_models[0].split("/")[-1]}
+                      "model": ai_service.current().allowed_models(user.group_id)[0].split("/")[-1]}
         elif data == {"close": True}:
             row.delete()
             return Response(status=204)

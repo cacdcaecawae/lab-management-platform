@@ -20,7 +20,7 @@ BUSINESS = {"datasets", "procurement", "meetings", "achievements", "specimens", 
 ALLOWED = {
     "core": set(),
     "accounts": {"core"},
-    "assistant": {"accounts", "core"},
+    "assistant": {"accounts", "core", "codex_access"},
     "projects": {"accounts", "core"},
     "datasets": BASE,
     "procurement": BASE,

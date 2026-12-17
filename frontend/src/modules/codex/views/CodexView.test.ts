@@ -11,7 +11,7 @@ import CodexView from './CodexView.vue'
 vi.mock('../api', () => ({ handoffs: '', codex: {
   overview: async () => ({
     available: true, models: [], handoff: true,
-    members: [{ id: 2, active: true, issued: true, suffix: '演练', monthly_tokens: 10 }],
+    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
   }),
   devices: async () => [{ id: 'device', label: '测试电脑', paired: true, online: true, snapshot: 'fixture' }],
   send: vi.fn(),

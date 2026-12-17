@@ -4,7 +4,7 @@ from django.conf import settings
 from django.contrib.auth import password_validation
 from rest_framework import serializers
 
-from core import modules
+from core import ai_service, modules
 
 from .models import User
 
@@ -62,6 +62,8 @@ class MeSerializer(serializers.ModelSerializer):
             else:
                 mode = "ai-reports" if "reports" in keys else "ai"
         result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys)
+        if keys & {"ai", "codex"} and ai_service.current().unified:
+            result["ai_unified"] = True
         return result
 
     def get_group(self, user):

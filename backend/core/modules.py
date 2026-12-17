@@ -47,6 +47,8 @@ def model_key(model):
 
 def web_configured():
     service = ai_service.current()
+    if service.unified:
+        return codex_configured()
     return bool(service.url and service.web_key and service.models)
 
 

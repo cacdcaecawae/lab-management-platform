@@ -14,7 +14,9 @@ const props = defineProps<{ panel: AIService }>()
 const emit = defineEmits<{ saved: [data: AIService]; reload: [] }>()
 const options = props.panel.options
 const canProbe = props.panel.has_web_key && options.models.length > 0
-const services = [
+const services = options.unified ? [
+  { label: '可用模型', key: 'shared', icon: Monitor, groups: options.web_groups, models: options.models, configured: props.panel.has_admin_key },
+] : [
   { label: '网页 AI', key: 'ai', icon: ChatDotRound, groups: options.web_groups, models: options.models, configured: props.panel.has_web_key },
   { label: '本地 Codex', key: 'codex', icon: Monitor, groups: options.codex_groups, models: options.codex_models, configured: props.panel.has_admin_key },
 ]
@@ -169,18 +171,18 @@ async function run(stop = false) {
       <span class="time"> · {{ resultLabel(health.manual.status) }} · {{ latency(health.manual.latency_ms) }}</span>
     </p>
   </section>
-  <section class="access" aria-label="服务配置">
+  <section class="access" aria-label="服务配置" :class="{ shared: options.unified }">
     <div v-for="s in services" :key="s.key">
       <div class="line">
         <h3><el-icon><component :is="s.icon" /></el-icon>{{ s.label }}</h3>
         <el-tag class="status-tag" type="info">
-          {{ !s.configured || !s.models.length ? '待配置' : panel.enabled && !panel.enabled.includes(s.key) ? '全站关闭'
+          {{ !s.configured || !s.models.length ? '待配置' : panel.enabled && !panel.enabled.some(k => k === s.key || s.key === 'shared' && ['ai', 'codex'].includes(k)) ? '全站关闭'
             : !s.groups.length ? '未开放' : s.groups.length + ' 个课题组' }}
         </el-tag>
       </div>
       <p v-if="s.models.length">{{ s.models.join('、') }}</p>
-      <p v-if="s.key === 'ai'" class="hint">联网搜索{{ options.search ? '已启用' : '未启用' }} · 文档预览{{ panel.documents ? '已配置' : '未配置' }}</p>
-      <p v-else class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 手机接续{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
+      <p v-if="s.key !== 'codex'" class="hint">联网搜索{{ options.search ? '已启用' : '未启用' }} · 文档预览{{ panel.documents ? '已配置' : '未配置' }}</p>
+      <p v-if="s.key !== 'ai'" class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 手机接续{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
     </div>
   </section>
   <div class="line info">
@@ -191,7 +193,7 @@ async function run(stop = false) {
   <FormDialog v-model="dialog" size="sm" :title="manual ? '试问一次' : '持续检测'" :loading="busy"
     :confirm-text="manual ? '发送试问' : options.interval ? '保存' : '开启检测'" :disabled="!model || conflict"
     :close-on-click-modal="false" :before-close="(done: () => void) => { if (!busy) done() }" @submit="run()">
-    <el-form-item label="网页模型">
+    <el-form-item label="检测模型">
       <el-select v-model="model" :disabled="busy" filterable>
         <el-option v-for="m in options.models" :key="m" :value="m" />
       </el-select>
@@ -201,7 +203,7 @@ async function run(stop = false) {
         <el-radio-button v-for="n in panel.intervals" :key="n" :value="n">{{ n }}</el-radio-button>
       </el-radio-group>
     </el-form-item>
-    <p>{{ manual ? '发送 1 次试问' : '预计每天发送 ' + 1440 / interval + ' 次试问' }}，消耗网页调用密钥的额度。</p>
+    <p>{{ manual ? '发送 1 次试问' : '预计每天发送 ' + 1440 / interval + ' 次试问' }}，消耗{{ options.unified ? '检测' : '网页调用' }}密钥的额度。</p>
   </FormDialog>
   <el-dialog v-model="history" title="最近 24 小时的检测记录" width="min(560px, 95vw)" :fullscreen="phone">
     <el-table :data="[...samples].reverse()" empty-text="暂无检测记录" max-height="60vh">
@@ -236,6 +238,7 @@ dd { margin: 4px 0 0; font-size: var(--el-font-size-extra-large); font-weight: 6
 .key { gap: 4px; }
 .key::before { content: ''; width: 8px; height: 8px; background: var(--fill); border-radius: 50%; }
 .access { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 24px 0; }
+.access.shared { grid-template-columns: 1fr; }
 .info { border-top: 1px solid var(--lab-border); padding-top: 16px; justify-content: space-between; }
 @media (max-width: 720px) {
   .health { padding: 16px; }

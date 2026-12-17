@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 
+from codex_access import shared
 from core import ai_service
 from core.exceptions import Conflict
 
@@ -19,15 +20,23 @@ def month_start():
     return timezone.localdate().replace(day=1)
 
 
-def summary(access, month):
+def month_usage(access, month):
     end = (month + timedelta(days=32)).replace(day=1)
-    rows = Usage.objects.filter(access__in=access, created_at__date__gte=month, created_at__date__lt=end)
-    return {row.pop("access__member_id"): row for row in rows.values("access__member_id").annotate(
+    return Usage.objects.filter(access__in=access, created_at__date__gte=month, created_at__date__lt=end)
+
+
+def summary(access, month):
+    rows = month_usage(access, month)
+    stats = rows.values("access__member_id").annotate(
         requests=Count("id"), completed=Count("id", filter=Q(state=Usage.State.DONE)),
-        unmetered=Count("id", filter=Q(input_tokens=None) | Q(output_tokens=None)),
-        input_tokens=Sum("input_tokens", default=0), output_tokens=Sum("output_tokens", default=0),
-        cached_tokens=Sum("cached_tokens", default=0),
-    )}
+    )
+    if not ai_service.current().unified:
+        stats = stats.annotate(
+            unmetered=Count("id", filter=Q(input_tokens=None) | Q(output_tokens=None)),
+            input_tokens=Sum("input_tokens", default=0), output_tokens=Sum("output_tokens", default=0),
+            cached_tokens=Sum("cached_tokens", default=0),
+        )
+    return {row.pop("access__member_id"): row for row in stats}
 
 
 def expire_running():
@@ -68,12 +77,33 @@ def cleanup(*, opportunistic=False):
     return chats, drafts
 
 
-@transaction.atomic
-def reserve(user, prompt):
+def models(user):
+    service = ai_service.current()
+    return service.allowed_models(user.group_id) if service.unified else service.models
+
+
+def writable(user, budget=None):
+    if ai_service.current().unified:
+        grants = shared.active(user).select_for_update(of=("self",))
+        if budget:
+            grants = grants.filter(pk=budget.pk, changed_at=budget.changed_at)
+        grant = grants.first()
+        if not grant:
+            raise PermissionDenied("请先确认本人的 AI 额度")
+        # Legacy Access remains the owner of the member's files, history and usage.
+        return Access.objects.select_for_update().get_or_create(
+            group=user.group, member=user, defaults={"changed_by_id": grant.changed_by_id},
+        )[0]
     access = Access.objects.select_for_update().filter(group=user.group, member=user, enabled=True).first()
     if not access:
-        raise PermissionDenied("请先让导师开通 AI")
-    if prompt["model"] not in ai_service.current().models:
+        raise PermissionDenied("请先让管理员或导师开通 AI")
+    return access
+
+
+@transaction.atomic
+def reserve(user, prompt, budget=None):
+    access = writable(user, budget)
+    if prompt["model"] not in models(user):
         raise ValidationError({"model": "请选择允许使用的模型"})
     running = Usage.objects.filter(state__in=Usage.ACTIVE)
     if Usage.objects.filter(access=access, request_id=prompt["request_id"]).exists():
@@ -83,7 +113,7 @@ def reserve(user, prompt):
         raise Conflict("已有回答正在生成，请稍后再试")
     if len(active) >= settings.PHASE_AI_PARALLEL:
         raise Throttled(detail="当前生成任务较多，请稍后再试")
-    if access.monthly_requests and Usage.objects.filter(
+    if not budget and access.monthly_requests and Usage.objects.filter(
         access=access, created_at__date__gte=month_start()
     ).count() >= access.monthly_requests:
         raise Throttled(detail="本月网页请求次数已用完")

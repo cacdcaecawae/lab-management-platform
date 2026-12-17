@@ -31,7 +31,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 |---|---|---|---|
 | 底座 | `core` | 数据范围（`scope_private` / `scope_research` / `scope_group`）、权限类、统一错误格式、分页、修改历史、文件存取（`files.py`）、Excel 导出、邮件发送与 SMTP 配置（`SiteSettings`）、站内通知 | 运行期只用 Django / DRF；通知迁移引用账号及课题组模型 |
 | 账号 | `accounts` | 课题组 `ResearchGroup`、自定义用户 `User`、登录/退出/改密、成员管理接口 | core |
-| 可选 | `codex_access` | 本地 Codex 的成员授权、短时激活、个人密钥和用量。同机正文直达网关，异机经后端流式转发。老师只能调整本组的额度 | accounts、core |
+| 可选 | `codex_access` | 网页和本地共用的网关授权、计量、短时激活、个人密钥和用量。同机正文直达网关，异机经后端流式转发。管理员和导师管理本组授权，成员本人领取密钥 | accounts、core |
 | 项目 | `projects` | 项目、项目成员、项目进展、任务、里程碑 | accounts、core |
 | 业务 | `datasets` | 记录的文件（数据集）：上传/下载、SHA256、不可覆盖、版本、未锁定文件的删除；文件的共享范围（`queries.py`） | projects 及以下 |
 | 业务 | `procurement` | 经费来源、采购申请与两级审批、报销与统计、财务提醒 | projects 及以下 |
@@ -45,7 +45,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 | 业务 | `reports` | 周报、反馈、状态流转、未交统计 | research、datasets、projects 及以下 |
 | 汇总 | `workbench` | 工作台与存储汇总接口、每日提醒发送去重账本 | 所有业务模块 |
 | 汇总 | `system` | 系统管理 `/api/system/`，含功能管理、AI 服务与检测、运维记录、邮件配置、课题组和所有组的账号 | accounts、core |
-| 可选 | `assistant` | `/api/ai/` 网页对话、附件、导师授权及按组用量。会话只按本人及当前组过滤，导师没有内容读取权 | accounts、core |
+| 可选 | `assistant` | `/api/ai/` 网页对话、附件、管理员和导师按组授权及查看用量。会话只按本人及当前组过滤 | accounts、core、codex_access.shared |
 
 模块的对外部分：别的模块只能引用 `models`、`serializers`（简要序列化器、"本组对象"选择字段）、`mixins` 和专门给别人用的文件（`versions.py`、`queries.py`）；`views`、`urls`、`admin` 属于模块内部。被几个模块共用的查询放进 `queries.py`，例如"哪些采购单等我审批"（`procurement/queries.py`）由采购列表和工作台共用。测试、迁移、`conftest.py` 不受这些规则限制。
 
@@ -57,6 +57,8 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 ## 权限与数据隔离
 
 [全站功能管理](../.agents/notes/implemented/feature/2026-12-16-module-controls.md)由运维在 `/system/modules` 保存。登录、个人资料、改密和运维不随业务功能关闭。业务请求在 `IsActiveMember` 中先验身份，再读取一次 `core.ModuleSettings`，按 Django app 或显式 `module_key` 判断。请求之间不缓存选择。跨模块查询按来源分别过滤，关联字段校验目标模块，姓名选择只返回本组的编号和姓名。设备与预约共用一个开关，实验、数据和处理记录共用一个开关，采购、审批、报销和经费共用一个开关。
+
+「AI 管理」沿用 `/ai/usage`，仅本组管理员和导师可见。网页或本地任一开放即可进入。只访问当前可用的接口，汇总页只读统计，网页对话、个人凭证和手机接续仍归本人。 新站只配一份模型和组名单，组内可以进一步收窄模型。统一授权使用同一网关调用方。网页经后端注入内部密钥，设备持有可单独撤销的 Phase 密钥。Nginx 的内部鉴权子请求不接受用户指定的转发目标或凭证。
 
 部署默认保留旧菜单和原业务权限。保存全站选择后，服务端再按 AI 课题组范围、成员角色与授权收窄。已有引用在原权限下可显示摘要，关掉对应功能后不再跳入详情。凭证入口也按当前配置检查。签发配置包和手机配对码时先锁全站设置，再锁个人授权，避免运维关闭期间生成漏清理的短期凭证。
 

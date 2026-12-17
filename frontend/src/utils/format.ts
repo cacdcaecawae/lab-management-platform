@@ -55,6 +55,13 @@ export const ATTACHMENT_KIND_LABELS: Record<string, string> = { quote: '报价�
 export const STAGE_LABELS: Record<string, string> = { initial: '初审', final: '终审' }
 export const REVIEW_VERDICT_LABELS: Record<string, string> = { approve: '通过', return: '退回修改' }
 
+// A short model call may cost much less than one cent.
+export function formatUSD(value: number | null | undefined): string {
+  if (value == null) return '—'
+  if (value > 0 && value < 0.000001) return '<$0.000001'
+  return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+}
+
 // Display only: the server's amounts are authoritative. "2536.5" -> "2,536.50".
 export function formatMoney(value: string | number | null | undefined): string {
   return Number(value ?? 0).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
