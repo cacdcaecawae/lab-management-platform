@@ -14,7 +14,7 @@ def test_query_only_from_backend(monkeypatch):
     connection = Mock()
     connection.getresponse.return_value = nullcontext()
     monkeypatch.setattr(ai_gateway, "HTTPConnection", lambda *a, **kw: connection)
-    query = {"model": "m&callerKey=other", "callerKey": "one", "via": "gateway"}
+    query = {"model": "m&callerKey=other", "callerKey": "one", "via": "through"}
     url = ai_service.LOCAL + "/magpie/usage/requests"
     with ai_gateway.exchange(url, None, "application/json", managed=True, params=query):
         pass

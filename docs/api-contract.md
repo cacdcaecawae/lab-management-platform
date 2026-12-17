@@ -83,7 +83,7 @@
 | GET | `overview/` | `{enabled, unified, monthly_requests, configured, models, search, documents, history_days, usage, drafts}`，统一模式的 enabled 来自共同预算，monthly_requests 固定 0。未发送附件保留 24 小时 |
 | GET | `usage/?month=YYYY-MM` | 本组管理员或导师查看，默认本站时区本月，统一模式省略成员网页专用权限。返回 `{month, daily: [{day, requests}], members: [{id, name, active, enabled, monthly_requests, usage}]}`。daily 按日期升序列出有请求的日子。用量按产生时的组保留，已转组成员不返回身份 |
 | PATCH | `members/{id}/` | 仅旧模式，统一授权返回 409。管理员或导师修改本组成员 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
-| GET | `/api/codex/dashboard/?period=7d` | 统一模式下的本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出请求数和估计费用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
+| GET | `/api/codex/dashboard/?period=7d` | 统一模式下的本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出调用数和估计费用。网关直接拦截的请求不计入调用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
 | GET | `management/health/` | 本组管理员和导师查看全站选定模型的健康记录，只需开放网页或本地其中一项。与运维的 `GET ai/probes/` 共用快照，不含网关地址、凭证、账号、提示词和回答。要求 HTTPS，只读，不触发检测 |
 | GET / PUT | `management/models/` | 统一模式。管理员或导师获取本组 `{revision, models, selected, inherit}`，提交 `{revision, selected, inherit?}`。inherit 省略表示固定名单，true 表示跟随站点且所选必须与站点模型、顺序一致。至少一个可用模型，首项默认。变更模型集合会作废本组设备密钥及配置包，单独排序不影响密钥。门户只开放网页或本地一端时仍可管理 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |

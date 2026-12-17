@@ -102,7 +102,7 @@ def trends(period, members, models):
         remaining = deadline - monotonic()
         if remaining < .1:
             raise magpie.Unavailable()
-        data = ledger.read("usage/requests", {"via": "gateway", "period": period, "limit": 1, **params},
+        data = ledger.read("usage/requests", {"via": "through", "period": period, "limit": 1, **params},
                            timeout=min(4, remaining))
         if data.get("period") != period:
             raise magpie.Unavailable()

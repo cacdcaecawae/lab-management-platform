@@ -74,7 +74,7 @@ function select(id: number) {
         <div v-for="(name, k) in periods" :key="k">
           {{ name }}估算费用
           <strong>{{ formatUSD(data.spend[k]?.cost) }}</strong>
-          <small v-if="data.spend[k]">{{ count(data.spend[k]!.calls) }} 次请求</small>
+          <small v-if="data.spend[k]">{{ count(data.spend[k]!.calls) }} 次调用</small>
           <small v-else>暂不可用</small>
           <small v-if="data.spend[k]?.unpriced" class="warn">部分未计价</small>
         </div>
@@ -136,7 +136,7 @@ function select(id: number) {
               :aria-pressed="chosen.includes(m.id)" @click="select(m.id)">
               <i :style="{ background: chosen.includes(m.id) ? color(chosen.indexOf(m.id)) : '' }" />
               <span>{{ m.name }}</span>
-              <small>{{ m.points ? count(m.calls) + ' 次请求' : '暂无曲线' }}</small>
+              <small>{{ m.points ? count(m.calls) + ' 次调用' : '暂无曲线' }}</small>
               <b>{{ value(m[metric]) }}</b>
             </button>
           </div>

@@ -30,7 +30,7 @@ def fixture(n, period, keep):
 
 def test_large_group_fills_missing_series_without_foreign_caller(monkeypatch):
     def read(path, params, timeout):
-        assert path == "usage/requests" and params["via"] == "gateway" and params["limit"] == 1
+        assert path == "usage/requests" and params["via"] == "through" and params["limit"] == 1
         full = fixture(31, params["period"], 24)
         if "callerKey" in params:
             key = params["callerKey"]
