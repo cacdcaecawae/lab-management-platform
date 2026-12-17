@@ -55,17 +55,17 @@ def personal(user, params):
     if (data.get("period") != period or number(data, "offset") != offset or not isinstance(rows, list)
             or len(rows) != max(0, min(PAGE_SIZE, total - offset)) or not isinstance(by, dict)):
         raise magpie.Unavailable()
-    parts = by.get("callerKey")
-    # Even a page with no rows may contain a summary. Never forward an unfiltered total.
-    if total:
-        if (not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict)
-                or parts[0].get("id") != grant.caller):
-            raise magpie.Unavailable()
-        summary = parts[0]
-    elif parts:
+    # The callerKey facet intentionally lists other callers even on a filtered page.
+    # Only the current key's own aggregate may leave the server, including on an empty page.
+    parts = by.get("callerKey", [])
+    if not isinstance(parts, list):
         raise magpie.Unavailable()
-    else:
-        summary = None
+    matches = [p for p in parts if isinstance(p, dict) and p.get("id") == grant.caller]
+    if len(matches) != int(total > 0):
+        raise magpie.Unavailable()
+    summary = matches[0] if matches else None
+    if summary and "calls" in data and number(summary, "calls") != number(data, "calls"):
+        raise magpie.Unavailable()
     items = [record(row, grant.caller, models) for row in rows]
     if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
         raise NotFound()

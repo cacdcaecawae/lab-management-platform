@@ -114,3 +114,23 @@ def test_fail_closed(api, ledger, student_a, gateway, monkeypatch):
 
 def test_unified_only(api, gateway, student_a):
     assert api(student_a).get(URL, secure=True).status_code == 404
+
+
+def test_caller_facet_keeps_other_callers_even_for_an_empty_result(api, ledger, student_a):
+    data, _ = ledger
+    other = {"id": "foreign", "calls": 25, "name": "private", "cost": 423}
+    parts = data["by"]["callerKey"]
+    parts.insert(0, other)
+    client = api(student_a)
+    response = client.get(URL, secure=True)
+    assert response.status_code == 200 and response.data["tokens"] == 6420
+    assert response.data["cost"] == .0023 and b"foreign" not in response.content
+    data["calls"] = 26
+    assert client.get(URL, secure=True).status_code == 503
+    data["calls"] = 1
+    parts.append(parts[-1])
+    assert client.get(URL, secure=True).status_code == 503
+    data.update(total=0, calls=0, rows=[], by={"callerKey": [other]})
+    empty = client.get(URL, secure=True)
+    assert empty.status_code == 200 and empty.data["count"] == empty.data["tokens"] == 0
+    assert not empty.data["results"] and b"private" not in empty.content
