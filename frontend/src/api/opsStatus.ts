@@ -9,6 +9,14 @@ export type StorageInfo = {
   nas_ready: boolean | null
   disk_free: number | null
   disk_low: boolean
+  gateway?: null | { state: 'invalid' } | {
+    state: 'ok' | 'low' | 'stale'
+    at: string
+    ledger_bytes: number
+    free_bytes: number
+    total_bytes: number
+    days_left: number | null
+  }
   backup: { last_ok: OpsRun | null; last_failure: OpsRun | null; overdue: boolean; failing: boolean }
   drill: { last: OpsRun | null; overdue: boolean }
   attention: boolean

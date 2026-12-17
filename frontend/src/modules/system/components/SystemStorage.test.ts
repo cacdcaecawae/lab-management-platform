@@ -42,10 +42,24 @@ const tags = (w: Awaited<ReturnType<typeof show>>) => w.findAll('b').map((b) => 
 describe('SystemStorage', () => {
   beforeEach(() => vi.clearAllMocks())
 
+  it('separates gateway capacity warnings from the upload guard and hides missing estimates', async () => {
+    const sample = { at: run(true).finished_at, ledger_bytes: 2 * GB, free_bytes: 25 * GB, total_bytes: 100 * GB }
+    const low = await show({ gateway: { ...sample, state: 'low', days_left: 20 } })
+    expect(low.text()).toContain('用量账本2.0 GB')
+    expect(low.text()).toContain('预计还能用 20 天')
+    expect(low.text()).not.toContain('暂停上传')
+    expect(tags(low)).toContain('空间预警')
+    const stale = await show({ gateway: { ...sample, state: 'stale', days_left: null } })
+    expect(tags(stale)).toContain('逾期')
+    expect(stale.text()).not.toContain('预计')
+    expect(tags(await show({ gateway: { state: 'invalid' } }))).toContain('读数无效')
+  })
+
   it('reports local mode and a fresh install with no backup', async () => {
     const wrapper = await show()
     const text = wrapper.text()
     expect(text).toContain('服务器本地卷')
+    expect(text).not.toContain('AI 网关')
     expect(text).not.toContain('NAS 连接检查') // no NAS, no row about it
     expect(text).toContain('尚无成功备份')
     expect(text).toContain('尚无恢复演练')

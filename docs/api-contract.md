@@ -664,10 +664,11 @@
 
 ### 其他运维接口
 
-- `GET /storage-status/`：仅运维，返回 `{primary: "local" | "nas", nas_ready: boolean | null, disk_free, disk_low, backup, drill, attention}`。`disk_free`：上传暂存目录和附件目录所在磁盘中较小的剩余字节数（读不到为 `null`）；`disk_low`：低于 10 GB，此时上传被拒绝。`primary`、`nas_ready` 只读取当前后端所见的专用目录身份；不写文件、不暴露路径或凭据，也不表示备份成功。其他账号 403。NAS 文件操作不能完成时，可返回 503 `storage_unavailable`。
+- `GET /storage-status/`：仅运维，返回 `{primary: "local" | "nas", nas_ready: boolean | null, disk_free, disk_low, gateway, backup, drill, attention}`。`disk_free`：上传暂存目录和附件目录所在磁盘中较小的剩余字节数（读不到为 `null`）；`disk_low`：低于 10 GB，此时上传被拒绝。`primary`、`nas_ready` 只读取当前后端所见的专用目录身份；不写文件、不暴露路径或凭据，也不表示备份成功。其他账号 403。NAS 文件操作不能完成时，可返回 503 `storage_unavailable`。
   - `backup: {last_ok, last_failure, overdue, failing}`：最近一次成功和失败的备份，每条是 `{finished_at, ok, snapshot, detail}` 或 `null`。`overdue`：从没成功过，或最近成功超过 26 小时；`failing`：最近一次失败比最近一次成功新。
   - `drill: {last, overdue}`：最近一次恢复演练；`overdue`：最近一次通过的演练（没有时取第一次成功备份）超过 35 天。
-  - `attention`：备份逾期或失败、演练逾期或最近一次失败、NAS 不可用、剩余空间不足，任一成立；运维侧栏的"存储与备份"后面标"需处理"。
+  - `gateway` 未采样为 null，采样无效为 `{state: "invalid"}`，正常返回 `{state, at, ledger_bytes, free_bytes, total_bytes, days_left}`。state 为 ok、low 或 stale。days_left 为最近一周的估算整天数，无可靠增速为 null。低于 20% 或预计不足 30 天为 low，超过 26 小时未采样为 stale。除 ok 和未接入外均需处理。
+  - `attention`：网关容量需处理、备份逾期或失败、演练逾期或最近一次失败、NAS 不可用、剩余空间不足，任一成立；运维侧栏的"存储与备份"后面标"需处理"。
   - 记录由服务器上的 `scripts/backup.sh`、`scripts/restore-drill.sh` 调用 `manage.py record_ops_run` 写入，每类保留最近 200 条。
 
 

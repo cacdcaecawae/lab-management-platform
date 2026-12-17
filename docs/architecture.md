@@ -98,6 +98,8 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 
 ## 持久化与备份
 
+网关账本由 Magpie 管理。[容量预警](../.agents/notes/implemented/feature/2026-12-17-gateway-storage.md)沿用 `run/codex` 只读挂载。运维脚本最多保存 8 个日期的时间戳和容量数值。后端不读取账本正文或连接网关机器采集磁盘信息。采样既不改变上传保护，也不清理任一服务的文件。
+
 - PostgreSQL 数据：Docker 卷 `pgdata`。
 - 上传文件：`DATA_ROOT`（生产环境挂载数据盘）。
 - 配置：环境变量（`.env`，不入库）。
