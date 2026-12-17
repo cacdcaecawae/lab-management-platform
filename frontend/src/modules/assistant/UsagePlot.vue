@@ -14,7 +14,7 @@ const top = 12
 const bottom = height - 28
 const last = computed(() => props.labels.length - 1)
 const left = computed(() => props.metric === 'cost' ? 74 : 52)
-const span = computed(() => width.value - left.value - 16)
+const span = computed(() => width.value - left.value - 24)
 const selected = ref<number>()
 const index = computed(() => selected.value ?? last.value)
 const value = (v: number) => props.metric === 'cost' ? formatUSD(v) : v.toLocaleString('zh-CN')
@@ -28,7 +28,8 @@ const step = computed(() => {
 const x = (i: number) => left.value + (last.value ? span.value * i / last.value : span.value / 2)
 const y = (n: number) => bottom - (bottom - top) * n / (4 * step.value)
 const ticks = computed(() => {
-  const n = Math.min(last.value, Math.max(1, Math.floor(span.value / 62)))
+  const stride = Math.max(1, Math.ceil(52 * last.value / Math.max(1, span.value)))
+  const n = Math.floor(last.value / stride)
   return n > 0 ? Array.from({ length: n + 1 }, (_, i) => Math.round(last.value * i / n)) : [0]
 })
 function path(values: number[]) {
@@ -68,7 +69,7 @@ watch(() => props.labels, () => { selected.value = undefined })
           {{ metric === 'cost' && step*n < 1 ? formatUSD(step*n) : (metric === 'cost' ? '$' : '') + axis.format(step*n) }}
         </text>
       </g>
-      <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" :text-anchor="i === last && i ? 'end' : 'middle'">{{ labels[i] }}</text>
+      <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" text-anchor="middle">{{ labels[i] }}</text>
       <g v-for="(line, k) in lines" :key="k" :style="{color:line.color}">
         <path v-if="lines.length === 1" :d="path(line.values) + ' L' + x(last) + ' ' + bottom + ' H' + x(0) + ' Z'"
           fill="currentColor" opacity=".08" />
