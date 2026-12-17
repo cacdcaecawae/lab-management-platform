@@ -24,6 +24,39 @@ const secret = ref('')
 const reveal = ref(false)
 const base = window.location.origin + '/codex/v1'
 const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
+const setupSteps = computed(() => [
+  {
+    title: '添加 Phase 提供商',
+    path: '~/.codex/config.toml',
+    help: '追加到文件末尾。已有同名配置时修改原条目，保留个人默认设置。',
+    label: '复制提供商配置',
+    text: `[model_providers.phase]
+name = "Phase"
+base_url = "${base}"
+env_key = "PHASE_CODEX_KEY"
+wire_api = "responses"`,
+  },
+  {
+    title: '保存命令行配置',
+    path: '~/.codex/phase.config.toml',
+    help: '适用于 Codex 0.134 及以上版本。只用桌面版可以跳过这一步。',
+    label: '复制命令行配置',
+    text: `model_provider = "phase"
+model = "${models.value[0]}"`,
+  },
+  {
+    title: '在 Mac 终端输入密钥',
+    help: '在 zsh 运行下方命令。看到「Phase 密钥」后粘贴已保存的密钥并回车，输入不会显示。新开终端需重做此步。',
+    label: '复制 Mac 密钥输入命令',
+    text: "read -rs 'PHASE_CODEX_KEY?Phase 密钥：' && export PHASE_CODEX_KEY && echo",
+  },
+  {
+    title: '启动并核对',
+    help: '在同一终端进入工作目录，运行下方命令。输入 /status 核对提供商和模型。直接运行 codex 仍用原来的默认设置。',
+    label: '复制启动命令',
+    text: 'codex --profile phase',
+  },
+])
 const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending && !own.value?.operator_required)
 function status(row: Grant) {
   if (!row.active) return '已停用'
@@ -227,18 +260,24 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
         </div>
         <p v-else class="hint">{{ auth.isAdvisor ? '如需本人使用，请在下方为自己设置月额度。' : '尚未开通。请由导师在本地 Codex 页面设置月额度。' }}</p>
         <el-collapse v-if="own.monthly_tokens && models.length">
-          <el-collapse-item title="手动配置 Codex" name="setup">
-            <p>把密钥保存到本人电脑的 PHASE_CODEX_KEY 环境变量。保留个人登录，在用户目录的 .codex/config.toml 中追加以下内容。已有同名配置时，请直接修改原条目。</p>
-            <p>macOS 默认路径为 <code>~/.codex/config.toml</code>。从桌面打开 Codex 时，应用可能读不到终端里的环境变量。请确认应用也能读取密钥，或使用下方的命令行方式。</p>
-            <pre>[model_providers.phase]
-name = "Phase"
-base_url = "{{ base }}"
-env_key = "PHASE_CODEX_KEY"
-wire_api = "responses"</pre>
-            <p>命令行使用 Codex 0.134 或更高版本时，另存以下内容到同一目录的 phase.config.toml。</p>
-            <pre>model_provider = "phase"
-model = "{{ models[0] }}"</pre>
-            <p>命令行使用 <code>codex --profile phase</code>。桌面版重启后在「设置 → 模型提供商」切换到 Phase，新建对话时选择下方模型。回到个人使用时选回原来的提供商。</p>
+          <el-collapse-item name="setup">
+            <template #title>
+              <span>手动配置 Codex</span><span class="platforms">macOS · Windows · Linux</span>
+            </template>
+            <p>Mac 上先在「终端」运行 <code>mkdir -p ~/.codex</code>，再输入 <code>nano</code>、空格和下方文件路径，按回车。编辑后按 Control + O、回车保存，按 Control + X 退出。</p>
+            <ol class="setup">
+              <li v-for="step in setupSteps" :key="step.label">
+                <strong>{{ step.title }}</strong>
+                <code v-if="step.path" class="path">{{ step.path }}</code>
+                <p>{{ step.help }}</p>
+                <div class="snippet">
+                  <pre>{{ step.text }}</pre>
+                  <IconButton :icon="CopyDocument" :label="step.label" @click="copy(step.text)" />
+                </div>
+              </li>
+            </ol>
+            <p>Windows 和 Linux 用户请设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步。Windows 的默认配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
+            <p>桌面版可能读不到终端变量。确保应用能读取密钥后，重启并在「设置 → 模型提供商」切换到 Phase，新建对话。使用个人订阅时选回原提供商。</p>
             <p>可用模型 {{ models.join('、') }}</p>
           </el-collapse-item>
         </el-collapse>
@@ -290,7 +329,7 @@ model = "{{ models[0] }}"</pre>
   </FormDialog>
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
     <template #after>
-      <p>完整密钥仅显示这一次，请保存到自己的设备，不要转发。</p>
+      <p>密钥只显示这一次。请先存入自己的密码管理器，再复制配置或命令。不要转发。</p>
       <el-input type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
       <el-button class="copy" type="primary" :icon="CopyDocument" @click="copy(secret)">复制密钥</el-button>
     </template>
@@ -306,7 +345,7 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .intro { margin-bottom: 20px; }
 .badge { background: var(--lab-selected-bg); color: var(--lab-selected-fg); padding: 16px; display: flex; border-radius: var(--lab-radius-lg); font-size: var(--el-font-size-extra-large); }
 .personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: center; }
-.meter, .hint, pre { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
+.meter, .hint { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
 .meter strong { color: var(--lab-text); font-size: var(--el-font-size-extra-large); }
 .meter .el-progress { margin: 16px 0; }
 .settings { min-width: 0; }
@@ -314,6 +353,15 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .pair { min-height: 44px; }
 .pair span { flex: none; color: var(--lab-text-3); }
 code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
+.platforms { margin-left: 12px; font-weight: 400; color: var(--lab-text-3); font-size: var(--el-font-size-small); }
+.setup { display: grid; gap: 20px 44px; margin: 20px 0 16px; padding-left: 22px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1200px) {
+  .setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.setup li::marker, .setup strong { font-weight: 600; font-size: var(--el-font-size-base); }
+.path { display: inline-block; margin-left: 12px; max-width: 100%; }
+.snippet { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
+.snippet pre { margin: 4px 0; min-width: 0; flex: 1; line-height: 1.6; user-select: all; }
 .actions { margin-top: 12px; flex-wrap: wrap; }
 .actions .el-button { margin: 0; }
 .copy { margin-top: 16px; }
@@ -324,5 +372,10 @@ code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap:
 @media (max-width: 768px) {
   .badge { display: none; }
   .pair { gap: 8px; }
+  .path { display: block; margin: 4px 0 0; }
+  .setup li { position: relative; }
+  .setup strong { display: block; padding-right: 32px; }
+  .snippet { display: block; padding: 6px 8px; }
+  .snippet :deep(.icon-button) { position: absolute; right: 0; top: -6px; }
 }
 </style>
