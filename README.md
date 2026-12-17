@@ -255,10 +255,10 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 | 变量 | 用途 |
 |---|---|
 | `PHASE_CODEX_NETWORK` | 上一步私有网络的名称 |
-| `PHASE_CODEX_GROUPS` | 明确允许的课题组数字编号，逗号分隔 |
-| `PHASE_CODEX_HANDOFF_GROUPS` | 另行试用[手机接续](docs/codex-handoff.md)的组编号，逗号分隔。留空即关闭。须同时开通本地 Codex |
+| `PHASE_CODEX_GROUPS` | 明确允许的课题组数字编号，逗号分隔。在「功能管理」保存过自定义范围的站点，还要在那里勾上本地 Codex |
+| `PHASE_CODEX_HANDOFF_GROUPS` | 另行试用[手机接续](docs/codex-handoff.md)的组编号，逗号分隔。留空即关闭。须同时开通本地 Codex；保存过自定义范围的站点，还要在「功能管理」勾上手机接续 |
 | `PHASE_CODEX_MODELS` | 逗号分隔的准确模型 ID，格式 `提供商/模型`，首项用于配置助手，不能用通配符。使用客户端内置的模型名称，先测试网关按名称能准确路由，避免同名歧义 |
-| `PHASE_CODEX_POOL` | 可选，已有 Magpie 账号组的名称或编号，不带 @。省略时可用指定模型对应的全部网关账号，建议只在专用实例省略。必须为 `PHASE_CODEX_MODELS` 的每个提供商至少列出一个账号。组不存在、缺少提供商或无法核实时，Phase 暂停签发和转发。补齐后可重试 |
+| `PHASE_CODEX_POOL` | 可选，已有 Magpie 账号组的名称或编号，不带 @。省略时可用指定模型对应的全部网关账号，建议只在专用实例省略。必须为 `PHASE_CODEX_MODELS` 的每个提供商至少列出一个账号。组不存在、缺少提供商或无法核实时，Phase 暂停签发和转发，「本地 Codex」页显示网关未就绪。补齐后可重试。建议填组编号：填名称时在 Magpie 里给组改名会停掉转发，改这个设置又会让所有人重领密钥 |
 | `PHASE_CODEX_ADMIN_KEY` | [私网管理凭证](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/docs/reference.md#L1153-L1160)。上面的 Docker 网络中 Django 和 Magpie 分属不同容器，管理模式需选 `any`，`local` 只能在网关本机管理。仅在隔离网络允许后端访问管理接口。只交给后端。禁止给学生、打包到镜像、写进仓库或发给浏览器 |
 
 指定账号组后，每次通过成员校验的本地模型请求还会从私网读取一次网关状态。组内漏掉一个提供商时，[Magpie 可能允许选用该提供商的全部账号](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/internal/access/accounts.go#L120-L153)，所以 Phase 在整组恢复前拒绝转发。核对和实际路由有先后，变更账号组前应先暂停入口并等待在途请求结束。不同付费范围请使用独立网关。

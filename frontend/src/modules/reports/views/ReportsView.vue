@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
               <RouterLink v-else :to="{ name: 'report-edit', params: { id: r.id } }">查看详情</RouterLink>
             </header>
             <div v-if="commenting === r.id" class="digest-comment">
-              <span v-if="!enabled" class="muted">周报功能已关闭，请复制评语，或等重新开放后再提交。</span>
+              <span v-if="!enabled" class="muted">周报功能已关闭</span>
               <el-input v-model="comment" type="textarea" :readonly="!enabled || reviewing === r.id" :autosize="{ minRows: 2 }" :aria-label="`给 ${r.owner.name} 的评语`" placeholder="评语；选需补充时写明要补充什么" />
               <div class="actions">
                 <el-button :disabled="!enabled || reviewing !== null" :loading="reviewing === r.id" @click="review(r, 'needs_revision')">需补充</el-button>

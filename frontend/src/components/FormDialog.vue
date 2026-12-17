@@ -33,7 +33,7 @@ function submit() {
   <!-- phone: the whole screen, 取消 / 保存 stay at the bottom while the form scrolls (theme.css) -->
   <el-dialog ref="dialog" v-model="open" :title="title" :width="WIDTHS[size]" :fullscreen="phone">
     <el-alert v-if="closed && !readonly && !disabled" type="warning" :closable="false"
-      title="此功能已关闭，请复制需要保留的内容，或等重新开放后再保存。" />
+      title="此功能已关闭，暂不能保存。" />
     <slot name="before" />
     <el-form label-position="top" :disabled="readonly" @submit.prevent="submit">
       <slot />

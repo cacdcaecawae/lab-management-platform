@@ -291,7 +291,7 @@ function drag(e: PointerEvent) {
 </script>
 
 <template>
-  <el-empty v-if="!auth.showModule('workbench')" description="暂未开放功能，请联系运维人员。" />
+  <el-empty v-if="!auth.showModule('workbench')" description="暂未开放功能" />
   <div v-else v-loading="loading" class="wb">
     <header class="wb-head">
       <div>

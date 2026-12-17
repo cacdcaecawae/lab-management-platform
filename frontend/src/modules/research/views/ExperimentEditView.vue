@@ -199,7 +199,6 @@ const save = singleFlight(async (): Promise<Experiment | null> => {
       delete body.specimen_item_ids
     }
     if (skipped.length && !await confirmSkippedLinks(skipped.join('和'), '保存')) return null
-    if (!auth.showModule('experiments')) return null
     const r = record.value
       ? await experimentsApi.update(record.value.id, body, record.value.project?.id ?? null)
       : await experimentsApi.create(body)
@@ -287,7 +286,7 @@ async function returnToDraft() {
 // ---- photos and raw data: a record not saved yet is saved first ----
 async function savedRecord() {
   const r = record.value ?? (await save())
-  if (!r) throw new Error('请先填好实验名称和日期')
+  if (!r) throw new Error(!form.title?.trim() || !form.date ? '请先填好实验名称和日期' : '草稿没有保存，文件未上传')
   return r
 }
 

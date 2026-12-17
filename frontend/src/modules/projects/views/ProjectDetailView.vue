@@ -201,7 +201,7 @@ loadFiles()
           </el-form-item>
           <el-alert v-for="msg in logErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
           <el-button type="primary" :loading="addingLog" :disabled="!auth.showModule('projects')" native-type="submit">添加进展</el-button>
-          <span v-if="!auth.showModule('projects')" class="muted">项目功能已关闭，请复制需要保留的内容。</span>
+          <span v-if="!auth.showModule('projects')" class="muted">项目功能已关闭</span>
         </el-form>
         <el-empty v-if="!logs.length" description="暂无进展" />
         <el-timeline>

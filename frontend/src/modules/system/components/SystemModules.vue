@@ -94,7 +94,7 @@ async function save() {
   <section v-loading="busy" aria-label="功能管理" class="modules">
     <PageToolbar :foldable="false">
       <h2>全站开放范围</h2>
-      <span v-if="panel" role="status">{{ dirty ? '未保存' : draft === null ? '部署默认' : '自定义' }} · 已选 {{ selected.length }}/{{ panel.modules.length }}</span>
+      <span v-if="panel" role="status">{{ dirty ? '未保存' : draft === null ? (panel.compact_default ? '部署默认（精简菜单）' : '部署默认') : '自定义' }} · 已选 {{ selected.length }}/{{ panel.modules.length }}</span>
       <template #actions>
         <IconButton label="重新加载" :icon="Refresh" :disabled="busy" @click="load" />
         <el-button type="primary" :disabled="!dirty || busy || conflict" @click="save">保存</el-button>
@@ -103,9 +103,6 @@ async function save() {
     <el-alert v-if="failure" :closable="false" type="error" :title="failure" />
     <el-alert v-if="conflict" :closable="false" type="warning" title="其他运维已修改开放范围，请重新加载后再保存。" />
     <template v-if="panel">
-      <p v-if="draft === null && panel.compact_default" class="muted">
-        部署默认使用精简菜单，原业务接口仍开放。下方列出可用接口，保存自定义范围后菜单和接口一起调整。
-      </p>
       <div class="presets">
         <el-button :disabled="busy" @click="pilot">只开 AI 和周报</el-button>
         <el-button :disabled="busy" @click="draft = panel.modules.map(m => m.key).sort()">全选</el-button>

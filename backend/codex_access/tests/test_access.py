@@ -304,6 +304,7 @@ def test_pool_must_cover_all_providers_before_issuing_and_on_each_request(
         monkeypatch.setitem(GROUPS[0], "accounts", invalid)
         assert check(api(), key) == 403
         assert issue(student, True).status_code == 503
+        assert not student.get(BASE + "overview/", secure=True).data["available"]
     assert gateway == before
     monkeypatch.setitem(GROUPS[0], "accounts", accounts)
     assert check(api(), key) == 204

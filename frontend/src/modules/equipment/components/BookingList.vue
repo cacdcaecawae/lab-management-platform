@@ -7,6 +7,7 @@ import type { Booking, Equipment } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { BOOKING_KIND_LABELS, CONDITION_LABELS, formatPeriod } from '@/utils/format'
 import { phone } from '@/layouts/phone'
+import { useAuthStore } from '@/stores/auth'
 import PageToolbar from '@/components/PageToolbar.vue'
 
 // The bookings page's 列表: every booking, newest first, paged (the calendar only fetches the weeks on screen).
@@ -15,9 +16,15 @@ const props = defineProps<{ equipment: Equipment[]; projectName?: string }>()
 const emit = defineEmits<{ open: [booking: Booking] }>()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const filters = reactive(bookingFilters(route.query))
+// As on 实验 / 数据处理: a project filter from a project's 资产 must not keep scoping the list once Projects closes.
+const dropHiddenProject = () => { if (!auth.showModule('projects')) filters.project = '' }
+dropHiddenProject()
+watch(() => auth.showModule('projects'), dropHiddenProject)
 watch(() => route.query, (query) => {
   if (query.view === 'list') Object.assign(filters, bookingFilters(query))
+  dropHiddenProject()
 })
 watch(filters, () => {
   if (route.query.view === 'list') void router.replace({ query: { ...route.query, ...listQuery(filters) } })

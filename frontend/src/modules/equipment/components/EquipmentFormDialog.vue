@@ -91,6 +91,7 @@ async function save() {
       ? // A status change says which status it was decided on, so the server refuses it if that moved (R1).
         await equipmentApi.update(e.id, keys.includes('status') ? { ...body, status_seen: opened.status } : body)
       : await equipmentApi.create(body as EquipmentWrite)
+    markSaved() // the parent may navigate right away, before v-model closes this dialog
     emit('saved', saved)
     visible.value = false
   } catch (err) {
@@ -108,7 +109,7 @@ async function save() {
 <template>
   <FormDialog v-model="visible" :title="equipment ? '编辑设备' : '新建设备'" :loading="saving"
     :disabled="!enabled" @submit="save">
-    <el-alert v-if="!enabled" type="warning" :closable="false" title="设备功能已关闭，请复制需要保留的内容，或等重新开放后再保存。" />
+    <el-alert v-if="!enabled" type="warning" :closable="false" title="设备功能已关闭，暂不能保存。" />
     <div class="form-grid">
       <el-form-item label="设备编号" :error="errors.fe('code')" required>
         <el-input v-model="form.code" placeholder="如 UT-001" />
