@@ -10,6 +10,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
 from assistant import gateway as chat
@@ -233,3 +234,36 @@ def test_restore_holds_both_channels_and_keeps_identity(site, api, manager, stud
     assert send(student) == 200 and requests[0] != requests[1]
     assert len(gateway) == 1 and CodexGrant.objects.get().caller == original.caller
     assert route(api, key, internal=True).status_code == 401
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("shared", [False, True])
+def test_rollback_leaves_a_readable_gateway_without_reusing_the_probe_key(group, shared):
+    model_group = str(group.pk)
+    due = timezone.now() + timezone.timedelta(minutes=5)
+    service = ai_service.Service(
+        url=ai_service.LOCAL, models=[MODEL], web_groups=[model_group], search=False, pool="",
+        codex_models=[MODEL], codex_groups=[model_group], handoff_groups=[model_group],
+        web_key=secrets.token_hex(), admin_key=secrets.token_hex(), monitor_model=MODEL, interval=15,
+        unified=shared, group_models={model_group: [MODEL]} if shared else {},
+    )
+    saved = service.encrypted()
+    if not shared:
+        assert "unified" not in saved
+    row = ModuleSettings.objects.create(pk=1, ai=saved, next_probe_at=due)
+    executor = MigrationExecutor(connection)
+    current = executor.loader.graph.leaf_nodes()
+    try:
+        executor.migrate([("codex_access", "0004_handoff")])
+        row.refresh_from_db()
+        assert set(row.ai) == {
+            "url", "models", "web_groups", "web_key", "search", "codex_models", "codex_groups",
+            "admin_key", "handoff_groups", "pool", "monitor_model", "interval",
+        }
+        if shared:
+            assert not any(row.ai[k] for k in ("web_key", "web_groups", "codex_groups", "handoff_groups", "interval"))
+            assert row.ai["admin_key"] == saved["admin_key"] and row.next_probe_at is None
+        else:
+            assert row.ai == saved and row.next_probe_at == due
+    finally:
+        MigrationExecutor(connection).migrate(current)

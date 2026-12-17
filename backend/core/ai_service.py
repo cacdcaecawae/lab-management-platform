@@ -113,6 +113,8 @@ class Service:
         values = self.options()
         if self.unified:
             values["group_models"] = self.group_models
+        else:
+            values.pop("unified")
         for key in ("web_key", "admin_key"):
             plain = getattr(self, key)
             values[key] = cipher(self.url, key).encrypt(plain.encode()).decode() if plain else ""
