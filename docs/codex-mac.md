@@ -44,13 +44,13 @@ nano ~/.codex/phase.config.toml
 
 ## 输入密钥
 
-以下命令适用于 [Mac 默认的 zsh](https://support.apple.com/guide/terminal/change-the-default-shell-trml113/mac)。先运行页面第 3 步的命令。
+先运行页面第 3 步的命令。zsh 和 bash 都能用，Linux 终端也一样。
 
-```zsh
-read -rs 'PHASE_CODEX_KEY?Phase 密钥：' && export PHASE_CODEX_KEY && echo
+```sh
+printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo
 ```
 
-看到「Phase 密钥」提示后，才从密码管理器复制密钥并粘贴，按回车。输入时不会显示字符。若没有提示，请先确认使用的是 zsh，切勿直接在命令行粘贴密钥。只在自己信任的终端和目录使用，当前终端启动的子进程也能读取导出的变量。
+看到「Phase 密钥：」提示后，才从密码管理器复制密钥并粘贴，按回车。输入时不会显示字符。若没有提示，切勿直接在命令行粘贴密钥。只在自己信任的终端和目录使用，当前终端启动的子进程也能读取导出的变量。
 
 只用桌面版请回到「桌面版」第 3 步启动应用。
 

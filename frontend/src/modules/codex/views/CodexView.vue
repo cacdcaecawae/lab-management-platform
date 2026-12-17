@@ -37,7 +37,7 @@ const setupSteps = computed(() => [
   {
     title: '添加 Phase 提供商',
     path: '~/.codex/config.toml',
-    help: '追加到文件末尾。已有同名配置时修改原条目，保留个人默认设置。',
+    help: '追加到文件末尾；已有同名配置时修改原条目。',
     label: '复制提供商配置',
     text: `[model_providers.phase]
 name = "Phase"
@@ -48,20 +48,21 @@ wire_api = "responses"`,
   {
     title: '保存命令行配置',
     path: '~/.codex/phase.config.toml',
-    help: '适用于 Codex 0.134 及以上版本。只用桌面版可以跳过这一步。',
+    help: '需要 Codex 0.134 及以上。',
     label: '复制命令行配置',
     text: `model_provider = "phase"
 model = "${models.value[0]}"`,
   },
   {
-    title: '在 Mac 终端输入密钥',
-    help: '在 zsh 运行下方命令。看到「Phase 密钥」后粘贴已保存的密钥并回车，输入不会显示。新开终端需重做此步。',
-    label: '复制 Mac 密钥输入命令',
-    text: "read -rs 'PHASE_CODEX_KEY?Phase 密钥：' && export PHASE_CODEX_KEY && echo",
+    title: '在终端输入密钥',
+    help: '看到「Phase 密钥：」后粘贴密钥并回车。新开终端需重做此步。',
+    label: '复制密钥输入命令',
+    // POSIX read: macOS accounts migrated from bash, Linux and Git Bash run it as well as zsh.
+    text: "printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo",
   },
   {
     title: '启动并核对',
-    help: '在同一终端进入工作目录，运行下方命令。输入 /status 核对提供商和模型。直接运行 codex 使用当前默认提供商。',
+    help: '在同一终端进入工作目录后运行。输入 /status 核对提供商和模型。',
     label: '复制启动命令',
     text: 'codex --profile phase',
   },
@@ -280,10 +281,8 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
             <template #title>
               <span>手动配置 Codex</span><span class="platforms">macOS · Windows · Linux</span>
             </template>
-            <p><strong>桌面版</strong>　在「设置 → 模型提供商 → 添加 → 网关或自定义提供商」填入名称 Phase 和上方接口地址。认证选「环境变量」，填变量名 <code>PHASE_CODEX_KEY</code>，不要粘贴密钥。已有 Phase 可直接选用。</p>
-            <p>Mac 上若桌面版读不到密钥，先结束任务并完全退出应用。按下方第 3 步输入密钥，再在同一终端运行 <code>open -a Codex</code>。只用桌面版可跳过其他步骤。</p>
-            <p>切换到 Phase 后新建课题组对话，再切回个人提供商。新版 Codex 的已有对话各用原提供商，可以同时使用。</p>
-            <p><strong>命令行</strong>　已在桌面版添加 Phase 可跳过第 1 步。Mac 上先在「终端」运行 <code>mkdir -p ~/.codex</code>，再输入 <code>nano</code>、空格和下方文件路径，按回车。编辑后按 Control + O、回车保存，按 Control + X 退出。</p>
+            <p><strong>桌面版</strong>　「设置 → 模型提供商 → 添加 → 网关或自定义提供商」：名称 Phase，接口地址见上方，认证选「环境变量」<code>PHASE_CODEX_KEY</code>。Mac 桌面版读不到密钥时，完全退出应用，按第 3 步输入密钥后在同一终端运行 <code>open -a Codex</code>。</p>
+            <p><strong>命令行</strong>　已在桌面版添加 Phase 可跳过第 1 步。</p>
             <ol class="setup">
               <li v-for="step in setupSteps" :key="step.label">
                 <strong>{{ step.title }}</strong>
@@ -295,7 +294,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
                 </div>
               </li>
             </ol>
-            <p>Windows 和 Linux 用户请设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步。Windows 的默认配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
+            <p>Windows：设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步；配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
             <p>可用模型 {{ models.join('、') }}</p>
           </el-collapse-item>
         </el-collapse>
@@ -373,7 +372,10 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .pair span { flex: none; color: var(--lab-text-3); }
 code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .platforms { margin-left: 12px; font-weight: 400; color: var(--lab-text-3); font-size: var(--el-font-size-small); }
-.setup { display: grid; gap: 20px 44px; margin: 20px 0 16px; padding-left: 22px; grid-template-columns: minmax(0, 1fr); }
+.setup { display: grid; gap: 20px 44px; margin: 20px 0 16px; padding-left: 24px; grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 768px) {
+  .platforms { display: none; } /* a second line would drop below the collapse header */
+}
 @media (min-width: 1200px) {
   .setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

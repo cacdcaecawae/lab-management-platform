@@ -26,14 +26,13 @@ it('copies separate provider and profile settings without the personal key', asy
     vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
     await page.get('.el-collapse-item__header').trigger('click')
     expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
-    expect(page.text()).toContain('已有对话各用原提供商')
-    for (const label of ['复制提供商配置', '复制命令行配置', '复制 Mac 密钥输入命令', '复制启动命令']) {
+    for (const label of ['复制提供商配置', '复制命令行配置', '复制密钥输入命令', '复制启动命令']) {
       await page.get(`button[aria-label="${label}"]`).trigger('click')
     }
     expect(copy.mock.calls.map(([text]) => text)).toEqual([
       `[model_providers.phase]\nname = "Phase"\nbase_url = "${location.origin}/codex/v1"\nenv_key = "PHASE_CODEX_KEY"\nwire_api = "responses"`,
       'model_provider = "phase"\nmodel = "group-model"',
-      expect.stringMatching(/^read -rs 'PHASE_CODEX_KEY\?.+' && export PHASE_CODEX_KEY && echo$/),
+      "printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo",
       'codex --profile phase',
     ])
     await flushPromises()
