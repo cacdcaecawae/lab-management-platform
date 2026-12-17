@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
+import { CopyDocument, Monitor, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import macDemo from '@/assets/codex-mac.mp4'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
@@ -23,6 +24,7 @@ const limit = ref(0)
 const errors = useFieldErrors(['monthly_tokens'], 'monthly_tokens')
 const secret = ref('')
 const reveal = ref(false)
+const showMacDemo = ref(false)
 // Handoff can be disabled without leaving this page. Never transfer a draft to a new pairing.
 const heldDraft = ref('')
 useUnsavedGuard({}, () => true, () => !!heldDraft.value)
@@ -33,6 +35,9 @@ async function discardDraft() {
 }
 const base = window.location.origin + '/codex/v1'
 const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
+// Both zsh and bash accept this prompt. Keep the desktop key in the launch subshell.
+const keyPrompt = "printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo"
+const macStart = `(${keyPrompt} && test -n "$PHASE_CODEX_KEY" && open -a ChatGPT)`
 const setupSteps = computed(() => [
   {
     title: '添加 Phase 提供商',
@@ -57,8 +62,7 @@ model = "${models.value[0]}"`,
     title: '在终端输入密钥',
     help: '看到「Phase 密钥：」后粘贴密钥并回车。新开终端需重做此步。',
     label: '复制密钥输入命令',
-    // POSIX read: macOS accounts migrated from bash, Linux and Git Bash run it as well as zsh.
-    text: "printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo",
+    text: keyPrompt,
   },
   {
     title: '启动并核对',
@@ -281,21 +285,36 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
             <template #title>
               <span>手动配置 Codex</span><span class="platforms">macOS · Windows · Linux</span>
             </template>
-            <p><strong>桌面版</strong>　「设置 → 模型提供商 → 添加 → 网关或自定义提供商」：名称 Phase，接口地址见上方，认证选「环境变量」<code>PHASE_CODEX_KEY</code>。Mac 桌面版读不到密钥时，完全退出应用，按第 3 步输入密钥后在同一终端运行 <code>open -a Codex</code>。</p>
-            <p><strong>命令行</strong>　已在桌面版添加 Phase 可跳过第 1 步。</p>
-            <ol class="setup">
-              <li v-for="step in setupSteps" :key="step.label">
-                <strong>{{ step.title }}</strong>
-                <code v-if="step.path" class="path">{{ step.path }}</code>
-                <p>{{ step.help }}</p>
-                <div class="snippet">
-                  <pre>{{ step.text }}</pre>
-                  <IconButton :icon="CopyDocument" :label="step.label" @click="copy(step.text)" />
-                </div>
-              </li>
-            </ol>
-            <p>Windows：设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步；配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
+            <el-button type="primary" link :icon="VideoPlay" @click="showMacDemo = true">播放 Mac 设置演示</el-button>
+            <p>打开 ChatGPT 桌面版，选择 Codex。进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。</p>
+            <p>名称填 Phase，Base URL 复制上方接口地址。身份验证选「环境变量」，只填变量名 <code>PHASE_CODEX_KEY</code>，不要粘贴密钥。</p>
+            <p>保存后切换到 Phase，新建课题组对话。切回 OpenAI 后，新对话使用个人额度。已有对话保留各自的提供商。</p>
             <p>可用模型 {{ models.join('、') }}</p>
+            <details>
+              <summary>Mac 首次设置密钥或读不到密钥</summary>
+              <p>桌面版已能读取变量时可跳过。先把密钥存入密码管理器。保存工作，按 ⌘ Q 退出 ChatGPT。在 Mac「终端」运行下方命令。</p>
+              <p>看到「Phase 密钥」提示后，才粘贴密钥并回车。输入时不显示字符。仅本次启动有效。</p>
+              <div class="snippet">
+                <pre>{{ macStart }}</pre>
+                <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
+              </div>
+            </details>
+            <details>
+              <summary>命令行配置</summary>
+              <p>已在桌面版添加 Phase 可跳过第 1 步。</p>
+              <ol class="setup">
+                <li v-for="step in setupSteps" :key="step.label">
+                  <strong>{{ step.title }}</strong>
+                  <code v-if="step.path" class="path">{{ step.path }}</code>
+                  <p>{{ step.help }}</p>
+                  <div class="snippet">
+                    <pre>{{ step.text }}</pre>
+                    <IconButton :icon="CopyDocument" :label="step.label" @click="copy(step.text)" />
+                  </div>
+                </li>
+              </ol>
+              <p>Windows：设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步；配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
+            </details>
           </el-collapse-item>
         </el-collapse>
       </el-card>
@@ -335,6 +354,9 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
       <p class="foot">本地用量按网关所在时区统计，不含缓存命中。横线表示暂无统计。</p>
     </template>
   </div>
+  <el-dialog v-model="showMacDemo" title="在 Mac 上连接 Phase" width="min(1080px, 95vw)" align-center destroy-on-close>
+    <video :src="macDemo" aria-label="在 ChatGPT 的 Codex 中添加 Phase 并切回个人提供商" controls playsinline muted autoplay />
+  </el-dialog>
   <FormDialog v-model="visible" :title="'本地额度 · ' + member?.name" size="sm" :loading="busy" @submit="save">
     <p v-if="member?.operator_required">请先联系运维核对网关。核对完成前只能暂停。</p>
     <p v-else-if="member?.missing">原网关记录缺失。先核对网关是否正确。设为正数并确认后重建，原用量不能自动恢复。</p>
@@ -372,6 +394,8 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .pair span { flex: none; color: var(--lab-text-3); }
 code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .platforms { margin-left: 12px; font-weight: 400; color: var(--lab-text-3); font-size: var(--el-font-size-small); }
+video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 132px); border-radius: var(--lab-radius); }
+summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
 .setup { display: grid; gap: 20px 44px; margin: 20px 0 16px; padding-left: 24px; grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 768px) {
   .platforms { display: none; } /* a second line would drop below the collapse header */
@@ -396,7 +420,7 @@ code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap:
   .path { display: block; margin: 4px 0 0; }
   .setup li { position: relative; }
   .setup strong { display: block; padding-right: 32px; }
-  .snippet { display: block; padding: 6px 8px; }
-  .snippet :deep(.icon-button) { position: absolute; right: 0; top: -6px; }
+  .setup .snippet { display: block; padding: 6px 8px; }
+  .setup .snippet :deep(.icon-button) { position: absolute; right: 0; top: -6px; }
 }
 </style>
