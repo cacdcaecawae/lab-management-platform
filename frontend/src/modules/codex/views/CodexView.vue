@@ -109,9 +109,9 @@ onMounted(load)
 async function copy(value: string) {
   try {
     await navigator.clipboard.writeText(value)
-    ElMessage.success('已复制')
+    ElMessage.success({ message: '已复制', grouping: true })
   } catch {
-    ElMessage.warning('请选中文字手动复制')
+    ElMessage.warning({ message: '请选中文字手动复制', grouping: true })
   }
 }
 function edit(row: Grant) {

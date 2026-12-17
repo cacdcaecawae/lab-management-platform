@@ -34,6 +34,8 @@ it('copies separate provider and profile settings without the personal key', asy
       expect.stringMatching(/^read -rs 'PHASE_CODEX_KEY\?.+' && export PHASE_CODEX_KEY && echo$/),
       'codex --profile phase',
     ])
+    await flushPromises()
+    expect(document.querySelectorAll('.el-message--success')).toHaveLength(1)
   } finally {
     vi.unstubAllGlobals()
     page.unmount()
