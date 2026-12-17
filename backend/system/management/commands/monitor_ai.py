@@ -20,6 +20,8 @@ class Command(BaseCommand):
                 run_due()
             except DatabaseError:
                 self.stderr.write("AI 服务检测暂时无法访问数据库")
+            except Exception as error:  # nothing restarts this loop inside the container: one bad round must not end it
+                self.stderr.write(f"AI 服务检测出错：{type(error).__name__}")
             finally:
                 close_old_connections()
             time.sleep(20)
