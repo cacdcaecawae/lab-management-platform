@@ -50,6 +50,12 @@ export function task(cwd, rpc, reply) {
   function change(state) {
     Object.assign(view, { state, revision: nonce() })
   }
+  function clearRequests() {
+    for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)
+    approval = undefined
+    view.approvals = 0
+    needsInput = false
+  }
   function running(id) {
     const requests = [...approvals.values()].filter(request => request.turnId === id)
     const first = requests[0]
@@ -114,7 +120,15 @@ export function task(cwd, rpc, reply) {
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }
     const { data } = await list('full')
-    if (view.state === 'detached' || !data.length) return
+    if (view.state === 'detached') return
+    if (!data.length) {
+      if (!turnId) return
+      // A revert can remove every turn without closing the shared thread.
+      clearRequests()
+      turnId = partial = undefined
+      Object.assign(view, { turn: '', question: '', answer: '' })
+      return change('waiting')
+    }
     const turn = data[0]
     if (turn.id !== turnId) view.turn = nonce()
     if (turn.status === 'inProgress') running(turn.id)
@@ -122,10 +136,7 @@ export function task(cwd, rpc, reply) {
       const status = finished[turn.status] ?? 'failed'
       if (turn.id !== turnId || view.state !== status) change(status)
       turnId = turn.id
-      for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)
-      approval = undefined
-      view.approvals = 0
-      needsInput = false
+      clearRequests()
     }
     view.question = clip(turn.items.filter(i => i.type === 'userMessage')
       .flatMap(i => i.content.filter(c => c.type === 'text').map(c => c.text)).join('\n'))
@@ -203,7 +214,10 @@ async function connect(server, secret) {
     else pending.get(packet.id)?.(packet)
   }
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-  await rpc('initialize', { clientInfo: { name: 'phase_handoff', title: 'Phase', version: '1.0' } })
+  await rpc('initialize', {
+    clientInfo: { name: 'phase_handoff', title: 'Phase', version: '1.0' },
+    capabilities: { experimentalApi: true }, // Codex 0.134 gates excludeTurns and thread/turns/list.
+  })
   reply({ method: 'initialized' })
   const { config } = await rpc('config/read', { cwd: process.cwd() })
   return { ws, work, url, config }

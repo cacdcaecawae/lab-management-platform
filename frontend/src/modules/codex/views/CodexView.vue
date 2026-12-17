@@ -229,6 +229,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
         <el-collapse v-if="own.monthly_tokens && models.length">
           <el-collapse-item title="手动配置 Codex" name="setup">
             <p>把密钥保存到本人电脑的 PHASE_CODEX_KEY 环境变量。保留个人登录，在用户目录的 .codex/config.toml 中追加以下内容。已有同名配置时，请直接修改原条目。</p>
+            <p>macOS 默认路径为 <code>~/.codex/config.toml</code>。从桌面打开 Codex 时，应用可能读不到终端里的环境变量。请确认应用也能读取密钥，或使用下方的命令行方式。</p>
             <pre>[model_providers.phase]
 name = "Phase"
 base_url = "{{ base }}"
