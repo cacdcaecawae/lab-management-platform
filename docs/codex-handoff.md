@@ -15,7 +15,7 @@
 
 ## 在 Mac 上使用
 
-在「本地 Codex → 手动配置 Codex」按页面说明追加 Phase 提供商，个人默认配置保持原样。默认目录为 `~/.codex`。在能读取 `PHASE_CODEX_KEY` 的终端用 `codex --profile phase` 检查提供商和模型，接续时从同一环境运行连接程序。[桌面应用也会读取配置文件](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway)，但可能无法读取只在终端设置的变量。不要把密钥写进配置文件。Windows 助手仅供 Windows 使用。
+Mac 用户可先按[手动配置指南](codex-mac.md)设置密钥。在「本地 Codex → 手动配置 Codex」核对 Phase 提供商。已在桌面版添加同名提供商时勿重复追加，返回个人默认提供商即可。默认目录为 `~/.codex`。在能读取 `PHASE_CODEX_KEY` 的终端用 `codex --profile phase` 检查提供商和模型，接续时从同一环境运行连接程序。[桌面应用也会读取配置文件](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway)，但可能无法读取只在终端设置的变量。不要把密钥写进配置文件。Windows 助手仅供 Windows 使用。
 
 ## 试用和隐私
 
