@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, Delete, Download, MagicStick, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, MagicStick, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
@@ -119,6 +119,8 @@ function suggest(text: string) {
         <span class="grow" />
         <IconButton v-if="!phone && auth.showModule('codex') && $router.hasRoute('codex')" :icon="Monitor"
                     label="本地 Codex" :disabled="locked" @click="$router.push({ name: 'codex' })" />
+        <IconButton v-if="overview?.unified && ready" :icon="DataAnalysis" label="我的用量" :disabled="locked"
+                    @click="$router.push({ name: 'my-usage' })" />
         <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
         <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
       </div>
@@ -290,6 +292,7 @@ function suggest(text: string) {
   font: inherit;
 }
 .choice:hover, .suggestions button:hover, .history-row:hover { background: var(--lab-bg); }
+.chat-tools .el-dropdown, .model { min-width: 0; }
 .model strong { max-width: min(32vw, 320px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--lab-heading); }
 .transcript { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
 .empty .transcript { flex: none; overflow: visible; }

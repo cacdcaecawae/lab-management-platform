@@ -7,5 +7,6 @@ window.addEventListener('popstate', acceptHandoff)
 window.addEventListener('hashchange', acceptHandoff)
 
 export const routes: RouteRecordRaw[] = [
+  { path: 'ai/mine', name: 'my-usage', component: () => import('./views/MyUsageView.vue'), meta: { title: '我的用量' } },
   { path: 'codex', name: 'codex', component: () => import('./views/CodexView.vue'), meta: { title: '本地 Codex' } },
 ]
