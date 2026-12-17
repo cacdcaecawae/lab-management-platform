@@ -1,11 +1,11 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
 import { expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import PhoneLink from './PhoneLink.vue'
 
 const task = { state: 'running', turn: 'one', revision: 'first', receipt: '', note: '' }
 let sent = ''
-vi.mock('@/composables/useUnsavedGuard', () => ({ useUnsavedGuard: vi.fn() }))
 vi.mock('./api', () => ({ handoffs: '', codex: {
   devices: async () => [{ id: 'local', label: '电脑', online: true, paired: true, snapshot: 'fixture' }],
   send: async (_: string, packet: string) => { sent = packet },
@@ -17,7 +17,11 @@ vi.mock('./handoff', () => ({
 }))
 
 it('holds the submitted text until its receipt, and keeps an unsent draft when history is empty', async () => {
-  const page = mount(PhoneLink, { global: { plugins: [ElementPlus] } })
+  const router = createRouter({
+    history: createMemoryHistory(), routes: [{ path: '/codex', component: PhoneLink }],
+  })
+  await router.push('/codex')
+  const page = mount(RouterView, { global: { plugins: [ElementPlus, router] } })
   const input = () => page.get<HTMLTextAreaElement>('textarea[aria-label="补充要求"]')
   const refresh = async () => {
     await page.get('button[aria-label="刷新连接"]').trigger('click')
