@@ -10,7 +10,7 @@ import CodexView from './CodexView.vue'
 vi.mock('../api', () => ({ codex: {
   overview: async () => ({
     available: true, models: ['lab/group-model'],
-    members: [{ id: 2, active: true, issued: true, suffix: '演练', monthly_tokens: 10 }],
+    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
   }),
 } }))
 

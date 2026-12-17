@@ -1,23 +1,26 @@
 import json
 import time
+from dataclasses import replace
 from datetime import datetime
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.db.models.functions import ExtractDay
 from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
-from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
+from codex_access import shared
 from core import ai_service
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
 from core.modules import web_configured
-from core.permissions import IsActiveMember, IsAdvisor
+from core.permissions import IsActiveMember, IsSupervisor
 
 from . import documents, gateway, ledger
 from .models import Access, Attachment, Conversation, Turn, Usage
@@ -53,9 +56,12 @@ class Overview(PrivateView):
     def get(self, request):
         access = own(request.user)
         totals = ledger.summary(access, ledger.month_start())
+        service = ai_service.current()
+        rights = ({"enabled": shared.active(request.user).exists(), "monthly_requests": 0}
+                  if service.unified else allowance(access.first()))
         return Response({
-            **allowance(access.first()), "configured": web_configured(),
-            "models": ai_service.current().models, "search": ai_service.current().search,
+            **rights, "configured": web_configured(), "unified": service.unified,
+            "models": ledger.models(request.user), "search": service.search,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,
             "usage": totals.get(request.user.pk), "drafts": FileInfo(
                 attachments(request.user).filter(turn=None).order_by("-pk"), many=True
@@ -64,7 +70,7 @@ class Overview(PrivateView):
 
 
 class GroupUsage(PrivateView):
-    permission_classes = [IsActiveMember, IsAdvisor]
+    permission_classes = [IsActiveMember, IsSupervisor]
 
     def get(self, request):
         month = ledger.month_start()
@@ -78,22 +84,27 @@ class GroupUsage(PrivateView):
         group = request.user.group
         grants = Access.objects.filter(group=group)
         totals = ledger.summary(grants, month)
-        by_member = {g.member_id: g for g in grants}
+        unified = ai_service.current().unified
+        by_member = {} if unified else {g.member_id: g for g in grants}
         rows = []
         for user in group.members.filter(pending=False).order_by("name", "pk"):
+            rights = {} if unified else allowance(by_member.get(user.pk))
             rows.append({"id": user.pk, "name": user.display_name, "active": user.is_active,
-                         **allowance(by_member.get(user.pk)), "usage": totals.pop(user.pk, None)})
+                         **rights, "usage": totals.pop(user.pk, None)})
         # A transfer must not expose the new group's identity or grant management over its members.
         for usage in totals.values():
             rows.append({"id": None, "name": "已离组成员", "active": False, **allowance(None), "usage": usage})
-        return Response({"month": month.strftime("%Y-%m"), "members": rows})
+        daily = ledger.month_usage(grants, month).values(day=ExtractDay("created_at")).annotate(requests=Count("pk"))
+        return Response({"month": month.strftime("%Y-%m"), "members": rows, "daily": list(daily.order_by("day"))})
 
 
 class Grant(PrivateView):
-    permission_classes = [IsActiveMember, IsAdvisor]
+    permission_classes = [IsActiveMember, IsSupervisor]
 
     @transaction.atomic
     def patch(self, request, pk):
+        if ai_service.current().unified:
+            raise Conflict("本站已改用统一额度，请在成员密钥中设置")
         user = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
         form = AccessUpdate(data=request.data, partial=True)
         form.is_valid(raise_exception=True)
@@ -187,8 +198,15 @@ class Send(PrivateView):
         prompt.is_valid(raise_exception=True)
         ledger.cleanup(opportunistic=True)
         ledger.expire_running()
-        turn, data = ledger.reserve(request.user, prompt.validated_data)
-        response = StreamingHttpResponse(stream(turn, data, ai_service.current()),
+        service = ai_service.current()
+        budget = None
+        if service.unified:
+            if prompt.validated_data["model"] not in ledger.models(request.user):
+                raise ValidationError({"model": "请选择允许使用的模型"})
+            budget, key = shared.for_web(request.user)
+            service = replace(service, web_key=key)
+        turn, data = ledger.reserve(request.user, prompt.validated_data, budget)
+        response = StreamingHttpResponse(stream(turn, data, service),
                                          content_type="application/x-ndjson; charset=utf-8")
         response["X-Accel-Buffering"] = "no"
         return response
@@ -202,9 +220,8 @@ class Upload(PrivateView):
         super().initial(request, *args, **kwargs)
 
     def post(self, request):
-        grant = own(request.user).filter(enabled=True).first()
-        if not grant:
-            raise PermissionDenied("请先让导师开通 AI")
+        with transaction.atomic():
+            grant = ledger.writable(request.user)
         ledger.cleanup(opportunistic=True)
         return Response(FileInfo(documents.upload(request, grant)).data, status=201)
 

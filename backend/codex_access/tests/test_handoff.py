@@ -17,7 +17,7 @@ def owner(settings, group, advisor, student_a, api):
     settings.PHASE_CODEX_ADMIN_KEY = secrets.token_hex()
     settings.PHASE_CODEX_GROUPS = settings.PHASE_CODEX_HANDOFF_GROUPS = [str(group.pk)]
     settings.PHASE_CODEX_GATEWAY = "https://gateway.invalid/v1"
-    CodexGrant.objects.create(group=group, member=student_a, changed_by=advisor, monthly_tokens=5000,
+    CodexGrant.objects.create(group=group, member=student_a, changed_by=advisor, quota_amount=5000,
                               digest=digest(secrets.token_hex()), policy=magpie.policy(), issued_at=timezone.now())
     return api(student_a)
 
@@ -80,7 +80,7 @@ def test_connector_verifies_size_and_credential_before_parsing_json(owner, api):
     assert send(secrets.token_urlsafe(32), b"{") == 403
     assert send(token, b"x" * (34 * 1024 + 1)) == 413
     assert send(token, b"{") == 400
-    CodexGrant.objects.update(unconfirmed_tokens=0)
+    CodexGrant.objects.update(pending_amount=0)
     assert send(token, b"{") == 403
     assert create(owner).status_code == 404
 
@@ -149,7 +149,7 @@ def test_mailbox_limits_and_expiry(owner, api):
 def test_permissions_are_checked_on_every_exchange(owner, api, settings, student_a, other_group, reason):
     path, token = connect(owner, api)
     if reason == "pause":
-        CodexGrant.objects.update(monthly_tokens=0)
+        CodexGrant.objects.update(quota_amount=0)
     elif reason == "rotate":
         CodexGrant.objects.update(issued_at=timezone.now() + timedelta(seconds=10), digest=secrets.token_hex())
     elif reason == "disabled":

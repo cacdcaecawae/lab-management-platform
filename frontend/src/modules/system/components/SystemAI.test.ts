@@ -43,7 +43,7 @@ async function open(managed = true, status = health()) {
   await router.push('/system/ai')
   const wrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [ElementPlus, router] } })
   await flushPromises()
-  const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)!
+  const button = (name: string) => wrapper.findAll('button').find(b => b.attributes('aria-label') === name || b.text() === name)!
   return { wrapper, button, read, tryModel, schedule }
 }
 
@@ -88,15 +88,17 @@ it('shows daily request count and waits for explicit confirmation', async () => 
 it('checks only the draft, selects a single discovered model and forgets typed keys on host change', async () => {
   const { wrapper, button, tryModel, schedule } = await open(false)
   const check = vi.spyOn(systemApi, 'checkAI').mockResolvedValue({
-    web: { models: [model], status: 'ok', latency_ms: 9, pools: [] },
-    admin: { models: [], status: 'unset', pools: [], latency_ms: null },
+    web: { models: [], status: 'unset', pools: [], latency_ms: null },
+    admin: { models: [model], status: 'ok', latency_ms: 9, pools: [] },
   })
   const save = vi.spyOn(systemApi, 'saveAI').mockResolvedValue(panel(true))
-  const key = wrapper.get('input[aria-label="网页调用密钥"]')
+  expect(wrapper.text()).not.toContain('本地 Codex 模型')
+  const key = wrapper.get('input[aria-label="网关管理密钥"]')
   await key.setValue(crypto.randomUUID())
   await button('检查连接').trigger('click')
   await flushPromises()
   expect(check).toHaveBeenCalledTimes(1)
+  expect(check.mock.calls[0]![0].unified).toBe(true)
   expect(wrapper.text()).toContain(model)
   expect(save).not.toHaveBeenCalled()
   expect(tryModel).not.toHaveBeenCalled()

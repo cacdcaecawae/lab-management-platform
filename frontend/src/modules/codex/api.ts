@@ -1,11 +1,15 @@
 import { api, downloadAttachment } from '@/api/client'
 
-type Spend = { calls: number; tokens: number }
+type Spend = { calls: number; cost: number | null }
+export type Budget = { period: 'month' | 'week'; amount: number }
 export type Grant = {
   id: number
   name: string
   active: boolean
-  monthly_tokens: number
+  enabled: boolean
+  legacy?: boolean
+  quota: (Budget & { used: number | null; reset: string | null }) | null
+  revision: string | null
   issued: boolean
   needs_refresh: boolean
   sync_pending: boolean
@@ -17,7 +21,7 @@ export type Grant = {
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
-export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
+export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[]; unified?: boolean }
 export type Device = {
   id: string; label: string; paired: boolean; online: boolean; expires_at: string; snapshot: string; version: string
 }
@@ -25,9 +29,11 @@ const base = '/api/codex/'
 export const handoffs = base + 'handoffs/'
 
 export const codex = {
-  overview: () => api.get<Overview>(base + 'overview/'),
-  change: (id: number, monthly_tokens: number, recover: boolean) =>
-    api.patch<{ synced: boolean }>(base + 'members/' + id + '/', { monthly_tokens, recover }),
+  overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
+  change: (member: Grant, budget: Budget | null, recover: boolean, unified: boolean) =>
+    api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
+      revision: member.revision, unified, ...(budget ? { quota: budget, recover } : { enabled: false }),
+    }),
   issue: (replace: boolean, replace_setup: boolean) => api.post<{ key: string }>(base + 'key/', { replace, replace_setup }),
   setup: (replace: boolean, replace_setup: boolean) =>
     downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace, replace_setup }),

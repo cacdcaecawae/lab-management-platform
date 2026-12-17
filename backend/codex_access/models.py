@@ -12,13 +12,17 @@ class CodexGrant(models.Model):
     member = models.ForeignKey("accounts.User", on_delete=models.PROTECT)
     group = models.ForeignKey("accounts.ResearchGroup", on_delete=models.PROTECT)
     changed_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
-    monthly_tokens = models.PositiveBigIntegerField(default=0)  # zero pauses access
+    # Keep the on-disk column names for restore.sh and pre-upgrade snapshots.
+    quota_amount = models.PositiveBigIntegerField(db_column="monthly_tokens", default=0)  # tokens or US cents
+    quota_period = models.CharField(max_length=5, blank=True, default="")  # empty only for legacy token limits
     sync_pending = models.BooleanField(default=False)
     # Positive = outstanding quota, zero = a key change or restore requires confirmation.
-    unconfirmed_tokens = models.PositiveBigIntegerField(null=True)
+    pending_amount = models.PositiveBigIntegerField(db_column="unconfirmed_tokens", null=True)
     reset_at = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     caller = models.CharField(max_length=128, blank=True)
+    # Null until the group explicitly approves a shared budget. A blank grant needs provisioning.
+    sealed_key = models.TextField(null=True, editable=False)
     digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
     policy = models.CharField(max_length=64, blank=True, editable=False)
     ticket_digest = models.CharField(max_length=64, null=True, unique=True, editable=False)
@@ -53,11 +57,22 @@ class Handoff(models.Model):
 def end_old_connections(sender, previous, service, **kwargs):
     tickets = CodexGrant.objects.exclude(ticket_digest=None)
     connections = Handoff.objects.all()
-    if (previous.codex_url, previous.codex_models, previous.pool) == (service.codex_url, service.codex_models, service.pool):
+    unchanged = (previous.codex_url, previous.codex_models, previous.pool, previous.unified) == (
+        service.codex_url, service.codex_models, service.pool, service.unified)
+    if unchanged:
         tickets = tickets.exclude(group_id__in=service.codex_groups)
         connections = connections.exclude(grant__group_id__in=service.handoff_groups)
     tickets.update(ticket_digest=None, ticket_until=None)
     connections.delete()
+    if service.unified:
+        grants = CodexGrant.objects.all()
+        if unchanged:
+            changed = [g for g in service.group_models.keys() | previous.group_models.keys()
+                       if set(service.allowed_models(g)) != set(previous.allowed_models(g))]
+            grants = grants.filter(group_id__in=changed)
+        Handoff.objects.filter(grant__in=grants).delete()
+        grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None, changed_at=timezone.now())
+        grants.exclude(sealed_key=None).update(sealed_key="")
 
 
 @receiver(post_save, sender="core.ModuleSettings")

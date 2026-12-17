@@ -1,6 +1,8 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from codex_access.views import check as codex_check
+from system.ai import GroupModels
 from workbench.storage import GroupStorageView, OpsStorageView
 from workbench.search import SearchView
 from workbench.suggestions import SuggestionsView
@@ -15,6 +17,7 @@ urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
     path("api/ai/", include("assistant.urls")),
+    path("api/ai/management/models/", GroupModels.as_view()),
     path("api/dashboard/", DashboardView.as_view()),
     path("api/", include("core.notification_urls")),
     path("api/search/", SearchView.as_view(), name="global-search"),
@@ -34,5 +37,6 @@ urlpatterns = [
     path("api/", include("meetings.urls")),
     path("api/", include("achievements.urls")),
     path("api/", include("specimens.urls")),
+    path("_internal/codex/check/", codex_check, {"exchange": True}),
     path("api/codex/", include("codex_access.urls")),
 ]

@@ -16,7 +16,7 @@ type Module = {
 const MODULES: Module[] = [
   { key: 'workbench', label: '工作台', icon: House, pages: [{ name: 'workbench', label: '工作台' }] },
   { key: 'ai', label: 'Phase AI', icon: MagicStick, color: true, pages: [{ name: 'ai', label: 'Phase AI' }] },
-  { key: 'ai-usage', label: 'AI 用量', icon: DataAnalysis, pages: [{ name: 'ai-usage', label: 'AI 用量' }] },
+  { key: 'ai-usage', label: 'AI 管理', icon: DataAnalysis, pages: [{ name: 'ai-usage', label: 'AI 管理' }] },
   { key: 'notifications', label: '通知', icon: Bell, pages: [{ name: 'notifications', label: '通知' }] },
   { key: 'projects', label: '项目', icon: Collection, color: true, gap: true, pages: [{ name: 'projects', label: '项目' }] },
   {

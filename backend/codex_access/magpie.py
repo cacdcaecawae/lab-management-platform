@@ -4,6 +4,8 @@ import json
 import re
 from http.client import HTTPException
 
+from cryptography.fernet import InvalidToken
+from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException
 
 from core import ai_gateway, ai_service
@@ -19,7 +21,25 @@ class Unavailable(APIException):
 
 def policy():
     service = ai_service.current()
-    return hashlib.sha256(json.dumps([service.codex_models, service.pool, service.codex_url]).encode()).hexdigest()
+    fields = [service.codex_models, service.pool, service.codex_url]
+    if service.unified:
+        fields = ["unified", service.pool, service.codex_url]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def key_cipher(grant):
+    purpose = f"caller:{grant.group_id}:{grant.member_id}:{grant.identity}:{grant.caller}:{policy()}"
+    models = sorted(ai_service.current().allowed_models(grant.group_id))
+    return ai_service.cipher(ai_service.current().codex_url, purpose + json.dumps(models))
+
+
+def internal_key(grant):
+    if not grant.sealed_key:
+        raise Unavailable()
+    try:
+        return key_cipher(grant).decrypt(grant.sealed_key).decode()
+    except InvalidToken:
+        raise Unavailable() from None
 
 
 def request(action="", **body):
@@ -62,13 +82,23 @@ def change(grant, action, **fields):
     return owned(grant, result)
 
 
-def matches_limit(row, tokens):
+def limit_for(grant, amount):
+    if grant.quota_period:
+        return {"period": grant.quota_period, "cost": amount / 100}
+    return {"period": "month", "tokens": amount}
+
+
+def matches_limit(row, grant, amount):
     limit = row.get("limit")
-    return (isinstance(limit, dict) and limit.get("period") == "month" and not limit.get("cacheReads")
-            and type(limit.get("tokens")) is int and limit["tokens"] == tokens)
+    if not isinstance(limit, dict) or limit.get("cacheReads") or limit.get("model") or row.get("moreLimits"):
+        return False
+    expected = limit_for(grant, amount)
+    return (limit.get("period") == expected["period"]
+            and type(limit.get("tokens", 0)) is int and limit.get("tokens", 0) == expected.get("tokens", 0)
+            and type(limit.get("cost", 0)) in (float, int) and limit.get("cost", 0) == expected.get("cost", 0))
 
 
-def stage_limit(grant):
+def stage_limit(grant, amount, period):
     snapshot = request()
     if missing(grant, snapshot["keys"]):
         raise Conflict("网关记录缺失，请刷新并核对历史用量后重建")
@@ -77,10 +107,11 @@ def stage_limit(grant):
         row = owned(grant, snapshot)
         grant.caller = row["id"]
     # An earlier write may still be in flight, including after a local pause.
-    if grant.unconfirmed_tokens and not matches_limit(row, grant.unconfirmed_tokens):
+    if grant.pending_amount and not matches_limit(row, grant, grant.pending_amount):
         raise Conflict("上次额度仍未确认，已暂停。请稍后重试，持续不一致时联系运维核对网关。")
-    grant.sync_pending = not matches_limit(row, grant.monthly_tokens)
-    grant.unconfirmed_tokens = grant.monthly_tokens if grant.sync_pending else None
+    grant.quota_amount, grant.quota_period = amount, period
+    grant.sync_pending = not matches_limit(row, grant, grant.quota_amount)
+    grant.pending_amount = grant.quota_amount if grant.sync_pending else None
 
 
 def write_limit(grant):
@@ -92,24 +123,24 @@ def write_limit(grant):
             try:
                 row = owned(grant, request())
             except Unavailable:
-                grant.unconfirmed_tokens = 0
+                grant.pending_amount = 0
                 return False
         grant.caller = row["id"]
     try:
-        row = change(grant, "limit-key", limit={"period": "month", "tokens": grant.monthly_tokens})
+        row = change(grant, "limit-key", limit=limit_for(grant, grant.quota_amount))
     except Unavailable:
         try:
             row = owned(grant, request())
         except Unavailable:
             return False
-    return matches_limit(row, grant.monthly_tokens)
+    return matches_limit(row, grant, grant.quota_amount)
 
 
 def confirmed_caller(grant, snapshot):
     if not grant.caller:
         return None
     row = owned(grant, snapshot)
-    return row if matches_limit(row, grant.monthly_tokens) else None
+    return row if matches_limit(row, grant, grant.quota_amount) else None
 
 
 def pool(snapshot):
@@ -119,11 +150,11 @@ def pool(snapshot):
         raise Unavailable() from None
 
 
-def matches_access(row, accounts):
+def matches_access(row, accounts, group_id):
     models = row.get("models")
     return (not row.get("off") and not row.get("readOnly") and row.get("mcp") == ["-"]
             and isinstance(models, list) and all(isinstance(m, str) for m in models)
-            and sorted(models) == sorted(ai_service.current().codex_models)
+            and models and sorted(models) == sorted(ai_service.current().allowed_models(group_id))
             and (row.get("accounts") or []) == accounts)
 
 
@@ -134,16 +165,19 @@ def pool_allows(grant):
     try:
         snapshot = request()
         row = confirmed_caller(grant, snapshot)
-        return row is not None and matches_access(row, pool(snapshot))
+        return row is not None and matches_access(row, pool(snapshot), grant.group_id)
     except Unavailable:
         return False
 
 
 def rotate(grant, row, accounts):
+    models = ai_service.current().allowed_models(grant.group_id)
+    if not models:
+        raise Unavailable()
     if row.get("mcp") != ["-"]:
         change(grant, "mcp-key", mcp=["-"])
-    if row.get("models") != ai_service.current().codex_models:
-        change(grant, "models-key", models=ai_service.current().codex_models)
+    if row.get("models") != models:
+        change(grant, "models-key", models=models)
     if (row.get("accounts") or []) != accounts:
         change(grant, "accounts-key", accounts=accounts)
     if row.get("readOnly"):
@@ -152,23 +186,57 @@ def rotate(grant, row, accounts):
         change(grant, "on-key")
     result = request("rotate-key", key=grant.caller)
     row = owned(grant, result)
-    if not matches_limit(row, grant.monthly_tokens):
+    if not matches_limit(row, grant, grant.quota_amount):
         raise Unavailable()
     secret = result.get("secret")
-    if (pool(result) != accounts or not matches_access(row, accounts) or not isinstance(secret, str)
-            or not re.fullmatch(r"[!-~]{32,192}", secret) or secret == ai_service.current().admin_key):
+    if (pool(result) != accounts or not matches_access(row, accounts, grant.group_id) or not isinstance(secret, str)
+            or not re.fullmatch(r"[!-~]{32,192}", secret)
+            or secret in (ai_service.current().admin_key, ai_service.current().web_key)):
         raise Unavailable()
     return secret
 
 
-def usage(row):
+def cost(values):
+    value = values.get("cost")
+    return value if type(value) in (float, int) and 0 <= value < 2**53 else None
+
+
+def usage(row, *, unified=False):
     spend = row.get("spend")
     if not isinstance(spend, dict):
         return None
     result = {}
+    fields = ("calls",) if unified else ("calls", "tokens")
     for period in ("today", "month", "total"):
         values = spend.get(period)
-        if not isinstance(values, dict) or any(type(values.get(k)) is not int or values[k] < 0 for k in ("calls", "tokens")):
+        if not isinstance(values, dict) or any(type(values.get(k)) is not int or values[k] < 0 for k in fields):
             return None
-        result[period] = {k: values[k] for k in ("calls", "tokens")}
+        result[period] = {k: values[k] for k in fields}
+        result[period]["cost"] = cost(values)
+    return result
+
+
+def quota(grant, entry, spend):
+    if not grant or not grant.quota_period:
+        return None
+    period = grant.quota_period
+    result = {"period": period, "amount": grant.quota_amount / 100, "used": None, "reset": None}
+    if not grant.quota_amount or not entry or not matches_limit(entry, grant, grant.quota_amount):
+        return result
+    # Spend has no week. Magpie's used window also respects any explicit reset of this key.
+    values = entry.get("used")
+    if isinstance(values, dict) and values.get("period") == period:
+        value = values.get("reset")
+        if isinstance(value, str):
+            try:
+                reset = parse_datetime(value)
+                if reset and reset.tzinfo:
+                    result["reset"] = reset
+            except ValueError:
+                pass
+    elif values is None and period == "month" and spend:
+        values = spend["month"]
+    else:
+        return result
+    result["used"] = cost(values)
     return result

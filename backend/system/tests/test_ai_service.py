@@ -308,7 +308,7 @@ def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, stu
     save(site, config, url=REMOTE)
     caller = secrets.token_hex()
     now = timezone.now()
-    grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, monthly_tokens=1000,
+    grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, quota_amount=1000,
                                       digest=digest(caller), policy=magpie.policy(), issued_at=now,
                                       ticket_digest=digest(secrets.token_hex()), ticket_until=now + timedelta(minutes=2))
     Handoff.objects.create(grant=grant, key_issued_at=now, label="demo", credential=secrets.token_hex(),

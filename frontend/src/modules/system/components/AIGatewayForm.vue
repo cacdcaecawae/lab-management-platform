@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, reactive, ref, toRaw, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Connection, Delete, RefreshLeft } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
+import IconButton from '@/components/IconButton.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { showActionError } from '@/utils/errors'
@@ -11,7 +13,8 @@ import { latency, resultLabel } from '../aiStatus'
 const props = defineProps<{ panel: AIService }>()
 const emit = defineEmits<{ saved: [data: AIService]; cancel: []; reload: [] }>()
 const { interval, monitor_model: monitored, ...options } = structuredClone(toRaw(props.panel.options))
-const draft = reactive<GatewayWrite>({ ...options, revision: props.panel.revision, web_key: '', admin_key: '' })
+const fresh = !props.panel.managed && !props.panel.has_admin_key && !props.panel.has_web_key
+const draft = reactive<GatewayWrite>({ ...options, unified: !!options.unified || fresh, revision: props.panel.revision, web_key: '', admin_key: '' })
 const original = JSON.stringify(draft)
 const dirty = computed(() => JSON.stringify(draft) !== original)
 useUnsavedGuard(draft, () => true)
@@ -20,9 +23,11 @@ const pending = ref<'check' | 'save'>()
 const checks = ref<GatewayChecks>()
 const conflict = ref(false)
 const keys = [
-  { field: 'web_key', name: '网页调用密钥', has: props.panel.has_web_key, changed: props.panel.new_web_url, result: 'web' },
   { field: 'admin_key', name: '网关管理密钥', has: props.panel.has_admin_key, changed: props.panel.new_admin_url, result: 'admin' },
+  { field: 'web_key', name: '网页调用密钥', has: props.panel.has_web_key, changed: props.panel.new_web_url, result: 'web' },
 ] as const
+const shared = computed(() => !!draft.unified)
+const modelOptions = computed(() => shared.value ? checks.value?.admin.models : checks.value?.web.models)
 const scopes = [
   { field: 'web_groups', name: '网页 AI' },
   { field: 'codex_groups', name: '本地 Codex' },
@@ -37,6 +42,18 @@ const pools = computed(() => checks.value?.admin.pools ?? [])
 const checkedScope = ref('')
 const scope = () => JSON.stringify([draft.pool, draft.codex_models])
 
+watch(() => [shared.value, draft.models, draft.web_groups], () => {
+  if (shared.value) {
+    draft.codex_models = [...draft.models]
+    draft.codex_groups = [...draft.web_groups]
+  }
+}, { immediate: true, deep: true })
+function unify() {
+  draft.models = draft.codex_models.length ? draft.codex_models : draft.models.filter(m => m.includes('/'))
+  draft.web_groups = draft.web_groups.filter(g => draft.codex_groups.includes(g))
+  draft.unified = true
+  checks.value = undefined
+}
 watch(() => draft.url, () => {
   // A pasted key belongs to the address that was visible at the time.
   draft.web_key = draft.admin_key = ''
@@ -63,8 +80,11 @@ async function submit(action: 'check' | 'save') {
   if (pending.value || conflict.value || needKey.value || !draft.url) return
   if (action === 'save') {
     const warnings = []
+    if (shared.value && !options.unified && !fresh) {
+      warnings.push('切换后网页和电脑共用成员额度。原授权和设备密钥会停用，需管理员或导师确认每人的金额后重新开通。原有对话和网关用量保留。')
+    }
     if (props.panel.has_web_key && (draft.web_key !== '' || changed.value)) {
-      warnings.push('更换网页密钥或地址后，将清除原有检测记录。')
+      warnings.push('更换调用密钥或地址后，将清除原有检测记录。')
     }
     if (changed.value && (props.panel.has_web_key || props.panel.has_admin_key)) {
       warnings.push('保存后，新的请求将转到新网关。请先核对该网关的使用额度，并停用旧网关的密钥。')
@@ -85,8 +105,8 @@ async function submit(action: 'check' | 'save') {
       checkedScope.value = scope()
       const result = await systemApi.checkAI(draft)
       checks.value = result
-      if (!draft.models.length && result.web.models.length === 1) draft.models = [...result.web.models]
-      if (!draft.codex_models.length && result.admin.models.length === 1) draft.codex_models = [...result.admin.models]
+      if (!draft.models.length && modelOptions.value?.length === 1) draft.models = [...modelOptions.value]
+      if (!shared.value && !draft.codex_models.length && result.admin.models.length === 1) draft.codex_models = [...result.admin.models]
     } else {
       emit('saved', await systemApi.saveAI(draft))
       ElMessage.success('已保存 AI 服务设置')
@@ -103,7 +123,7 @@ async function submit(action: 'check' | 'save') {
 <template>
   <PageToolbar :foldable="false">
     <h2>{{ panel.managed ? '连接设置' : '连接 Magpie' }}</h2>
-    <span v-if="dirty" class="hint">未保存</span>
+    <el-button v-if="!shared" :disabled="!!pending" @click="unify">改用统一额度</el-button>
     <template #actions>
       <el-button v-if="panel.managed" :disabled="!!pending" @click="discard(false)">取消</el-button>
       <el-button type="primary" :loading="pending === 'save'"
@@ -133,62 +153,75 @@ async function submit(action: 'check' | 'save') {
         <p>重建 Magpie 容器后需重新连接。长期使用可把该网络写进 Magpie 的 Compose 配置。</p>
       </template>
       <p v-else>使用 HTTPS，证书需匹配所填域名或公网 IP。系统自动补上 /v1。请在网关防火墙只允许 Phase 服务器访问。</p>
-      <p>在 Magpie 的网关密钥里创建普通调用密钥。本地 Codex 另建允许 Phase 管理网关的密钥。只用网页时可以留空管理密钥。</p>
+      <p v-if="shared">在 Magpie 创建允许 Phase 管理网关的密钥。开启定时检测时，再填一把普通调用密钥。</p>
+      <p v-else>网页使用普通调用密钥，本地 Codex 使用管理密钥。</p>
     </details>
     <div class="form-grid">
-      <el-form-item v-for="k in keys" :key="k.field" :label="k.name">
-        <div class="key">
-          <el-input type="password" autocomplete="new-password" :aria-label="k.name"
-            :model-value="draft[k.field] ?? ''" :disabled="draft[k.field] === null"
-            :placeholder="draft[k.field] === null ? '保存后清除' : k.has && !k.changed && !changed ? '已配置，留空保留' : '粘贴 Magpie 密钥'"
-            @update:model-value="draft[k.field] = $event" />
-          <el-button v-if="k.has" link :type="draft[k.field] === null ? 'primary' : 'danger'"
-            @click="draft[k.field] = draft[k.field] === null ? '' : null">{{ draft[k.field] === null ? '撤销' : '清除' }}</el-button>
-        </div>
-        <span v-if="checks && checks[k.result].status !== 'unset'" class="check" role="status"
-          :class="{ good: checks[k.result].status === 'ok' }">
-          {{ resultLabel(checks[k.result].status) }} · {{ checks[k.result].models.length }} 个模型 · {{ latency(checks[k.result].latency_ms ?? 0) }}
-        </span>
-      </el-form-item>
+      <component :is="shared && k.field === 'web_key' ? 'details' : 'div'" v-for="k in keys" :key="k.field"
+        :open="k.has && (changed || k.changed) || undefined">
+        <summary v-if="shared && k.field === 'web_key'">健康检测{{ k.has ? '（已配置）' : '（可选）' }}</summary>
+        <el-form-item :label="shared && k.field === 'web_key' ? '检测密钥' : k.name">
+          <div class="key">
+            <el-input type="password" autocomplete="new-password" :aria-label="shared && k.field === 'web_key' ? '检测密钥' : k.name"
+              :model-value="draft[k.field] ?? ''" :disabled="draft[k.field] === null"
+              :placeholder="draft[k.field] === null ? '保存后清除' : k.has && !k.changed && !changed ? '已配置，留空保留' : '粘贴 Magpie 密钥'"
+              @update:model-value="draft[k.field] = $event" />
+            <IconButton v-if="k.field === 'admin_key'" label="检查连接" :icon="Connection" :loading="pending === 'check'"
+              :disabled="!hasKey || needKey || !draft.url || conflict || !!pending" @click="submit('check')" />
+            <IconButton v-if="k.has" :icon="draft[k.field] === null ? RefreshLeft : Delete"
+              :label="draft[k.field] === null ? '撤销清除' : '清除密钥'"
+              @click="draft[k.field] = draft[k.field] === null ? '' : null" />
+          </div>
+          <span v-if="checks && checks[k.result].status !== 'unset'" class="check" role="status"
+            :class="{ good: checks[k.result].status === 'ok' }">
+            {{ resultLabel(checks[k.result].status) }} · {{ checks[k.result].models.length }} 个模型 · {{ latency(checks[k.result].latency_ms ?? 0) }}
+          </span>
+        </el-form-item>
+      </component>
     </div>
-    <div class="actions">
-      <el-button :loading="pending === 'check'" :disabled="!hasKey || needKey || !draft.url || conflict"
-        @click="submit('check')">检查连接</el-button>
-      <span v-if="needKey" class="hint">地址已变更，请重新输入或清除已有密钥。</span>
-    </div>
-    <h3>模型与账号组</h3>
+    <el-alert v-if="needKey" type="warning" :closable="false" title="地址已变更，请重新输入或清除已有密钥。" />
+    <h3>{{ shared ? '开放范围' : '模型与账号组' }}</h3>
     <div class="form-grid">
-      <el-form-item label="网页模型">
-        <el-select v-model="draft.models" multiple filterable allow-create default-first-option
+      <el-form-item :label="shared ? '可用模型' : '网页模型'">
+        <el-select v-model="draft.models" :aria-label="shared ? '可用模型' : '网页模型'" multiple filterable allow-create default-first-option
           placeholder="检查后选择，第一项为默认模型">
-          <el-option v-for="model in checks?.web.models" :key="model" :value="model" />
+          <el-option v-for="model in modelOptions" :key="model" :value="model" />
         </el-select>
       </el-form-item>
-      <el-form-item label="本地 Codex 模型">
+      <el-form-item v-if="!shared" label="本地 Codex 模型">
         <el-select v-model="draft.codex_models" multiple filterable allow-create default-first-option
           placeholder="选择或输入 供应商/模型">
           <el-option v-for="model in checks?.admin.models" :key="model" :value="model" />
         </el-select>
       </el-form-item>
-      <el-form-item label="网页联网搜索">
-        <el-switch v-model="draft.search" aria-label="网页联网搜索" />
-      </el-form-item>
-      <el-form-item label="本地 Codex 账号组">
-        <el-select v-model="draft.pool" filterable allow-create default-first-option clearable value-on-clear="" placeholder="不限制账号组">
-          <el-option v-for="p in pools" :key="p.id" :value="p.id" :label="p.name" />
-        </el-select>
-        <span v-if="checks && draft.pool && checkedScope !== scope()" class="hint">请重新检查账号组与模型是否匹配。</span>
-      </el-form-item>
-    </div>
-    <h3>开放给哪些课题组</h3>
-    <div class="form-grid scopes">
-      <el-form-item v-for="s in scopes" :key="s.field" :label="s.name">
-        <el-select v-model="draft[s.field]" multiple filterable :disabled="s.field === 'handoff_groups' && !groups.length"
-          :placeholder="s.field === 'handoff_groups' && !groups.length ? '先开放本地 Codex' : '暂不开放'">
-          <el-option v-for="g in (s.field === 'handoff_groups' ? groups : panel.groups)" :key="g.id" :value="g.id" :label="g.name" />
+      <el-form-item v-if="shared" label="课题组">
+        <el-select v-model="draft.web_groups" aria-label="课题组" multiple filterable placeholder="暂不开放">
+          <el-option v-for="g in panel.groups" :key="g.id" :value="g.id" :label="g.name" />
         </el-select>
       </el-form-item>
     </div>
+    <details :open="!shared || !!draft.pool || draft.handoff_groups.length > 0">
+      <summary>账号组、联网搜索与手机接续</summary>
+      <div class="form-grid">
+        <el-form-item label="网页联网搜索">
+          <el-switch v-model="draft.search" aria-label="网页联网搜索" />
+        </el-form-item>
+        <el-form-item :label="shared ? '账号组' : '本地 Codex 账号组'">
+          <el-select v-model="draft.pool" filterable allow-create default-first-option clearable value-on-clear="" placeholder="不限制账号组">
+            <el-option v-for="p in pools" :key="p.id" :value="p.id" :label="p.name" />
+          </el-select>
+          <span v-if="checks && draft.pool && checkedScope !== scope()">请重新检查账号组与模型是否匹配。</span>
+        </el-form-item>
+      </div>
+      <div class="form-grid" :class="{ scopes: !shared }">
+        <el-form-item v-for="s in shared ? scopes.slice(2) : scopes" :key="s.field" :label="s.name">
+          <el-select v-model="draft[s.field]" multiple filterable :disabled="s.field === 'handoff_groups' && !groups.length"
+            :placeholder="s.field === 'handoff_groups' && !groups.length ? '先开放本地 Codex' : '暂不开放'">
+            <el-option v-for="g in (s.field === 'handoff_groups' ? groups : panel.groups)" :key="g.id" :value="g.id" :label="g.name" />
+          </el-select>
+        </el-form-item>
+      </div>
+    </details>
   </el-form>
 </template>
 
@@ -196,20 +229,22 @@ async function submit(action: 'check' | 'save') {
 h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; }
 h3 { margin: 8px 0 16px; padding-top: 20px; border-top: 1px solid var(--lab-border); font-size: var(--el-font-size-medium); font-weight: 600; }
 .gateway { max-width: 960px; }
-.hint, details, code, .check { font-size: var(--el-font-size-small); color: var(--lab-text-3); }
+details, code, .check { font-size: var(--el-font-size-small); }
 code { overflow-wrap: anywhere; }
 p { margin: 8px 0; }
 summary { width: fit-content; cursor: pointer; color: var(--el-color-primary); }
 details { margin: 12px 0 20px; line-height: 1.6; }
-.location, .key, .actions { display: flex; gap: 12px; align-items: center; }
-.location, .actions { flex-wrap: wrap; }
+.location, .key { display: flex; gap: 12px; align-items: center; }
+.location { flex-wrap: wrap; }
 .location { margin-top: 12px; }
 .location .el-input { flex: 1 1 260px; }
-.key { width: 100%; }
+.key { flex: 1; min-width: 0; }
+.form-grid > details { margin: 4px 0; }
+.form-grid > details > summary { margin-bottom: 12px; }
 .key .el-input { min-width: 0; }
 .check { overflow-wrap: anywhere; color: var(--el-color-warning); }
 .check.good { color: var(--el-color-success); }
-.actions { margin-bottom: 20px; }
+details .form-grid { margin-top: 16px; }
 .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .scopes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid > * { min-width: 0; }

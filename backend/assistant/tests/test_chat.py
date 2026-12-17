@@ -93,9 +93,10 @@ def test_approval_group_and_config(api, student_a, advisor, other_advisor, manag
     assert api(ops).get(BASE + "overview/").status_code == 403
     assert api().get(BASE + "overview/").status_code == 403
     url = f"{BASE}members/{student_a.id}/"
-    for user in (student_a, manager):
-        assert api(user).patch(url, {"enabled": True}, format="json").status_code == 403
-        assert api(user).get(BASE + "usage/").status_code == 403
+    assert client.patch(url, {"enabled": True}, format="json").status_code == 403
+    assert client.get(BASE + "usage/").status_code == 403
+    assert api(manager).get(BASE + "usage/").status_code == 200
+    assert api(manager).patch(url, {"enabled": True}, format="json").data["enabled"]
     assert api(other_advisor).patch(url, {"enabled": True}, format="json").status_code == 404
     assert api(advisor).patch(url, {"enabled": True}, format="json").data["enabled"]
     assert client.get(BASE + "overview/").data["enabled"]
@@ -148,6 +149,7 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert stats == dict(requests=2, completed=2, input_tokens=206, cached_tokens=60, output_tokens=36, unmetered=0)
     result = api(advisor).get(BASE + "usage/")
     assert next(m for m in result.data["members"] if m["id"] == student_a.id)["usage"] == stats
+    assert sum(item["requests"] for item in result.data["daily"]) == 2
     assert "对比" not in result.content.decode()
     assert settings.PHASE_AI_API_KEY not in result.content.decode()
 
@@ -331,7 +333,9 @@ def test_chat_and_attachment_privacy(api, grant, student_a, student_b, manager, 
     student_a.save()
     assert owner.get(f"{BASE}conversations/{pk}/").status_code == 404
     assert not owner.get(BASE + "overview/").data["usage"]
-    assert not any(m["usage"] for m in api(other_advisor).get(BASE + "usage/").data["members"])
+    others = api(other_advisor).get(BASE + "usage/").data
+    assert not any(m["usage"] for m in others["members"])
+    assert not others["daily"]
     assert any(m["id"] is None and m["usage"]["requests"] == 1 for m in api(advisor).get(BASE + "usage/").data["members"])
 
 
@@ -435,7 +439,7 @@ def test_failed_attachment_insert_still_deletes_when_queue_unavailable(grant, mo
 
     monkeypatch.setattr(Attachment, "save", fail_insert)
     monkeypatch.setattr(Attachment, "queue_deletions", fail_queue)
-    request = SimpleNamespace(FILES={"file": SimpleUploadedFile("data.txt", b"original")})
+    request = SimpleNamespace(user=grant.member, FILES={"file": SimpleUploadedFile("data.txt", b"original")})
     with pytest.raises(DatabaseError, match="insert failed"):
         documents.upload(request, grant)
     assert len(stored) == 1 and not stored[0].storage.exists(stored[0].name)

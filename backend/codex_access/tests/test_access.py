@@ -81,8 +81,8 @@ def test_roles_and_opt_in(api, settings, advisor, other_advisor, manager, studen
     assert api(student_a).get(path).status_code == 403
     settings.PHASE_CODEX_GROUPS.append(str(other_advisor.group_id))
     assert set_limit(api(other_advisor), student_a, 10).status_code == 404
+    assert set_limit(api(student_a), student_a, 10).status_code == 403
     for user in (manager, student_a):
-        assert set_limit(api(user), student_a, 10).status_code == 403
         assert issue(api(user)).status_code == 403
     assert set_limit(api(advisor), student_a, -1).status_code == 400
     assert not gateway and not CodexGrant.objects.exists()
@@ -131,8 +131,8 @@ def test_only_owner_receives_key_and_limit_survives_rotation(api, advisor, stude
     for private in [old, new, row.digest, row.caller, row.label, settings.PHASE_CODEX_ADMIN_KEY, "accountNames"]:
         assert private not in overview.content.decode()
     item = next(m for m in overview.data["members"] if m["id"] == student_a.pk)
-    assert item["usage"]["today"] == {"calls": 3, "tokens": 80}
-    assert item["usage"]["month"] == {"calls": 3, "tokens": 80}
+    assert item["usage"]["today"] == {"calls": 3, "tokens": 80, "cost": .5}
+    assert item["usage"]["month"] == {"calls": 3, "tokens": 80, "cost": .5}
     assert "suffix" not in item
     own = client.get(BASE + "overview/", secure=True).data["members"]
     assert len(own) == 1 and own[0]["suffix"] == new[-4:]
@@ -172,7 +172,7 @@ def test_pause_survives_gateway_failure(api, advisor, student_a, gateway, monkey
 
     monkeypatch.setattr(magpie, "request", offline)
     assert set_limit(teacher, student_a, 800).status_code == 503
-    assert CodexGrant.objects.get().monthly_tokens == 700
+    assert CodexGrant.objects.get().quota_amount == 700
     assert not teacher.get(BASE + "overview/", secure=True).data["available"]
     assert not set_limit(teacher, student_a, 0).data["synced"]
     assert check(api(), key) == 401
@@ -275,7 +275,7 @@ def test_account_group_is_named_in_settings_and_kept_by_its_gateway_id(api, advi
     settings.PHASE_CODEX_POOL = "Typo"
     assert issue(student, True).status_code == 503
     grant = CodexGrant.objects.get()
-    assert grant.digest and grant.unconfirmed_tokens is None and not grant.sync_pending  # no operator hold
+    assert grant.digest and grant.pending_amount is None and not grant.sync_pending  # no operator hold
     settings.PHASE_CODEX_POOL = "p7x2md"
     assert issue(student, True).status_code == 201 and gateway[0]["accounts"] == ["@p7x2md"]
     # A quota the gateway does not confirm still pauses the key, whatever the group setting says.
@@ -329,7 +329,7 @@ def test_pool_removed_during_rotation_keeps_the_new_key_on_hold(api, advisor, st
     response = issue(api(student_a))
     assert response.status_code == 503 and response.data["code"] == "rotation_unconfirmed"
     grant = CodexGrant.objects.get()
-    assert not grant.digest and grant.sync_pending and grant.unconfirmed_tokens == 0
+    assert not grant.digest and grant.sync_pending and grant.pending_amount == 0
 
 
 @pytest.mark.parametrize("scoped", [True, False])
@@ -398,7 +398,7 @@ def test_worker_exit_during_rotation_leaves_a_committed_hold(api, advisor, stude
     monkeypatch.setattr(magpie, "rotate", crash)
     with pytest.raises(RuntimeError, match="worker stopped"):
         issue(api(student_a))
-    assert CodexGrant.objects.get().unconfirmed_tokens == 0 and issue(api(student_a)).status_code == 409
+    assert CodexGrant.objects.get().pending_amount == 0 and issue(api(student_a)).status_code == 409
 
 
 @pytest.mark.parametrize("change", ["pause", "disable", "revoke"])
@@ -420,14 +420,14 @@ def test_revoke_during_rotation_never_delivers_a_new_key(api, advisor, student_a
     response = issue(api(student_a))
     assert response.status_code == 409 and "key" not in response.data
     row = CodexGrant.objects.get()
-    assert row.digest is None and row.unconfirmed_tokens is None
+    assert row.digest is None and row.pending_amount is None
 
 
 def test_offline_reconciliation_of_uncertain_keys_preserves_other_members(api, advisor, student_a, student_b, gateway):
     for student in [student_a, student_b]:
         set_limit(api(advisor), student, 100)
     other = issue(api(student_b)).data["key"]
-    CodexGrant.objects.filter(member=student_a).update(unconfirmed_tokens=0, sync_pending=True)
+    CodexGrant.objects.filter(member=student_a).update(pending_amount=0, sync_pending=True)
     with pytest.raises(CommandError):
         call_command("hold_codex", "--pending-only")
     call_command("hold_codex", "--pending-only", "--confirm")
@@ -546,7 +546,7 @@ def test_ambiguous_limit_change_is_confirmed_or_blocked(api, advisor, student_a,
     assert set_limit(teacher, student_a, 400).data["synced"] is readable
     assert gateway[0]["limit"]["tokens"] == 400
     grant = CodexGrant.objects.get()
-    assert grant.monthly_tokens == 400 and grant.sync_pending is not readable
+    assert grant.quota_amount == 400 and grant.sync_pending is not readable
     assert check(api(), key) == (204 if readable else 401)
     if not readable:
         assert issue(student, True).status_code == 409
@@ -603,7 +603,7 @@ def test_crash_after_increase_leaves_committed_hold(api, advisor, student_a, gat
             set_limit(teacher, student_a, 800)
     assert gateway[0]["limit"]["tokens"] == 800
     saved = CodexGrant.objects.get()
-    assert saved.sync_pending and saved.unconfirmed_tokens == 800
+    assert saved.sync_pending and saved.pending_amount == 800
     assert check(api(), key) == 401 and issue(student, True).status_code == 409
     assert set_limit(teacher, student_a, 90).data["synced"]
     assert gateway[0]["limit"]["tokens"] == 90 and check(api(), key) == 204
@@ -643,8 +643,8 @@ def test_legacy_grants_start_on_hold_after_migration(advisor, student_a):
             old.objects.create(member_id=member.pk, group_id=member.group_id, changed_by_id=advisor.pk, monthly_tokens=tokens)
     finally:
         MigrationExecutor(connection).migrate(leaves)
-    assert list(CodexGrant.objects.values_list("unconfirmed_tokens", flat=True)) == [0, 0]
-    assert CodexGrant().unconfirmed_tokens is None
+    assert list(CodexGrant.objects.values_list("pending_amount", flat=True)) == [0, 0]
+    assert CodexGrant().pending_amount is None
 
 
 def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gateway, tmp_path, settings):
@@ -665,7 +665,7 @@ def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gate
 def test_restored_grant_needs_operator_before_reopening(api, advisor, student_a, gateway):
     teacher, student = api(advisor), api(student_a)
     set_limit(teacher, student_a, 100)
-    CodexGrant.objects.update(unconfirmed_tokens=0, sync_pending=True)
+    CodexGrant.objects.update(pending_amount=0, sync_pending=True)
     assert student.get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
     assert set_limit(teacher, student_a, 90).status_code == 409
     assert set_limit(teacher, student_a, 0).status_code == 200
@@ -779,3 +779,116 @@ def test_two_members_keep_separate_gateway_totals(api, advisor, student_a, stude
     for student, expected in [(student_a, 80), (student_b, 500)]:
         rows = api(student).get(BASE + "overview/", secure=True).data["members"]
         assert len(rows) == 1 and rows[0]["usage"]["month"]["tokens"] == expected
+
+
+@pytest.mark.django_db(transaction=True)
+def test_key_budget_upgrade_preserves_legacy_keys_and_downgrade_pauses_new_units(advisor, student_a):
+    executor = MigrationExecutor(connection)
+    current = executor.loader.graph.leaf_nodes()
+    previous = [("codex_access", "0004_handoff")]
+    existing = secrets.token_hex()
+    try:
+        old = executor.migrate(previous).apps.get_model("codex_access", "CodexGrant")
+        old.objects.create(group_id=advisor.group_id, member_id=advisor.pk, changed_by_id=advisor.pk,
+                           monthly_tokens=700, digest=existing)
+        MigrationExecutor(connection).migrate(current)
+        grant = CodexGrant.objects.get()
+        assert (grant.quota_amount, grant.quota_period, grant.digest) == (700, "", existing)
+        CodexGrant.objects.create(group=advisor.group, member=student_a, changed_by=advisor, quota_amount=700,
+                                  quota_period="week", digest=secrets.token_hex(),
+                                  ticket_digest=secrets.token_hex())
+        old = MigrationExecutor(connection).migrate(previous).apps.get_model("codex_access", "CodexGrant")
+        assert old.objects.get(member_id=advisor.pk).digest == existing
+        paused = old.objects.get(member_id=student_a.pk)
+        assert not paused.monthly_tokens and not paused.digest and not paused.ticket_digest
+        assert paused.unconfirmed_tokens == 0 and paused.sync_pending
+    finally:
+        MigrationExecutor(connection).migrate(current)
+
+
+def save_quota(client, member, quota, **extra):
+    path = BASE + "members/" + str(member.pk) + "/"
+    grant = CodexGrant.objects.filter(group=member.group, member=member).first()
+    data = {"revision": grant.changed_at.isoformat() if grant else None, **extra}
+    data.update({"quota": quota} if quota is not None else {"enabled": False})
+    return client.patch(path, data, format="json", secure=True)
+
+
+@pytest.mark.parametrize("period", ["week", "month"])
+def test_budget_switches_preserve_caller_and_key(api, advisor, student_a, gateway, period):
+    amount = 12.34
+    teacher, student = api(advisor), api(student_a)
+    set_limit(teacher, student_a, 300)
+    key = issue(student).data["key"]
+    caller = gateway[0]["id"]
+    quota = {"period": period, "amount": amount}
+    assert save_quota(teacher, student_a, quota).data["synced"]
+    assert len(gateway) == 1 and gateway[0]["id"] == caller
+    assert gateway[0]["limit"] == {"period": period, "cost": amount}
+    assert check(api(), key) == 204
+    reset = timezone.now() + timedelta(days=2)
+    gateway[0]["used"] = {"period": period, "reset": reset.isoformat(), "tokens": 170, "cost": .021}
+    row = student.get(BASE + "overview/", secure=True).data["members"][0]
+    assert row["quota"] == {**quota, "used": gateway[0]["used"]["cost"], "reset": reset}
+    assert row["monthly_tokens"] == 0
+    stale = save_quota(teacher, student_a, quota, revision=None)
+    assert stale.status_code == 409 and stale.data["code"] == "grant_changed"
+    assert save_quota(teacher, student_a, None).data["synced"]
+    assert check(api(), key) == 401 and gateway[0]["off"]
+    assert save_quota(teacher, student_a, quota).data["synced"]
+    assert check(api(), key) == 401
+    assert issue(student).status_code == 201 and gateway[0]["id"] == caller
+
+
+def test_new_budget_validation_and_scope(api, manager, advisor, other_advisor, student_a, settings, gateway):
+    weekly = {"period": "week", "amount": 5}
+    settings.PHASE_CODEX_GROUPS.append(str(other_advisor.group_id))
+    assert save_quota(api(student_a), student_a, weekly).status_code == 403
+    assert save_quota(api(other_advisor), student_a, weekly).status_code == 404
+    for invalid in ({"amount": v} for v in (False, 0, -1, "0.001", "NaN", None)):
+        assert save_quota(api(advisor), student_a, {**weekly, **invalid}).status_code == 400
+    for invalid in ({"period": "year"}, {"unit": "other"}, {"unit": "tokens", "amount": 15}):
+        assert save_quota(api(advisor), student_a, {**weekly, **invalid}).status_code == 400
+    assert save_quota(api(advisor), student_a, weekly, monthly_tokens=9).status_code == 400
+    assert not gateway and not CodexGrant.objects.exists()
+    assert save_quota(api(manager), student_a, weekly).data["synced"]
+    assert issue(api(student_a)).status_code == 201
+    rows = api(manager).get(BASE + "overview/", secure=True).data["members"]
+    row = next(m for m in rows if m["id"] == student_a.pk)
+    assert row["issued"] and row["quota"]["amount"] == 5 and not {"suffix", "key", "setup_pending"}.intersection(row)
+    assert set_limit(api(advisor), student_a, 3).status_code == 409
+    assert gateway[0]["limit"] == {"period": "week", "cost": 5}
+
+
+def test_late_budget_requires_original_period_and_unit_even_after_pause(api, advisor, student_a, gateway, monkeypatch):
+    teacher = api(advisor)
+    set_limit(teacher, student_a, 800)
+    weekly = {"period": "week", "amount": 8}
+    with monkeypatch.context() as failure:
+        failure.setattr(magpie, "write_limit", lambda grant: False)
+        assert not save_quota(teacher, student_a, weekly).data["synced"]
+    assert save_quota(teacher, student_a, None).status_code == 200
+    for wrong in ({"period": "month", "tokens": 800}, {"period": "week", "tokens": 800},
+                  {"period": "month", "cost": 8}, {"period": "week", "cost": 8, "tokens": 800}):
+        gateway[0]["limit"] = wrong
+        assert set_limit(teacher, student_a, 0).status_code == 409
+        assert save_quota(teacher, student_a, None).status_code == 200
+        assert save_quota(teacher, student_a, weekly).status_code == 409
+    gateway[0]["limit"] = {"period": "week", "cost": 8}
+    assert save_quota(teacher, student_a, {**weekly, "amount": 2.5}).data["synced"]
+    assert gateway[0]["limit"] == {"period": "week", "cost": 2.5}
+
+
+def test_unknown_cost_or_week_has_no_fabricated_usage(api, advisor, student_a, gateway):
+    budget = {"period": "week", "amount": .01}
+    assert save_quota(api(advisor), student_a, budget).data["synced"]
+    entry = gateway[0]
+    del entry["spend"]["month"]["cost"]
+    entry["spend"]["today"]["cost"] = -1
+    entry["used"] = {"period": "month", "cost": 1.5}
+    row = api(student_a).get(BASE + "overview/", secure=True).data["members"][0]
+    assert row["usage"]["month"]["cost"] is None and row["usage"]["today"]["cost"] is None
+    assert row["quota"] == {**budget, "used": None, "reset": None}
+    entry["used"] = {"period": "week", "cost": float("nan"), "reset": "2027-15-45T01:00:00Z"}
+    row = api(student_a).get(BASE + "overview/", secure=True).data["members"][0]
+    assert row["quota"]["reset"] is None and row["quota"]["used"] is None

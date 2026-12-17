@@ -1,106 +1,143 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { Refresh, Search } from '@element-plus/icons-vue'
+import IconButton from '@/components/IconButton.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
-import FormDialog from '@/components/FormDialog.vue'
 import { useAuthStore } from '@/stores/auth'
-import { showActionError, showError } from '@/utils/errors'
-import { assistant, type Member } from '../api'
+import { errorMessage } from '@/utils/errors'
+import { codex, type Overview } from '@/modules/codex/api'
+import { assistant, type WebUsage } from '../api'
+import TrafficPanel from '../TrafficPanel.vue'
+import MemberKeys from '../MemberKeys.vue'
+import GroupModels from '../GroupModels.vue'
+import WebAccess from '../WebAccess.vue'
 
-const month = ref('')
 const auth = useAuthStore()
-const members = ref<Member[]>([])
+const unified = computed(() => !!auth.user?.ai_unified)
+const hasWeb = computed(() => auth.showModule('ai'))
+const hasKeys = computed(() => auth.showModule('codex') || (unified.value && hasWeb.value))
+const initial = useRoute().query.tab
+const tab = ref(initial === 'keys' && hasKeys.value ? 'keys' : initial === 'web' && hasWeb.value && !unified.value ? 'web' : 'traffic')
+const source = ref(hasKeys.value ? 'local' : 'web')
+const local = computed(() => tab.value === 'keys' || (tab.value === 'traffic' && source.value === 'local'))
+const month = ref('')
+const period = ref<'today' | 'month' | 'total'>('month')
+const search = ref('')
+const failures = ref<Record<number, string>>({})
 const loading = ref(false)
-const saving = ref(false)
-const dialog = ref(false)
-const member = ref<Member>()
-const enabled = ref(false)
-const limit = ref(0)
-const revision = ref(0)
-const number = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
+const failure = ref('')
+const reload = ref(0)
+const web = ref<WebUsage>()
+const keys = ref<Overview>()
+const filtered = (row: { name: string }) => row.name.toLowerCase().includes(search.value.trim().toLowerCase())
 
-watch(revision, async (_, __, cleanup) => {
+watch(tab, () => { search.value = ''; failures.value = {} })
+watch(unified, () => { tab.value = 'traffic'; source.value = hasKeys.value ? 'local' : 'web' })
+watch([hasWeb, hasKeys], ([w, k]) => {
+  if ((!w && tab.value === 'web') || (!k && tab.value === 'keys')) tab.value = 'traffic'
+  if (!w || !k) source.value = k ? 'local' : 'web'
+})
+watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
-  loading.value = true
-  members.value = []
+  const signal = controller.signal
+  failure.value = ''
+  web.value = undefined
+  keys.value = undefined
+  loading.value = tab.value !== 'models' && (local.value ? hasKeys.value : hasWeb.value)
+  if (!loading.value) return
   try {
-    const data = await assistant.usage(month.value, controller.signal)
-    if (!controller.signal.aborted) {
-      month.value = data.month
-      members.value = data.members
+    if (local.value) {
+      const data = await codex.overview(signal)
+      if (!signal.aborted) keys.value = data
+    } else {
+      const data = await assistant.usage(tab.value === 'traffic' ? month.value : '', signal)
+      if (!signal.aborted) web.value = data
     }
-  } catch (e) {
-    if (!controller.signal.aborted) showError(e)
+  } catch (err) {
+    if (!signal.aborted) failure.value = errorMessage(err)
   } finally {
-    if (!controller.signal.aborted) loading.value = false
+    if (!signal.aborted) loading.value = false
   }
 }, { immediate: true })
-
-function edit(row: Member) {
-  member.value = row
-  enabled.value = row.enabled
-  limit.value = row.monthly_requests
-  dialog.value = true
-}
-
-async function save() {
-  if (!member.value?.id || saving.value) return
-  saving.value = true
-  try {
-    await assistant.change(member.value, enabled.value, limit.value)
-    revision.value++
-    dialog.value = false
-  } catch (e) {
-    showActionError(e)
-  } finally {
-    saving.value = false
-  }
-}
 </script>
 
 <template>
-  <el-card shadow="never" v-loading="loading">
-    <PageToolbar :foldable="false">
-      <el-date-picker v-model="month" type="month" format="YYYY 年 M 月" value-format="YYYY-MM" :clearable="false" aria-label="用量月份" @change="revision++" />
-      <span class="unit">网页对话 · 用量单位为 token，缓存已计入输入</span>
-      <el-button v-if="auth.showModule('codex') && $router.hasRoute('codex')" @click="$router.push({ name: 'codex' })">本地 Codex 用量</el-button>
+  <el-card class="ai-admin" shadow="never">
+    <el-tabs v-model="tab">
+      <el-tab-pane label="AI 流量" name="traffic" />
+      <el-tab-pane v-if="hasKeys" label="成员密钥" name="keys" />
+      <el-tab-pane v-if="hasWeb && !unified" label="网页权限" name="web" />
+      <el-tab-pane v-if="unified" label="模型" name="models" />
+    </el-tabs>
+    <GroupModels v-if="tab === 'models'" />
+    <PageToolbar v-else :foldable="false">
+      <template v-if="tab === 'traffic'">
+        <el-radio-group v-if="hasWeb && hasKeys && !unified" v-model="source" aria-label="流量来源">
+          <el-radio-button value="local">本地 Codex</el-radio-button>
+          <el-radio-button value="web">网页对话</el-radio-button>
+        </el-radio-group>
+        <el-radio-group v-if="local" v-model="period" aria-label="统计范围">
+          <el-radio-button value="today">今日</el-radio-button>
+          <el-radio-button value="month">本月</el-radio-button>
+          <el-radio-button value="total">累计</el-radio-button>
+        </el-radio-group>
+        <el-date-picker v-else :model-value="web?.month || month" type="month" format="YYYY 年 M 月"
+          value-format="YYYY-MM" :clearable="false" aria-label="用量月份" @update:model-value="month = $event" />
+      </template>
+      <el-input v-else v-model="search" :prefix-icon="Search" placeholder="搜索成员" aria-label="搜索成员" clearable />
+      <template #actions><IconButton label="刷新数据" :icon="Refresh" :disabled="loading" @click="reload++" /></template>
     </PageToolbar>
-    <el-table :data="members" empty-text="暂无成员">
-      <el-table-column label="成员" prop="name" min-width="108" />
-      <el-table-column label="网页权限" min-width="96">
-        <template #default="{ row }">
-          <el-tag class="status-tag" :type="row.active && row.enabled ? 'success' : 'info'">
-            {{ !row.active ? '已停用' : row.enabled ? '已开通' : '未开通' }}
-          </el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="已请求 / 月上限" min-width="132">
-        <template #default="{ row }">{{ number(row.usage?.requests) }} / {{ row.monthly_requests || '不限' }}</template>
-      </el-table-column>
-      <el-table-column label="已完成" min-width="84">
-        <template #default="{ row }">{{ number(row.usage?.completed) }}</template>
-      </el-table-column>
-      <el-table-column v-for="c in [{ label: '输入', key: 'input_tokens' }, { label: '缓存', key: 'cached_tokens' }, { label: '输出', key: 'output_tokens' }]" :key="c.key" :label="c.label" min-width="96">
-        <template #default="{ row }">{{ number(row.usage?.[c.key]) }}</template>
-      </el-table-column>
-      <el-table-column label="用量未知" min-width="96">
-        <template #default="{ row }">{{ row.usage?.unmetered ? row.usage.unmetered + ' 次' : '—' }}</template>
-      </el-table-column>
-      <el-table-column fixed="right" label="操作" width="112">
-        <template #default="{ row }">
-          <el-button v-if="row.id && row.active" link type="primary" @click="edit(row as Member)">设置权限</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div v-if="tab !== 'models'" v-loading="loading" class="content">
+      <el-alert v-if="failure" type="error" :closable="false" :title="failure">
+        <el-button link type="primary" @click="reload++">重试</el-button>
+      </el-alert>
+      <el-alert v-if="keys && !keys.available" type="warning" :closable="false" title="网关连接失败，用量暂不可用" />
+      <TrafficPanel v-if="tab === 'traffic' && (web || keys)" :web="web" :local="keys" :period="period"
+        :unified="unified" @manage="tab = local || unified ? 'keys' : 'web'" />
+      <MemberKeys v-if="tab === 'keys' && keys" v-model:failures="failures" :unified="unified" :rows="keys.members.filter(filtered)" @saved="reload++" />
+      <WebAccess v-if="tab === 'web' && web" :rows="web.members.filter(m => m.id && filtered(m))" @saved="reload++" />
+    </div>
   </el-card>
-  <FormDialog v-model="dialog" :title="'AI 使用权限 · ' + member?.name" size="sm" :loading="saving" @submit="save">
-    <el-form-item label="开通网页对话"><el-switch v-model="enabled" aria-label="开通网页对话" /></el-form-item>
-    <el-form-item label="每月网页请求上限（0 表示不限）">
-      <el-input-number v-model="limit" :min="0" :max="1000000" :precision="0" :value-on-clear="0" />
-    </el-form-item>
-  </FormDialog>
 </template>
 
 <style scoped>
-.unit { color: var(--lab-text-3); font-size: var(--lab-caption); }
+.content { min-height: 164px; font-variant-numeric: tabular-nums; }
+.content > .el-alert { margin: 12px 0; }
+@media (max-width: 380px) {
+  .ai-admin :deep(.el-tabs--top > .el-tabs__header .el-tabs__item) { padding-inline: 12px !important; }
+}
+</style>
+
+<style>
+.ai-admin .members { width: 100%; border-collapse: collapse; color: var(--lab-text); }
+.ai-admin .members :is(td, th) { text-align: left; padding: 12px; border-bottom: 1px solid var(--lab-border); }
+.ai-admin .members thead { background: var(--lab-bg-subtle); color: var(--lab-text-2); font-size: var(--lab-caption); }
+.ai-admin .members tbody th { max-width: 200px; overflow-wrap: anywhere; font-weight: 500; }
+.ai-admin .members tbody tr:hover { background: var(--lab-bg); }
+.ai-admin .members .meter { width: 26%; }
+.ai-admin .members .mobile { display: none; }
+.ai-admin .members .action { width: 80px; text-align: right; }
+.ai-admin .members .switch { width: 64px; }
+@media (max-width: 960px) {
+  .ai-admin .members, .ai-admin .members tbody { display: block; }
+  .ai-admin .members thead { display: none; }
+  .ai-admin .members tr { display: grid; gap: 12px 8px; align-items: center; padding: 16px 0; border-top: 1px solid var(--lab-border); }
+  .ai-admin .members :is(td, th) { width: auto; padding: 0; border: none; overflow-wrap: anywhere; }
+  .ai-admin .members .mobile { display: inline; }
+  .ai-admin .members tbody th { font-weight: 600; }
+  .ai-admin .members tbody tr:hover { background: transparent; }
+  .ai-admin .members :is(.action, .switch, .meter) { width: auto; }
+  .ai-admin .keys tr, .ai-admin .web tr { grid-template-columns: 1fr auto auto; }
+  .ai-admin .members .switch { grid-row: 1; grid-column: 3; justify-self: end; }
+  .ai-admin .keys .inactive :is(.meter, .period, .reset, .action) { display: none; }
+  .ai-admin .keys .meter { grid-column: 1 / 3; }
+  .ai-admin .keys .reset { grid-column: 1 / 3; }
+  .ai-admin .keys .period, .ai-admin .web .completed { text-align: right; }
+  .ai-admin .ledger tr { grid-template-columns: 1fr 1fr; }
+  .ai-admin .ledger .calls { text-align: right; }
+  .ai-admin .ledger .calls .el-progress { margin-left: auto; }
+  .ai-admin .ledger td:nth-child(even) { text-align: right; }
+}
 </style>

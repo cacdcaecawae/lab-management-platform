@@ -26,9 +26,9 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core import ai_gateway, ai_service, modules
 from core.exceptions import Conflict
-from core.permissions import IsActiveMember, IsAdvisor
+from core.permissions import IsActiveMember, IsSupervisor
 
-from . import magpie
+from . import magpie, shared
 from .models import CodexGrant
 
 MAX_HELPER = 4 * 1024 * 1024
@@ -62,11 +62,13 @@ def authorized(request):
     if not token or not magpie.configured():
         return None
     grant = CodexGrant.objects.select_related("member").filter(
-        digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0, sync_pending=False,
-        unconfirmed_tokens__isnull=True,
+        digest=digest(token[1]), policy=magpie.policy(), quota_amount__gt=0, sync_pending=False,
+        pending_amount__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
     if not grant or "codex" not in modules.for_user(grant.member):
+        return None
+    if ai_service.current().unified and not grant.sealed_key:
         return None
     return grant
 
@@ -77,20 +79,31 @@ def remote():
 
 
 @require_GET
-def check(request):
+def check(request, *, exchange=False):
     """Nginx auth_request sends only the bearer header. No session or inference body."""
     grant = authorized(request)
     if not grant:
         return HttpResponse(status=401)
     response = HttpResponse(status=204)
+    auth = request.headers["Authorization"]
     if remote():
         if request.headers.get("X-Phase-Routing") != "1":
             return HttpResponse(status=403)  # Older web images always forward to the local gateway.
         response["X-Phase-Route"] = "http://backend:8000/api/codex/relay/"
     elif magpie.pool_allows(grant):
+        if ai_service.current().unified:
+            if not exchange:
+                return HttpResponse(status=403)
+            try:
+                auth = "Bearer " + magpie.internal_key(grant)
+            except magpie.Unavailable:
+                return HttpResponse(status=503)
         response["X-Phase-Route"] = "http://magpie:3425/v1/responses"
     else:
         return HttpResponse(status=403)
+    if exchange:
+        response["X-Phase-Authorization"] = auth
+        response["Cache-Control"] = "no-store"
     return response
 
 
@@ -108,11 +121,12 @@ def relay(request):
         return HttpResponse(status=413)
     with ExitStack() as stack:
         try:
+            key = magpie.internal_key(grant) if ai_service.current().unified else request.headers["Authorization"].split()[1]
             upstream = stack.enter_context(ai_gateway.exchange(
                 ai_service.current().url + "/responses", request, "application/json",
-                request.headers["Authorization"].split()[1], True, 600,
+                key, True, 600,
             ))
-        except (OSError, HTTPException, ValueError, ai_gateway.Unavailable):
+        except (OSError, HTTPException, ValueError, ai_gateway.Unavailable, magpie.Unavailable):
             return HttpResponse(status=502)
         if upstream.status != 200:
             return HttpResponse(status=upstream.status if 400 <= upstream.status < 600 else 502)
@@ -148,12 +162,22 @@ def require_secure(request):
         raise PermissionDenied("请使用 HTTPS 打开本地 Codex 设置")
 
 
-class Overview(PerGroup):
+class BudgetView(PerGroup):
+    # A web-only group can manage shared budgets but must never receive a device key.
+    module_key = None
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        if "codex" not in request.modules and not (ai_service.current().unified and "ai" in request.modules):
+            raise NotFound(code="module_disabled")
+
+
+class Overview(BudgetView):
     def get(self, request):
         user = request.user
-        people = user.group.members.filter(pending=False).order_by("name", "pk") if user.is_advisor else [user]
+        people = user.group.members.filter(pending=False).order_by("name", "pk") if user.is_supervisor else [user]
         grants = CodexGrant.objects.filter(group=user.group)
-        if not user.is_advisor:
+        if not user.is_supervisor:
             grants = grants.filter(member=user)
         by_member = {g.member_id: g for g in grants}
         keys = {}
@@ -167,27 +191,36 @@ class Overview(PerGroup):
                 available = False
         rows = []
         restored = restore_pending()
+        service = ai_service.current()
         for member in people:
             grant = by_member.get(member.pk)
             entry = keys.get(grant.caller) if grant else None
-            usage = magpie.usage(entry) if entry and entry.get("name") == grant.label else None
+            if entry and entry.get("name") != grant.label:
+                entry = None
+            usage = magpie.usage(entry, unified=service.unified) if entry else None
+            approved = bool(grant and grant.quota_amount and (not service.unified or grant.sealed_key is not None))
             issued = bool(grant and grant.digest)
             row = {
                 "id": member.pk, "name": member.display_name, "active": member.is_active,
-                "monthly_tokens": grant.monthly_tokens if grant else 0, "issued": issued,
+                "enabled": approved, "issued": issued, "quota": magpie.quota(grant, entry, usage),
+                "legacy": bool(grant and grant.quota_amount and (not approved or not grant.quota_period)),
+                "revision": grant.changed_at.isoformat() if grant else None,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
                 "sync_pending": bool(grant and grant.sync_pending),
-                "operator_required": restored or bool(grant and grant.unconfirmed_tokens == 0),
+                "operator_required": restored or bool(grant and grant.pending_amount == 0),
                 "missing": bool(grant and available and magpie.missing(grant, keys.values())),
                 "reset_at": grant.reset_at if grant else None,
             }
-            if member.pk == user.pk:
+            if not service.unified:
+                row["monthly_tokens"] = grant.quota_amount if grant and not grant.quota_period else 0
+            if member.pk == user.pk and "codex" in request.modules:
                 row["suffix"] = grant.suffix if issued else ""
                 row["issued_at"] = grant.issued_at if grant else None
                 row["setup_pending"] = bool(grant and grant.ticket_digest and grant.ticket_until
                                             and grant.ticket_until > timezone.now())
             rows.append(row)
-        return Response({"available": available, "models": ai_service.current().codex_models, "members": rows,
+        return Response({"available": available, "models": service.allowed_models(user.group_id), "members": rows,
+                         "unified": service.unified,
                          "windows": windows_available(),
                          "handoff": "handoff" in request.modules})
 
@@ -207,9 +240,10 @@ def sync_revocation(grant):
         row = magpie.owned(grant, magpie.request())
         with transaction.atomic(durable=True):
             current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
-            if current.digest or current.identity != grant.identity or current.caller != grant.caller:
+            if (current.digest or current.identity != grant.identity or current.caller != grant.caller
+                    or (current.sealed_key is not None and current.quota_amount)):
                 return True
-            if current.unconfirmed_tokens is not None or current.sync_pending:
+            if current.pending_amount is not None or current.sync_pending:
                 return False
             # Recheck under lock if another revocation could have made this snapshot stale.
             if current.changed_at != grant.changed_at:
@@ -217,7 +251,7 @@ def sync_revocation(grant):
             if row.get("off") is True:
                 return True
             # A delayed disable would affect the next key on this same caller.
-            current.unconfirmed_tokens = 0
+            current.pending_amount = 0
             current.sync_pending = True
             current.save()
         try:
@@ -226,70 +260,105 @@ def sync_revocation(grant):
             row = magpie.owned(current, magpie.request())
         if row.get("off") is not True:
             return False
-        return bool(CodexGrant.objects.filter(pk=current.pk, identity=current.identity, unconfirmed_tokens=0).update(
-            unconfirmed_tokens=None, sync_pending=False,
+        return bool(CodexGrant.objects.filter(pk=current.pk, identity=current.identity, pending_amount=0).update(
+            pending_amount=None, sync_pending=False,
         ))
     except magpie.Unavailable:
         return False
 
 
-class SetLimit(PerGroup):
-    permission_classes = [IsActiveMember, IsAdvisor]
+def parse_quota(data):
+    if not isinstance(data, dict):
+        raise ValidationError("请设置额度")
+    if "monthly_tokens" in data:
+        if any(field in data for field in ("quota", "enabled")):
+            raise ValidationError("只能指定一个额度")
+        amount = serializers.IntegerField(min_value=0, max_value=10**10).run_validation(data["monthly_tokens"])
+        return amount, ""
+    if data.get("enabled") is False and "quota" not in data:
+        return 0, None
+    quota = data.get("quota")
+    if not isinstance(quota, dict) or "enabled" in data:
+        raise ValidationError("请选择额度和刷新周期")
+    period = quota.get("period")
+    if set(quota) != {"period", "amount"} or period not in ("week", "month"):
+        raise ValidationError("请设置金额和刷新周期")
+    value = serializers.DecimalField(max_digits=10, decimal_places=2).run_validation(quota.get("amount"))
+    if value <= 0:
+        raise ValidationError("金额必须大于零")
+    return int(value * 100), period
+
+
+class SetLimit(BudgetView):
+    permission_classes = [IsActiveMember, IsSupervisor]
 
     def patch(self, request, pk):
         # Commit the hold before Magpie can increase the quota, even if the worker exits mid-write.
         with transaction.atomic(durable=True):
             grant = self.update_limit(request, pk)
-        if not grant.monthly_tokens:
+        if not grant.quota_amount:
             return Response({"synced": sync_revocation(grant)})
         if grant.sync_pending:
             with transaction.atomic():
                 current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
-                if current.identity != grant.identity or current.unconfirmed_tokens != grant.monthly_tokens:
+                if (current.identity != grant.identity or current.pending_amount != grant.quota_amount
+                        or current.quota_period != grant.quota_period):
                     raise Conflict("授权已变化，请刷新后核对")
-                if not current.monthly_tokens:
+                if not current.quota_amount:
                     # Paused before the request left Phase.
-                    current.unconfirmed_tokens = None
+                    current.pending_amount = None
                 elif magpie.write_limit(current):
                     current.sync_pending = False
-                    current.unconfirmed_tokens = None
+                    current.pending_amount = None
                 else:
                     current.ticket_digest = current.ticket_until = None
                 current.save()
-                return Response({"synced": current.unconfirmed_tokens is None and bool(current.monthly_tokens)})
+                return Response({"synced": current.pending_amount is None and bool(current.quota_amount)})
         return Response({"synced": True})
 
     def update_limit(self, request, pk):
         member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
-        if not isinstance(request.data, dict):
-            raise ValidationError("请输入月额度")
-        amount = serializers.IntegerField(min_value=0, max_value=10**10).run_validation(request.data.get("monthly_tokens"))
+        amount, period = parse_quota(request.data)
+        service = ai_service.current()
+        if request.data.get("unified", False) is not service.unified or (service.unified and "monthly_tokens" in request.data):
+            raise Conflict("计量方式已变化，请刷新页面")
         if amount and not member.is_active:
-            raise ValidationError("只能为在籍成员开通本地使用")
+            raise ValidationError("只能为在籍成员开通 AI 额度")
         if amount and restore_pending():
             raise Conflict("恢复后的用量归属待核对，请联系运维后再设置额度。")
-        grant, _ = CodexGrant.objects.select_for_update().get_or_create(
+        grant, created = CodexGrant.objects.select_for_update().get_or_create(
             group=member.group, member=member, defaults={"changed_by": request.user}
         )
+        revision = None if created else grant.changed_at.isoformat()
+        if "monthly_tokens" in request.data:
+            if grant.quota_period:
+                raise Conflict("额度已改用新规则，请刷新后再保存")
+        elif "revision" not in request.data or request.data["revision"] != revision:
+            raise Conflict("成员授权已变化，请核对最新额度后再保存", code="grant_changed")
         grant.changed_by = request.user
-        grant.monthly_tokens = amount
-        grant.sync_pending = False
+        if service.unified and (grant.sealed_key is None or not amount or request.data.get("recover") is True):
+            grant.sealed_key = ""
+            grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
+            grant.suffix = ""
         if not amount:
+            # Keep the period until even a late gateway write can be verified.
+            grant.quota_amount = 0
+            grant.sync_pending = False
             revoke(grant)
             return grant
         if not magpie.configured():
             raise magpie.Unavailable()
-        if grant.unconfirmed_tokens == 0:
+        if grant.pending_amount == 0:
             raise Conflict("需运维先核对网关并解除暂停，才能保存新额度。")
         if request.data.get("recover") is True:
             if not magpie.missing(grant, magpie.request()["keys"]):
                 raise Conflict("网关记录已变化，请刷新后核对")
             grant.identity = uuid.uuid4()
-            grant.unconfirmed_tokens = None
+            grant.pending_amount = None
             grant.caller = grant.policy = grant.suffix = ""
             grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
             grant.reset_at = timezone.now()
-        magpie.stage_limit(grant)
+        magpie.stage_limit(grant, amount, period)
         grant.save()
         return grant
 
@@ -304,12 +373,12 @@ def personal_grant(request):
         member=request.user, group=request.user.group, member__group_id=F("group_id"),
         member__is_active=True, member__must_change_password=False,
     ).first()
-    if not grant or not grant.monthly_tokens:
-        raise PermissionDenied("请先由导师开通本地 Codex")
-    if grant.unconfirmed_tokens == 0:
-        raise Conflict("请联系运维核对网关，再由导师保存额度。")
-    if grant.sync_pending or grant.unconfirmed_tokens is not None:
-        raise Conflict("额度待同步，请导师重新保存额度")
+    if not grant or not grant.quota_amount or ai_service.current().unified != (grant.sealed_key is not None):
+        raise PermissionDenied("请先由管理员或导师开通 AI 额度")
+    if grant.pending_amount == 0:
+        raise Conflict("请联系运维核对网关，再由管理员或导师保存额度。")
+    if grant.sync_pending or grant.pending_amount is not None:
+        raise Conflict("额度待同步，请管理员或导师重新保存额度")
     data = request.data if isinstance(request.data, dict) else {}
     if grant.digest and data.get("replace") is not True:
         raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
@@ -320,16 +389,55 @@ def personal_grant(request):
 
 def activation_grant(ticket):
     grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
-        ticket_digest=digest(ticket), ticket_until__gt=timezone.now(), monthly_tokens__gt=0, sync_pending=False,
-        unconfirmed_tokens__isnull=True,
+        ticket_digest=digest(ticket), ticket_until__gt=timezone.now(), quota_amount__gt=0, sync_pending=False,
+        pending_amount__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
-    if not grant or "codex" not in modules.for_user(grant.member):
+    if (not grant or "codex" not in modules.for_user(grant.member)
+            or ai_service.current().unified != (grant.sealed_key is not None)):
         raise PermissionDenied("激活码已失效，请重新下载")
     return grant
 
 
+def device_key(grant):
+    key = secrets.token_urlsafe(32)
+    grant.digest = digest(key)
+    grant.policy = magpie.policy()
+    grant.suffix = key[-4:]
+    grant.issued_at = timezone.now()
+    grant.ticket_digest = grant.ticket_until = None
+    grant.save()
+    return Response({"key": key, "model": ai_service.current().allowed_models(grant.group_id)[0]}, status=201)
+
+
+def shared_device(request, ticket):
+    def read():
+        grant = activation_grant(ticket) if ticket else personal_grant(request)
+        if not ai_service.current().allowed_models(grant.group_id):
+            raise PermissionDenied("请先由管理员或导师确认统一额度")
+        if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
+            raise Throttled(detail="密钥刚刚刷新，请稍后再试")
+        return grant
+
+    with transaction.atomic(durable=True):
+        grant = read()
+        if grant.sealed_key:
+            magpie.internal_key(grant)
+            if not magpie.pool_allows(grant):
+                raise magpie.Unavailable()
+            return device_key(grant)
+        row, accounts = shared.prepare(grant)
+    ready = shared.provision(grant, row, accounts)
+    with transaction.atomic():
+        grant = read()
+        if ready.changed_at != grant.changed_at:
+            raise Conflict("授权已变化，请刷新后核对")
+        return device_key(grant)
+
+
 def issue(request, ticket=None):
+    if ai_service.current().unified:
+        return shared_device(request, ticket)
     policy = magpie.policy()
     with transaction.atomic(durable=True):
         grant = activation_grant(ticket) if ticket else personal_grant(request)
@@ -341,11 +449,11 @@ def issue(request, ticket=None):
         if row is None:
             grant.ticket_digest = grant.ticket_until = None
             grant.save()
-            return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请导师核对网关额度。"}, status=503)
+            return Response({"code": "limit_unconfirmed", "message": "额度未确认，已暂停使用。请管理员或导师核对网关额度。"}, status=503)
         # After the quota check, before the hold: a mistyped account group must not leave the member waiting for ops.
         accounts = magpie.pool(snapshot)
         # Policy changes and rotation can both arrive late, including after a worker exit.
-        grant.unconfirmed_tokens = 0
+        grant.pending_amount = 0
         revoke(grant)
     try:
         key = magpie.rotate(grant, row, accounts)
@@ -355,9 +463,9 @@ def issue(request, ticket=None):
     with transaction.atomic():
         selected = modules.lock_settings().enabled
         current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
-        if current.identity != grant.identity or current.unconfirmed_tokens != 0:
+        if current.identity != grant.identity or current.pending_amount != 0:
             raise Conflict("授权已变化，请刷新后核对")
-        current.unconfirmed_tokens = None
+        current.pending_amount = None
         current.sync_pending = False
         if (current.changed_at != grant.changed_at or policy != magpie.policy()
                 or "codex" not in modules.for_group(grant.group_id, selected) or not magpie.configured()):
@@ -380,6 +488,8 @@ class Key(PerGroup):
         with transaction.atomic():
             grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user, group=request.user.group)
             revoke(grant)
+            if grant.sealed_key is not None:
+                return Response({"synced": True})
         return Response({"synced": sync_revocation(grant)})
 
 

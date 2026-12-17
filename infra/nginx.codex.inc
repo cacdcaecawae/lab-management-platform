@@ -1,7 +1,7 @@
 # Body-free access check. Only a validated caller key can reach the private gateway.
 location = /api/codex/check/ {
     internal;
-    proxy_pass http://backend:8000;
+    proxy_pass http://backend:8000/_internal/codex/check/;
     proxy_method GET;
     proxy_pass_request_body off;
     proxy_pass_request_headers off;
@@ -22,12 +22,14 @@ location = /codex/v1/responses {
     resolver 127.0.0.11 valid=20s ipv6=off;
     # The auth response chooses one of two internal routes. Never accept a host from the caller.
     auth_request_set $gateway $upstream_http_x_phase_route;
+    auth_request_set $caller_auth $upstream_http_x_phase_authorization;
     proxy_pass $gateway;
     proxy_http_version 1.1;
     proxy_pass_request_headers off;
     proxy_set_header Host $host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Authorization $http_authorization;
+    proxy_set_header Authorization $caller_auth;
+    proxy_hide_header X-Phase-Authorization;
     proxy_set_header Content-Type application/json;
     proxy_set_header Accept text/event-stream;
     proxy_set_header Connection "";

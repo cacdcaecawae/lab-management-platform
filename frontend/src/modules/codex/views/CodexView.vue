@@ -3,14 +3,15 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Monitor, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import macDemo from '@/assets/codex-mac.mp4'
-import PageToolbar from '@/components/PageToolbar.vue'
+import QuotaMeter from '@/components/QuotaMeter.vue'
+import { formatTime, formatUSD } from '@/utils/format'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import { ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
-import { showActionError, showError, useFieldErrors } from '@/utils/errors'
-import { codex, type Grant, type Overview } from '../api'
+import { showActionError, showError } from '@/utils/errors'
+import { codex, type Overview } from '../api'
 import PhoneLink from '../PhoneLink.vue'
 
 const auth = useAuthStore()
@@ -18,10 +19,6 @@ const overview = ref<Overview>()
 const own = computed(() => overview.value?.members.find(row => row.id === auth.user?.id))
 const pending = ref(false)
 const busy = ref(false)
-const visible = ref(false)
-const member = ref<Grant>()
-const limit = ref(0)
-const errors = useFieldErrors(['monthly_tokens'], 'monthly_tokens')
 const secret = ref('')
 const reveal = ref(false)
 const showMacDemo = ref(false)
@@ -72,26 +69,6 @@ model = "${models.value[0]}"`,
   },
 ])
 const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending && !own.value?.operator_required)
-function status(row: Grant) {
-  if (!row.active) return '已停用'
-  if (row.operator_required) return '待运维核对'
-  if (row.missing) return '记录缺失'
-  if (row.sync_pending) return '额度待同步'
-  if (!row.monthly_tokens) return '未开通'
-  if (row.needs_refresh) return '待刷新'
-  return row.issued ? '已领密钥' : '待领取'
-}
-function tone(row: Grant) {
-  if (!row.active) return 'info'
-  if (row.missing || row.sync_pending || row.operator_required) return 'danger'
-  if (!row.monthly_tokens) return 'info'
-  return row.issued && !row.needs_refresh ? 'success' : 'warning'
-}
-const formatted = (v?: number) => v == null ? '—' : v.toLocaleString('zh-CN')
-const ratio = computed(() => {
-  const row = own.value
-  return row?.monthly_tokens && row.usage ? Math.min(100, row.usage.month.tokens / row.monthly_tokens * 100) : 0
-})
 let active = true
 function forget() {
   secret.value = ''
@@ -129,41 +106,8 @@ async function copy(value: string) {
     ElMessage.warning({ message: '请选中文字手动复制', grouping: true })
   }
 }
-function edit(row: Grant) {
-  errors.clear()
-  member.value = row
-  limit.value = row.monthly_tokens
-  visible.value = true
-}
 function syncMessage(synced: boolean) {
   if (!synced) ElMessage.warning('本站已阻止访问。网关暂时无法同步，请联系运维核对。')
-}
-
-async function save() {
-  if (!member.value || busy.value) return
-  errors.clear()
-  busy.value = true
-  try {
-    const recover = member.value.missing && !member.value.operator_required && limit.value > 0
-    if (!limit.value && !await ElMessageBox.confirm(
-      `暂停后，${member.value.name} 的密钥和未激活的配置包都会失效。重新开通后需要重新配置。`,
-      '暂停本地 Codex', { type: 'warning', confirmButtonText: '暂停', cancelButtonText: '取消' },
-    ).then(() => true, () => false)) return
-    if (recover && !await ElMessageBox.confirm(
-      '重建会作废旧密钥，原用量不会计入新额度。请按本月剩余量设置，并在下月恢复正常上限。',
-      '确认重建网关记录', { type: 'warning', confirmButtonText: '重建', cancelButtonText: '取消' },
-    ).then(() => true, () => false)) return
-    const result = await codex.change(member.value.id, limit.value, recover)
-    if (!result.synced && limit.value) ElMessage.warning('无法确认网关额度，已暂停使用。请按成员状态核对后再开通。')
-    else syncMessage(result.synced)
-    if (member.value.id === own.value?.id && (!limit.value || recover)) forget()
-    visible.value = false
-    await load()
-  } catch (err) {
-    errors.handle(err)
-  } finally {
-    busy.value = false
-  }
 }
 
 async function cancelSetup() {
@@ -191,7 +135,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
   const label = revoke ? '撤销密钥' : setup ? '下载配置助手' : replace ? '刷新密钥' : '领取密钥'
   let warning = replaceSetup ? '上次下载的配置包将立即失效。' : ''
   if (revoke) warning = '所有已配置的设备都将无法继续使用这把密钥，未激活的配置包也会失效。'
-  else if (replace) warning += (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本月额度不会重置。'
+  else if (replace) warning += (setup ? '运行助手完成激活时，' : '') + '旧密钥会立即失效。请在所有设备上重新配置，本期额度不会重置。'
   if (warning && !await ElMessageBox.confirm(warning,
     label, { type: 'warning', confirmButtonText: label, cancelButtonText: '取消' },
   ).then(() => true, () => false)) return
@@ -238,24 +182,24 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
           <div class="badge"><el-icon><Monitor /></el-icon></div>
           <div class="grow">
             <h2>在电脑上使用 Phase</h2>
-            <p>在自己的电脑上工作。Phase 只统计用量，文件和问题由 Codex 按需发给模型。</p>
           </div>
           <IconButton label="刷新用量" :icon="Refresh" :disabled="busy" @click="load" />
         </div>
         <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
                   title="网关尚未就绪，用量暂时无法查询" />
-        <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由导师保存额度。" />
-        <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由导师核对用量后重建。" />
-        <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请导师重新保存额度。" />
+        <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由管理员或导师保存额度。" />
+        <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
+        <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />
         <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
         <p v-if="own.reset_at">网关记录已重建，仅统计 {{ new Date(own.reset_at).toLocaleDateString('zh-CN') }} 重建后的用量。</p>
-        <div v-if="own.monthly_tokens" class="personal">
+        <div v-if="own.enabled" class="personal">
           <section class="meter">
-            <p>本月用量 · token</p>
-            <strong>{{ formatted(own.usage?.month.tokens) }}</strong> / {{ formatted(own.monthly_tokens) }}
-            <el-progress v-if="own.usage" :percentage="ratio" :show-text="false" />
-            <p v-if="own.usage">今日 {{ formatted(own.usage.today.tokens) }} · 累计 {{ formatted(own.usage.total.tokens) }}</p>
-            <p v-else>{{ own.issued ? '暂时没有统计' : '领取密钥后开始记录' }}</p>
+            <template v-if="own.quota">
+              <b>{{ own.quota.period === 'week' ? '本周' : '本月' }}已用金额</b>
+              <QuotaMeter :quota="own.quota" />
+              <span v-if="own.quota.reset">下次刷新 {{ formatTime(own.quota.reset) }}</span>
+            </template>
+            <span v-if="own.usage">今日 {{ formatUSD(own.usage.today.cost) }} · 累计 {{ formatUSD(own.usage.total.cost) }}</span>
           </section>
           <section class="settings">
             <div class="pair">
@@ -279,8 +223,11 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
             </p>
           </section>
         </div>
-        <p v-else class="hint">{{ auth.isAdvisor ? '如需本人使用，请在下方为自己设置月额度。' : '尚未开通。请由导师在本地 Codex 页面设置月额度。' }}</p>
-        <el-collapse v-if="own.monthly_tokens && models.length">
+        <div v-else class="hint">
+          <el-button v-if="auth.isSupervisor" type="primary" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员额度</el-button>
+          <span v-else>本地 Codex 尚未开通</span>
+        </div>
+        <el-collapse v-if="own.enabled && models.length">
           <el-collapse-item name="setup">
             <template #title>
               <span>手动配置 Codex</span><span class="platforms">macOS · Windows · Linux</span>
@@ -318,55 +265,13 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      <PhoneLink v-if="!heldDraft && auth.showModule('handoff') && overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh"
+      <PhoneLink v-if="!heldDraft && auth.showModule('handoff') && overview.handoff && own.issued && own.enabled && !own.sync_pending && !own.needs_refresh"
         @draft="heldDraft = $event" />
-      <el-card v-if="auth.isAdvisor" shadow="never">
-        <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
-        <el-table :data="overview.members" empty-text="暂无成员">
-          <el-table-column prop="name" label="成员" min-width="104" />
-          <el-table-column label="状态" min-width="120">
-            <template #default="{ row }">
-              <el-tag class="status-tag" :type="tone(row as Grant)" disable-transitions>{{ status(row as Grant) }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="今日请求 / token" min-width="150">
-            <template #default="{ row }">{{ formatted(row.usage?.today.calls) }} / {{ formatted(row.usage?.today.tokens) }}</template>
-          </el-table-column>
-          <el-table-column label="本月请求" min-width="100">
-            <template #default="{ row }">{{ formatted(row.usage?.month.calls) }}</template>
-          </el-table-column>
-          <el-table-column label="本月 token / 上限" min-width="172">
-            <template #default="{ row }">{{ formatted(row.usage?.month.tokens) }} / {{ formatted(row.monthly_tokens) }}</template>
-          </el-table-column>
-          <el-table-column label="累计 token" min-width="120">
-            <template #default="{ row }">
-              {{ formatted(row.usage?.total.tokens) }}
-              <div v-if="row.reset_at">仅含 {{ new Date(row.reset_at).toLocaleDateString('zh-CN') }} 重建后</div>
-            </template>
-          </el-table-column>
-          <el-table-column fixed="right" label="操作" width="108">
-            <template #default="{ row }">
-              <el-button v-if="row.active || row.monthly_tokens" type="primary" link :disabled="busy" @click="edit(row as Grant)">设置额度</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
-      </el-card>
-      <p class="foot">本地用量按网关所在时区统计，不含缓存命中。横线表示暂无统计。</p>
     </template>
   </div>
   <el-dialog v-model="showMacDemo" title="在 Mac 上连接 Phase" width="min(1080px, 95vw)" align-center destroy-on-close>
     <video :src="macDemo" aria-label="在 ChatGPT 的 Codex 中添加 Phase 并切回个人提供商" controls playsinline muted autoplay />
   </el-dialog>
-  <FormDialog v-model="visible" :title="'本地额度 · ' + member?.name" size="sm" :loading="busy" @submit="save">
-    <p v-if="member?.operator_required">请先联系运维核对网关。核对完成前只能暂停。</p>
-    <p v-else-if="member?.missing">原网关记录缺失。先核对网关是否正确。设为正数并确认后重建，原用量不能自动恢复。</p>
-    <p v-else-if="member?.sync_pending">上次同步结果未知。请核对目标上限，重新保存后再使用。</p>
-    <el-form-item class="limit" label="每月 token 上限" :error="errors.fe('monthly_tokens')" required>
-      <el-input-number v-model="limit" :min="0" :max="10000000000" :precision="0" :value-on-clear="0" />
-    </el-form-item>
-    <p>设为 0 将暂停使用，已领取的密钥同时作废。重新开通后需再次领取。</p>
-    <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
-  </FormDialog>
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
     <template #after>
       <p>密钥只显示这一次。请先存入自己的密码管理器，再复制配置或命令。不要转发。</p>
@@ -386,10 +291,9 @@ p { color: var(--lab-text-3); line-height: 1.6; margin: 8px 0; }
 .badge { background: var(--lab-selected-bg); color: var(--lab-selected-fg); padding: 16px; display: flex; border-radius: var(--lab-radius-lg); font-size: var(--el-font-size-extra-large); }
 .personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: center; }
 .meter, .hint { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
-.meter strong { color: var(--lab-text); font-size: var(--el-font-size-extra-large); }
+.meter { display: grid; gap: 12px; }
 .meter .el-progress { margin: 16px 0; }
 .settings { min-width: 0; }
-.limit :deep(.el-form-item__error) { position: static; flex-basis: 100%; line-height: 1.5; }
 .pair { min-height: 44px; }
 .pair span { flex: none; color: var(--lab-text-3); }
 code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -410,7 +314,6 @@ summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
 .actions { margin-top: 12px; flex-wrap: wrap; }
 .actions .el-button { margin: 0; }
 .copy { margin-top: 16px; }
-.foot { font-size: var(--el-font-size-small); text-align: center; }
 @media (max-width: 1024px) {
   .personal { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }

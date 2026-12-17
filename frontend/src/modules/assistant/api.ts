@@ -3,11 +3,8 @@ import { api, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/a
 export interface Usage {
   requests: number
   completed: number
-  unmetered: number
-  input_tokens: number
-  output_tokens: number
-  cached_tokens: number
 }
+export type WebUsage = { month: string; members: Member[]; daily: { day: number; requests: number }[] }
 export interface Member {
   id: number | null
   name: string
@@ -24,6 +21,7 @@ export interface Attachment {
   truncated: boolean
 }
 export interface Overview {
+  unified?: boolean
   configured: boolean
   enabled: boolean
   monthly_requests: number
@@ -61,16 +59,20 @@ type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
 }
 
 const base = '/api/ai/'
+const modelSettings = base + 'management/models/'
+export type ModelSettings = { models: string[]; selected: string[]; revision: number }
 export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 
 export const assistant = {
+  models: () => api.get<ModelSettings>(modelSettings),
+  saveModels: (revision: number, selected: string[]) => api.put<ModelSettings>(modelSettings, { revision, selected }),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   overview: () => api.get<Overview>(base + 'overview/'),
-  usage: (month: string, signal?: AbortSignal) => api.get<{ month: string; members: Member[] }>(base + 'usage/', { month }, signal),
+  usage: (month: string, signal?: AbortSignal) => api.get<WebUsage>(base + 'usage/', { month }, signal),
   change: (member: Member, enabled: boolean, monthly_requests: number) => {
     const fields: Partial<Member> = {}
     if (enabled !== member.enabled) fields.enabled = enabled

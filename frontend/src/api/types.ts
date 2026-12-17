@@ -13,6 +13,7 @@ export interface UserBrief {
 export interface Me {
   modules?: string[]
   ai_mode?: 'off' | 'full' | 'ai' | 'ai-reports'
+  ai_unified?: boolean
   id: number
   username: string
   name: string
