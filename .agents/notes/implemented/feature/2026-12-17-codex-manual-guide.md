@@ -16,6 +16,10 @@ Status: implemented
 
 ## Consequences
 
+[新版桌面应用](https://help.openai.com/en/articles/20001276-moving-to-the-new-chatgpt-desktop-app)叫 ChatGPT，Codex 是其中一个视图。[网关表单](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway?gateway-auth=api-key)只收密钥的环境变量名。已能读取变量的成员可以直接跟着动画点选，无需运行命令。首次提供密钥和命令行配置分别折叠。Mac 临时启动命令在子 shell 中读取变量，避免后续无关程序继承它。
+
+用本站视频和浏览器的播放控件演示鼠标点击及局部放大。成员点播放后才加载。画面使用示意界面，避免录入真实桌面、地址和个人信息。客户端的界面变动时需一并核对演示与文字步骤。
+
 每个新终端都要重新设置临时变量。刷新密钥后，所有旧设备都要更新。配置步骤和排错见[Mac 使用说明](../../../../docs/codex-mac.md)。
 
 浏览器检查了两种布局与键盘复制。用 Linux 上的 zsh 验证了实际复制出来的命令，输入未回显，命令历史不包含模拟密钥，子进程能读取变量。合并后的复核把第 3 步改成 `printf` 加 `read -rs`：原来的 `read -rs '变量?提示'` 只有 zsh 认，从 bash 迁移来的 Mac 账号、Linux 和 Git Bash 会直接报错。新命令在 bash 和 zsh 下都验证过。页面上的说明同时删短，完整步骤留在 Mac 使用说明里。Windows 桌面版随附的 App Server 在两个模拟接口上并发完成了个人和课题组对话，重启后再次验证了请求去向。Mac 桌面版的环境变量读取仍需真机确认。
