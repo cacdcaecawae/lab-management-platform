@@ -1,0 +1,104 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { formatUSD } from '@/utils/format'
+import type { Metric } from './api'
+
+const props = defineProps<{
+  title: string; labels: string[]; metric: Metric
+  lines: { name: string; color: string; values: number[] }[]
+}>()
+const root = useTemplateRef('root')
+const width = ref(440)
+const height = 194
+const top = 12
+const bottom = height - 28
+const last = computed(() => props.labels.length - 1)
+const left = computed(() => props.metric === 'cost' ? 74 : 52)
+const span = computed(() => width.value - left.value - 16)
+const selected = ref<number>()
+const index = computed(() => selected.value ?? last.value)
+const value = (v: number) => props.metric === 'cost' ? formatUSD(v) : v.toLocaleString('zh-CN')
+const axis = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
+const step = computed(() => {
+  const max = Math.max(...props.lines.flatMap(l => l.values))
+  if (max <= 0) return props.metric === 'cost' ? .01 : 1
+  const magnitude = 10 ** Math.floor(Math.log10(max / 4))
+  return Math.ceil(max / 4 / magnitude) * magnitude
+})
+const x = (i: number) => left.value + (last.value ? span.value * i / last.value : span.value / 2)
+const y = (n: number) => bottom - (bottom - top) * n / (4 * step.value)
+const ticks = computed(() => {
+  const n = Math.min(last.value, Math.max(1, Math.floor(span.value / 62)))
+  return n > 0 ? Array.from({ length: n + 1 }, (_, i) => Math.round(last.value * i / n)) : [0]
+})
+function path(values: number[]) {
+  return values.map((v, i) => {
+    if (!i) return 'M' + x(i) + ' ' + y(v)
+    const half = (x(i - 1) + x(i)) / 2
+    return 'C' + half + ' ' + y(values[i - 1]!) + ' ' + half + ' ' + y(v) + ' ' + x(i) + ' ' + y(v)
+  }).join(' ')
+}
+function show(event: PointerEvent) {
+  const fraction = (event.clientX - root.value!.getBoundingClientRect().left - left.value) / span.value
+  selected.value = Math.round(Math.max(0, Math.min(1, fraction)) * last.value)
+}
+function move(delta: number) { selected.value = Math.max(0, Math.min(last.value, index.value + delta)) }
+const text = computed(() => [props.labels[index.value], ...props.lines.map(line =>
+  line.name + ' ' + value(line.values[index.value] ?? 0))].join('，'))
+let observer: ResizeObserver
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => { if (entry?.contentRect.width) width.value = entry.contentRect.width })
+  observer.observe(root.value!)
+})
+onBeforeUnmount(() => observer.disconnect())
+watch(() => props.labels, () => { selected.value = undefined })
+</script>
+
+<template>
+  <div ref="root" class="plot" role="slider" :aria-label="title" tabindex="0"
+    :aria-valuemin="0" :aria-valuemax="last" :aria-valuenow="index" :aria-valuetext="text"
+    @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.home.prevent="selected = 0"
+    @keydown.end.prevent="selected = last" @keydown.esc="selected = undefined" @blur="selected = undefined"
+    @focus="selected ??= last" @pointerdown="show" @pointermove="show"
+    @pointerleave="($event.pointerType === 'mouse') && (selected = undefined)">
+    <svg :width="width" :height="height" aria-hidden="true">
+      <g v-for="n in [0,1,2,3,4]" :key="n">
+        <line :x1="left" :x2="left + span" :y1="y(step*n)" :y2="y(step*n)" />
+        <text :x="left - 8" :y="y(step*n) + 4" text-anchor="end">
+          {{ metric === 'cost' && step*n < 1 ? formatUSD(step*n) : (metric === 'cost' ? '$' : '') + axis.format(step*n) }}
+        </text>
+      </g>
+      <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" :text-anchor="i === last && i ? 'end' : 'middle'">{{ labels[i] }}</text>
+      <g v-for="(line, k) in lines" :key="k" :style="{color:line.color}">
+        <path v-if="lines.length === 1" :d="path(line.values) + ' L' + x(last) + ' ' + bottom + ' H' + x(0) + ' Z'"
+          fill="currentColor" opacity=".08" />
+        <path :d="path(line.values)" fill="none" stroke="currentColor" stroke-width="2.5" />
+        <circle v-for="(v, i) in line.values" :key="i" :cx="x(i)" :cy="y(v)" :r="selected === i ? 5 : last > 14 ? 2 : 3.5"
+          fill="currentColor" stroke="var(--lab-bg-card)" />
+      </g>
+      <line v-if="selected != null" class="cursor" :x1="x(index)" :x2="x(index)" :y1="top" :y2="bottom" />
+    </svg>
+    <div v-if="selected != null" class="tooltip" :class="{ right: index < last / 2 }" aria-hidden="true">
+      <b>{{ labels[index] }}</b>
+      <div v-for="(line,k) in lines" :key="k">
+        <span><i :style="{ background: line.color }" />{{ line.name }}</span><b>{{ value(line.values[index] ?? 0) }}</b>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.plot { position: relative; touch-action: pan-y; margin-top: 8px; min-width: 0; cursor: crosshair; }
+svg { display: block; max-width: 100%; }
+text { fill: var(--lab-text-3); font-size: var(--lab-caption); }
+line { stroke: var(--lab-border); stroke-dasharray: 3 4; }
+.cursor { stroke: var(--lab-text-3); }
+.tooltip {
+  position: absolute; top: 4px; left: 4px; max-width: 90%; padding: 8px 12px; background: var(--lab-bg-card);
+  box-shadow: var(--lab-composer-shadow); border: 1px solid var(--lab-border); border-radius: 12px;
+  font-size: var(--lab-caption); pointer-events: none; overflow-wrap: anywhere;
+}
+.tooltip.right { left: auto; right: 4px; }
+.tooltip div { display: flex; justify-content: space-between; gap: 12px; margin-top: 4px; }
+i { display: inline-block; border-radius: 50%; width: 8px; height: 8px; margin-right: 8px; }
+</style>

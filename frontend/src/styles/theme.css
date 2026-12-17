@@ -29,6 +29,15 @@
   --lab-mod-money: #2f9e44;
   --lab-mod-library: #d6336c;
   --lab-mod-ai: var(--el-color-primary);
+  /* Series and legend share these colours, independent of the module icons. */
+  --lab-chart-1: var(--el-color-primary);
+  --lab-chart-2: #08886e;
+  --lab-chart-3: #8150ce;
+  --lab-chart-4: #cc6500;
+  --lab-chart-5: #bf4073;
+  --lab-chart-6: #477e9b;
+  --lab-chart-7: #7d801f;
+  --lab-chart-8: #595a68;
   --lab-caption: 13px;
   --lab-heading: 16px;
   --lab-display: clamp(24px, 3vw, 32px);

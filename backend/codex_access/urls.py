@@ -8,6 +8,7 @@ urlpatterns = [
     path("key/", views.Key.as_view()),
     path("setup/", views.Setup.as_view()),
     path("activate/", views.Activate.as_view()),
+    path("dashboard/", views.Dashboard.as_view()),
     path("check/", views.check),
     path("relay/", views.relay),
     path("handoffs/", handoff.Devices.as_view()),
