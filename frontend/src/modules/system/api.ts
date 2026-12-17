@@ -1,4 +1,5 @@
 import { api, type Page } from '@/api/client'
+import type { AIHealth, Probe } from '@/utils/aiStatus'
 import { opsStatusApi } from '@/api/opsStatus'
 import type {
   Account,
@@ -50,15 +51,6 @@ type Catalog = {
   latency_ms: number | null
 }
 export type GatewayChecks = { web: Catalog; admin: Catalog }
-export type Probe = { started_at: string; model: string; latency_ms: number; status: string }
-export type AIHealth = {
-  revision: number
-  as_of: string
-  next_at: string | null
-  late: boolean
-  samples: Probe[]
-  manual: Probe | null
-}
 type ProbeRequest = { revision: number; model: string; confirm: boolean }
 const ai = '/api/system/ai/'
 const probes = ai + 'probes/'

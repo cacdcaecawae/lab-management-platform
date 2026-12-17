@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import ElementPlus from 'element-plus'
-import { systemApi, type AIService, type AIHealth } from '../api'
+import type { AIHealth } from '@/utils/aiStatus'
+import { systemApi, type AIService } from '../api'
 import SystemAI from './SystemAI.vue'
 
 const model = 'demo/sample'
@@ -17,7 +18,7 @@ const panel = (managed: boolean): AIService => ({
   new_admin_url: false, new_web_url: false, documents: false, intervals: [5, 15, 30, 60],
 })
 const health = (): AIHealth => ({
-  revision: 4, as_of: '2026-12-01T12:00:00Z', next_at: '2026-12-01T12:05:00Z', late: false,
+  revision: 4, configured: true, model, interval: 15, as_of: '2026-12-01T12:00:00Z', next_at: '2026-12-01T12:05:00Z', late: false,
   samples: [
     { started_at: '2026-12-01T11:35:00Z', model, status: 'limited', latency_ms: 400 },
     { started_at: '2026-12-01T11:50:00Z', model, status: 'ok', latency_ms: 1200 },
@@ -108,4 +109,18 @@ it('checks only the draft, selects a single discovered model and forgets typed k
   expect((key.element as HTMLInputElement).value).toBe('')
   expect(button('检查连接').attributes('disabled')).toBeDefined()
   wrapper.unmount()
+})
+
+it('only sends one manual probe after confirmation from the refresh icon', async () => {
+  const { wrapper, button, tryModel, read } = await open()
+  try {
+    expect(button('试问一次').text()).toBe('')
+    await button('试问一次').trigger('click')
+    await flushPromises()
+    expect(tryModel).not.toHaveBeenCalled()
+    document.querySelector<HTMLButtonElement>('.el-dialog .el-button--primary')!.click()
+    await flushPromises()
+    expect(tryModel).toHaveBeenCalledExactlyOnceWith({ revision: 4, model, confirm: true })
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally { wrapper.unmount() }
 })

@@ -136,3 +136,22 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     expect(change.mock.calls[2]).toEqual([active, null, false, true])
   } finally { wrapper.unmount() }
 })
+
+it('reads saved health without requesting usage, gateway access or probe controls', async () => {
+  const usage = vi.spyOn(assistant, 'usage')
+  const keys = vi.spyOn(codex, 'overview')
+  const sample = { started_at: '2026-12-01T11:50:00Z', model: 'test/example', status: 'ok', latency_ms: 123 }
+  const health = vi.spyOn(assistant, 'health').mockResolvedValue({
+    revision: 5, as_of: '2026-12-01T12:00:00Z', model: sample.model, interval: 15, configured: true,
+    manual: null, samples: [sample], next_at: '2026-12-01T12:05:00Z', late: false,
+  })
+  const { wrapper } = await page(['codex'], '/?tab=health', true)
+  try {
+    expect(wrapper.get('.health .status-tag').text()).toBe('正常')
+    expect(wrapper.findAll('.health button').map(b => b.attributes('aria-label'))).toEqual(['检测记录'])
+    expect(wrapper.text()).toContain('123 ms')
+    expect(health).toHaveBeenCalledOnce()
+    expect(usage).not.toHaveBeenCalled()
+    expect(keys).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})

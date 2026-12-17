@@ -1,3 +1,4 @@
+import type { AIHealth } from '@/utils/aiStatus'
 import { api, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
@@ -67,6 +68,7 @@ export const previewUrl = (file: Attachment, page = 1) =>
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 
 export const assistant = {
+  health: () => api.get<AIHealth>(base + 'management/health/'),
   models: () => api.get<ModelSettings>(modelSettings),
   saveModels: (revision: number, selected: string[]) => api.put<ModelSettings>(modelSettings, { revision, selected }),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),

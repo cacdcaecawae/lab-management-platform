@@ -83,6 +83,7 @@
 | GET | `overview/` | `{enabled, unified, monthly_requests, configured, models, search, documents, history_days, usage, drafts}`，统一模式的 enabled 来自共同预算，monthly_requests 固定 0。未发送附件保留 24 小时 |
 | GET | `usage/?month=YYYY-MM` | 本组管理员或导师查看，默认本站时区本月，统一模式省略成员网页专用权限。返回 `{month, daily: [{day, requests}], members: [{id, name, active, enabled, monthly_requests, usage}]}`。daily 按日期升序列出有请求的日子。用量按产生时的组保留，已转组成员不返回身份 |
 | PATCH | `members/{id}/` | 仅旧模式，统一授权返回 409。管理员或导师修改本组成员 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
+| GET | `management/health/` | 本组管理员和导师查看全站选定模型的健康记录，只需开放网页或本地其中一项。与运维的 `GET ai/probes/` 共用快照，不含网关地址、凭证、账号、提示词和回答。要求 HTTPS，只读，不触发检测 |
 | GET / PUT | `management/models/` | 统一模式。管理员或导师获取本组 `{revision, models, selected}`，提交 `{revision, selected}`。至少一个可用模型，首项默认。变更模型集合会作废本组设备密钥及配置包，单独排序不影响密钥。门户只开放网页或本地一端时仍可管理 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
 | GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
@@ -645,8 +646,8 @@
 | GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, new_web_url, new_admin_url, groups, enabled, intervals, documents`。首次保存前 `managed=false` 表示读取部署配置。两个 `new_*_url` 表示原密钥不可用于建议地址。课题组 id 为字符串 |
 | PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或网页密钥变化会清除旧检测记录。更换网页密钥、网关或移除正在检测的模型会取消定时检测 |
 | POST | `ai/check/` | 同一表单，仅用草稿查询目录。返回 `web` 和 `admin`，各含 `status, latency_ms, models, pools`。账号组只含 id 和显示名。3 秒内重复检查返回 429 |
-| GET | `ai/probes/` | 返回 `revision, as_of, next_at, late, samples, manual`。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |
-| POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的网页模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
+| GET | `ai/probes/` | 返回 `revision, configured, model, interval, as_of, next_at, late, samples, manual`。configured 表示已配调用凭证及模型，interval 为 0 时未开启。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |
+| POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
 | PUT | `ai/probes/` | 同上加 `interval`，分钟数取 5、15、30、60。停止只需 `{revision, interval: 0}`。响应同 `GET ai/` |
 
 新站提交 `unified:true` 和 `revision, url, web_key, admin_key, models, web_groups, search, handoff_groups, pool`。模型使用完整的提供商前缀，网页与电脑共用 models 和 web_groups。admin_key 用于授权和查询，web_key 仅供可选检测，不配置传空字符串。兼容模式还要传 codex_models、codex_groups，切换到统一模式后不能切回。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略 https:// 和 /v1。模型、课题组均为去重数组，首个模型作默认。空组列表不开放，手机接续必须是本地 Codex 组的子集。账号组可填单个编号、名称或空字符串。`options` 只含非密钥字段和 `monitor_model, interval`。定时设置只由专门的接口开启，保存配置不会暗中开通试问。

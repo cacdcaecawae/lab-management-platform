@@ -25,6 +25,7 @@ from system.models import AIProbe
 URL = "/api/system/ai/"
 CHECK = URL + "check/"
 PROBES = URL + "probes/"
+HEALTH = "/api/ai/management/health/"
 REMOTE = "https://gateway.invalid/v1"
 MODEL = "test/demo"
 OK = b'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
@@ -353,3 +354,35 @@ def test_monitor_loop_survives_an_unexpected_error(monkeypatch, capsys):
         call_command("monitor_ai")
     assert len(rounds) == 2
     assert "AI 服务检测出错：KeyError" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("entry", ["ai", "codex"])
+def test_health_is_one_read_only_site_result(entry, api, ops, manager, advisor, other_manager, student_a, config, gateway):
+    site = api(ops)
+    assert save(site, config, unified=True).status_code == 200
+    assert schedule(site).status_code == 200
+    assert site.put("/api/system/modules/", {"revision": 2, "enabled": [entry]}, format="json").status_code == 200
+    for reader in (site, api(manager), api(advisor)):
+        result = reader.get(PROBES if reader is site else HEALTH, secure=True)
+        assert result.status_code == 200 and result.data["samples"] == []
+    assert not gateway
+    ai_checks.run_due()
+    ai_checks.run_due()
+    current = site.get(PROBES, secure=True).data
+    assert current["configured"] and current["model"] == MODEL and current["interval"] == 15
+    assert len(current["samples"]) == 1 and current["manual"] is None
+    for reader in (api(manager), api(advisor)):
+        response = reader.get(HEALTH, secure=True)
+        assert response.status_code == 200 and "no-store" in response["Cache-Control"]
+        assert {k: v for k, v in response.data.items() if k != "as_of"} == {
+            k: v for k, v in current.items() if k != "as_of"
+        }
+        assert all(x.encode() not in response.content for x in (config["url"], config["web_key"], config["admin_key"]))
+        assert reader.post(HEALTH, {}, format="json", secure=True).status_code == 405
+        assert reader.put(HEALTH, {}, format="json", secure=True).status_code == 405
+        assert reader.post(PROBES, {}, format="json", secure=True).status_code == 403
+    assert api(student_a).get(HEALTH, secure=True).status_code == 403
+    assert api(other_manager).get(HEALTH, secure=True).status_code == 404
+    assert len(gateway) == 1
+    assert site.put("/api/system/modules/", {"revision": 3, "enabled": []}, format="json").status_code == 200
+    assert api(manager).get(HEALTH, secure=True).status_code == 404
