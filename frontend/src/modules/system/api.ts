@@ -19,7 +19,56 @@ export type ModulePanel = ModuleSelection & {
   modules: { key: string; label: string; configured: boolean }[]
 }
 
+export type GatewayOptions = {
+  url: string
+  models: string[]
+  web_groups: string[]
+  search: boolean
+  codex_models: string[]
+  codex_groups: string[]
+  handoff_groups: string[]
+  pool: string
+}
+export type AIService = ModuleSelection & {
+  options: GatewayOptions & { monitor_model: string; interval: number }
+  managed: boolean
+  local_url: string
+  has_web_key: boolean
+  has_admin_key: boolean
+  new_web_url: boolean
+  new_admin_url: boolean
+  groups: { id: string; name: string }[]
+  documents: boolean
+  intervals: number[]
+}
+export type GatewayWrite = GatewayOptions & { revision: number; web_key: string | null; admin_key: string | null }
+type Catalog = {
+  models: string[]
+  pools: { id: string; name: string }[]
+  status: string
+  latency_ms: number | null
+}
+export type GatewayChecks = { web: Catalog; admin: Catalog }
+export type Probe = { started_at: string; model: string; latency_ms: number; status: string }
+export type AIHealth = {
+  revision: number
+  as_of: string
+  next_at: string | null
+  late: boolean
+  samples: Probe[]
+  manual: Probe | null
+}
+type ProbeRequest = { revision: number; model: string; confirm: boolean }
+const ai = '/api/system/ai/'
+const probes = ai + 'probes/'
+
 export const systemApi = {
+  ai: () => api.get<AIService>(ai),
+  checkAI: (body: GatewayWrite) => api.post<GatewayChecks>(ai + 'check/', body),
+  saveAI: (body: GatewayWrite) => api.put<AIService>(ai, body),
+  health: () => api.get<AIHealth>(probes),
+  probe: (body: ProbeRequest) => api.post<Probe>(probes, body),
+  schedule: (body: ProbeRequest & { interval: number }) => api.put<AIService>(probes, body),
   modules: () => api.get<ModulePanel>('/api/system/modules/'),
   saveModules: (body: ModuleSelection) => api.put<ModulePanel>('/api/system/modules/', body),
   ...opsStatusApi, // storage, version: the sidebar asks for them too

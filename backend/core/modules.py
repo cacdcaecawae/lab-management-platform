@@ -3,7 +3,7 @@ import re
 
 from django.conf import settings
 
-from .models import ModuleSettings
+from . import ai_service
 
 
 # Stable API names. The panel and validation use the same list.
@@ -46,35 +46,45 @@ def model_key(model):
 
 
 def web_configured():
-    return bool(settings.PHASE_AI_BASE_URL and settings.PHASE_AI_API_KEY and settings.PHASE_AI_MODELS)
+    service = ai_service.current()
+    return bool(service.url and service.web_key and service.models)
 
 
 def codex_configured():
-    return bool(settings.PHASE_CODEX_GATEWAY and settings.PHASE_CODEX_ADMIN_KEY and settings.PHASE_CODEX_MODELS
-                and all(re.fullmatch(r"[\w.-]+/[\w.-]+", m) for m in settings.PHASE_CODEX_MODELS)
-                and not settings.PHASE_CODEX_POOL.startswith(("!", "@")))
+    service = ai_service.current()
+    return bool(service.codex_url and service.admin_key and service.codex_models
+                and all(re.fullmatch(r"[\w.-]+/[\w.-]+", m) for m in service.codex_models)
+                and not service.pool.startswith(("!", "@")))
 
 
 def defaults():
     # The old deployment modes changed navigation only. Do not close existing APIs on upgrade.
     selected = BUSINESS.copy()
-    if settings.PHASE_AI_MODE in {"ai", "ai-reports", "full"}:
+    service = ai_service.current()
+    web = bool(service.web_groups) if service.managed else settings.PHASE_AI_MODE in {"ai", "ai-reports", "full"}
+    if web:
         selected.add("ai")
-    if settings.PHASE_CODEX_GROUPS:
+    if service.codex_groups:
         selected.add("codex")
-        if settings.PHASE_CODEX_HANDOFF_GROUPS:
+        if service.handoff_groups:
             selected.add("handoff")
     return selected
 
 
 def selection():
     # One small read per business request. A process-local cache would let another worker accept stale keys.
-    return ModuleSettings.objects.filter(pk=1).values_list("enabled", flat=True).first()
+    return ai_service.site().enabled
+
+
+def business_selection():
+    # Only AI has group restrictions. Batch reminders need no gateway snapshot per notification.
+    selected = selection()
+    return BUSINESS if selected is None else BUSINESS.intersection(selected)
 
 
 def lock_settings():
     # Both ops changes and short-lived credential issuance take this lock before any grant locks.
-    return ModuleSettings.objects.select_for_update().get_or_create(pk=1)[0]
+    return ai_service.site(lock=True)
 
 
 def for_group(group_id, selected):
@@ -82,11 +92,12 @@ def for_group(group_id, selected):
         return set()
     group = str(group_id)
     keys = defaults() if selected is None else set(selected)
-    if settings.PHASE_AI_GROUPS and group not in settings.PHASE_AI_GROUPS:
+    service = ai_service.current()
+    if (service.managed or service.web_groups) and group not in service.web_groups:
         keys.discard("ai")
-    if group not in settings.PHASE_CODEX_GROUPS:
+    if group not in service.codex_groups:
         keys.discard("codex")
-    if "codex" not in keys or group not in settings.PHASE_CODEX_HANDOFF_GROUPS:
+    if "codex" not in keys or group not in service.handoff_groups:
         keys.discard("handoff")
     return keys
 

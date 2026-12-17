@@ -63,7 +63,7 @@ def provider(monkeypatch, settings):
     calls = []
 
     @contextmanager
-    def fake(url, data, content_type, key):
+    def fake(url, data, content_type, key, managed):
         assert url == settings.PHASE_AI_BASE_URL + "/responses"
         assert key == settings.PHASE_AI_API_KEY
         calls.append(json.loads(data))
@@ -153,15 +153,17 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
 
 
 def test_late_connection_never_sends_the_request(monkeypatch):
+    from core import ai_gateway as gateway
     clock = iter([0, gateway.RESPONSE_DEADLINE + 1])
     monkeypatch.setattr(gateway, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     monkeypatch.setattr(gateway.HTTPConnection, "connect", lambda _: None)
     monkeypatch.setattr(gateway.HTTPConnection, "request", lambda *_: pytest.fail("sent after deadline"))
-    with pytest.raises(gateway.Unavailable), gateway.post("http://example.invalid/", b"{}", "application/json"):
+    with pytest.raises(gateway.Unavailable), gateway.exchange("http://example.invalid/", b"{}", "application/json"):
         pytest.fail("unexpected response")
 
 
 def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkeypatch):
+    from core import ai_gateway as gateway
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.bind(("127.0.0.1", 0))
         server.listen(1)
@@ -187,7 +189,7 @@ def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkey
         with ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(trickle)
             try:
-                with gateway.post(f"http://127.0.0.1:{server.getsockname()[1]}/responses", b"{}", "application/json") as response:
+                with gateway.exchange(f"http://127.0.0.1:{server.getsockname()[1]}/responses", b"{}", "application/json") as response:
                     with pytest.raises((gateway.Unavailable, ValueError, OSError)):
                         list(gateway.events(response))
             finally:

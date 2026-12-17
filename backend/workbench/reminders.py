@@ -17,7 +17,7 @@ from specimens.queries import open_loans, overdue_loans
 
 
 def build_digests(today, site_url):
-    selected = modules.selection()
+    selected = modules.business_selection()
     dates = {today + timedelta(days=days) for days in (0, 7, CALIBRATION_REMINDER_DAYS)}
     yesterday, tomorrow = today - timedelta(days=1), today + timedelta(days=1)
     monday = today.weekday() == 0
@@ -32,7 +32,7 @@ def build_digests(today, site_url):
     def notice(recipient, title, item, path):
         page = path.split("/")[1].split("?")[0]
         key = modules.PAGE_KEYS.get(page, page)
-        if recipient in eligible and key in modules.for_group(eligible[recipient].group_id, selected):
+        if recipient in eligible and key in selected:
             digests[recipient].append((title, f"{item}  {site_url}{path}"))
 
     overdue = overdue_loans(open_loans(), today=today).select_related("specimen", "borrower").order_by("due_date", "id")

@@ -4,16 +4,19 @@ import re
 import secrets
 import uuid
 import zipfile
+from contextlib import ExitStack
 from datetime import timedelta
+from http.client import HTTPException
 from io import BytesIO
 
 from django.conf import settings
 from django.db import transaction
 from django.db.models import F
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_GET, require_POST
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 from rest_framework.permissions import AllowAny
@@ -21,7 +24,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
-from core import modules
+from core import ai_gateway, ai_service, modules
 from core.exceptions import Conflict
 from core.permissions import IsActiveMember, IsAdvisor
 
@@ -54,20 +57,79 @@ def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-@require_GET
-def check(request):
-    """Nginx auth_request sends only the bearer header. No session or inference body."""
+def authorized(request):
     token = re.fullmatch(r"Bearer ([!-~]{32,192})", request.headers.get("Authorization", ""), re.I)
     if not token or not magpie.configured():
-        return HttpResponse(status=401)
+        return None
     grant = CodexGrant.objects.select_related("member").filter(
         digest=digest(token[1]), policy=magpie.policy(), monthly_tokens__gt=0, sync_pending=False,
         unconfirmed_tokens__isnull=True,
         group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
     ).first()
     if not grant or "codex" not in modules.for_user(grant.member):
+        return None
+    return grant
+
+
+def remote():
+    service = ai_service.current()
+    return service.managed and service.url != ai_service.LOCAL
+
+
+@require_GET
+def check(request):
+    """Nginx auth_request sends only the bearer header. No session or inference body."""
+    grant = authorized(request)
+    if not grant:
         return HttpResponse(status=401)
-    return HttpResponse(status=204 if magpie.pool_allows(grant) else 403)
+    response = HttpResponse(status=204)
+    if remote():
+        if request.headers.get("X-Phase-Routing") != "1":
+            return HttpResponse(status=403)  # Older web images always forward to the local gateway.
+        response["X-Phase-Route"] = "http://backend:8000/api/codex/relay/"
+    elif magpie.pool_allows(grant):
+        response["X-Phase-Route"] = "http://magpie:3425/v1/responses"
+    else:
+        return HttpResponse(status=403)
+    return response
+
+
+@csrf_exempt
+@require_POST
+def relay(request):
+    """Only remote Magpie traffic uses Django, so IP certificates and DNS are checked as for web chat."""
+    if not request.is_secure() or not remote():
+        return HttpResponse(status=404)
+    grant = authorized(request)
+    if not grant or not magpie.pool_allows(grant):
+        return HttpResponse(status=403)
+    length = request.headers.get("Content-Length", "")
+    if not re.fullmatch(r"[0-9]{1,10}", length) or not 0 < int(length) <= 32 * 1024**2:
+        return HttpResponse(status=413)
+    with ExitStack() as stack:
+        try:
+            upstream = stack.enter_context(ai_gateway.exchange(
+                ai_service.current().url + "/responses", request, "application/json",
+                request.headers["Authorization"].split()[1], True, 600,
+            ))
+        except (OSError, HTTPException, ValueError, ai_gateway.Unavailable):
+            return HttpResponse(status=502)
+        if upstream.status != 200:
+            return HttpResponse(status=upstream.status if 400 <= upstream.status < 600 else 502)
+        mime = upstream.getheader("Content-Type", "").partition(";")[0].strip().lower()
+        if mime not in ("text/event-stream", "application/json"):
+            return HttpResponse(status=502)
+        resources = stack.pop_all()
+
+    def chunks():
+        with resources:
+            try:
+                while chunk := upstream.read1(65536):
+                    yield chunk
+            except (OSError, HTTPException):
+                return
+
+    return StreamingHttpResponse(chunks(), content_type=mime, headers={"Cache-Control": "no-store"})
 
 
 class PerGroup(APIView):
@@ -96,7 +158,7 @@ class Overview(PerGroup):
         by_member = {g.member_id: g for g in grants}
         keys = {}
         available = magpie.configured()
-        if available and (settings.PHASE_CODEX_POOL or any(g.caller for g in by_member.values())):
+        if available and (ai_service.current().pool or any(g.caller for g in by_member.values())):
             try:
                 snapshot = magpie.request()
                 magpie.pool(snapshot)  # a group missing a provider stops forwarding: say so instead of "ready"
@@ -125,7 +187,7 @@ class Overview(PerGroup):
                 row["setup_pending"] = bool(grant and grant.ticket_digest and grant.ticket_until
                                             and grant.ticket_until > timezone.now())
             rows.append(row)
-        return Response({"available": available, "models": settings.PHASE_CODEX_MODELS, "members": rows,
+        return Response({"available": available, "models": ai_service.current().codex_models, "members": rows,
                          "windows": windows_available(),
                          "handoff": "handoff" in request.modules})
 
@@ -268,6 +330,7 @@ def activation_grant(ticket):
 
 
 def issue(request, ticket=None):
+    policy = magpie.policy()
     with transaction.atomic(durable=True):
         grant = activation_grant(ticket) if ticket else personal_grant(request)
         if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
@@ -290,21 +353,23 @@ def issue(request, ticket=None):
         return Response({"code": "rotation_unconfirmed",
                          "message": "未能确认密钥刷新，旧配置已停用。请联系运维核对网关。"}, status=503)
     with transaction.atomic():
+        selected = modules.lock_settings().enabled
         current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
         if current.identity != grant.identity or current.unconfirmed_tokens != 0:
             raise Conflict("授权已变化，请刷新后核对")
         current.unconfirmed_tokens = None
         current.sync_pending = False
-        if current.changed_at != grant.changed_at:
-            # Revoked, paused or deactivated while rotating. The key was never delivered.
+        if (current.changed_at != grant.changed_at or policy != magpie.policy()
+                or "codex" not in modules.for_group(grant.group_id, selected) or not magpie.configured()):
+            # Revoked, paused, deactivated or routed to another gateway while rotating.
             current.save()
             return Response({"message": "授权已变化，请刷新后核对"}, status=409)
         current.digest = digest(key)
-        current.policy = magpie.policy()
+        current.policy = policy
         current.suffix = key[-4:]
         current.issued_at = timezone.now()
         current.save()
-    return Response({"key": key, "model": settings.PHASE_CODEX_MODELS[0]}, status=201)
+    return Response({"key": key, "model": ai_service.current().codex_models[0]}, status=201)
 
 
 class Key(PerGroup):

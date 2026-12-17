@@ -38,6 +38,8 @@ class SiteSettings(models.Model):
 class ModuleSettings(models.Model):
     """One selection for the site. A missing row or null keeps deployment defaults."""
     enabled = models.JSONField(null=True)
+    ai = models.JSONField(null=True, editable=False)
+    next_probe_at = models.DateTimeField(null=True, editable=False)
     revision = models.PositiveIntegerField(default=0)
     changed_by = models.ForeignKey("accounts.User", null=True, on_delete=models.SET_NULL, related_name="+")
     changed_at = models.DateTimeField(auto_now=True)

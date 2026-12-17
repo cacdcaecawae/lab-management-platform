@@ -115,7 +115,7 @@ async function save() {
             <div v-for="item in group.items" :key="item.key" class="choice">
               <label :for="'feature-' + item.key" @click.prevent="toggle(item.key)">{{ item.label }}</label>
               <span v-if="item.key === 'handoff' && !selected.includes('codex')">需本地 Codex</span>
-              <span v-else-if="!item.configured">待配置</span>
+              <router-link v-else-if="!item.configured" :to="{ name: 'system-ai' }">待配置</router-link>
               <el-switch :id="'feature-' + item.key" :aria-label="item.label" :model-value="selected.includes(item.key)"
                 :disabled="disabled(item.key)" @keydown.space.prevent="toggle(item.key)"
                 @change="toggle(item.key, $event === true)" />
@@ -129,6 +129,7 @@ async function save() {
 
 <style scoped>
 .modules { min-height: 180px; }
+.choice a { font-size: var(--el-font-size-small); }
 h2 { margin: 0; font-size: var(--el-font-size-large); font-weight: 600; }
 span, h3 { color: var(--lab-text-3); font-size: var(--el-font-size-small); }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 22px; }

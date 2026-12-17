@@ -3,6 +3,7 @@ from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from . import views
+from .ai import AIServiceView, CheckView, ProbesView
 from .login_events import LoginEventsView
 from .modules import ModulesView
 from .storage import StorageView
@@ -12,6 +13,9 @@ router.register("groups", views.SystemGroupViewSet, basename="system-group")
 router.register("accounts", views.AccountViewSet, basename="system-account")
 
 urlpatterns = [
+    path("ai/", AIServiceView.as_view()),
+    path("ai/check/", CheckView.as_view()),
+    path("ai/probes/", ProbesView.as_view()),
     path("modules/", ModulesView.as_view()),
     path("logins/", LoginEventsView.as_view(), name="system-login-events"),
     path("mail/", views.MailSettingsView.as_view()),

@@ -615,6 +615,8 @@
 
 领取或激活时，503 `limit_unconfirmed` 表示网关额度与本站不符，已暂停使用。导师核对后再保存。领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。核对成功后先暂停并作废旧凭证及激活码，再写入模型权限、账号池并轮换密钥。任一写入结果不明时阻止重领，先由运维离线核对。最初的只读查询失败不会作废旧密钥。
 
+同机的 Nginx 只把凭证交给 Django 检查，正文转到私网 Magpie。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。两个内部路径均禁止外部直接调用。同一站点切换网关地址、本地模型或账号组后，原密钥不再通过新策略检查。
+
 ### 可选的手机接续
 
 本地概览的 `handoff` 字段表示组内已打开试用。以下路径均在 `/api/codex/handoffs/` 下。仅本人，必须持有本组有效的本地授权。导师不能读取其他人的连接。详见[接续说明](codex-handoff.md)。
@@ -630,6 +632,23 @@
 密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。加密状态只保留最近八条操作回执。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
 
 ## 系统管理 `/api/system/`
+
+### AI 服务
+
+仅限已改初始密码的超级用户，生产站要求 HTTPS。下列写请求都需要 CSRF 和当前整数 `revision`，与功能管理共用一个版本。过期返回 409 `ai_changed`。响应不缓存，不返回密钥、网关账户明细、原始错误或对话。
+
+| 方法 | 相对路径 | 行为 |
+|---|---|---|
+| GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, new_web_url, new_admin_url, groups, enabled, intervals, documents`。首次保存前 `managed=false` 表示读取部署配置。两个 `new_*_url` 表示原密钥不可用于建议地址。课题组 id 为字符串 |
+| PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或网页密钥变化会清除旧检测记录。更换网页密钥、网关或移除正在检测的模型会取消定时检测 |
+| POST | `ai/check/` | 同一表单，仅用草稿查询目录。返回 `web` 和 `admin`，各含 `status, latency_ms, models, pools`。账号组只含 id 和显示名。3 秒内重复检查返回 429 |
+| GET | `ai/probes/` | 返回 `revision, as_of, next_at, late, samples, manual`。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |
+| POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的网页模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
+| PUT | `ai/probes/` | 同上加 `interval`，分钟数取 5、15、30、60。停止只需 `{revision, interval: 0}`。响应同 `GET ai/` |
+
+连接表单必填 `revision, url, web_key, admin_key, models, web_groups, search, codex_models, codex_groups, handoff_groups, pool`。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略 https:// 和 /v1。模型、课题组均为去重数组，首个模型作默认。空组列表不开放，手机接续必须是本地 Codex 组的子集。账号组可填单个编号、名称或空字符串。`options` 只含非密钥字段和 `monitor_model, interval`。定时设置只由专门的接口开启，保存配置不会暗中开通试问。
+
+检测结果只使用固定状态码。`ok` 表示成功，`unset`、`pool`、`empty` 表示目录或范围配置问题，`unauthorized`、`limited`、`certificate`、`timeout`、`unreachable`、`not_found`、`rejected`、`upstream`、`invalid` 表示连接或请求失败，`incomplete` 和 `no_text` 表示流未完成或没有返回文字。失败结果也随 HTTP 200 返回，区别于运维接口本身的参数错误、鉴权失败和限流。
 
 ### 功能管理
 

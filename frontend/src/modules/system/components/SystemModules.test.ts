@@ -17,7 +17,7 @@ async function openPanel() {
   const save = vi.spyOn(systemApi, 'saveModules').mockImplementation(async body => ({ ...panel, ...body, revision: 5 }))
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/system/modules', component: SystemModules }],
+    routes: [{ path: '/system/modules', component: SystemModules }, { path: '/system/ai', name: 'system-ai', component: {} }],
   })
   await router.push('/system/modules')
   const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, router] } })

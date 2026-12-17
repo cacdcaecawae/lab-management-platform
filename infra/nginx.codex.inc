@@ -7,8 +7,11 @@ location = /api/codex/check/ {
     proxy_pass_request_headers off;
     proxy_set_header Content-Length "";
     proxy_set_header Host $host;
+    proxy_set_header X-Phase-Routing 1;
     proxy_set_header Authorization $http_authorization;
 }
+
+location = /api/codex/relay/ { internal; }
 
 location = /codex/v1/responses {
     if ($scheme != https) { return 403; }
@@ -17,10 +20,13 @@ location = /codex/v1/responses {
     auth_request /api/codex/check/;
     # Resolve the separate container at request time. Gateway downtime must not prevent the site starting.
     resolver 127.0.0.11 valid=20s ipv6=off;
-    set $gateway http://magpie:3425;
-    proxy_pass $gateway/v1/responses;
+    # The auth response chooses one of two internal routes. Never accept a host from the caller.
+    auth_request_set $gateway $upstream_http_x_phase_route;
+    proxy_pass $gateway;
     proxy_http_version 1.1;
     proxy_pass_request_headers off;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Authorization $http_authorization;
     proxy_set_header Content-Type application/json;
     proxy_set_header Accept text/event-stream;

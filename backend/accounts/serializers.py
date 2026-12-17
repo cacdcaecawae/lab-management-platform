@@ -56,7 +56,7 @@ class MeSerializer(serializers.ModelSerializer):
         mode = "off"
         if "ai" in keys:
             if selected is None:
-                mode = settings.PHASE_AI_MODE
+                mode = settings.PHASE_AI_MODE if settings.PHASE_AI_MODE in {"ai", "ai-reports"} else "full"
             elif keys - modules.AI - {"reports"}:
                 mode = "full"
             else:

@@ -1,67 +1,20 @@
-"""Responses over HTTP. Only site configuration chooses the authority. No redirects, proxy env or request logging."""
+"""Responses payloads and answers for the web chat."""
 import base64
 import json
 import re
-import socket
-import time
-from contextlib import contextmanager, suppress
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
-from threading import Timer
+from http.client import HTTPException
 from urllib.parse import urlsplit
 
-from django.conf import settings
 from rest_framework.exceptions import NotFound
 
+from core import ai_service
+from core.ai_gateway import Unavailable, events, exchange as post
 from core.files import open_stored
-
-RESPONSE_DEADLINE = 150
-
-
-class Unavailable(Exception):
-    pass
 
 
 def clean_text(value):
     # PostgreSQL and the Word XML format cannot represent these characters.
     return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", value)
-
-
-@contextmanager
-def post(url, data, content_type, key=None):
-    target = urlsplit(url)
-    if (target.scheme not in {"http", "https"} or not target.hostname or target.username is not None
-            or target.query or target.fragment):
-        raise Unavailable
-    connection = HTTPSConnection if target.scheme == "https" else HTTPConnection
-    deadline = time.monotonic() + RESPONSE_DEADLINE
-    client = connection(target.hostname, target.port, timeout=min(45, RESPONSE_DEADLINE))
-    headers = {"Content-Type": content_type}
-    if key:
-        headers["Authorization"] = f"Bearer {key}"
-        headers["Accept"] = "text/event-stream"
-    try:
-        client.connect()
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise Unavailable
-        transport = client.sock
-
-        def interrupt():
-            # An idle timeout alone cannot stop a peer trickling an incomplete header or SSE line.
-            with suppress(OSError):
-                transport.shutdown(socket.SHUT_RDWR)
-
-        timer = Timer(remaining, interrupt)
-        timer.daemon = True
-        timer.start()
-        try:
-            client.request("POST", target.path, data, headers)
-            with client.getresponse() as response:
-                yield response
-        finally:
-            timer.cancel()
-    finally:
-        client.close()
 
 
 def messages(turn):
@@ -110,33 +63,9 @@ def payload(turn):
     }
     if turn.effort:
         data["reasoning"] = {"effort": turn.effort}
-    if settings.PHASE_AI_SEARCH:
+    if ai_service.current().search:
         data["tools"] = [{"type": "web_search"}]
     return data
-
-
-def events(response):
-    """Join SSE data lines within a frame, tolerate keepalives and CRLF, bound malformed streams."""
-    deadline = time.monotonic() + RESPONSE_DEADLINE
-    lines, total = [], 0
-    while True:
-        line = response.readline(2**20 + 1)
-        total += len(line)
-        if total > 8 * 2**20 or len(line) > 2**20 or time.monotonic() > deadline:
-            raise Unavailable
-        if not line.strip() and lines:
-            raw = b"\n".join(lines)
-            lines = []
-            if raw == b"[DONE]":
-                return
-            item = json.loads(raw)
-            if not isinstance(item, dict):
-                raise Unavailable
-            yield item
-        elif line.startswith(b"data:"):
-            lines.append(line[5:].strip())
-        if not line:
-            return
 
 
 def sources(response):
@@ -176,10 +105,10 @@ def numbers(response):
     }
 
 
-def generate(data):
+def generate(data, service):
     try:
-        with post(f"{settings.PHASE_AI_BASE_URL}/responses", json.dumps(data).encode(), "application/json",
-                  settings.PHASE_AI_API_KEY) as response:
+        with post(f"{service.url}/responses", json.dumps(data).encode(), "application/json",
+                  service.web_key, service.managed) as response:
             if response.status == 429:
                 yield {"error": "模型服务已限流或额度不足，请稍后再试"}
                 return
@@ -200,6 +129,6 @@ def generate(data):
                     return
                 elif kind == "error":
                     raise Unavailable
-    except (HTTPException, OSError, ValueError, KeyError, AttributeError, TypeError, Unavailable):
+    except (HTTPException, OSError, ValueError, KeyError, AttributeError, TypeError, RecursionError, Unavailable):
         pass
     yield {"error": "模型连接中断，未自动重发"}

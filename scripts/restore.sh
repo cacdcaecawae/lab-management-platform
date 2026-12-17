@@ -73,6 +73,13 @@ in_db 'pg_restore -U "$POSTGRES_USER" -d "$NEW" --exit-on-error --single-transac
 if ! in_db 'psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$NEW" -f -' <<'CODEX_SQL'
 DO $restore$
 BEGIN
+  -- Restoring an earlier snapshot must not restart paid model checks.
+  IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
+             AND table_name = 'core_modulesettings' AND column_name = 'next_probe_at') THEN
+    UPDATE public.core_modulesettings
+       SET ai = jsonb_set(ai, '{interval}', '0'), next_probe_at = NULL, revision = revision + 1
+     WHERE ai IS NOT NULL AND (next_probe_at IS NOT NULL OR ai->>'interval' <> '0');
+  END IF;
   IF to_regclass('public.codex_access_codexgrant') IS NOT NULL THEN
     UPDATE public.codex_access_codexgrant
        SET digest = NULL, suffix = '', ticket_digest = NULL, ticket_until = NULL;

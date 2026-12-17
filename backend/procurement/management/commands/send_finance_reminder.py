@@ -16,10 +16,9 @@ class Command(BaseCommand):
         if not mail.enabled():
             self.stdout.write("平台没有启用邮件（系统管理 → 邮件），不发送")
             return
-        selected = modules.selection()
+        if "procurement" not in modules.business_selection():
+            return
         for group in ResearchGroup.objects.exclude(finance_email="").order_by("id"):
-            if "procurement" not in modules.for_group(group.pk, selected):
-                continue
             try:  # one group's failure must not stop the others
                 sent = send_finance_reminder(group)
             except Exception:

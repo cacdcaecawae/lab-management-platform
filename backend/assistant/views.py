@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import User
+from core import ai_service
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
 from core.modules import web_configured
@@ -54,7 +55,7 @@ class Overview(PrivateView):
         totals = ledger.summary(access, ledger.month_start())
         return Response({
             **allowance(access.first()), "configured": web_configured(),
-            "models": settings.PHASE_AI_MODELS, "search": settings.PHASE_AI_SEARCH,
+            "models": ai_service.current().models, "search": ai_service.current().search,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,
             "usage": totals.get(request.user.pk), "drafts": FileInfo(
                 attachments(request.user).filter(turn=None).order_by("-pk"), many=True
@@ -132,13 +133,13 @@ def line(**event):
     return (json.dumps(event, ensure_ascii=False) + "\n").encode()
 
 
-def stream(turn, data):
+def stream(turn, data, service):
     state, usage, error = Usage.State.INTERRUPTED, {}, "生成已中断"
     try:
         yield line(conversation=ConversationInfo(turn.conversation).data, turn=TurnInfo(turn).data)
         running = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING)
         next_check = time.monotonic() + 0.5
-        events = gateway.generate(data) if running.exists() else ()
+        events = gateway.generate(data, service) if running.exists() else ()
         for event in events:
             if "delta" in event:
                 if time.monotonic() >= next_check:
@@ -187,7 +188,8 @@ class Send(PrivateView):
         ledger.cleanup(opportunistic=True)
         ledger.expire_running()
         turn, data = ledger.reserve(request.user, prompt.validated_data)
-        response = StreamingHttpResponse(stream(turn, data), content_type="application/x-ndjson; charset=utf-8")
+        response = StreamingHttpResponse(stream(turn, data, ai_service.current()),
+                                         content_type="application/x-ndjson; charset=utf-8")
         response["X-Accel-Buffering"] = "no"
         return response
 

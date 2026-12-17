@@ -519,6 +519,7 @@ class ServerScripts(unittest.TestCase):
         self.assertIn('ticket_digest = NULL', sql)
         self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
         self.assertIn('SET unconfirmed_tokens = 0', sql)
+        self.assertIn("jsonb_set(ai, '{interval}', '0'), next_probe_at = NULL", sql)
 
         self.assertFalse((self.root / 'run/codex/reconcile').exists())
 
