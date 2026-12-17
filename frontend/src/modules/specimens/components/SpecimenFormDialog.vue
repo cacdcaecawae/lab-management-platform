@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, inject, reactive, ref, watch } from 'vue'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import { specimensApi } from '../api'
 import { membersApi } from '@/modules/members/api'
 import { loadOptions } from '@/composables/useOptions'
+import { moduleClosed } from '@/composables/useUnsavedGuard'
 import type { Defect, Specimen, SpecimenWrite, UserBrief } from '@/api/types'
 import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, SPECIMEN_STATUSES, STATUS, mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
@@ -11,6 +12,7 @@ import { suggest } from '@/api/suggestions'
 import FormDialog from '@/components/FormDialog.vue'
 
 const visible = defineModel<boolean>({ required: true })
+const closed = inject(moduleClosed, null)
 const props = defineProps<{ specimen?: Specimen | null }>()
 const emit = defineEmits<{ saved: [specimen: Specimen] }>()
 
@@ -43,7 +45,7 @@ watch(visible, async (v) => {
   errors.clear()
   if (membersLoaded) return
   try {
-    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
+    members.value = await loadOptions(membersApi.options({ is_active: true, page_size: 100 }))
     membersLoaded = true
   } catch (e) {
     showError(e)
@@ -85,9 +87,9 @@ async function save() {
           <el-option v-for="(label, k) in SPECIMEN_KIND_LABELS" :key="k" :label="label" :value="k" />
         </el-select>
       </el-form-item>
-      <el-form-item label="材料" :error="errors.fe('material')"><el-autocomplete v-model="form.material" :fetch-suggestions="suggest('specimen.material')" placeholder="如 20 钢、6061 铝" /></el-form-item>
+      <el-form-item label="材料" :error="errors.fe('material')"><el-autocomplete v-model="form.material" :fetch-suggestions="closed ? [] : suggest('specimen.material')" placeholder="如 20 钢、6061 铝" /></el-form-item>
       <el-form-item label="尺寸" :error="errors.fe('dimensions')"><el-input v-model="form.dimensions" placeholder="如 300×100×25 mm" /></el-form-item>
-      <el-form-item label="存放位置" :error="errors.fe('location')"><el-autocomplete v-model="form.location" :fetch-suggestions="suggest('specimen.location')" /></el-form-item>
+      <el-form-item label="存放位置" :error="errors.fe('location')"><el-autocomplete v-model="form.location" :fetch-suggestions="closed ? [] : suggest('specimen.location')" /></el-form-item>
       <el-form-item label="保管人" :error="errors.fe('custodian_id')">
         <el-select v-model="form.custodian_id" aria-label="保管人" placeholder="选择保管人" clearable filterable>
           <el-option v-for="m in memberOptions" :key="m.id" :label="m.name" :value="m.id" />

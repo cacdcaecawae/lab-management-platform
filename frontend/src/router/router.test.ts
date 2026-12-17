@@ -48,6 +48,57 @@ describe('route guard', () => {
     must_change_password: false,
   }
 
+  it('uses only selected modules, including direct detail links and shared menu entries', async () => {
+    me.mockResolvedValue({ ...student, modules: ['reports'] })
+    for (const path of ['/projects', '/experiments/42', '/reports', '/system/modules', '/']) {
+      await router.push(path)
+      expect(router.currentRoute.value.name).toBe('reports')
+    }
+    await router.push('/reports/new')
+    expect(router.currentRoute.value.name).toBe('report-new')
+    const auth = useAuthStore()
+    auth.user = { ...student, is_manager: true, modules: ['inventory', 'procurement'] }
+    expect(auth.home).toBe('consumables')
+    await router.push('/labels?type=specimen')
+    expect(router.currentRoute.value.name).toBe('consumables')
+    await router.push('/labels?type=consumable')
+    expect(router.currentRoute.value.name).toBe('labels')
+    await router.push('/purchases/2')
+    expect(router.currentRoute.value.name).toBe('purchase-detail')
+    auth.user = { ...student, modules: [] }
+    await router.push('/ai')
+    expect(router.currentRoute.value.name).toBe('workbench')
+    expect(auth.showModule('workbench')).toBe(false)
+    expect(auth.searchable).toBe(false)
+  })
+
+  it('refreshes the current member’s modules without borrowing another login or changing roles', async () => {
+    const auth = useAuthStore()
+    auth.user = { ...student, modules: ['reports'] }
+    me.mockResolvedValueOnce({ ...student, id: 3, modules: ['ai'] })
+    await auth.refreshModules()
+    expect(auth.home).toBe('reports')
+    me.mockResolvedValueOnce({ ...student, role: 'advisor', modules: ['ai'], ai_mode: 'ai' })
+    await auth.refreshModules()
+    expect(auth.home).toBe('ai')
+    expect(auth.showModule('ai-usage')).toBe(false)
+    expect(auth.showModule('reports')).toBe(false)
+  })
+
+  it('distinguishes inherited compact menus from an explicit site closure with the same two entries', async () => {
+    me.mockResolvedValue({ ...student, ai_mode: 'ai-reports', modules: ['ai', 'research', 'reports', 'workbench'] })
+    await router.push('/experiments/9')
+    expect(router.currentRoute.value.name).toBe('experiment-edit')
+    const auth = useAuthStore()
+    expect(auth.home).toBe('ai')
+    expect(auth.showModule('experiments')).toBe(false)
+    auth.user!.modules = ['ai', 'reports']
+    await router.push('/experiments/10')
+    expect(router.currentRoute.value.name).toBe('ai')
+    await router.push('/reports')
+    expect(router.currentRoute.value.name).toBe('reports')
+  })
+
   it('keeps the original workbench if AI is disabled', async () => {
     me.mockResolvedValue(student)
     await router.push('/ai')

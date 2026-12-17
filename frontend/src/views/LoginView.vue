@@ -22,15 +22,21 @@ const sheet = ref<HTMLDialogElement>()
 const enter = ref<HTMLButtonElement>()
 const scrolled = ref(false) // the big 登录 has scrolled away: the bar offers one
 // Signed in (the sidebar's Phase leads here): the button goes in instead of opening the sheet; ops has only 系统管理.
-const enterLabel = computed(() => (!auth.user ? '登录' : auth.focused ? '进入 Phase AI' : auth.user.group ? '进入工作台' : '进入系统管理'))
-const enterOrSignIn = () => (auth.user ? void router.push({ name: 'workbench' }) : sheet.value?.showModal())
+const enterLabel = computed(() => {
+  if (!auth.user) return '登录'
+  if (!auth.user.group) return '进入系统管理'
+  if (auth.home === 'ai') return '进入 Phase AI'
+  if (auth.home === 'reports') return '进入周报'
+  return auth.showModule('workbench') ? '进入工作台' : '进入平台'
+})
+const enterOrSignIn = () => (auth.user ? void router.push({ name: auth.home }) : sheet.value?.showModal())
 
 async function submit() {
   error.value = ''
   loading.value = true
   try {
     await auth.login(form.username, form.password)
-    await router.replace(next ?? { name: 'workbench' })
+    await router.replace(next ?? { name: auth.home })
   } catch (e) {
     error.value = e instanceof ApiError ? e.message : '登录失败，请稍后重试'
   } finally {

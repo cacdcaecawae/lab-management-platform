@@ -16,6 +16,6 @@ export const authApi = {
     api.post<void>('/api/auth/password/', { old_password, new_password }),
   register: (body: Registration) => api.post<void>('/api/auth/register/', body),
   // What the registration page needs before its form: whether the address is checked with a mailed code.
-  registration: () => api.get<{ verify_email: boolean }>('/api/auth/register/'),
+  registration: () => api.get<{ verify_email: boolean; open?: boolean }>('/api/auth/register/'),
   emailCode: (body: { code: string; email: string }) => api.post<void>('/api/auth/register/email-code/', body),
 }

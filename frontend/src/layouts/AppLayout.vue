@@ -14,7 +14,10 @@ const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
 const drawer = ref(false)
-if (!auth.focused) useNotificationPolling()
+useNotificationPolling()
+const closed = computed(() => !!auth.user?.modules && !route.meta.superuser && route.name !== auth.home &&
+  !auth.showModule(String(route.meta.menu ?? route.name), String(route.name)))
+watch(closed, value => { if (value) void router.replace({ name: auth.home }) })
 // Every page you open (lists and records) becomes a tab in one strip shared by all modules (DESIGN.md); none at first.
 // The tab on screen is white and joins the card under it; each tab has its module's colour dot.
 watch([() => route.fullPath, () => auth.user?.id], () => trackTab(auth.user?.id, route), { immediate: true })
@@ -23,18 +26,19 @@ const tabs = computed(() => openedTabs().filter(t => {
   return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name), String(r.name))
 }))
 const onTab = computed(() => tabs.value.some((t) => t.path === route.path))
+const homeTab = computed(() => auth.user?.group && auth.home !== 'workbench' ? router.resolve({ name: auth.home }) : null)
 const dot = (t: OpenedTab) => {
   const r = router.resolve(t.full)
   return pageColor(String(r.meta.menu ?? r.name ?? ''))
 }
 // Closing the page on screen leaves it first; if "有未保存的修改" keeps you there, its tab stays too.
 async function close(t: OpenedTab) {
-  if (t.path === route.path && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: 'workbench' }))) return
+  if (t.path === route.path && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: auth.home }))) return
   closeTab(t.path)
 }
 async function closeAll() {
-  if (auth.focused) {
-    if (route.name !== 'ai' && (await router.push({ name: 'ai' }))) return
+  if (homeTab.value) {
+    if (route.name !== auth.home && (await router.push({ name: auth.home }))) return
     closeOtherTabs(route.path)
     return
   }
@@ -119,20 +123,20 @@ watch(
             <RouterLink :to="t.full" class="tab-link" :title="t.title" :aria-current="t.path === route.path ? 'page' : undefined">{{
               t.title
             }}</RouterLink>
-            <button v-if="!auth.focused || t.path !== '/ai'" type="button" class="tab-close" :aria-label="`关闭 ${t.title}`" @click="close(t)">
+            <button v-if="t.path !== homeTab?.path" type="button" class="tab-close" :aria-label="`关闭 ${t.title}`" @click="close(t)">
               <el-icon><Close /></el-icon>
             </button>
           </span>
         </nav>
-        <el-dropdown v-if="tabs.length && (!auth.focused || tabs.length > 1)" trigger="click" placement="bottom-end" class="tabs-menu" @command="onMenu">
+        <el-dropdown v-if="tabs.length && (!homeTab || tabs.length > 1)" trigger="click" placement="bottom-end" class="tabs-menu" @command="onMenu">
           <button type="button" class="tabs-menu-btn" aria-label="全部标签"><el-icon><ArrowDown /></el-icon></button>
           <template #dropdown>
             <el-dropdown-menu class="tabs-menu-list">
               <el-dropdown-item v-for="t in tabs" :key="t.path" :command="t.full" :class="{ current: t.path === route.path }">
                 <span class="dot" :style="{ background: dot(t) }" aria-hidden="true" />{{ t.title }}
               </el-dropdown-item>
-              <el-dropdown-item v-if="!auth.focused" command="others" divided :disabled="!onTab || tabs.length < 2">关闭其他标签</el-dropdown-item>
-              <el-dropdown-item command="all" :divided="auth.focused">{{ auth.focused ? '仅保留 Phase AI' : '关闭全部标签' }}</el-dropdown-item>
+              <el-dropdown-item v-if="!homeTab" command="others" divided :disabled="!onTab || tabs.length < 2">关闭其他标签</el-dropdown-item>
+              <el-dropdown-item command="all" :divided="!!homeTab">{{ homeTab ? '仅保留 ' + homeTab.meta.title : '关闭全部标签' }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -140,7 +144,7 @@ watch(
         <div id="phone-actions" class="phone-actions" />
       </header>
       <main class="main" :class="{ 'chat-page': route.name === 'ai' }">
-        <RoutePage />
+        <RoutePage :closed="closed" />
       </main>
     </div>
     <PhoneTabBar v-if="tabBar" @menu="drawer = true" />

@@ -4,6 +4,17 @@ import { authApi } from '@/api/auth'
 import { ApiError } from '@/api/client'
 import type { Me } from '@/api/types'
 
+// Detail pages already point to a menu item. A few menu items share one site switch.
+const moduleKeys: Record<string, string> = {
+  'ai-usage': 'ai', experiments: 'research', runs: 'research', bookings: 'equipment',
+  consumables: 'inventory', purchases: 'procurement', 'purchase-reviews': 'procurement',
+  reimbursements: 'procurement', funds: 'procurement',
+}
+const startPages = [
+  'workbench', 'ai', 'reports', 'codex', 'projects', 'experiments', 'meetings', 'equipment',
+  'specimens', 'consumables', 'purchases', 'knowledge', 'achievements', 'notifications', 'members',
+]
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Me | null>(null)
   const loaded = ref(false)
@@ -20,10 +31,42 @@ export const useAuthStore = defineStore('auth', () => {
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
   function showModule(name: string, page?: string) {
-    if (name === 'codex') return !!(user.value && 'codex_enabled' in user.value && user.value.codex_enabled)
-    if (name === 'ai' || name === 'ai-usage') return aiEnabled.value && (name === 'ai' || isAdvisor.value)
+    if (name === 'ai-usage' && !isAdvisor.value) return false
+    if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false
+    if (name === 'codex') return !!user.value?.codex_enabled
+    if (name === 'handoff') return true
+    if (name === 'ai' || name === 'ai-usage') return aiEnabled.value
     return !focused.value || (user.value?.ai_mode === 'ai-reports' &&
       (name === 'reports' || ['experiment-edit', 'run-edit', 'dataset-detail'].includes(page ?? '')))
+  }
+  const home = computed(() => isSuperuser.value && !user.value?.group ? 'system-storage'
+    : startPages.find(name => showModule(name)) ?? 'workbench')
+  const searchable = computed(() => !focused.value && startPages.some(name =>
+    !['workbench', 'ai', 'codex', 'notifications'].includes(name) && showModule(name)))
+
+  let refreshing: Promise<boolean> | undefined
+  function refreshModules() {
+    return refreshing ??= readModules().finally(() => { refreshing = undefined })
+  }
+
+  async function readModules() {
+    const current = user.value
+    if (!current?.group || !current.modules) return false
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15000)
+    try {
+      const next = await authApi.me(controller.signal)
+      if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return false
+      if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode) {
+        Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled })
+      }
+      return true
+    } catch {
+      // Keep any work in progress. Permissions are always checked by the server.
+      return false
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   // Only the API's signed-out response answers the session question for a guest.
@@ -73,6 +116,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
-    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule,
+    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules,
   }
 })

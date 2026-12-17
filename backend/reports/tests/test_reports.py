@@ -232,8 +232,9 @@ def test_list_query_count_does_not_grow(api, project, group, advisor, django_ass
         r.runs.add(ProcessingRun.objects.create(owner=owner, project=project, title="r"))
         ReportFeedback.objects.create(report=r, author=advisor, verdict="reviewed")
     client = api(advisor)
-    with django_assert_max_num_queries(10):
+    with django_assert_max_num_queries(10 + 1) as queries:
         assert client.get(URL).data["count"] == 5
+    assert sum("core_modulesettings" in q["sql"] for q in queries) == 1
 
 
 def test_student_cannot_touch_other_students_report(api, student_a, student_b):

@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { useNav } from '@/layouts/nav'
+import { useAuthStore } from '@/stores/auth'
 import { useRouter } from 'vue-router'
 import { notificationsApi, type SiteNotification } from '@/api/notifications'
 import { usePagedList } from '@/composables/usePagedList'
@@ -13,12 +15,22 @@ import IconButton from '@/components/IconButton.vue'
 const router = useRouter()
 const store = useNotificationsStore()
 // the sidebar's groups (backend core/notification_views.py MODULE_PATHS)
-const MODULES = { projects: '项目', research: '科研记录', reports: '周报组会', lab: '设备耗材', money: '采购经费', members: '成员' }
-const filters = reactive({ unread: '' as 1 | '', module: '' as keyof typeof MODULES | '' })
-const readLabel = computed(() => filters.module ? `将“${MODULES[filters.module]}”全部标为已读` : '全部标为已读')
+const auth = useAuthStore()
+const { modules } = useNav()
+const channels = computed(() => Object.fromEntries(modules.value
+  .filter(m => ['projects', 'research', 'reporting', 'lab', 'money', 'members'].includes(m.key))
+  .map(m => [m.key === 'reporting' ? 'reports' : m.key, m.label])))
+const filters = reactive({ unread: '' as 1 | '', module: '' })
+const readLabel = computed(() => filters.module ? `将“${channels.value[filters.module]}”全部标为已读` : '全部标为已读')
 const emptyText = computed(() => filters.unread ? '暂无未读通知' : filters.module ? '没有符合条件的通知' : '暂无通知')
 const busy = ref(false)
 const { items, count, page, pageSize, loading, load } = usePagedList(notificationsApi.list, filters)
+watch(() => auth.user?.modules, () => {
+  if (!auth.showModule('notifications')) return
+  if (filters.module && !channels.value[filters.module]) filters.module = ''
+  else if (page.value !== 1) page.value = 1
+  else void load()
+})
 
 async function open(item: SiteNotification) {
   if (busy.value) return
@@ -71,8 +83,8 @@ async function readAll() {
 <template>
   <el-card v-loading="loading" class="card">
     <PageToolbar :foldable="false">
-      <el-select v-model="filters.module" class="module-filter" placeholder="全部模块" aria-label="模块" :disabled="busy" clearable>
-        <el-option v-for="(label, key) in MODULES" :key="key" :label="label" :value="key" />
+      <el-select v-if="Object.keys(channels).length" v-model="filters.module" class="module-filter" placeholder="全部模块" aria-label="模块" :disabled="busy" clearable>
+        <el-option v-for="(label, key) in channels" :key="key" :label="label" :value="key" />
       </el-select>
       <el-checkbox v-model="filters.unread" :true-value="1" false-value="" :disabled="busy">仅未读</el-checkbox>
       <template #actions>

@@ -94,5 +94,6 @@ def test_list_has_no_n_plus_1(api, student_a, project, django_assert_max_num_que
         make_experiment(student_a, project).datasets.add(make_dataset(student_a, project))
     client = api(student_a)
     # session + user + count + page + datasets prefetch + specimens prefetch + photos prefetch
-    with django_assert_max_num_queries(7):
+    with django_assert_max_num_queries(7 + 1) as queries:
         assert client.get(URL).json()["count"] == 5
+    assert sum("core_modulesettings" in q["sql"] for q in queries) == 1

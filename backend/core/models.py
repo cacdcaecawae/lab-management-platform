@@ -35,6 +35,14 @@ class SiteSettings(models.Model):
         return self.mail_from or self.mail_username
 
 
+class ModuleSettings(models.Model):
+    """One selection for the site. A missing row or null keeps deployment defaults."""
+    enabled = models.JSONField(null=True)
+    revision = models.PositiveIntegerField(default=0)
+    changed_by = models.ForeignKey("accounts.User", null=True, on_delete=models.SET_NULL, related_name="+")
+    changed_at = models.DateTimeField(auto_now=True)
+
+
 class Notification(models.Model):
     """Private event summary. The linked business endpoint still enforces its own permissions."""
 

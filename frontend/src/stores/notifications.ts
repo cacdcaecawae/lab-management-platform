@@ -18,7 +18,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     const recipient = auth.user?.id
     const group = auth.user?.group?.id
     const role = auth.user?.role
-    if (!group || auth.user?.must_change_password) return reset()
+    if (!group || auth.user?.must_change_password || !auth.showModule('notifications')) return reset()
     try {
       const { count } = await notificationsApi.count()
       if (current === revision && auth.user?.id === recipient && auth.user?.group?.id === group && auth.user?.role === role) {

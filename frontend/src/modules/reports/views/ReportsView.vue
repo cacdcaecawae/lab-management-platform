@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Download } from '@element-plus/icons-vue'
@@ -9,6 +9,7 @@ import type { UserBrief, Verdict, WeeklyReport, WeeklyReportDigest } from '@/api
 import { useOptions } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import { STATUS, formatTime, mondayOf, notMonday } from '@/utils/format'
 import { showError } from '@/utils/errors'
@@ -16,6 +17,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import IconButton from '@/components/IconButton.vue'
 import AttachmentList from '@/components/AttachmentList.vue'
+import ReportLinks from '../components/ReportLinks.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
@@ -41,7 +43,7 @@ const filters = reactive({
   search: '',
 })
 const keyword = useLiveSearch(filters)
-const members = auth.isAdvisor ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const members = auth.isAdvisor ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
 const { items, count, page, pageSize, loading, sort } = usePagedList(reportsApi.list, filters)
 
 const missingWeek = ref(/^\d{4}-\d{2}-\d{2}$/.test(routeWeek) && !notMonday(new Date(`${routeWeek}T00:00:00`)) ? routeWeek : mondayOf())
@@ -118,6 +120,8 @@ async function loadDigest() {
 const commenting = ref<number | null>(null)
 const comment = ref('')
 const reviewing = ref<number | null>(null)
+const enabled = computed(() => auth.showModule('reports'))
+useUnsavedGuard({}, () => commenting.value !== null, () => !!comment.value.trim())
 const canReview = (r: WeeklyReport) => r.status === 'submitted' && r.owner.id !== auth.user?.id
 
 function toggleComment(id: number) {
@@ -126,6 +130,7 @@ function toggleComment(id: number) {
 }
 
 async function review(r: WeeklyReport, verdict: Verdict) {
+  if (!enabled.value || reviewing.value !== null) return
   const content = commenting.value === r.id ? comment.value.trim() : ''
   if (verdict === 'needs_revision' && !content) {
     ElMessage.error('选择"需补充"时请写明需要补充的内容')
@@ -207,7 +212,7 @@ onBeforeUnmount(() => {
 
 <template>
   <el-card class="card">
-    <el-tabs v-if="auth.isAdvisor" v-model="tab">
+    <el-tabs v-if="auth.isAdvisor" v-model="tab" :before-leave="() => enabled">
       <el-tab-pane label="待反馈" name="pending" />
       <el-tab-pane label="本周汇总" name="digest" />
       <el-tab-pane label="未交名单" name="missing" />
@@ -236,9 +241,9 @@ onBeforeUnmount(() => {
     <template v-else-if="tab === 'digest'">
       <PageToolbar :foldable="false">
         <span>周一日期</span>
-        <el-date-picker v-model="digestWeek" type="date" value-format="YYYY-MM-DD" :disabled-date="notMonday" :clearable="false" />
+        <el-date-picker v-model="digestWeek" type="date" value-format="YYYY-MM-DD" :disabled="!enabled" :disabled-date="notMonday" :clearable="false" />
         <template #actions>
-          <IconButton :icon="Download" label="导出汇总 Markdown" tag="a" :href="reportsApi.digestExportUrl(digestWeek)" />
+          <IconButton v-if="enabled" :icon="Download" label="导出汇总 Markdown" tag="a" :href="reportsApi.digestExportUrl(digestWeek)" />
         </template>
       </PageToolbar>
       <div v-loading="digestLoading" class="digest-wrap">
@@ -263,16 +268,17 @@ onBeforeUnmount(() => {
                 <span v-if="r.submitted_at" class="muted">{{ formatTime(r.submitted_at) }}</span>
               </div>
               <div v-if="canReview(r)" class="actions">
-                <el-button :disabled="reviewing === r.id" @click="toggleComment(r.id)">写评语</el-button>
-                <el-button type="primary" :loading="reviewing === r.id" @click="review(r, 'reviewed')">一键已阅</el-button>
+                <el-button :disabled="!enabled || reviewing !== null" @click="toggleComment(r.id)">写评语</el-button>
+                <el-button type="primary" :disabled="!enabled || reviewing !== null" :loading="reviewing === r.id" @click="review(r, 'reviewed')">一键已阅</el-button>
               </div>
               <RouterLink v-else :to="{ name: 'report-edit', params: { id: r.id } }">查看详情</RouterLink>
             </header>
             <div v-if="commenting === r.id" class="digest-comment">
-              <el-input v-model="comment" type="textarea" :autosize="{ minRows: 2 }" :aria-label="`给 ${r.owner.name} 的评语`" placeholder="评语；选需补充时写明要补充什么" />
+              <span v-if="!enabled" class="muted">周报功能已关闭，请复制评语，或等重新开放后再提交。</span>
+              <el-input v-model="comment" type="textarea" :readonly="!enabled || reviewing === r.id" :autosize="{ minRows: 2 }" :aria-label="`给 ${r.owner.name} 的评语`" placeholder="评语；选需补充时写明要补充什么" />
               <div class="actions">
-                <el-button :loading="reviewing === r.id" @click="review(r, 'needs_revision')">需补充</el-button>
-                <el-button type="primary" :loading="reviewing === r.id" @click="review(r, 'reviewed')">已阅</el-button>
+                <el-button :disabled="!enabled || reviewing !== null" :loading="reviewing === r.id" @click="review(r, 'needs_revision')">需补充</el-button>
+                <el-button type="primary" :disabled="!enabled || reviewing !== null" :loading="reviewing === r.id" @click="review(r, 'reviewed')">已阅</el-button>
               </div>
             </div>
             <template v-for="s in DIGEST_SECTIONS" :key="s.key">
@@ -283,19 +289,7 @@ onBeforeUnmount(() => {
             </template>
             <div v-if="!r.goals && !r.done && !r.findings && !r.next_plan" class="muted">（暂未填写正文）</div>
             <div v-if="r.experiments.length || r.datasets.length || r.runs.length" class="digest-links">
-              <RouterLink v-for="x in r.experiments" :key="`e${x.id}`" :to="{ name: 'experiment-edit', params: { id: x.id } }">
-                实验 {{ x.code }} {{ x.title }}
-              </RouterLink>
-              <RouterLink
-                v-for="x in r.datasets"
-                :key="`d${x.id}`"
-                :to="{ name: 'dataset-detail', params: { id: x.id }, query: x.version ? { version: x.version } : {} }"
-              >
-                数据 {{ x.code }} {{ x.name }}
-              </RouterLink>
-              <RouterLink v-for="x in r.runs" :key="`r${x.id}`" :to="{ name: 'run-edit', params: { id: x.id } }">
-                处理 {{ x.code }} {{ x.title }}
-              </RouterLink>
+              <ReportLinks :report="r" />
             </div>
             <AttachmentList v-if="r.files.length" :attachments="r.files" :with-kinds="false" :can-delete="() => false" :remove="reportsApi.removeFile" />
           </article>

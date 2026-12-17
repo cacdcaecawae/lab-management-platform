@@ -10,6 +10,7 @@ import { useAuthStore } from '@/stores/auth'
 import { DEFECT_KIND_LABELS, SPECIMEN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { ApiError } from '@/api/client'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import StatusTag from '@/components/StatusTag.vue'
 import HistoryDrawer from '@/components/HistoryDrawer.vue'
 import SpecimenFormDialog from '../components/SpecimenFormDialog.vue'
@@ -56,7 +57,7 @@ const overdue = (l: SpecimenLoan) => !l.returned_at && !!l.due_date && l.due_dat
 const borrowing = ref(false)
 const borrowForm = reactive({ project_id: null as number | null, purpose: '', due_date: null as string | null })
 const borrowErrors = useFieldErrors(['project_id', 'purpose', 'due_date'])
-const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
+const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
 const saving = ref(false)
 
 function openBorrow() {
@@ -66,9 +67,13 @@ function openBorrow() {
 }
 
 async function borrow() {
+  if (saving.value) return
   saving.value = true
   try {
-    await specimensApi.borrow(id, { ...borrowForm, due_date: borrowForm.due_date || null })
+    const project_id = auth.showModule('projects') ? borrowForm.project_id : null
+    if (borrowForm.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (!borrowing.value || !auth.showModule('specimens')) return
+    await specimensApi.borrow(id, { ...borrowForm, project_id, due_date: borrowForm.due_date || null })
     borrowing.value = false
     ElMessage.success('已登记借用')
   } catch (e) {
@@ -240,7 +245,7 @@ load()
     </el-card>
 
     <FormDialog v-model="borrowing" :title="`借用 ${specimen.code}`" size="sm" confirm-text="借用" :loading="saving" @submit="borrow">
-      <el-form-item label="项目" :error="borrowErrors.fe('project_id')">
+      <el-form-item v-if="auth.showModule('projects')" label="项目" :error="borrowErrors.fe('project_id')">
         <el-select v-model="borrowForm.project_id" aria-label="项目" placeholder="可不选" clearable filterable>
           <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>

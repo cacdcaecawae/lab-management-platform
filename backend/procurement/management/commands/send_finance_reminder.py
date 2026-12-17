@@ -3,7 +3,7 @@ import logging
 from django.core.management.base import BaseCommand
 
 from accounts.models import ResearchGroup
-from core import mail
+from core import mail, modules
 from procurement.mail import send_finance_reminder
 
 logger = logging.getLogger(__name__)
@@ -16,7 +16,10 @@ class Command(BaseCommand):
         if not mail.enabled():
             self.stdout.write("平台没有启用邮件（系统管理 → 邮件），不发送")
             return
+        selected = modules.selection()
         for group in ResearchGroup.objects.exclude(finance_email="").order_by("id"):
+            if "procurement" not in modules.for_group(group.pk, selected):
+                continue
             try:  # one group's failure must not stop the others
                 sent = send_finance_reminder(group)
             except Exception:

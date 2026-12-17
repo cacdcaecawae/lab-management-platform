@@ -6,6 +6,7 @@ from rest_framework import serializers
 from accounts.serializers import UserBriefSerializer
 from core.exceptions import Conflict
 from core.permissions import is_supervisor, scope_group
+from core.serializers import LinkedModelSerializer
 from projects.serializers import GroupMemberField, GroupProjectField, ProjectBriefSerializer
 
 from .models import Defect, Specimen, SpecimenLoan
@@ -42,7 +43,8 @@ class DefectSerializer(serializers.ModelSerializer):
         extra_kwargs = {"size_mm": {"min_value": 0}, "depth_mm": {"min_value": 0}}
 
 
-class LoanSerializer(serializers.ModelSerializer):
+class LoanSerializer(LinkedModelSerializer):
+    linked_modules = {"project_id": "projects"}
     specimen = serializers.SerializerMethodField()  # code and name only: no blind-test sizes
     borrower = UserBriefSerializer(read_only=True)
     project = ProjectBriefSerializer(read_only=True)

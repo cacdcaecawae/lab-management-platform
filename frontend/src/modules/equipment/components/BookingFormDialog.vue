@@ -5,6 +5,7 @@ import type { Booking, BookingKind, Equipment, ProjectBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { STATUS } from '@/utils/format'
 import { useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import FormDialog from '@/components/FormDialog.vue'
 
 const visible = defineModel<boolean>({ required: true })
@@ -63,14 +64,18 @@ function onStartChange(start: Date | null) {
 }
 
 async function save() {
+  if (saving.value) return
   saving.value = true
   try {
+    const project_id = auth.showModule('projects') ? form.project_id : null
+    if (form.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (!visible.value || !auth.showModule('equipment')) return
     const saved = await bookingsApi.create({
       equipment_id: form.equipment_id as number,
       kind: form.kind,
       start_at: form.start?.toISOString() ?? '',
       end_at: form.end?.toISOString() ?? '',
-      project_id: form.project_id,
+      project_id,
       purpose: form.purpose,
     })
     emit('saved', saved)
@@ -111,7 +116,7 @@ async function save() {
         <el-date-picker v-model="form.end" type="datetime" format="YYYY-MM-DD HH:mm" :clearable="false" />
       </el-form-item>
     </div>
-    <el-form-item label="项目" :error="errors.fe('project_id')">
+    <el-form-item v-if="auth.showModule('projects')" label="项目" :error="errors.fe('project_id')">
       <el-select v-model="form.project_id" filterable clearable placeholder="可不选">
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>

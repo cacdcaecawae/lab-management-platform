@@ -10,9 +10,10 @@ function recordApi<T, W>(base: string) {
     list: (q?: ListQuery) => api.get<Page<T>>(base, q),
     get: (id: number) => api.get<T>(`${base}${id}/`),
     create: (body: W) => api.post<T>(base, body),
-    update: (id: number, body: Partial<W>) => api.patch<T>(`${base}${id}/`, body),
+    update: (id: number, body: Partial<W>, project_id_seen: number | null) =>
+      api.patch<T>(`${base}${id}/`, { ...body, project_id_seen }),
     remove: (id: number) => api.delete(`${base}${id}/`),
-    submit: (id: number) => api.post<T>(`${base}${id}/submit/`),
+    submit: (id: number, project_id_seen: number | null) => api.post<T>(`${base}${id}/submit/`, { project_id_seen }),
     returnToDraft: (id: number, reason: string) => api.post<T>(`${base}${id}/return/`, { reason }),
     history: (id: number) => api.get<HistoryEntry[]>(`${base}${id}/history/`),
   }

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -21,10 +21,10 @@ const dataFile = {
   uploaded_at: '2026-11-24T10:00:00+08:00', download_url: '/api/files/90/download/', preview_url: '/api/files/90/preview/', locked: true,
 }
 
-async function open(path: string) {
+async function open(path: string, record = shared) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     let body: unknown = { count: 0, next: null, previous: null, results: [] }
-    if (url === '/api/experiments/7/') body = shared
+    if (url === '/api/experiments/7/') body = record
     if (url.startsWith('/api/datasets/40/files/')) body = [dataFile]
     if (url === '/api/datasets/40/references/') body = { experiments: [{ id: 7, code: shared.code, title: shared.title, status: 'submitted' }], runs: [], reports: [] }
     if (url === '/api/experiments/' && init?.method === 'POST') body = { ...shared, id: 8, owner: { id: 1, name: '学生甲' }, status: 'draft' }
@@ -46,12 +46,44 @@ async function open(path: string) {
   useAuthStore(pinia).user = { id: 1, name: '学生甲', role: 'student' } as Me
   const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
   await flushPromises()
-  return { wrapper, fetchMock }
+  return { wrapper, fetchMock, auth: useAuthStore(pinia) }
 }
+
+it('does not submit a draft to the old project after the user cleared it and projects closed', async () => {
+  const { wrapper, fetchMock, auth } = await open('/experiments/7', {
+    ...shared, owner: { id: 1, name: '学生甲' }, status: 'draft', submitted_at: null,
+  })
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+  try {
+    wrapper.findAllComponents({ name: 'ElSelect' }).find(s => s.props('modelValue') === 2)!.vm.$emit('update:modelValue', null)
+    auth.user!.modules = ['research']
+    await flushPromises()
+    await wrapper.findAll('button').find(b => b.text() === '提交')!.trigger('click')
+    await flushPromises()
+    expect(confirm.mock.calls[0]![0]).toContain('导波螺栓松动')
+    expect(fetchMock.mock.calls.some(([, init]) => ['POST', 'PATCH'].includes(init?.method ?? ''))).toBe(false)
+    auth.user!.modules = ['research', 'projects']
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(s => s.props('modelValue') === 2)).toBe(false)
+  } finally { confirm.mockRestore(); wrapper.unmount() }
+})
 
 const button = (w: { findAll: (s: string) => { text: () => string }[] }, text: string) => w.findAll('button').filter((b) => b.text() === text)
 
 describe('ExperimentEditView', () => {
+  it('asks before dropping a prefilled device when equipment closes', async () => {
+    const { wrapper, fetchMock, auth } = await open('/experiments/new?equipment=3')
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValue('cancel')
+    try {
+      auth.user!.modules = ['research']
+      await flushPromises()
+      await wrapper.findAll('button').find(b => b.text() === '保存草稿')!.trigger('click')
+      await flushPromises()
+      expect(confirm.mock.calls[0][0]).toContain('设备功能已关闭')
+      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
+
   it('starts a new record from ?project= / ?equipment= / ?date=', async () => {
     const { wrapper, fetchMock } = await open('/experiments/new?project=2&equipment=3&date=2026-11-20')
     expect(wrapper.text()).toContain('新建实验与原始数据')

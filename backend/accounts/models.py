@@ -1,4 +1,3 @@
-from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -97,14 +96,6 @@ class User(AbstractUser):
         return self.role == self.Role.ADVISOR
 
     @property
-    def ai_mode(self):
-        groups = settings.PHASE_AI_GROUPS
-        if not self.group_id or (groups and str(self.group_id) not in groups):
-            return "off"
-        mode = settings.PHASE_AI_MODE
-        return mode if mode in {"full", "ai", "ai-reports"} else "off"
-
-    @property
     def is_supervisor(self):
         """导师或管理员: new projects and their leaders, blind defect sizes, usage and storage statistics, members'
         contact details. Research records need the advisor role, purchases a tag (core.permissions)."""
@@ -114,10 +105,6 @@ class User(AbstractUser):
     def member_status(self):
         """在籍 / 已毕业 / 已停用: only active accounts sign in."""
         return "active" if self.is_active else "graduated" if self.graduated else "disabled"
-
-    @property
-    def codex_enabled(self):
-        return bool(self.group_id and str(self.group_id) in settings.PHASE_CODEX_GROUPS)
 
     @property
     def audiences(self):

@@ -41,7 +41,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 | 业务 | `knowledge` | 知识库文档与版本 | equipment、projects 及以下 |
 | 业务 | `reports` | 周报、反馈、状态流转、未交统计 | research、datasets、projects 及以下 |
 | 汇总 | `workbench` | 工作台与存储汇总接口、每日提醒发送去重账本 | 所有业务模块 |
-| 汇总 | `system` | 系统管理 `/api/system/`：邮件配置、课题组、所有组的账号（无模型） | accounts、core |
+| 汇总 | `system` | 系统管理 `/api/system/`，含功能管理、邮件配置、课题组和所有组的账号（无模型） | accounts、core |
 | 可选 | `assistant` | `/api/ai/` 网页对话、附件、导师授权及按组用量。会话只按本人及当前组过滤，导师没有内容读取权 | accounts、core |
 
 模块的对外部分：别的模块只能引用 `models`、`serializers`（简要序列化器、"本组对象"选择字段）、`mixins` 和专门给别人用的文件（`versions.py`、`queries.py`）；`views`、`urls`、`admin` 属于模块内部。被几个模块共用的查询放进 `queries.py`，例如"哪些采购单等我审批"（`procurement/queries.py`）由采购列表和工作台共用。测试、迁移、`conftest.py` 不受这些规则限制。
@@ -52,6 +52,10 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 - 每个 app 在 `config/urls.py` 中已挂载到 `/api/`，子代理只改本 app 的 `urls.py`。
 
 ## 权限与数据隔离
+
+[全站功能管理](../.agents/notes/implemented/feature/2026-12-16-module-controls.md)由运维在 `/system/modules` 保存。登录、个人资料、改密和运维不随业务功能关闭。业务请求在 `IsActiveMember` 中先验身份，再读取一次 `core.ModuleSettings`，按 Django app 或显式 `module_key` 判断。请求之间不缓存选择。跨模块查询按来源分别过滤，关联字段校验目标模块，姓名选择只返回本组的编号和姓名。设备与预约共用一个开关，实验、数据和处理记录共用一个开关，采购、审批、报销和经费共用一个开关。
+
+部署默认保留旧菜单和原业务权限。保存全站选择后，服务端再按 AI 课题组范围、成员角色与授权收窄。已有引用在原权限下可显示摘要，关掉对应功能后不再跳入详情。凭证入口也按当前配置检查。签发配置包和手机配对码时先锁全站设置，再锁个人授权，避免运维关闭期间生成漏清理的短期凭证。
 
 角色：基础角色 `User.role` 是 `student` 学生或 `advisor` 导师；另有两个可叠加的标签 `is_manager` 管理员、`is_approver` 终审人（[笔记](../.agents/notes/implemented/architecture/2026-11-23-roles-and-identity.md)）。导师看全组的科研记录并批阅；管理员管事务（任何基础角色都可以是管理员，学生 + 管理员看不到别的同学的科研记录）；终审人做采购终审，并能给本组账号加或去掉管理员。下表的 supervisor 指"导师或管理员"。身份、入学年份、在籍状态和词条只用于展示和筛选，不参与权限。运维使用 Django 超级用户（通常不属于任何课题组），登录网页后只有"系统管理"（邮件、课题组、账号，接口 `/api/system/`），在业务接口中不获得特殊权限；`/admin/` 留作少见操作的后备，只在服务器本机的端口上开放（SSH 隧道访问），且要先改掉初始密码。
 

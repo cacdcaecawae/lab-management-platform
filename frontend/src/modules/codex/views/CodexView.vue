@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { CopyDocument, Monitor, Refresh } from '@element-plus/icons-vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import { ApiError } from '@/api/client'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import { codex, type Grant, type Overview } from '../api'
@@ -22,6 +23,14 @@ const limit = ref(0)
 const errors = useFieldErrors(['monthly_tokens'], 'monthly_tokens')
 const secret = ref('')
 const reveal = ref(false)
+// Handoff can be disabled without leaving this page. Never transfer a draft to a new pairing.
+const heldDraft = ref('')
+useUnsavedGuard({}, () => true, () => !!heldDraft.value)
+async function discardDraft() {
+  if (await ElMessageBox.confirm('清除后无法恢复这条补充要求。', '清除草稿', {
+    confirmButtonText: '清除', cancelButtonText: '取消',
+  }).then(() => true, () => false)) heldDraft.value = ''
+}
 const base = window.location.origin + '/codex/v1'
 const models = computed(() => overview.value?.models.map(m => m.split('/').at(-1)) ?? [])
 const setupSteps = computed(() => [
@@ -105,6 +114,7 @@ async function load() {
   }
 }
 onMounted(load)
+watch(() => auth.showModule('handoff'), enabled => { if (enabled && !pending.value) void load() })
 
 async function copy(value: string) {
   try {
@@ -205,9 +215,15 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
 
 <template>
   <div v-loading="pending" class="local">
+    <el-card v-if="heldDraft" shadow="never">
+      <p role="status">手机接续已断开，草稿只保留在本页。请先复制需要的内容。清除草稿后，可在功能开放时重新连接。</p>
+      <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="heldDraft" :autosize="{ minRows: 2, maxRows: 6 }" />
+      <el-button type="primary" text @click="copy(heldDraft)">复制草稿</el-button>
+      <el-button type="danger" text @click="discardDraft">清除草稿</el-button>
+    </el-card>
     <el-result v-if="!pending && !own" icon="warning" title="无法加载本地 Codex">
       <template #extra>
-        <el-button @click="$router.push({ name: 'workbench' })">返回工作台</el-button>
+        <el-button v-if="auth.home !== 'codex'" @click="$router.push({ name: auth.home })">返回首页</el-button>
         <el-button type="primary" @click="load">重试</el-button>
       </template>
     </el-result>
@@ -284,7 +300,8 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      <PhoneLink v-if="overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh" />
+      <PhoneLink v-if="!heldDraft && auth.showModule('handoff') && overview.handoff && own.issued && own.monthly_tokens && !own.sync_pending && !own.needs_refresh"
+        @draft="heldDraft = $event" />
       <el-card v-if="auth.isAdvisor" shadow="never">
         <PageToolbar :foldable="false"><h2>成员额度与用量</h2></PageToolbar>
         <el-table :data="overview.members" empty-text="暂无成员">

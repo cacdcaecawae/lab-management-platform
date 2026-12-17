@@ -10,7 +10,10 @@ import NotificationsView from './NotificationsView.vue'
 afterEach(() => vi.unstubAllGlobals())
 
 async function render(fetch: typeof globalThis.fetch) {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }] })
+  const routes = ['notifications', 'equipment', 'bookings', 'reports'].map(name => ({
+    path: name === 'notifications' ? '/' : '/' + name, name, component: { template: '<div />' },
+  }))
+  const router = createRouter({ history: createMemoryHistory(), routes })
   await router.push('/')
   vi.stubGlobal('fetch', fetch)
   const pinia = createPinia()

@@ -27,7 +27,7 @@ export interface Page<T> {
 export type Query = Record<string, string | number | boolean | undefined | null>
 
 // Set by the router: called when the session expired or the initial password must be changed.
-export const authRequired: { handler?: (code: string) => void } = {}
+export const authRequired: { handler?: (code: string) => void; modulesChanged?: () => void } = {}
 
 // Exported for XMLHttpRequest uploads (fetch cannot report upload progress).
 export function csrfToken(): string {
@@ -68,6 +68,7 @@ export async function checkedFetch(path: string, init: RequestInit, query?: Quer
     const error = new ApiError(res.status, data && typeof data.code === 'string' ? data : fallback)
     // /me/ is how the auth store asks "am I logged in?", so its 403 is an answer, not an expiry.
     const authCodes = ['not_authenticated', 'password_change_required']
+    if (error.body.code === 'module_disabled') authRequired.modulesChanged?.()
     if (res.status === 403 && authCodes.includes(error.body.code) && path !== '/api/auth/me/') {
       authRequired.handler?.(error.body.code)
     }

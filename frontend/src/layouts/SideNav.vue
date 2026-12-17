@@ -60,7 +60,7 @@ async function logout() {
       <RouterLink v-else :to="{ name: 'login' }" class="brand" aria-label="Phase 首页" @click="emit('close')">
         <img :src="icon" alt="" /><span>Phase</span>
       </RouterLink>
-      <SiteSearch v-if="auth.user?.group && !auth.user.must_change_password && !auth.focused" />
+      <SiteSearch v-if="auth.user?.group && !auth.user.must_change_password && auth.searchable" :key="auth.user.modules?.join()" />
       <IconButton v-if="foldable && !folded" :icon="PanelIcon" label="收起侧栏" @click="fold" />
     </div>
     <div class="menu-scroll">

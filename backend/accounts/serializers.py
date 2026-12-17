@@ -1,7 +1,10 @@
 from pathlib import Path
 
+from django.conf import settings
 from django.contrib.auth import password_validation
 from rest_framework import serializers
+
+from core import modules
 
 from .models import User
 
@@ -14,6 +17,14 @@ class UserBriefSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "name"]
+
+
+class MemberOptionSerializer(UserBriefSerializer):
+    # A selector must never fall back to the login name for a member without a display name.
+    name = serializers.SerializerMethodField()
+
+    def get_name(self, member):
+        return member.name.strip() or f"成员 {member.pk}"
 
 
 class EmailCodeSerializer(serializers.Serializer):
@@ -29,15 +40,29 @@ class MeSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            "codex_enabled",
             "id", "username", "name", "role", "is_manager", "is_approver", "is_supervisor", "is_superuser", "group",
-            "email", "phone", "wechat", "research_direction", "must_change_password", "avatar_url", "ai_mode",
+            "email", "phone", "wechat", "research_direction", "must_change_password", "avatar_url",
         ]
         # PATCH /api/auth/me/ (个人信息): the person keeps their own contact details and research direction up to date.
         # Name, login name and role are set by managers / ops; a renamed account could pass as someone else.
         read_only_fields = ["username", "name", "role", "is_manager", "is_approver", "is_superuser", "must_change_password"]
 
     avatar_url = serializers.SerializerMethodField()
+
+    def to_representation(self, user):
+        result = super().to_representation(user)
+        selected = modules.selection() if user.group_id else []
+        keys = modules.for_group(user.group_id, selected)
+        mode = "off"
+        if "ai" in keys:
+            if selected is None:
+                mode = settings.PHASE_AI_MODE
+            elif keys - modules.AI - {"reports"}:
+                mode = "full"
+            else:
+                mode = "ai-reports" if "reports" in keys else "ai"
+        result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys)
+        return result
 
     def get_group(self, user):
         return {"id": user.group_id, "name": user.group.name} if user.group_id else None

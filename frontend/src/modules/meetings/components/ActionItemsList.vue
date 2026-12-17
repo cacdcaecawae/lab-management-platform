@@ -19,7 +19,7 @@ const auth = useAuthStore()
 const filters = reactive({ open: 1 as 1 | '', overdue: '' as 1 | '', owner: (Number(useRoute().query.owner) || '') as number | '' })
 const { items, count, page, pageSize, loading, load } = usePagedList(meetingsApi.actions, filters)
 const saving = reactive(new Set<number>())
-const members = useOptions(() => membersApi.list({ page_size: 100 }))
+const members = useOptions(() => membersApi.options({ page_size: 100 }))
 const today = labDate()
 const late = (a: MyActionItem) => !a.done_at && !!a.due_date && a.due_date < today
 const canToggle = (a: MyActionItem) => !a.carried_to && (a.owner.id === auth.user?.id || auth.isSupervisor)

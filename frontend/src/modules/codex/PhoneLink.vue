@@ -10,6 +10,7 @@ import { showActionError } from '@/utils/errors'
 import { codex, handoffs, type Device } from './api'
 import { command, readTask, secret, takeHandoff, type Action, type Task } from './handoff'
 
+const emit = defineEmits<{ draft: [text: string] }>()
 const initial = takeHandoff()
 const incoming = ref(!!initial)
 const devices = ref<Device[]>([])
@@ -143,6 +144,7 @@ onMounted(() => {
   void refresh()
 })
 onBeforeUnmount(() => {
+  if (question.value.trim()) emit('draft', question.value)
   active = false
   controller?.abort()
   clearTimeout(timer)

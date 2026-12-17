@@ -24,6 +24,22 @@ async function setup(collapse = false) {
   return { router, wrapper, open }
 }
 
+it('keeps the active item visible when the last group flattens and becomes a group again', async () => {
+  pinGroup('lab', false)
+  const { router, wrapper, open } = await setup()
+  try {
+    await router.push('/equipment')
+    await flushPromises()
+    const member = useAuthStore().user!
+    member.modules = ['equipment']
+    await flushPromises()
+    expect(open()).toEqual([])
+    member.modules = ['equipment', 'workbench']
+    await flushPromises()
+    expect(open()).toEqual(['设备耗材'])
+  } finally { wrapper.unmount() }
+})
+
 it("opens the group of the page on screen and closes it again when you leave, unless you opened it", async () => {
   const { router, wrapper, open } = await setup()
   expect(open()).toEqual([]) // the workbench is in no group

@@ -9,7 +9,8 @@ const { get, update, addVersion, remove } = vi.hoisted(() => ({ get: vi.fn(), up
 const list = () => Promise.resolve({ results: [], count: 0, next: null, previous: null })
 vi.mock('../api', () => ({ docsApi: { get, update, addVersion, remove, list: () => list() } }))
 vi.mock('@/modules/equipment/api', () => ({ equipmentApi: { list: () => list() } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isManager: true }) }))
+const modules = reactive({ equipment: true })
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ showModule: (name: string) => name !== 'equipment' || modules.equipment, user: { id: 1 }, isManager: true }) }))
 const route = reactive({ query: {} as { doc?: string } })
 vi.mock('vue-router', () => ({
   onBeforeRouteLeave: vi.fn(), onBeforeRouteUpdate: vi.fn(),
@@ -19,6 +20,7 @@ vi.mock('vue-router', () => ({
 
 beforeEach(() => {
   route.query = {}
+  modules.equipment = true
   vi.resetAllMocks()
 })
 
@@ -167,6 +169,34 @@ it('keeps the unsaved text while uploading and retrieves intervening versions wi
     for (const n of [1, 2, 3]) expect(document.body.textContent).toContain(`file-${n}.txt`)
     expect(update).not.toHaveBeenCalled()
   } finally { wrapper.unmount() }
+})
+
+it('preserves the device when equipment closes after an unsaved clear', async () => {
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValueOnce('confirm' as never)
+  const original = { ...doc(1), equipment: { id: 7, code: 'E', name: '仪器', status: 'available' } }
+  get.mockResolvedValue(original)
+  update.mockResolvedValue({ ...original, description: '补充说明' })
+  route.query.doc = '1'
+  const wrapper = mountKnowledge()
+  try {
+    await flushPromises()
+    const devices = wrapper.findAllComponents({ name: 'ElSelect' }).find(s => s.props('modelValue') === 7)
+    devices!.vm.$emit('update:modelValue', null)
+    editDescription('补充说明')
+    modules.equipment = false
+    await flushPromises()
+    press('保存')
+    await flushPromises()
+    expect(confirm.mock.calls[0][0]).toContain('设备功能已关闭')
+    expect(update).not.toHaveBeenCalled()
+    press('保存')
+    await flushPromises()
+    expect(update).toHaveBeenCalledWith(1, { description: '补充说明' })
+    await flushPromises()
+    modules.equipment = true
+    await flushPromises()
+    expect(wrapper.findAllComponents({ name: 'ElSelect' }).some(s => s.props('modelValue') === 7)).toBe(true)
+  } finally { confirm.mockRestore(); wrapper.unmount() }
 })
 
 it('patches only the edited field and keeps later typing when the response arrives', async () => {

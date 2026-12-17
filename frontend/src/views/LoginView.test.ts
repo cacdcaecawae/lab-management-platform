@@ -6,7 +6,9 @@ import { ApiError } from '@/api/client'
 
 const login = vi.hoisted(() => vi.fn())
 const signedIn = vi.hoisted(() => ({ user: null as null | { group: object | null } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ login, get user() { return signedIn.user } }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
+  login, home: 'workbench', showModule: () => true, get user() { return signedIn.user },
+}) }))
 vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
 // jsdom has no modal dialogs
 Object.assign(HTMLDialogElement.prototype, {

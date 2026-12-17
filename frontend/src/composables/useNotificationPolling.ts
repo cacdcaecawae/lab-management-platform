@@ -1,34 +1,50 @@
 import { onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useNotificationsStore } from '@/stores/notifications'
+import { useAuthStore } from '@/stores/auth'
 
-// Keeps the unread count behind the menu's 通知 badge fresh: every minute while the tab is visible, and on navigation.
-export function useNotificationPolling() {
-  const route = useRoute()
-  const store = useNotificationsStore()
+// The standalone print preview has no sidebar but must also follow module changes.
+export function useModulePolling(afterRefresh?: () => void) {
+  const auth = useAuthStore()
   let poll: ReturnType<typeof setInterval> | undefined
 
   function refreshIfVisible() {
-    if (document.visibilityState === 'visible') void store.refresh()
+    if (document.visibilityState === 'visible') afterRefresh?.()
   }
 
-  function restart() {
+  async function tick() {
+    if (document.visibilityState !== 'visible') return
+    if (auth.user?.modules) await auth.refreshModules()
+    if (poll !== undefined) refreshIfVisible()
+  }
+
+  function restart(event?: Event) {
     if (poll !== undefined) clearInterval(poll)
     poll = undefined
     if (document.visibilityState === 'visible') {
-      refreshIfVisible()
-      poll = setInterval(refreshIfVisible, 60_000)
+      poll = setInterval(tick, 60_000)
+      if (event) void tick()
+      else refreshIfVisible()
     }
   }
 
   onMounted(() => {
     document.addEventListener('visibilitychange', restart)
+    window.addEventListener('focus', tick)
     restart()
   })
   onUnmounted(() => {
     if (poll !== undefined) clearInterval(poll)
     document.removeEventListener('visibilitychange', restart)
-    store.reset()
+    window.removeEventListener('focus', tick)
   })
+  return refreshIfVisible
+}
+
+export function useNotificationPolling() {
+  const route = useRoute()
+  const store = useNotificationsStore()
+  const refreshIfVisible = useModulePolling(() => void store.refresh())
+  onUnmounted(() => store.reset())
   watch(() => route.fullPath, refreshIfVisible)
 }

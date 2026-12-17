@@ -85,6 +85,22 @@ def test_roles_and_opt_in(api, settings, advisor, other_advisor, manager, studen
     assert not gateway and not CodexGrant.objects.exists()
 
 
+def test_module_pause_checks_existing_keys_and_expires_activation(api, ops, advisor, student_a, gateway):
+    site, client = api(ops), api(student_a)
+    url = "/api/system/modules/"
+    set_limit(api(advisor), student_a, 500)
+    key = issue(client).data["key"]
+    CodexGrant.objects.update(ticket_digest=secrets.token_hex(), ticket_until=timezone.now() + timedelta(minutes=5))
+    assert check(api(), key) == 204
+    assert site.put(url, {"revision": 0, "enabled": ["ai", "reports"]}, format="json").status_code == 200
+    assert check(api(), key) == 401 and not client.get("/api/auth/me/").data["codex_enabled"]
+    assert not CodexGrant.objects.get().ticket_digest
+    assert client.get(BASE + "overview/", secure=True).status_code == 404
+    assert site.put(url, {"revision": 1, "enabled": ["codex"]}, format="json").status_code == 200
+    assert check(api(), key) == 204 and len(gateway) == 1
+    assert client.get("/api/ai/overview/").status_code == 404
+
+
 def test_only_owner_receives_key_and_limit_survives_rotation(api, advisor, student_a, student_b, settings, gateway):
     teacher, client = api(advisor), api(student_a)
     assert set_limit(teacher, student_a, 10000).status_code == 200

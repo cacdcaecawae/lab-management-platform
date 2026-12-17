@@ -23,7 +23,7 @@ const filters = reactive({
   status: '', search: '', mine: '' as number | '', leader: '' as number | '', overdue: (fromWorkbench ? 1 : '') as 1 | '',
 })
 const keyword = useLiveSearch(filters)
-const members = useOptions(() => membersApi.list({ page_size: 100 }))
+const members = useOptions(() => membersApi.options({ page_size: 100 }))
 const { items, count, page, pageSize, loading } = usePagedList(projectsApi.list, filters)
 const creating = ref(false)
 // Only one project with overdue tasks: the workbench link opens its task board straight away.

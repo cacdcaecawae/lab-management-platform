@@ -4,6 +4,7 @@ import { useRoute } from 'vue-router'
 import SystemAccounts from '@/modules/system/components/SystemAccounts.vue'
 import SystemGroups from '@/modules/system/components/SystemGroups.vue'
 import SystemMail from '@/modules/system/components/SystemMail.vue'
+import SystemModules from '@/modules/system/components/SystemModules.vue'
 import SystemStorage from '@/modules/system/components/SystemStorage.vue'
 import SystemVersion from '@/modules/system/components/SystemVersion.vue'
 import SystemLoginEvents from '@/components/SystemLoginEvents.vue'
@@ -23,6 +24,7 @@ watch(page, () => ops.load(), { immediate: true })
     <SystemStorage v-if="page === 'system-storage'" v-model:info="ops.storage" />
     <SystemAccounts v-else-if="page === 'system-accounts'" />
     <SystemGroups v-else-if="page === 'system-groups'" />
+    <SystemModules v-else-if="page === 'system-modules'" />
     <SystemMail v-else-if="page === 'system-mail'" />
     <SystemVersion v-else-if="page === 'system-version'" v-model:info="ops.version" />
     <SystemLoginEvents v-else-if="page === 'system-logins'" />

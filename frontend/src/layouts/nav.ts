@@ -2,7 +2,7 @@ import { computed, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import {
   Bell, Box, ChatDotRound, Collection, House, Key, Memo, Message, Monitor, Notebook, OfficeBuilding, Promotion, Setting, User,
-  Wallet, MagicStick, DataAnalysis,
+  Wallet, MagicStick, DataAnalysis, Operation,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -67,6 +67,7 @@ const MODULES: Module[] = [
       { name: 'system-storage', label: '存储与备份', icon: Box },
       { name: 'system-accounts', label: '账号', icon: User },
       { name: 'system-groups', label: '课题组', icon: OfficeBuilding },
+      { name: 'system-modules', label: '功能管理', icon: Operation },
       { name: 'system-mail', label: '邮件', icon: Message },
       { name: 'system-version', label: '版本', icon: Promotion },
       { name: 'system-logins', label: '登录记录', icon: Key },
@@ -184,7 +185,6 @@ export function useNav() {
   // Only routes that exist and that the role may open (meta.supervisor / manager / finance / superuser).
   // An ops account without a group only gets 系统管理.
   const allowed = (name: string) => {
-    if (name === 'codex' && !auth.user?.codex_enabled) return false
     const r = router.getRoutes().find((x) => x.name === name)
     if (!r) return false
     if (r.meta.superuser) return auth.isSuperuser
@@ -195,11 +195,11 @@ export function useNav() {
   }
   // computed: the role is known only after login, and the layout outlives a logout / login as someone else
   const modules = computed(() => {
-    const shown = MODULES.map((m) => ({
-      ...m,
-      label: auth.focused && m.key === 'reporting' ? '周报' : m.label,
-      pages: m.pages.filter((p) => allowed(p.name)),
-    })).filter((m) => m.pages.length)
+    const shown = MODULES.map(m => {
+      const pages = m.pages.filter(p => allowed(p.name))
+      const single = pages.length === 1 && m.pages.some(p => !auth.showModule(p.name))
+      return { ...m, label: single ? pages[0]!.label : m.label, pages }
+    }).filter(m => m.pages.length)
     // Ops without a group sees only 系统管理: its pages are the whole sidebar, so each stands on its own, with its icon.
     const only = shown.length === 1 ? shown[0]! : undefined
     if (!only || only.pages.length < 2) return shown

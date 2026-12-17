@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { provide, ref, toRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { consumeSavedEditorReplacement } from '@/router/saved-editor'
+import { moduleClosed } from '@/composables/useUnsavedGuard'
 
+// Only the business page is paused. Account dialogs in the sidebar remain available.
+const props = defineProps<{ closed?: boolean }>()
+provide(moduleClosed, toRef(() => !!props.closed))
 const router = useRouter()
 const instance = ref(0)
 watch(router.currentRoute, (to, from) => {

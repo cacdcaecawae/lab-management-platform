@@ -13,7 +13,9 @@ Who may do what: the base role (student / advisor) and two tags (管理员 is_ma
 
 from django.db.models import BooleanField, ExpressionWrapper, Q
 from rest_framework import permissions
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
+
+from . import modules
 
 SUBMITTED = "submitted"  # research.models.RecordStatus.SUBMITTED; core may not import research
 
@@ -111,6 +113,13 @@ class IsActiveMember(permissions.BasePermission):
             raise PermissionDenied(detail="请先修改初始密码", code="password_change_required")
         if not user.group_id:
             raise PermissionDenied(detail="账号未分配课题组，请联系管理员", code="no_group")
+        request.modules = modules.for_user(user)
+        app = view.__module__.split(".", 1)[0]
+        key = getattr(view, "module_key", modules.APP_KEYS.get(app, app))
+        if key and key not in request.modules:
+            if key in modules.AI:
+                raise NotFound(code="module_disabled")
+            raise PermissionDenied("此功能已关闭", code="module_disabled")
         return True
 
 

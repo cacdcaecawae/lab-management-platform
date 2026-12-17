@@ -1,16 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
+import { createPinia } from 'pinia'
+import { computed } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import type { Me } from '@/api/types'
 import EquipmentFormDialog from './EquipmentFormDialog.vue'
+import { moduleClosed } from '@/composables/useUnsavedGuard'
 import type { Equipment } from '@/api/types'
 import { ApiError } from '@/api/client'
 
 const api = vi.hoisted(() => ({ update: vi.fn(), create: vi.fn() }))
 vi.mock('../api', () => ({ equipmentApi: { update: api.update, create: api.create } }))
-vi.mock('@/modules/members/api', () => ({ membersApi: { list: () => Promise.resolve({ results: [] }) } }))
+vi.mock('@/modules/members/api', () => ({ membersApi: { options: () => Promise.resolve({ results: [] }) } }))
 vi.mock('@/modules/procurement/api', () => ({ purchasesApi: { list: () => Promise.resolve({ results: [] }) } }))
 
-const global = { plugins: [ElementPlus] }
+const global = { plugins: [ElementPlus, createPinia()] }
 
 describe('EquipmentFormDialog', () => {
   // The custodian has left the group: not in the active-member options, still shown on the device.
@@ -31,6 +37,58 @@ describe('EquipmentFormDialog', () => {
     const save = () => wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
     return { wrapper, field, save }
   }
+
+  it('keeps the arrived purchase preset when dropping the hidden link is cancelled', async () => {
+    const pinia = createPinia()
+    const auth = useAuthStore(pinia)
+    auth.user = { id: 1, modules: ['equipment', 'procurement'] } as Me
+    const initial = { name: '仪器', purchase: { id: 4, code: 'PR-4' } }
+    const wrapper = mount(EquipmentFormDialog, { props: { modelValue: true, initial }, global: { plugins: [ElementPlus, pinia] } })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    try {
+      await flushPromises()
+      auth.user!.modules = ['equipment']
+      await flushPromises()
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(confirm.mock.calls[0][0]).toContain('采购申请功能已关闭')
+      expect(api.create).not.toHaveBeenCalled()
+      auth.user!.modules = ['equipment', 'procurement']
+      await flushPromises()
+      expect(wrapper.text()).toContain('PR-4')
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
+
+  it('offers to stay with a dirty device after closure and blocks saving', async () => {
+    const pinia = createPinia()
+    const auth = useAuthStore(pinia)
+    auth.user = { id: 1, modules: ['equipment'] } as Me
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/device', component: EquipmentFormDialog, props: { modelValue: true, equipment: device } },
+      { path: '/', component: { template: '<div />' } },
+    ] })
+    await router.push('/device')
+    const wrapper = mount(RouterView, { global: {
+      plugins: [ElementPlus, pinia, router], provide: { [moduleClosed]: computed(() => !auth.showModule('equipment')) },
+    } })
+    const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    try {
+      await flushPromises()
+      const input = wrapper.findAll('input').find(i => i.element.value === 'A305')!
+      await input.setValue('B210')
+      auth.user!.modules = []
+      await router.replace('/')
+      await flushPromises()
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(router.currentRoute.value.path).toBe('/device')
+      expect(input.element.value).toBe('B210')
+      expect(wrapper.findAll('button').find(b => b.text() === '保存')!.attributes('disabled')).toBeDefined()
+      confirm.mockResolvedValue('confirm' as never)
+      await router.replace('/')
+      expect(confirm).toHaveBeenCalledTimes(2)
+      expect(router.currentRoute.value.path).toBe('/')
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
 
   it('sends only the changed fields: no status, no custodian (F1)', async () => {
     const { field, save } = await openEdit()

@@ -9,11 +9,16 @@ import { purchasesApi } from '@/modules/procurement/api'
 import type { Equipment, EquipmentStatus, EquipmentWrite, PurchaseRef, UserBrief } from '@/api/types'
 import { EQUIPMENT_STATUSES, STATUS, mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import { suggest } from '@/api/suggestions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { useAuthStore } from '@/stores/auth'
 import FormDialog from '@/components/FormDialog.vue'
 
 const visible = defineModel<boolean>({ required: true })
+const auth = useAuthStore()
+const enabled = computed(() => auth.showModule('equipment'))
 // initial: a new device from an arrived purchase request (its 登记为设备 button): the name and the request preset
 const props = defineProps<{ equipment?: Equipment | null; initial?: { name: string; purchase: PurchaseRef } }>()
 // stale: the status changed since the form opened; the dialog closed and the page should reload.
@@ -27,6 +32,7 @@ const form = reactive<EquipmentWrite>({ ...blank })
 // What the form showed when it opened. An edit sends only the fields that differ, so an untouched status
 // cannot overwrite a "needs_check" set by an abnormal report while the dialog was open (F1).
 let opened: EquipmentWrite = { ...blank }
+const { markSaved } = useUnsavedGuard(form, () => visible.value)
 const errors = useFieldErrors(Object.keys(blank))
 const saving = ref(false)
 const members = ref<UserBrief[]>([])
@@ -46,11 +52,12 @@ watch(visible, async (v) => {
     calibration_due: e.calibration_due, notes: e.notes, purchase_id: e.purchase?.id ?? null,
   }, !e && props.initial && { name: props.initial.name, purchase_id: props.initial.purchase.id })
   opened = { ...form }
+  markSaved()
   errors.clear()
-  arrived.search()
+  if (auth.showModule('purchases')) arrived.search()
   if (optionsLoaded) return
   try {
-    members.value = await loadOptions(membersApi.list({ is_active: true, page_size: 100 }))
+    members.value = await loadOptions(membersApi.options({ is_active: true, page_size: 100 }))
     optionsLoaded = true
   } catch (e) {
     showError(e)
@@ -61,6 +68,7 @@ watch(visible, async (v) => {
 const value = (k: keyof EquipmentWrite) => form[k] ?? null
 
 async function save() {
+  if (!enabled.value || saving.value) return
   const e = props.equipment
   const keys = (Object.keys(blank) as (keyof EquipmentWrite)[]).filter((k) => !e || value(k) !== (opened[k] ?? null))
   if (!keys.length) {
@@ -70,6 +78,15 @@ async function save() {
   const body = Object.fromEntries(keys.map((k) => [k, value(k)])) as Partial<EquipmentWrite>
   saving.value = true
   try {
+    if (!auth.showModule('purchases')) {
+      if ('purchase_id' in body && (e || body.purchase_id) && !await confirmSkippedLinks('采购申请', '保存')) return
+      delete body.purchase_id
+      if (!Object.keys(body).length) {
+        visible.value = false
+        return
+      }
+    }
+    if (!visible.value || !enabled.value) return
     const saved = e
       ? // A status change says which status it was decided on, so the server refuses it if that moved (R1).
         await equipmentApi.update(e.id, keys.includes('status') ? { ...body, status_seen: opened.status } : body)
@@ -89,7 +106,9 @@ async function save() {
 </script>
 
 <template>
-  <FormDialog v-model="visible" :title="equipment ? '编辑设备' : '新建设备'" :loading="saving" @submit="save">
+  <FormDialog v-model="visible" :title="equipment ? '编辑设备' : '新建设备'" :loading="saving"
+    :disabled="!enabled" @submit="save">
+    <el-alert v-if="!enabled" type="warning" :closable="false" title="设备功能已关闭，请复制需要保留的内容，或等重新开放后再保存。" />
     <div class="form-grid">
       <el-form-item label="设备编号" :error="errors.fe('code')" required>
         <el-input v-model="form.code" placeholder="如 UT-001" />
@@ -101,10 +120,10 @@ async function save() {
         <el-input v-model="form.model" />
       </el-form-item>
       <el-form-item label="类别" :error="errors.fe('category')">
-        <el-autocomplete v-model="form.category" :fetch-suggestions="suggest('equipment.category')" placeholder="如 探伤仪、探头" />
+        <el-autocomplete v-model="form.category" :fetch-suggestions="enabled ? suggest('equipment.category') : []" placeholder="如 探伤仪、探头" />
       </el-form-item>
       <el-form-item label="存放位置" :error="errors.fe('location')">
-        <el-autocomplete v-model="form.location" :fetch-suggestions="suggest('equipment.location')" />
+        <el-autocomplete v-model="form.location" :fetch-suggestions="enabled ? suggest('equipment.location') : []" />
       </el-form-item>
       <el-form-item label="保管人" :error="errors.fe('custodian_id')">
         <el-select v-model="form.custodian_id" filterable clearable placeholder="选择保管人">
@@ -117,7 +136,7 @@ async function save() {
       <el-form-item label="下次校准日期" :error="errors.fe('calibration_due')">
         <el-date-picker v-model="form.calibration_due" type="date" value-format="YYYY-MM-DD" />
       </el-form-item>
-      <el-form-item label="采购申请（已到货）" :error="errors.fe('purchase_id')" class="span-all">
+      <el-form-item v-if="auth.showModule('purchases')" label="采购申请（已到货）" :error="errors.fe('purchase_id')" class="span-all">
         <el-select v-model="form.purchase_id" filterable remote :remote-method="arrived.search" :loading="arrived.loading.value" clearable placeholder="可不选，可搜编号、用途">
           <el-option v-for="p in purchaseOptions" :key="p.id" :label="p.purpose ? `${p.code} ${p.purpose}` : p.code" :value="p.id" />
         </el-select>

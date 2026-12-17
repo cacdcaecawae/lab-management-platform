@@ -14,20 +14,21 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core import modules
 from core.exceptions import Conflict
 from core.files import FileTooLarge
 
 from . import magpie
 from .models import CodexGrant, Handoff
-from .views import PerGroup, digest, require_secure
+from .views import PerGroup, digest, lock_for_ticket, require_secure
 
 ONLINE = timedelta(seconds=10)
 OFFLINE = timedelta(seconds=60)
 
 
-def eligible(user):
-    return (user.codex_enabled and str(user.group_id) in settings.PHASE_CODEX_HANDOFF_GROUPS
-            and magpie.configured() and user.is_active and not user.pending and not user.must_change_password)
+def eligible(user, enabled):
+    return ("handoff" in enabled and magpie.configured() and user.is_active
+            and not user.pending and not user.must_change_password)
 
 
 def devices(now):
@@ -48,11 +49,12 @@ def packet(data, key, limit):
 
 
 class Owner(PerGroup):
+    module_key = "handoff"
     parser_classes = [JSONParser]
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not eligible(request.user):
+        if not eligible(request.user, request.modules):
             raise NotFound()
 
 
@@ -78,6 +80,7 @@ class Devices(Owner):
         label = request.data.get("label") if isinstance(request.data, dict) else None
         if not isinstance(label, str) or not 1 <= len(label.strip()) <= 32 or not label.isprintable():
             raise ValidationError("请填写 1 至 32 字的设备名称")
+        lock_for_ticket(request, "handoff")
         grant = get_object_or_404(CodexGrant.objects.select_for_update(), member=request.user,
                                   group=request.user.group, monthly_tokens__gt=0, sync_pending=False,
                                   digest__isnull=False, issued_at__isnull=False, unconfirmed_tokens__isnull=True,
@@ -130,7 +133,7 @@ class Connector(APIView):
             pk=pk, credential=digest(match[1]),
         ).first()
         now = timezone.now()
-        if not row or not eligible(row.grant.member) or row.expires_at <= now:
+        if not row or row.expires_at <= now or not eligible(row.grant.member, modules.for_user(row.grant.member)):
             raise PermissionDenied()
         data = request.data
         if not isinstance(data, dict):

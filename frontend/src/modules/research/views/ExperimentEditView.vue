@@ -8,7 +8,8 @@ import { equipmentApi } from '@/modules/equipment/api'
 import { specimensApi } from '@/modules/specimens/api'
 import { projectsApi } from '@/modules/projects/api'
 import { experimentsApi } from '@/modules/research/api'
-import { confirmFailedUploads } from '@/modules/research/uploads'
+import { confirmFailedUploads, confirmSavedProject } from '@/modules/research/confirm'
+import { confirmSkippedLinks } from '@/utils/confirmLinks'
 import type { DatasetReferences, EquipmentBrief, Experiment, ExperimentWrite, ProjectBrief, SpecimenBrief } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
@@ -67,12 +68,15 @@ const errors = useFieldErrors(Object.keys(form))
 
 // No record yet only means "new" on the -new route; a failed load must not turn into a create form.
 const isNew = computed(() => !route.params.id)
-const isOwner = computed(() => !auth.focused && (record.value ? record.value.owner.id === auth.user?.id : isNew.value))
-const editable = computed(() => isOwner.value && (!record.value || record.value.status === 'draft'))
+const mine = computed(() => record.value ? record.value.owner.id === auth.user?.id : isNew.value)
+const isOwner = computed(() => !auth.focused && mine.value)
+const myDraft = computed(() => mine.value && (!record.value || record.value.status === 'draft'))
+const editable = computed(() => !auth.focused && myDraft.value)
 const canDelete = computed(() => !!record.value && editable.value)
 // Ask before leaving with unsaved changes (fill() takes the snapshot).
 // a parameter value without a name is not in form.params yet
-const { markSaved } = useUnsavedGuard(form, () => editable.value, () => paramsEditor.value?.validate() === false)
+// Switching to a compact menu must not skip the leave prompt for an open draft.
+const { markSaved } = useUnsavedGuard(form, () => myDraft.value, () => paramsEditor.value?.validate() === false)
 const canReturn = computed(() => !auth.focused && record.value?.status === 'submitted' && auth.isAdvisor)
 const readonlyHint = computed(() => {
   const r = record.value
@@ -81,12 +85,12 @@ const readonlyHint = computed(() => {
   return `${r.owner.name} 于 ${formatTime(r.submitted_at)} 提交，记录已锁定${isOwner.value ? '；如需修改，请联系导师退回。' : '。'}`
 })
 
-const projects = useOptions(() => projectsApi.list({ page_size: 100 }))
-const equipment = useOptions(() => equipmentApi.list({ page_size: 100 }))
+const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
+const equipment = useOptions(() => equipmentApi.list({ page_size: 100 }), () => auth.showModule('equipment'))
 const equipmentOptions = computed(() => mergeById<EquipmentBrief>(equipment.value, [record.value?.equipment_item, copiedFrom.value?.equipment_item]))
-const specimens = useRemoteOptions<SpecimenBrief>((search) => specimensApi.list({ search, page_size: 20 }))
+const specimens = useRemoteOptions<SpecimenBrief>((search) => specimensApi.list({ search, page_size: 20 }), () => auth.showModule('specimens'))
 const specimenOptions = computed(() =>
-  specimens.options([...form.specimen_item_ids, ...(record.value?.specimen_items ?? []), ...(copiedFrom.value?.specimen_items ?? [])]),
+  specimens.options([...(form.specimen_item_ids ?? []), ...(record.value?.specimen_items ?? []), ...(copiedFrom.value?.specimen_items ?? [])]),
 )
 const projectOptions = computed(() => mergeById<ProjectBrief>(projects.value, [record.value?.project, copiedFrom.value?.project]))
 
@@ -113,13 +117,13 @@ function prefillCopy(src: Experiment) {
   record.value = null
   copiedFrom.value = src
   Object.assign(form, {
-    project_id: src.project?.id ?? null,
+    project_id: auth.showModule('projects') ? src.project?.id ?? null : null,
     title: `${src.title}（复制）`,
     date: toDateStr(new Date()),
-    equipment_item_id: src.equipment_item?.id ?? null,
+    equipment_item_id: auth.showModule('equipment') ? src.equipment_item?.id ?? null : null,
     equipment: src.equipment,
     specimen: src.specimen,
-    specimen_item_ids: src.specimen_items.map((s) => s.id),
+    specimen_item_ids: auth.showModule('specimens') ? src.specimen_items.map((s) => s.id) : [],
     params: { ...src.params },
     steps: src.steps,
     anomalies: '',
@@ -132,8 +136,8 @@ function prefillFromQuery() {
   const q = route.query
   const id = (v: unknown) => (typeof v === 'string' && Number(v) > 0 ? Number(v) : null)
   Object.assign(form, blank(), {
-    project_id: id(q.project),
-    equipment_item_id: id(q.equipment),
+    project_id: auth.showModule('projects') ? id(q.project) : null,
+    equipment_item_id: auth.showModule('equipment') ? id(q.equipment) : null,
     date: typeof q.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.date) ? q.date : toDateStr(new Date()),
   })
   markSaved()
@@ -177,7 +181,28 @@ const save = singleFlight(async (): Promise<Experiment | null> => {
   saving.value = true
   try {
     const source = router.currentRoute?.value
-    const r = record.value ? await experimentsApi.update(record.value.id, form) : await experimentsApi.create(form)
+    const body = { ...form }
+    if (!auth.showModule('projects')) {
+      const project = record.value?.project
+      if ((body.project_id ?? null) !== (project?.id ?? null) && !await confirmSavedProject(project)) return null
+      delete body.project_id
+    }
+    const skipped = []
+    if (!auth.showModule('equipment')) {
+      if ((body.equipment_item_id ?? null) !== (record.value?.equipment_item?.id ?? null)) skipped.push('设备')
+      delete body.equipment_item_id
+    }
+    if (!auth.showModule('specimens')) {
+      const saved = record.value?.specimen_items.map(s => s.id) ?? []
+      const selected = body.specimen_item_ids ?? []
+      if (saved.length !== selected.length || selected.some(id => !saved.includes(id))) skipped.push('试件')
+      delete body.specimen_item_ids
+    }
+    if (skipped.length && !await confirmSkippedLinks(skipped.join('和'), '保存')) return null
+    if (!auth.showModule('experiments')) return null
+    const r = record.value
+      ? await experimentsApi.update(record.value.id, body, record.value.project?.id ?? null)
+      : await experimentsApi.create(body)
     errors.clear()
     // Replace right away so a second click updates this draft instead of creating another one.
     if (!record.value && source) void replaceSavedEditor(router, source, { name: 'experiment-edit', params: { id: r.id } })
@@ -205,7 +230,7 @@ async function submit() {
     const r = await save()
     if (!r) return
     saving.value = true
-    fill(await experimentsApi.submit(r.id))
+    fill(await experimentsApi.submit(r.id, r.project?.id ?? null))
     ElMessage.success('已提交，记录已锁定')
   } catch (e) {
     errors.handle(e)
@@ -358,7 +383,10 @@ else prefillFromQuery()
       <template v-if="record || isNew">
         <el-form class="form-page" :disabled="!editable || saving" label-position="top">
           <div class="form-grid">
-            <el-form-item class="span-2" label="项目" :error="errors.fe('project_id')">
+            <el-form-item v-if="!auth.showModule('projects') && record?.project" class="span-2" label="所属项目">
+              {{ record.project.name }}（提交后项目成员可见）
+            </el-form-item>
+            <el-form-item v-if="auth.showModule('projects')" class="span-2" label="项目" :error="errors.fe('project_id')">
               <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
                 <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
@@ -369,7 +397,7 @@ else prefillFromQuery()
             <el-form-item label="实验日期" :error="errors.fe('date')" required>
               <el-date-picker v-model="form.date" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
-            <el-form-item label="台账设备" :error="errors.fe('equipment_item_id')">
+            <el-form-item v-if="auth.showModule('equipment')" label="台账设备" :error="errors.fe('equipment_item_id')">
               <el-select v-model="form.equipment_item_id" filterable clearable :value-on-clear="null" placeholder="从设备台账选择">
                 <el-option v-for="e in equipmentOptions" :key="e.id" :label="`${e.code} ${e.name}`" :value="e.id" />
               </el-select>
@@ -377,7 +405,7 @@ else prefillFromQuery()
             <el-form-item class="span-2" label="设备说明" :error="errors.fe('equipment')">
               <el-input v-model="form.equipment" placeholder="台账外的设备、探头；外部导入或仿真数据可不填" />
             </el-form-item>
-            <el-form-item class="span-2" label="台账试件" :error="errors.fe('specimen_item_ids')">
+            <el-form-item v-if="auth.showModule('specimens')" class="span-2" label="台账试件" :error="errors.fe('specimen_item_ids')">
               <el-select v-model="form.specimen_item_ids" multiple filterable remote :remote-method="specimens.search" :loading="specimens.loading.value" placeholder="从试样与标准件中选择，可搜编号、名称">
                 <el-option v-for="s in specimenOptions" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
               </el-select>

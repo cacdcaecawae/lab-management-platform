@@ -9,7 +9,7 @@ const preparePhotoMock = vi.hoisted(() => vi.fn<(file: File) => Promise<File>>()
 vi.mock('../api', () => ({ specimensApi: api }))
 vi.mock('@/utils/image', () => ({ preparePhoto: preparePhotoMock }))
 vi.mock('@/modules/projects/api', () => ({ projectsApi: { list: () => Promise.resolve({ results: [] }) } }))
-vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ user: { id: 1 }, isManager: true, isSupervisor: true }) }))
+vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({ showModule: () => true, user: { id: 1 }, isManager: true, isSupervisor: true }) }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ params: { id: '3' } }), useRouter: () => ({ push: vi.fn() }) }))
 
 const makeLoan = (id: number): SpecimenLoan => ({

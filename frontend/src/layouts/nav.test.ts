@@ -51,16 +51,16 @@ it("gives ops 系统管理's pages as the sidebar itself, and a superuser with a
   const ops = await setup('ops', null)
   expect(ops.router.currentRoute.value.path).toBe('/') // nothing else here; the real guard sends ops to /system
   expect(ops.nav.modules.value.map((m) => [m.label, m.pages.length])).toEqual([
-    ['存储与备份', 1], ['账号', 1], ['课题组', 1], ['邮件', 1], ['版本', 1], ['登录记录', 1],
+    ['存储与备份', 1], ['账号', 1], ['课题组', 1], ['功能管理', 1], ['邮件', 1], ['版本', 1], ['登录记录', 1],
   ])
-  expect(new Set(ops.nav.modules.value.map((m) => m.icon)).size).toBe(6) // each its own icon
+  expect(new Set(ops.nav.modules.value.map((m) => m.icon)).size).toBe(7) // each its own icon
   await ops.router.push('/system')
   expect(ops.router.currentRoute.value.name).toBe('system-storage')
   expect(ops.nav.current.value?.key).toBe('system-storage')
 
   const both = await setup('ops')
   const system = both.nav.modules.value.find((m) => m.key === 'system')!
-  expect(system.pages.map((p) => p.label)).toEqual(['存储与备份', '账号', '课题组', '邮件', '版本', '登录记录'])
+  expect(system.pages.map((p) => p.label)).toEqual(['存储与备份', '账号', '课题组', '功能管理', '邮件', '版本', '登录记录'])
   expect(both.nav.modules.value.some((m) => m.key === 'lab')).toBe(true)
 })
 

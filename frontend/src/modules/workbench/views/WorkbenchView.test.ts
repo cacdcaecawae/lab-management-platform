@@ -47,8 +47,26 @@ async function setup(path: string, data = base) {
     url === '/api/dashboard/' ? data : { results: [], count: 0, next: null, previous: null },
   ), { status: 200 })))
   vi.stubGlobal('fetch', fetch)
-  return { fetch, router, global: { plugins: [ElementPlus, createPinia(), router] } }
+  const pinia = createPinia()
+  return { fetch, router, pinia, global: { plugins: [ElementPlus, pinia, router] } }
 }
+
+it('clears loaded tiles and stops loading when no module is open', async () => {
+  const { global, fetch, pinia } = await setup('/')
+  const auth = useAuthStore(pinia)
+  auth.user = { id: 2, role: 'student', modules: ['workbench', 'specimens'] } as Me
+  const wrapper = mount(WorkbenchView, { global })
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('试件甲')
+    auth.user.modules = []
+    await flushPromises()
+    expect(wrapper.text()).toContain('暂未开放功能')
+    expect(wrapper.text()).not.toContain('试件甲')
+    expect(wrapper.find('.el-loading-mask').exists()).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  } finally { wrapper.unmount() }
+})
 
 it('marks the previous day overdue in Shanghai, including a task just past midnight', async () => {
   vi.useFakeTimers({ toFake: ['Date'] })

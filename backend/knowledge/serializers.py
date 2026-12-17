@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
+from core.serializers import LinkedModelSerializer
 from equipment.serializers import EquipmentBriefSerializer, GroupEquipmentField
 
 from .models import Doc, DocVersion
@@ -20,7 +21,8 @@ class DocVersionSerializer(serializers.ModelSerializer):
         return f"/api/docs/{version.doc_id}/versions/{version.number}/file/"
 
 
-class DocSerializer(serializers.ModelSerializer):
+class DocSerializer(LinkedModelSerializer):
+    linked_modules = {"equipment_id": "equipment"}
     author = UserBriefSerializer(read_only=True)
     equipment = EquipmentBriefSerializer(read_only=True)
     equipment_id = GroupEquipmentField(source="equipment", write_only=True, required=False, allow_null=True)

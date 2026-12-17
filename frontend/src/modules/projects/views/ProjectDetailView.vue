@@ -6,6 +6,7 @@ import { Edit } from '@element-plus/icons-vue'
 import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectFile, ProjectLog } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { formatTime, toDateStr } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
@@ -26,9 +27,10 @@ const project = ref<Project | null>(null)
 const loadError = ref('') // replaces the page; 404 reads 记录不存在或无权查看
 const editing = ref(false)
 // ?tab= (the workbench links to 任务) is followed while the page stays open, and kept in the address.
-const tabOf = (tab: unknown) => (tab === 'tasks' || tab === 'milestones' || tab === 'assets' ? tab : 'progress')
+const assets = computed(() => ['experiments', 'bookings', 'specimens', 'consumables'].filter(name => auth.showModule(name)))
+const tabOf = (tab: unknown) => (tab === 'tasks' || tab === 'milestones' || (tab === 'assets' && assets.value.length) ? tab : 'progress')
 const boardTab = ref(tabOf(route.query.tab))
-watch(() => route.query.tab, (tab) => (boardTab.value = tabOf(tab)))
+watch(() => tabOf(route.query.tab), tab => (boardTab.value = tab))
 watch(boardTab, (tab) => {
   if (tab !== tabOf(route.query.tab)) void router.replace({ query: { ...route.query, tab: tab === 'progress' ? undefined : tab } })
 })
@@ -68,10 +70,12 @@ function more() {
 }
 
 const logForm = reactive({ date: toDateStr(new Date()), content: '' })
+useUnsavedGuard({}, () => canLog.value, () => !!logForm.content.trim())
 const logErrors = useFieldErrors(['date', 'content'])
 const addingLog = ref(false)
 
 async function addLog() {
+  if (!auth.showModule('projects')) return
   addingLog.value = true
   try {
     await projectsApi.addLog(id, logForm)
@@ -183,9 +187,9 @@ loadFiles()
         <el-tab-pane label="进展" name="progress" />
         <el-tab-pane label="任务" name="tasks" />
         <el-tab-pane label="里程碑" name="milestones" />
-        <el-tab-pane label="资产" name="assets" />
+        <el-tab-pane v-if="assets.length" label="资产" name="assets" />
       </el-tabs>
-      <ProjectAssets v-if="boardTab === 'assets'" :project-id="project.id" />
+      <ProjectAssets v-if="boardTab === 'assets'" :key="assets.join()" :project-id="project.id" :enabled="assets" />
       <ProjectBoard v-else :project="project" :session-user-id="auth.user?.id" :can-manage="canEdit" :tab="boardTab" />
       <template v-if="boardTab === 'progress'">
         <el-form v-if="canLog" label-position="top" class="log-form form-page" @submit.prevent="addLog">
@@ -196,7 +200,8 @@ loadFiles()
             <el-input v-model="logForm.content" type="textarea" :autosize="{ minRows: 2 }" />
           </el-form-item>
           <el-alert v-for="msg in logErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
-          <el-button type="primary" :loading="addingLog" native-type="submit">添加进展</el-button>
+          <el-button type="primary" :loading="addingLog" :disabled="!auth.showModule('projects')" native-type="submit">添加进展</el-button>
+          <span v-if="!auth.showModule('projects')" class="muted">项目功能已关闭，请复制需要保留的内容。</span>
         </el-form>
         <el-empty v-if="!logs.length" description="暂无进展" />
         <el-timeline>

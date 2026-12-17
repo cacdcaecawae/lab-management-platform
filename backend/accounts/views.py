@@ -7,12 +7,13 @@ from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, Throttled, ValidationError
+from rest_framework.generics import ListAPIView
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from core import mail
+from core import mail, modules
 from core.exceptions import Conflict, MailFailed
 from core.files import checked_upload, delete_name_on_commit, download
 from core.notifications import notify
@@ -21,9 +22,26 @@ from . import email_codes
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
-from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, PasswordChangeSerializer
+from .serializers import EmailCodeSerializer, LoginSerializer, MeSerializer, MemberOptionSerializer, PasswordChangeSerializer
 
 PENDING_LIMIT = 30  # per group: a leaked link cannot bury the managers in applications
+
+
+class MemberOptions(ListAPIView):
+    """Name selectors in enabled forms never need the member directory's contact details."""
+    module_key = None
+    serializer_class = MemberOptionSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        enabled = self.request.modules
+        if not (enabled & {"members", "projects", "meetings", "equipment", "specimens", "achievements"}
+                or user.is_advisor and enabled & {"reports", "research"}
+                or user.is_supervisor and "inventory" in enabled
+                or (user.is_manager or user.is_approver) and "procurement" in enabled):
+            raise PermissionDenied("此功能已关闭", code="module_disabled")
+        rows = User.objects.filter(group_id=user.group_id, pending=False).only("id", "name").order_by("id")
+        return rows.filter(is_active=True) if self.request.query_params.get("is_active") == "true" else rows
 
 
 @method_decorator(ensure_csrf_cookie, name="dispatch")
@@ -95,6 +113,17 @@ class EmailCodeRateThrottle(RegisterRateThrottle):
         return "throttle_email_code_" + hashlib.sha256((source_address(request) or "").encode()).hexdigest()
 
 
+def registration_open():
+    selected = modules.selection()
+    return selected is None or "members" in selected
+
+
+def registration_code(data):
+    if not registration_open():
+        raise PermissionDenied("自助注册已暂停，请稍后再试", code="module_disabled")
+    return data.get("code") if isinstance(data, dict) else None
+
+
 @method_decorator(csrf_protect, name="dispatch")
 class RegisterEmailCodeView(APIView):
     """While mail is on, an application needs the code mailed to its address (RegisterView). Only with a group's link:
@@ -104,7 +133,7 @@ class RegisterEmailCodeView(APIView):
     throttle_classes = [EmailCodeRateThrottle]
 
     def post(self, request):
-        code = request.data.get("code") if isinstance(request.data, dict) else None
+        code = registration_code(request.data)
         group = ResearchGroup.objects.filter(signup_code=code).first() if isinstance(code, str) and code else None
         if group is None:
             raise ValidationError({"code": "注册链接已失效，请向课题组管理员要新的链接"})
@@ -141,11 +170,13 @@ class RegisterView(APIView):
 
     def get(self, request):
         """What the registration page needs before its form: whether the address is checked with a mailed code."""
+        if not registration_open():
+            return Response({"verify_email": False, "open": False})
         return Response({"verify_email": mail.enabled()})
 
     def post(self, request):
         body = request.data if isinstance(request.data, dict) else {}
-        code = body.get("code")
+        code = registration_code(body)
         verify = mail.enabled()
         # Before the transaction: a wrong guess stays counted when the application is refused below. Only with the
         # group's link: without one nobody can use up the guesses of a code somebody else is waiting for.

@@ -12,7 +12,16 @@ import type {
   SystemGroupWrite,
 } from '@/api/types'
 
+export type ModuleSelection = { revision: number; enabled: string[] | null }
+export type ModulePanel = ModuleSelection & {
+  compact_default: boolean
+  defaults: string[]
+  modules: { key: string; label: string; configured: boolean }[]
+}
+
 export const systemApi = {
+  modules: () => api.get<ModulePanel>('/api/system/modules/'),
+  saveModules: (body: ModuleSelection) => api.put<ModulePanel>('/api/system/modules/', body),
   ...opsStatusApi, // storage, version: the sidebar asks for them too
   mail: () => api.get<MailSettings>('/api/system/mail/'),
   saveMail: (body: MailSettingsWrite) => api.put<MailSettings>('/api/system/mail/', body),

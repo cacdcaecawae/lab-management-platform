@@ -9,18 +9,13 @@ from django.conf import settings
 from rest_framework.exceptions import APIException
 
 from core.exceptions import Conflict
+from core.modules import codex_configured as configured
 
 
 class Unavailable(APIException):
     status_code = 503
     default_detail = "无法确认网关状态，请稍后刷新或联系运维"
     default_code = "codex_gateway_unavailable"
-
-
-def configured():
-    return bool(settings.PHASE_CODEX_GATEWAY and settings.PHASE_CODEX_ADMIN_KEY and settings.PHASE_CODEX_MODELS
-                and all(re.fullmatch(r"[\w.-]+/[\w.-]+", m) for m in settings.PHASE_CODEX_MODELS)
-                and not settings.PHASE_CODEX_POOL.startswith(("!", "@")))
 
 
 def policy():

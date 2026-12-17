@@ -12,12 +12,19 @@ const form = reactive({ username: '', name: '', email: '', email_code: '', passw
 const errors = ref<string[]>([])
 const loading = ref(false)
 const done = ref(false)
+const paused = ref(false)
 // The address and its code show what is wrong under the field (the applicant is there, on a phone with the keyboard
 // up, when asking for the code); everything else stays in the list above the button. `field`: where an error that
 // names no field belongs.
 const FIELDS = ['email', 'email_code']
 const under = ref<Record<string, string>>({})
 function report(e: unknown, offline: string, field = '') {
+  if (e instanceof ApiError && e.body.code === 'module_disabled') {
+    paused.value = true
+    form.password = form.confirm = form.email_code = ''
+    clearInterval(timer)
+    return
+  }
   const said = e instanceof ApiError ? (e.body.errors ?? { [field]: e.message }) : { [field]: offline }
   const texts = Object.entries(said).map(([key, text]) => [key, [text].flat().join('；')] as const)
   under.value = Object.fromEntries(texts.filter(([key]) => FIELDS.includes(key)))
@@ -33,7 +40,9 @@ let timer = 0
 onMounted(async () => {
   if (!code) return
   try {
-    verify.value = (await authApi.registration()).verify_email
+    const status = await authApi.registration()
+    if (status.open === false) paused.value = true
+    verify.value = status.verify_email
   } catch {
     // the submit will tell
   }
@@ -98,6 +107,10 @@ async function submit() {
       <h2>学生注册</h2>
       <template v-if="done">
         <p class="auth-sub">已提交，等待课题组管理员审核。审核通过后，用学号和刚才设的密码登录。</p>
+        <router-link :to="{ name: 'login' }">返回登录</router-link>
+      </template>
+      <template v-else-if="paused">
+        <p class="auth-sub">自助注册已暂停，请联系课题组管理员。</p>
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <template v-else-if="!code">

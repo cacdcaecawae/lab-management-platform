@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { bookingsApi, equipmentApi } from '../api'
 import { docsApi } from '@/modules/knowledge/api'
@@ -39,13 +39,16 @@ async function load() {
     (page) => (toReport.value = page.results[0] ?? null),
     () => undefined, // only a shortcut: the bookings page still has it
   )
+}
+watch(() => equipment.value && auth.showModule('knowledge'), async enabled => {
+  if (!enabled) return
   try {
     // the device's SDKs, manuals, procedures... from the knowledge base (shortcut: the latest 20)
     docs.value = (await docsApi.list({ equipment: id })).results
   } catch (e) {
     showError(e) // the device is still shown, without its 资料
   }
-}
+})
 
 load()
 </script>
@@ -98,7 +101,7 @@ load()
         </el-descriptions-item>
         <el-descriptions-item label="采购申请" :span="2">
           <!-- the request is private to its applicant and supervisors: others see the code only -->
-          <RouterLink v-if="equipment.purchase && auth.isFinance" class="code" :to="{ name: 'purchase-detail', params: { id: equipment.purchase.id } }">
+          <RouterLink v-if="equipment.purchase && auth.isFinance && auth.showModule('purchases')" class="code" :to="{ name: 'purchase-detail', params: { id: equipment.purchase.id } }">
             {{ equipment.purchase.code }}
           </RouterLink>
           <span v-else class="code">{{ equipment.purchase?.code }}</span>
@@ -107,7 +110,7 @@ load()
       </el-descriptions>
     </el-card>
 
-    <el-card class="card">
+    <el-card v-if="auth.showModule('knowledge')" class="card">
       <template #header>
         <div class="actions">
           <span>资料</span>

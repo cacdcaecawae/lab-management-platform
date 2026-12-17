@@ -14,7 +14,7 @@ import FormDialog from '@/components/FormDialog.vue'
 const filters = reactive({ search: '', active: '' as 1 | '', owner: '' as number | '' })
 const keyword = useLiveSearch(filters)
 const { items, count, page, pageSize, loading, load } = usePagedList(fundsApi.list, filters)
-const members = useOptions(() => membersApi.list({ is_active: true, page_size: 100 }))
+const members = useOptions(() => membersApi.options({ is_active: true, page_size: 100 }))
 
 const blank: FundWrite = { code: '', name: '', owner_id: null, active: true, notes: '' }
 const form = reactive<FundWrite>({ ...blank })

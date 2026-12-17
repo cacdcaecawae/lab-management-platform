@@ -211,7 +211,7 @@ const withdraw = () =>
 const markPurchased = () =>
   confirmThen('确认已经下单采购？', '标记已采购', () => purchasesApi.markPurchased(record.value!.id), '已标记为已采购')
 const markArrived = () =>
-  confirmThen('确认货已到？之后可在新建设备、耗材入库时关联这张申请。', '标记已到货', () => purchasesApi.markArrived(record.value!.id), '已标记为已到货')
+  confirmThen('确认货已到？', '标记已到货', () => purchasesApi.markArrived(record.value!.id), '已标记为已到货')
 const remove = () =>
   confirmThen('删除这份草稿？', '删除', async () => {
     await purchasesApi.remove(record.value!.id)
@@ -283,9 +283,9 @@ if (route.params.id) load(Number(route.params.id))
             <el-button v-if="canMark && status === 'approved'" type="primary" :loading="busy" @click="markPurchased">标记已采购</el-button>
             <el-button v-if="canMark && status === 'purchased'" type="primary" :loading="busy" @click="markArrived">标记已到货</el-button>
             <template v-if="status === 'arrived'">
-              <el-button v-if="auth.isManager" @click="router.push({ name: 'consumables', query: { purchase: record.id, code: record.code } })">入库到耗材</el-button>
+              <el-button v-if="auth.isManager && auth.showModule('consumables')" @click="router.push({ name: 'consumables', query: { purchase: record.id, code: record.code } })">入库到耗材</el-button>
               <el-button
-                v-if="auth.isManager"
+                v-if="auth.isManager && auth.showModule('equipment')"
                 @click="router.push({ name: 'equipment', query: { new: '1', purchase: record.id, code: record.code, name: record.items[0]?.name ?? '' } })"
               >登记为设备</el-button>
               <el-button v-if="mine" type="primary" @click="router.push({ name: 'reimbursements', query: { purchase: record.id } })">发起报销</el-button>
@@ -406,7 +406,8 @@ if (route.params.id) load(Number(route.params.id))
     <el-card v-if="record && (record.linked_equipment.length || record.linked_stock.length)" header="到货登记" class="card">
       <ul class="linked">
         <li v-for="e in record.linked_equipment" :key="`e${e.id}`">
-          设备 <RouterLink :to="{ name: 'equipment-detail', params: { id: e.id } }"><span class="code">{{ e.code }}</span> {{ e.name }}</RouterLink>
+          设备 <RouterLink v-if="auth.showModule('equipment')" :to="{ name: 'equipment-detail', params: { id: e.id } }"><span class="code">{{ e.code }}</span> {{ e.name }}</RouterLink>
+          <span v-else>{{ e.code }} {{ e.name }}</span>
         </li>
         <li v-for="t in record.linked_stock" :key="`t${t.id}`">耗材入库 {{ t.consumable }} +{{ t.quantity }} · {{ formatTime(t.created_at) }}</li>
       </ul>

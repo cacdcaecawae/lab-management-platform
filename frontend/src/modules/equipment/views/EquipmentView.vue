@@ -36,10 +36,10 @@ watch(() => route.query, () => Object.assign(filters, routeFilters()))
 const keyword = useLiveSearch(filters)
 const categories = useSuggestions('equipment.category')
 const locations = useSuggestions('equipment.location')
-const members = useOptions(() => membersApi.list({ page_size: 100 }))
+const members = useOptions(() => membersApi.options({ page_size: 100 }))
 const { items, count, page, pageSize, loading, sort } = usePagedList(equipmentApi.list, filters)
 // ?new=1&purchase=&code=&name= : 登记为设备 on an arrived purchase request opens the form filled in
-const preset = ref(route.query.new === '1' && Number(route.query.purchase)
+const preset = ref(auth.showModule('purchases') && route.query.new === '1' && Number(route.query.purchase)
   ? { name: String(route.query.name ?? ''), purchase: { id: Number(route.query.purchase), code: String(route.query.code ?? '') } }
   : undefined)
 const creating = ref(!!preset.value)

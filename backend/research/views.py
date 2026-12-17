@@ -91,10 +91,27 @@ class RecordViewSet(viewsets.ModelViewSet):
             raise Conflict("已提交的记录不能修改或删除，请先由导师退回", code="invalid_state")
         return obj
 
+    def check_project(self, obj):
+        # The editor saves and submits in separate requests. Check the audience under both row locks.
+        data = self.request.data
+        if not isinstance(data, dict):
+            raise ValidationError({"non_field_errors": ["请提交记录对象"]})
+        if "project_id_seen" not in data:
+            if self.action == "submit" and "projects" not in self.request.modules:
+                raise Conflict("请刷新页面，核对记录的共享范围后再提交", code="stale_project")
+            return
+        seen = data["project_id_seen"]
+        if seen is not None and (type(seen) is not int or seen < 1):
+            raise ValidationError({"project_id_seen": ["请提供原项目编号或 null"]})
+        if seen != obj.project_id:
+            raise Conflict("项目已变化。请复制未保存的内容，刷新页面后重新核对共享范围", code="stale_project")
+
     def update(self, request, *args, **kwargs):
         # Locked so a concurrent submit cannot be overwritten back to draft by this save.
         with transaction.atomic():
-            serializer = self.get_serializer(self.lock_draft(), data=request.data, partial=True)
+            draft = self.lock_draft()
+            self.check_project(draft)
+            serializer = self.get_serializer(draft, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             record = serializer.save()
             if "project" in serializer.validated_data:  # a corrected project: the record's files go with it
@@ -118,6 +135,7 @@ class RecordViewSet(viewsets.ModelViewSet):
             obj = self.lock_object()
             if obj.status != RecordStatus.DRAFT:
                 raise Conflict("只有草稿可以提交", code="invalid_state")
+            self.check_project(obj)
             cited = obj.cited_datasets()
             # Before the checks: deleting a file locks its dataset as well, so a script or result the checks count is
             # still there when the versions are pinned.

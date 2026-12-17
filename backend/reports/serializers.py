@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from accounts.serializers import UserBriefSerializer
+from core.serializers import LinkedModelSerializer
 from datasets.models import Dataset
 from datasets.serializers import DatasetBriefSerializer, PageOfRecords
 from datasets.versions import add_pinned_versions, pinned_ids
@@ -58,7 +59,8 @@ class ReportFileSerializer(serializers.ModelSerializer):
         return f"/api/report-files/{report_file.id}/file/"
 
 
-class WeeklyReportSerializer(serializers.ModelSerializer):
+class WeeklyReportSerializer(LinkedModelSerializer):
+    linked_modules = {"experiment_ids": "research", "run_ids": "research", "dataset_ids": "research"}
     owner = UserBriefSerializer(read_only=True)
     experiments = ExperimentBriefSerializer(many=True, read_only=True)
     datasets = DatasetBriefSerializer(many=True, read_only=True)

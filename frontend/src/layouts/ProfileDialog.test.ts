@@ -42,7 +42,9 @@ function setup() {
 
 it('shows who you are and saves only your own contact details', async () => {
   const { calls, auth, wrapper } = setup()
+  auth.user!.modules = ['reports']
   await flushPromises()
+  expect(wrapper.getComponent({ name: 'ElAutocomplete' }).props('fetchSuggestions')).toEqual([])
   // the dialog sits under <body>, not in the drawer that hides itself
   expect(document.querySelector('.nav-drawer .el-dialog')).toBeNull()
   expect(document.querySelector('.el-dialog')).not.toBeNull()

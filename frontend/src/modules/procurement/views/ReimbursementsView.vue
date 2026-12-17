@@ -51,7 +51,7 @@ const dates = computed({
 
 // All funds for filtering (a stopped one still has records); the form offers active ones only.
 const funds = useOptions(() => fundsApi.list({ page_size: 100 }))
-const members = auth.isFinance ? useOptions(() => membersApi.list({ page_size: 100 })) : ref([])
+const members = auth.isFinance ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
 const invoiceSection = ref<HTMLElement>()
 function addInvoice(row: Reimbursement) {
   openDialog(row)
