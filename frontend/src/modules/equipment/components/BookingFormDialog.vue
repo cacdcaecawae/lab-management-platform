@@ -68,7 +68,7 @@ async function save() {
   saving.value = true
   try {
     const project_id = auth.showModule('projects') ? form.project_id : null
-    if (form.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (form.project_id && !project_id && !await confirmSkippedLinks('项目', '预约')) return
     if (!visible.value || !auth.showModule('equipment')) return
     const saved = await bookingsApi.create({
       equipment_id: form.equipment_id as number,

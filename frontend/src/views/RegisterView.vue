@@ -110,7 +110,7 @@ async function submit() {
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <template v-else-if="paused">
-        <p class="auth-sub">自助注册已暂停，请联系课题组管理员。</p>
+        <p class="auth-sub">自助注册已暂停</p>
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <template v-else-if="!code">

@@ -71,7 +71,7 @@ async function borrow() {
   saving.value = true
   try {
     const project_id = auth.showModule('projects') ? borrowForm.project_id : null
-    if (borrowForm.project_id && !project_id && !await confirmSkippedLinks('项目', '登记')) return
+    if (borrowForm.project_id && !project_id && !await confirmSkippedLinks('项目', '借用')) return
     if (!borrowing.value || !auth.showModule('specimens')) return
     await specimensApi.borrow(id, { ...borrowForm, project_id, due_date: borrowForm.due_date || null })
     borrowing.value = false

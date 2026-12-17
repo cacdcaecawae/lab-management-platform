@@ -371,7 +371,7 @@ if (route.params.id) load(Number(route.params.id))
       </el-alert>
       <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
       <el-alert v-if="editable && pendingLinks" type="warning" :closable="false" class="notice"
-        title="科研记录已关闭，这次关联修改还未保存。重新开放后可继续编辑。" />
+        title="科研记录已关闭，这次关联修改未保存。" />
 
       <el-form v-if="editable" class="form-page" label-position="top" :disabled="saving">
         <el-form-item label="周一日期" :error="errors.fe('week_start')" required>

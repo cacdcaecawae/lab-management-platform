@@ -96,9 +96,11 @@ class Overview(PerGroup):
         by_member = {g.member_id: g for g in grants}
         keys = {}
         available = magpie.configured()
-        if available and any(g.caller for g in by_member.values()):
+        if available and (settings.PHASE_CODEX_POOL or any(g.caller for g in by_member.values())):
             try:
-                keys = {k["id"]: k for k in magpie.request()["keys"]}
+                snapshot = magpie.request()
+                magpie.pool(snapshot)  # a group missing a provider stops forwarding: say so instead of "ready"
+                keys = {k["id"]: k for k in snapshot["keys"]}
             except magpie.Unavailable:
                 available = False
         rows = []

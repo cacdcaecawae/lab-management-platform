@@ -126,4 +126,34 @@ describe('EquipmentFormDialog', () => {
     expect(api.update).not.toHaveBeenCalled()
     expect(wrapper.emitted('update:modelValue')).toEqual([[false]])
   })
+
+  it('opens the new device without asking about unsaved changes (EquipmentView navigates on saved)', async () => {
+    const pinia = createPinia()
+    useAuthStore(pinia).user = { id: 1, modules: ['equipment'] } as Me
+    api.create.mockReset().mockResolvedValue({ ...device, id: 9 })
+    const page = {
+      components: { EquipmentFormDialog },
+      data: () => ({ open: true }),
+      template: `<EquipmentFormDialog v-model="open" @saved="d => $router.push('/equipment/' + d.id)" />`,
+    }
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/equipment', component: page },
+      { path: '/equipment/:id', component: { template: '<div />' } },
+    ] })
+    await router.push('/equipment')
+    const confirm = vi.spyOn(ElMessageBox, 'confirm')
+    const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] }, attachTo: document.body })
+    try {
+      await flushPromises()
+      const field = (label: string) =>
+        wrapper.findAll('.el-form-item').find((f) => f.find('.el-form-item__label').text() === label)!.find('input')
+      await field('设备编号').setValue('UT-009')
+      await field('名称').setValue('新探头')
+      await wrapper.get('form').trigger('submit')
+      await flushPromises()
+      expect(api.create).toHaveBeenCalledOnce()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(router.currentRoute.value.path).toBe('/equipment/9')
+    } finally { confirm.mockRestore(); wrapper.unmount() }
+  })
 })

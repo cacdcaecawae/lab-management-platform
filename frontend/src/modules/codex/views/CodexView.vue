@@ -217,7 +217,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
 <template>
   <div v-loading="pending" class="local">
     <el-card v-if="heldDraft" shadow="never">
-      <p role="status">手机接续已断开，草稿只保留在本页。请先复制需要的内容。清除草稿后，可在功能开放时重新连接。</p>
+      <p role="status">手机接续已断开，草稿只保留在本页。</p>
       <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="heldDraft" :autosize="{ minRows: 2, maxRows: 6 }" />
       <el-button type="primary" text @click="copy(heldDraft)">复制草稿</el-button>
       <el-button type="danger" text @click="discardDraft">清除草稿</el-button>
