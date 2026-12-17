@@ -221,25 +221,36 @@ class CheckView(OpsAI):
 def confirm(data, service):
     model = data.get("model")
     if not service.managed or not service.web_key or model not in service.models:
-        raise ValidationError("请先保存网页密钥并选择已开放的模型")
+        raise ValidationError("请先保存检测密钥并选择已开放的模型")
     if data.get("confirm") is not True:
         raise ValidationError("试问会消耗网关额度，请先确认")
     return model
 
 
+def health_snapshot():
+    row = ai_service.site()
+    service = ai_service.current()
+    now = timezone.now()
+    recent = AIProbe.objects.filter(started_at__gte=now - timedelta(days=1)).order_by("started_at", "pk")
+    fields = ("started_at", "status", "latency_ms", "model")
+    samples = list(recent.filter(scheduled=True, model=service.monitor_model).values(*fields))
+    return Response({
+        "configured": bool(service.managed and service.web_key and service.models),
+        "model": service.monitor_model, "interval": service.interval,
+        "revision": row.revision, "as_of": now, "next_at": row.next_probe_at, "samples": samples,
+        "late": bool(row.next_probe_at and row.next_probe_at < now - timedelta(minutes=1)),
+        "manual": recent.filter(scheduled=False, model__in=service.models).values(*fields).last(),
+    })
+
+
+class GroupHealth(GroupAI):
+    def get(self, request):
+        return health_snapshot()
+
+
 class ProbesView(OpsAI):
     def get(self, request):
-        row = ai_service.site()
-        service = Service.load(row.ai)
-        now = timezone.now()
-        recent = AIProbe.objects.filter(started_at__gte=now - timedelta(days=1)).order_by("started_at", "pk")
-        fields = ("started_at", "status", "latency_ms", "model")
-        samples = list(recent.filter(scheduled=True, model=service.monitor_model).values(*fields))
-        return Response({
-            "revision": row.revision, "as_of": now, "next_at": row.next_probe_at, "samples": samples,
-            "late": bool(row.next_probe_at and row.next_probe_at < now - timedelta(minutes=1)),
-            "manual": recent.filter(scheduled=False, model__in=service.models).values(*fields).last(),
-        })
+        return health_snapshot()
 
     def post(self, request):
         row = ai_service.site()

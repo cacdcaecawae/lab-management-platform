@@ -1,3 +1,16 @@
+export type Probe = { started_at: string; model: string; latency_ms: number; status: string }
+export type AIHealth = {
+  revision: number
+  configured: boolean
+  model: string
+  interval: number
+  as_of: string
+  next_at: string | null
+  late: boolean
+  samples: Probe[]
+  manual: Probe | null
+}
+
 const labels: Record<string, string> = {
   ok: '正常', unset: '未配置', unauthorized: '密钥无效或权限不足', limited: '限流或额度不足',
   certificate: '证书校验失败', unreachable: '无法连接网关', timeout: '响应超时', invalid: '地址或响应无效',

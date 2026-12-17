@@ -8,7 +8,7 @@ import PageToolbar from '@/components/PageToolbar.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { showActionError } from '@/utils/errors'
 import { systemApi, type AIService, type GatewayChecks, type GatewayWrite } from '../api'
-import { latency, resultLabel } from '../aiStatus'
+import { latency, resultLabel } from '@/utils/aiStatus'
 
 const props = defineProps<{ panel: AIService }>()
 const emit = defineEmits<{ saved: [data: AIService]; cancel: []; reload: [] }>()

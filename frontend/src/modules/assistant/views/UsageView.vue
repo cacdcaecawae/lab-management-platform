@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Refresh, Search } from '@element-plus/icons-vue'
+import AIHealthCard from '@/components/AIHealthCard.vue'
 import IconButton from '@/components/IconButton.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -17,9 +18,20 @@ const auth = useAuthStore()
 const unified = computed(() => !!auth.user?.ai_unified)
 const hasWeb = computed(() => auth.showModule('ai'))
 const hasKeys = computed(() => auth.showModule('codex') || (unified.value && hasWeb.value))
-const initial = useRoute().query.tab
-const tab = ref(initial === 'keys' && hasKeys.value ? 'keys' : initial === 'web' && hasWeb.value && !unified.value ? 'web' : 'traffic')
+const route = useRoute()
+const router = useRouter()
+const tab = computed({
+  get() {
+    const target = route.query.tab
+    if (target === 'keys' && hasKeys.value) return 'keys'
+    if (target === 'web' && hasWeb.value && !unified.value) return 'web'
+    if (target === 'models' && unified.value) return 'models'
+    return target === 'health' ? 'health' : 'traffic'
+  },
+  set: (value: string) => void router.replace({ query: { ...route.query, tab: value === 'traffic' ? undefined : value } }),
+})
 const source = ref(hasKeys.value ? 'local' : 'web')
+const showTable = computed(() => tab.value !== 'models' && tab.value !== 'health')
 const local = computed(() => tab.value === 'keys' || (tab.value === 'traffic' && source.value === 'local'))
 const month = ref('')
 const period = ref<'today' | 'month' | 'total'>('month')
@@ -33,9 +45,8 @@ const keys = ref<Overview>()
 const filtered = (row: { name: string }) => row.name.toLowerCase().includes(search.value.trim().toLowerCase())
 
 watch(tab, () => { search.value = ''; failures.value = {} })
-watch(unified, () => { tab.value = 'traffic'; source.value = hasKeys.value ? 'local' : 'web' })
+watch(unified, () => { source.value = hasKeys.value ? 'local' : 'web' })
 watch([hasWeb, hasKeys], ([w, k]) => {
-  if ((!w && tab.value === 'web') || (!k && tab.value === 'keys')) tab.value = 'traffic'
   if (!w || !k) source.value = k ? 'local' : 'web'
 })
 watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, cleanup) => {
@@ -45,7 +56,7 @@ watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, clean
   failure.value = ''
   web.value = undefined
   keys.value = undefined
-  loading.value = tab.value !== 'models' && (local.value ? hasKeys.value : hasWeb.value)
+  loading.value = showTable.value && (local.value ? hasKeys.value : hasWeb.value)
   if (!loading.value) return
   try {
     if (local.value) {
@@ -70,8 +81,10 @@ watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, clean
       <el-tab-pane v-if="hasKeys" label="成员密钥" name="keys" />
       <el-tab-pane v-if="hasWeb && !unified" label="网页权限" name="web" />
       <el-tab-pane v-if="unified" label="模型" name="models" />
+      <el-tab-pane label="健康" name="health" />
     </el-tabs>
     <GroupModels v-if="tab === 'models'" />
+    <AIHealthCard v-else-if="tab === 'health'" :read="assistant.health" />
     <PageToolbar v-else :foldable="false">
       <template v-if="tab === 'traffic'">
         <el-radio-group v-if="hasWeb && hasKeys && !unified" v-model="source" aria-label="流量来源">
@@ -89,7 +102,7 @@ watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, clean
       <el-input v-else v-model="search" :prefix-icon="Search" placeholder="搜索成员" aria-label="搜索成员" clearable />
       <template #actions><IconButton label="刷新数据" :icon="Refresh" :disabled="loading" @click="reload++" /></template>
     </PageToolbar>
-    <div v-if="tab !== 'models'" v-loading="loading" class="content">
+    <div v-if="showTable" v-loading="loading" class="content">
       <el-alert v-if="failure" type="error" :closable="false" :title="failure">
         <el-button link type="primary" @click="reload++">重试</el-button>
       </el-alert>
@@ -105,8 +118,8 @@ watch([tab, local, hasWeb, hasKeys, month, reload, unified], async (_, __, clean
 <style scoped>
 .content { min-height: 164px; font-variant-numeric: tabular-nums; }
 .content > .el-alert { margin: 12px 0; }
-@media (max-width: 380px) {
-  .ai-admin :deep(.el-tabs--top > .el-tabs__header .el-tabs__item) { padding-inline: 12px !important; }
+@media (max-width: 480px) {
+  .ai-admin :deep(.el-tabs--top > .el-tabs__header .el-tabs__item) { padding-inline: 8px !important; }
 }
 </style>
 
