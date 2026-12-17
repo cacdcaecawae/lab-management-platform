@@ -25,6 +25,8 @@ it('copies separate provider and profile settings without the personal key', asy
     await flushPromises()
     vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
     await page.get('.el-collapse-item__header').trigger('click')
+    expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
+    expect(page.text()).toContain('已有对话各用原提供商')
     for (const label of ['复制提供商配置', '复制命令行配置', '复制 Mac 密钥输入命令', '复制启动命令']) {
       await page.get(`button[aria-label="${label}"]`).trigger('click')
     }

@@ -52,7 +52,7 @@ model = "${models.value[0]}"`,
   },
   {
     title: '启动并核对',
-    help: '在同一终端进入工作目录，运行下方命令。输入 /status 核对提供商和模型。直接运行 codex 仍用原来的默认设置。',
+    help: '在同一终端进入工作目录，运行下方命令。输入 /status 核对提供商和模型。直接运行 codex 使用当前默认提供商。',
     label: '复制启动命令',
     text: 'codex --profile phase',
   },
@@ -264,7 +264,10 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
             <template #title>
               <span>手动配置 Codex</span><span class="platforms">macOS · Windows · Linux</span>
             </template>
-            <p>Mac 上先在「终端」运行 <code>mkdir -p ~/.codex</code>，再输入 <code>nano</code>、空格和下方文件路径，按回车。编辑后按 Control + O、回车保存，按 Control + X 退出。</p>
+            <p><strong>桌面版</strong>　在「设置 → 模型提供商 → 添加 → 网关或自定义提供商」填入名称 Phase 和上方接口地址。认证选「环境变量」，填变量名 <code>PHASE_CODEX_KEY</code>，不要粘贴密钥。已有 Phase 可直接选用。</p>
+            <p>Mac 上若桌面版读不到密钥，先结束任务并完全退出应用。按下方第 3 步输入密钥，再在同一终端运行 <code>open -a Codex</code>。只用桌面版可跳过其他步骤。</p>
+            <p>切换到 Phase 后新建课题组对话，再切回个人提供商。新版 Codex 的已有对话各用原提供商，可以同时使用。</p>
+            <p><strong>命令行</strong>　已在桌面版添加 Phase 可跳过第 1 步。Mac 上先在「终端」运行 <code>mkdir -p ~/.codex</code>，再输入 <code>nano</code>、空格和下方文件路径，按回车。编辑后按 Control + O、回车保存，按 Control + X 退出。</p>
             <ol class="setup">
               <li v-for="step in setupSteps" :key="step.label">
                 <strong>{{ step.title }}</strong>
@@ -277,7 +280,6 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
               </li>
             </ol>
             <p>Windows 和 Linux 用户请设置环境变量 <code>PHASE_CODEX_KEY</code>，跳过第 3 步。Windows 的默认配置目录为 <code>%USERPROFILE%\.codex</code>。</p>
-            <p>桌面版可能读不到终端变量。确保应用能读取密钥后，重启并在「设置 → 模型提供商」切换到 Phase，新建对话。使用个人订阅时选回原提供商。</p>
             <p>可用模型 {{ models.join('、') }}</p>
           </el-collapse-item>
         </el-collapse>
