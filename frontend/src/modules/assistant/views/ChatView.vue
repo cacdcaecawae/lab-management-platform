@@ -92,7 +92,7 @@ function suggest(text: string) {
 </script>
 
 <template>
-  <Teleport v-if="auth.focused && !phone && chats.length" defer to="#ai-recent">
+  <Teleport v-if="auth.focused && !phone && overview && chats.length" defer to="#ai-recent">
     <nav class="recent" aria-label="最近对话">
       <h3>最近对话</h3>
       <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
@@ -182,7 +182,7 @@ function suggest(text: string) {
           </div>
           <div v-if="files.length" class="muted">发送后，模型将收到附件文字或图片。请确认可以分享这些内容。</div>
           <textarea ref="input" v-model="prompt" aria-label="问题" rows="2"
-                    :placeholder="overview?.documents ? '输入问题，或添加 Word、含文字的 PDF、图片…' : phone ? '输入问题，或添加附件…' : '输入问题，或拖入文件…'"
+                    :placeholder="phone ? '输入问题，或添加附件…' : overview?.documents ? '输入问题，或添加 Word、含文字的 PDF、图片…' : '输入问题，或拖入文件…'"
                     maxlength="12000" :readonly="generating || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { assistant, type Attachment, type Question } from './api'
@@ -127,6 +127,38 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   await chat.send()
   expect(send.mock.calls[2]![0].request_id).not.toBe(send.mock.calls[1]![0].request_id)
   wrapper.unmount()
+})
+
+it('uses the last turn settings only when switching chats and never selects an unavailable model', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['default', 'second'],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const prior = { id: 3, title: '试验报告', updated_at: '' }
+  const other = { ...prior, id: 4 }
+  const turn = { id: 1, question: '问题', answer: '回答', state: 'done' as const, files: [], effort: '', sources: [], model: 'default' }
+  const open = vi.spyOn(assistant, 'open').mockResolvedValue({ ...prior, turns: [
+    turn, { ...turn, id: 2, model: 'second', effort: 'high' },
+  ] })
+  const warn = vi.spyOn(ElMessage, 'warning')
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  try {
+    await flushPromises()
+    await chat.open(prior)
+    expect([chat.model.value, chat.effort.value]).toEqual(['second', 'high'])
+    chat.model.value = 'default'
+    chat.effort.value = 'low'
+    await chat.open(prior)
+    expect([chat.model.value, chat.effort.value]).toEqual(['default', 'low'])
+    expect(warn).not.toHaveBeenCalled()
+    open.mockResolvedValue({ ...other, turns: [{ ...turn, model: 'retired' }] })
+    await chat.open(other)
+    expect(chat.model.value).toBe('default')
+    expect(warn).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
 })
 
 it('reloads a stale transcript without resending and restarts history pagination after deletion', async () => {

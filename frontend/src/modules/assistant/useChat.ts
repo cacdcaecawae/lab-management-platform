@@ -75,6 +75,12 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
   }
 
+  function restoreOptions(turn: Turn) {
+    if (overview.value?.models.includes(turn.model)) model.value = turn.model
+    else if (model.value) ElMessage.warning('原模型已不可用，请在发送前确认当前模型')
+    effort.value = turn.effort
+  }
+
   async function open(chat?: Chat) {
     if (locked.value) return
     const same = chat && chat.id === current.value?.id
@@ -92,6 +98,8 @@ export function useChat(scroll: (force?: boolean) => void) {
         scroll()
         return
       }
+      const last = turns.value.at(-1)
+      if (last) restoreOptions(last)
       unconfirmed = undefined
       prompt.value = ''
       files.value = []
@@ -201,8 +209,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
     prompt.value = turn.question
     files.value = [...turn.files]
-    if (overview.value?.models.includes(turn.model)) model.value = turn.model
-    effort.value = turn.effort
+    restoreOptions(turn)
     preview.value = undefined
     scroll(true)
     return true
