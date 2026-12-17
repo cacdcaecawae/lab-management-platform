@@ -2,12 +2,11 @@
 import hashlib
 import json
 import re
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
-from urllib.parse import urlsplit
+from http.client import HTTPException
 
-from django.conf import settings
 from rest_framework.exceptions import APIException
 
+from core import ai_gateway, ai_service
 from core.exceptions import Conflict
 from core.modules import codex_configured as configured
 
@@ -19,32 +18,22 @@ class Unavailable(APIException):
 
 
 def policy():
-    return hashlib.sha256(json.dumps([settings.PHASE_CODEX_MODELS, settings.PHASE_CODEX_POOL,
-                                      settings.PHASE_CODEX_GATEWAY]).encode()).hexdigest()
+    service = ai_service.current()
+    return hashlib.sha256(json.dumps([service.codex_models, service.pool, service.codex_url]).encode()).hexdigest()
 
 
 def request(action="", **body):
     if not configured():
         raise Unavailable()
+    service = ai_service.current()
     try:
-        target = urlsplit(settings.PHASE_CODEX_GATEWAY)
-        if (not target.hostname or target.scheme not in ("http", "https") or target.username is not None
-                or target.query or target.fragment):
-            raise Unavailable()
-        transport = HTTPSConnection if target.scheme == "https" else HTTPConnection
-        client = transport(target.hostname, target.port, timeout=4)
-        path = target.path + "/magpie/admin/gateway-keys" + ("/" + action if action else "")
-        try:
-            client.request("POST" if action else "GET", path, json.dumps(body).encode() if action else None, {
-                "Authorization": "Bearer " + settings.PHASE_CODEX_ADMIN_KEY, "Content-Type": "application/json",
-            })
-            with client.getresponse() as response:
-                if response.status != 200:
-                    raise Unavailable()
-                result = json.loads(response.read(4 * 1024**2))
-        finally:
-            client.close()
-    except (OSError, HTTPException, ValueError, RecursionError):
+        url = service.codex_url + ai_gateway.ADMIN_PATH + ("/" + action if action else "")
+        data = json.dumps(body).encode() if action else None
+        with ai_gateway.exchange(url, data, "application/json", service.admin_key, service.managed, 4) as response:
+            if response.status != 200:
+                raise Unavailable()
+            result = json.loads(response.read(4 * 1024**2))
+    except (OSError, HTTPException, ValueError, RecursionError, ai_gateway.Unavailable):
         raise Unavailable() from None
     if not isinstance(result, dict) or not isinstance(result.get("keys"), list):
         raise Unavailable()
@@ -124,36 +113,22 @@ def confirmed_caller(grant, snapshot):
 
 
 def pool(snapshot):
-    # Magpie keeps an account group as "@<its random id>", whether the site names it by id or by name.
-    if not settings.PHASE_CODEX_POOL:
-        return []
-    ref = settings.PHASE_CODEX_POOL.lower()
-    groups = snapshot.get("accountGroups")
-    if not isinstance(groups, list):
-        raise Unavailable()
-    groups = [g for g in groups if isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"]]
-    found = [g for g in groups if g["id"].lower() == ref] or [
-        g for g in groups if isinstance(g.get("name"), str) and g["name"].lower() == ref]
-    if len(found) != 1 or not isinstance(found[0].get("accounts"), list):
-        raise Unavailable()
-    # Magpie permits every account of a provider absent from a nonempty group.
-    providers = {a.partition("/")[0].lower() for a in found[0]["accounts"]
-                 if isinstance(a, str) and re.fullmatch(r"[\w.-]+/[^!\s].*", a)}
-    if any(m.partition("/")[0].lower() not in providers for m in settings.PHASE_CODEX_MODELS):
-        raise Unavailable()
-    return ["@" + found[0]["id"]]
+    try:
+        return ai_gateway.pool(snapshot, ai_service.current())
+    except ai_gateway.Unavailable:
+        raise Unavailable() from None
 
 
 def matches_access(row, accounts):
     models = row.get("models")
     return (not row.get("off") and not row.get("readOnly") and row.get("mcp") == ["-"]
             and isinstance(models, list) and all(isinstance(m, str) for m in models)
-            and sorted(models) == sorted(settings.PHASE_CODEX_MODELS)
+            and sorted(models) == sorted(ai_service.current().codex_models)
             and (row.get("accounts") or []) == accounts)
 
 
 def pool_allows(grant):
-    if not settings.PHASE_CODEX_POOL:
+    if not ai_service.current().pool:
         return True
     # Editing a group also changes the routing of keys already in use.
     try:
@@ -167,8 +142,8 @@ def pool_allows(grant):
 def rotate(grant, row, accounts):
     if row.get("mcp") != ["-"]:
         change(grant, "mcp-key", mcp=["-"])
-    if row.get("models") != settings.PHASE_CODEX_MODELS:
-        change(grant, "models-key", models=settings.PHASE_CODEX_MODELS)
+    if row.get("models") != ai_service.current().codex_models:
+        change(grant, "models-key", models=ai_service.current().codex_models)
     if (row.get("accounts") or []) != accounts:
         change(grant, "accounts-key", accounts=accounts)
     if row.get("readOnly"):
@@ -181,7 +156,7 @@ def rotate(grant, row, accounts):
         raise Unavailable()
     secret = result.get("secret")
     if (pool(result) != accounts or not matches_access(row, accounts) or not isinstance(secret, str)
-            or not re.fullmatch(r"[!-~]{32,192}", secret) or secret == settings.PHASE_CODEX_ADMIN_KEY):
+            or not re.fullmatch(r"[!-~]{32,192}", secret) or secret == ai_service.current().admin_key):
         raise Unavailable()
     return secret
 

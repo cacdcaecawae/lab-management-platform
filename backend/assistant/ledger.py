@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
 
+from core import ai_service
 from core.exceptions import Conflict
 
 from . import gateway
@@ -72,7 +73,7 @@ def reserve(user, prompt):
     access = Access.objects.select_for_update().filter(group=user.group, member=user, enabled=True).first()
     if not access:
         raise PermissionDenied("请先让导师开通 AI")
-    if prompt["model"] not in settings.PHASE_AI_MODELS:
+    if prompt["model"] not in ai_service.current().models:
         raise ValidationError({"model": "请选择允许使用的模型"})
     running = Usage.objects.filter(state__in=Usage.ACTIVE)
     if Usage.objects.filter(access=access, request_id=prompt["request_id"]).exists():

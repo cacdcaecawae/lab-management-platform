@@ -2,6 +2,14 @@ from django.db import models
 from django.utils import timezone
 
 
+class AIProbe(models.Model):
+    started_at = models.DateTimeField(default=timezone.now)
+    model = models.CharField(max_length=128)
+    scheduled = models.BooleanField()
+    status = models.CharField(max_length=24)
+    latency_ms = models.PositiveIntegerField()
+
+
 class OpsRun(models.Model):
     """How a backup or restore drill on the server ended. Written by `manage.py record_ops_run`, called from
     scripts/backup.sh and scripts/restore-drill.sh; a job that could not record at all shows up as overdue."""

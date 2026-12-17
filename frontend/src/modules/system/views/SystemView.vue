@@ -2,6 +2,7 @@
 import { computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import SystemAccounts from '@/modules/system/components/SystemAccounts.vue'
+import SystemAI from '@/modules/system/components/SystemAI.vue'
 import SystemGroups from '@/modules/system/components/SystemGroups.vue'
 import SystemMail from '@/modules/system/components/SystemMail.vue'
 import SystemModules from '@/modules/system/components/SystemModules.vue'
@@ -25,6 +26,7 @@ watch(page, () => ops.load(), { immediate: true })
     <SystemAccounts v-else-if="page === 'system-accounts'" />
     <SystemGroups v-else-if="page === 'system-groups'" />
     <SystemModules v-else-if="page === 'system-modules'" />
+    <SystemAI v-else-if="page === 'system-ai'" />
     <SystemMail v-else-if="page === 'system-mail'" />
     <SystemVersion v-else-if="page === 'system-version'" v-model:info="ops.version" />
     <SystemLoginEvents v-else-if="page === 'system-logins'" />

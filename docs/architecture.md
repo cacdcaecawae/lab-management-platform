@@ -8,7 +8,8 @@
 
 ```
 本地 Codex（可选）──HTTPS──> Nginx ──┬── 内部鉴权 /api/codex/check/ ──> Django（仅密钥）
-                                      └── 放行 /codex/v1/responses ──> 私网 Magpie ──> 获准的模型服务
+                                      ├── 同机 /codex/v1/responses ──> 私网 Magpie ──> 获准的模型服务
+                                      └── 异机 /codex/v1/responses ──> Django 流式转发 ──HTTPS──> Magpie
 
 浏览器 ──HTTPS──> Nginx ──┬── /            Vue 打包后的静态文件
                           ├── /api/  ──> Gunicorn ──> Django ──> PostgreSQL
@@ -20,6 +21,8 @@
 
 AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implemented/feature/2026-11-16-ai-module-deferred.md)的决定已经调整，试用功能默认关闭，按组单独开通。
 
+[AI 服务](ai-service.md)与功能开关共用 `core.ModuleSettings` 单行设置和版本号。一个请求只读一份网关快照，流式回调沿用其凭证和地址。网页密钥和管理密钥各自加密，派生密钥区分地址和用途。异机每次连接核对 DNS 的全部结果，TCP 使用已检查的地址，TLS 保留原始主机名。后端容器在迁移完成后启动单独的 `monitor_ai` 进程，启用前不发模型请求。各进程在事务内领取到期任务，事务外调用模型。结果表只保留模型、时间、是否定时、耗时和状态。
+
 ## 后端 Django Apps
 
 按层排列，下层不引用上层。"可以引用"一列由 `scripts/check_module_deps.py` 检查（后端测试 `backend/tests/test_module_deps.py` 会运行它），新增模块或依赖时同时改脚本和这张表。方案见[模块边界](../.agents/notes/implemented/architecture/2026-11-17-module-boundaries.md)。
@@ -28,7 +31,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 |---|---|---|---|
 | 底座 | `core` | 数据范围（`scope_private` / `scope_research` / `scope_group`）、权限类、统一错误格式、分页、修改历史、文件存取（`files.py`）、Excel 导出、邮件发送与 SMTP 配置（`SiteSettings`）、站内通知 | 运行期只用 Django / DRF；通知迁移引用账号及课题组模型 |
 | 账号 | `accounts` | 课题组 `ResearchGroup`、自定义用户 `User`、登录/退出/改密、成员管理接口 | core |
-| 可选 | `codex_access` | 本地 Codex 的成员授权、短时激活、个人密钥和用量。Nginx 只向本模块发鉴权子请求，正文直达私网网关。老师只能调整本组的额度 | accounts、core |
+| 可选 | `codex_access` | 本地 Codex 的成员授权、短时激活、个人密钥和用量。同机正文直达网关，异机经后端流式转发。老师只能调整本组的额度 | accounts、core |
 | 项目 | `projects` | 项目、项目成员、项目进展、任务、里程碑 | accounts、core |
 | 业务 | `datasets` | 记录的文件（数据集）：上传/下载、SHA256、不可覆盖、版本、未锁定文件的删除；文件的共享范围（`queries.py`） | projects 及以下 |
 | 业务 | `procurement` | 经费来源、采购申请与两级审批、报销与统计、财务提醒 | projects 及以下 |
@@ -41,7 +44,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 | 业务 | `knowledge` | 知识库文档与版本 | equipment、projects 及以下 |
 | 业务 | `reports` | 周报、反馈、状态流转、未交统计 | research、datasets、projects 及以下 |
 | 汇总 | `workbench` | 工作台与存储汇总接口、每日提醒发送去重账本 | 所有业务模块 |
-| 汇总 | `system` | 系统管理 `/api/system/`，含功能管理、邮件配置、课题组和所有组的账号（无模型） | accounts、core |
+| 汇总 | `system` | 系统管理 `/api/system/`，含功能管理、AI 服务与检测、运维记录、邮件配置、课题组和所有组的账号 | accounts、core |
 | 可选 | `assistant` | `/api/ai/` 网页对话、附件、导师授权及按组用量。会话只按本人及当前组过滤，导师没有内容读取权 | accounts、core |
 
 模块的对外部分：别的模块只能引用 `models`、`serializers`（简要序列化器、"本组对象"选择字段）、`mixins` 和专门给别人用的文件（`versions.py`、`queries.py`）；`views`、`urls`、`admin` 属于模块内部。被几个模块共用的查询放进 `queries.py`，例如"哪些采购单等我审批"（`procurement/queries.py`）由采购列表和工作台共用。测试、迁移、`conftest.py` 不受这些规则限制。

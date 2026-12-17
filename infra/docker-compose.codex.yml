@@ -2,8 +2,6 @@
 services:
   backend:
     networks: [default, codex]
-    volumes:
-      - ../run/codex:/app/var/codex:ro
     environment:
       PHASE_CODEX_GROUPS: ${PHASE_CODEX_GROUPS:?select groups for Codex}
       PHASE_CODEX_HANDOFF_GROUPS: ${PHASE_CODEX_HANDOFF_GROUPS:-}

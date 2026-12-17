@@ -3,7 +3,6 @@ import re
 import secrets
 from datetime import timedelta
 
-from django.conf import settings
 from django.db import transaction
 from django.db.models import F, Q
 from django.shortcuts import get_object_or_404
@@ -14,7 +13,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core import modules
+from core import ai_service, modules
 from core.exceptions import Conflict
 from core.files import FileTooLarge
 
@@ -147,7 +146,7 @@ class Connector(APIView):
             changed = ["credential", "expires_at"]
             user = row.grant.member
             result = {"token": token, "member": f"{user.display_name} ({user.username})", "label": row.label,
-                      "model": settings.PHASE_CODEX_MODELS[0].split("/")[-1]}
+                      "model": ai_service.current().codex_models[0].split("/")[-1]}
         elif data == {"close": True}:
             row.delete()
             return Response(status=204)

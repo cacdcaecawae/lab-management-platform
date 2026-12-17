@@ -5,7 +5,7 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
 
-from core import modules
+from core import ai_service, modules
 
 
 class CodexGrant(models.Model):
@@ -47,6 +47,17 @@ class Handoff(models.Model):
     snapshot = models.TextField(blank=True)
     pending = models.TextField(blank=True)
     pending_until = models.DateTimeField(null=True)
+
+
+@receiver(ai_service.service_changed)
+def end_old_connections(sender, previous, service, **kwargs):
+    tickets = CodexGrant.objects.exclude(ticket_digest=None)
+    connections = Handoff.objects.all()
+    if (previous.codex_url, previous.codex_models, previous.pool) == (service.codex_url, service.codex_models, service.pool):
+        tickets = tickets.exclude(group_id__in=service.codex_groups)
+        connections = connections.exclude(grant__group_id__in=service.handoff_groups)
+    tickets.update(ticket_digest=None, ticket_until=None)
+    connections.delete()
 
 
 @receiver(post_save, sender="core.ModuleSettings")

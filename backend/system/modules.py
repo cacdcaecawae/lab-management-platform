@@ -4,9 +4,8 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core import modules
+from core import ai_service, modules
 from core.exceptions import Conflict
-from core.models import ModuleSettings
 from core.permissions import IsSuperuser
 
 
@@ -25,12 +24,13 @@ class Selection(serializers.Serializer):
 
 
 def panel(row):
-    local = set(settings.PHASE_CODEX_GROUPS)
+    service = ai_service.current()
+    local = set(service.codex_groups)
     configured = bool(local) and modules.codex_configured()
     status = {
-        "ai": modules.web_configured(),
+        "ai": modules.web_configured() and (not service.managed or bool(service.web_groups)),
         "codex": configured,
-        "handoff": configured and bool(local.intersection(settings.PHASE_CODEX_HANDOFF_GROUPS)),
+        "handoff": configured and bool(local.intersection(service.handoff_groups)),
     }
     return Response({
         "revision": row.revision, "enabled": row.enabled, "defaults": sorted(modules.defaults()),
@@ -44,7 +44,7 @@ class ModulesView(APIView):
     permission_classes = [IsSuperuser]
 
     def get(self, request):
-        return panel(ModuleSettings.objects.filter(pk=1).first() or ModuleSettings())
+        return panel(ai_service.site())
 
     @transaction.atomic
     def put(self, request):

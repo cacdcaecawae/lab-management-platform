@@ -14,7 +14,8 @@ backend/var/
 var/
 # one-click update (scripts/update-agent.sh): requests, progress, lock and log stay on the server
 /run/update/*
-/run/codex/
+/run/codex/*
+!/run/codex/.gitkeep
 !/run/update/request/
 !/run/update/status/
 /run/update/request/*

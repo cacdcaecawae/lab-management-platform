@@ -1,0 +1,335 @@
+import json
+import secrets
+import socket
+import ssl
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import timedelta
+from io import BytesIO
+from threading import Barrier
+
+import pytest
+from django.core.management import call_command
+from django.db import connections
+from django.utils import timezone
+
+from assistant.models import Access, Usage
+from codex_access import magpie
+from codex_access.models import CodexGrant, Handoff
+from codex_access.views import digest
+from core import ai_gateway, ai_service
+from core.models import ModuleSettings
+from system import ai_checks
+from system.models import AIProbe
+
+URL = "/api/system/ai/"
+CHECK = URL + "check/"
+PROBES = URL + "probes/"
+REMOTE = "https://gateway.invalid/v1"
+MODEL = "test/demo"
+OK = b'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed","response":{}}\n\n'
+
+
+@pytest.fixture
+def config(group):
+    return {
+        "revision": 0, "url": ai_service.LOCAL, "web_key": secrets.token_hex(), "admin_key": secrets.token_hex(),
+        "web_groups": [str(group.pk)], "codex_groups": [str(group.pk)], "handoff_groups": [str(group.pk)],
+        "models": [MODEL], "codex_models": [MODEL], "pool": "", "search": True,
+    }
+
+
+def save(site, config, **patch):
+    return site.put(URL, {**config, **patch}, format="json", secure=True)
+
+
+def schedule(site, revision=1, interval=15, **patch):
+    return site.put(PROBES, {"revision": revision, "model": MODEL, "interval": interval, "confirm": True, **patch},
+                    format="json", secure=True)
+
+
+@pytest.fixture
+def gateway(monkeypatch):
+    calls = []
+
+    @contextmanager
+    def fake(url, data, content_type, key, managed, seconds=None):
+        assert managed
+        body = data.read() if hasattr(data, "read") else data
+        calls.append((url, key, json.loads(body) if body else None))
+        stream = BytesIO(OK if body else json.dumps({
+            "data": [{"id": MODEL}], "models": [{"id": MODEL}], "accounts": ["private-account"],
+            "groups": [{"id": "p1", "name": "Lab", "accounts": ["test/private-account"]}],
+        }).encode())
+        stream.status = 200
+        stream.getheader = lambda *args: "text/event-stream; charset=utf-8"
+        yield stream
+
+    monkeypatch.setattr(ai_gateway, "exchange", fake)
+    monkeypatch.setattr("assistant.gateway.post", fake)
+    return calls
+
+
+def test_ops_only_and_https(api, ops, student_a, manager, advisor, settings, config):
+    settings.DEBUG = False
+    for who in (None, student_a, manager, advisor):
+        client = api(who)
+        for path in (URL, CHECK, PROBES):
+            assert client.get(path, secure=True).status_code == 403
+            assert client.post(path, config, format="json", secure=True).status_code == 403
+            assert client.put(path, config, format="json", secure=True).status_code == 403
+    site = api(ops)
+    assert site.get(URL).status_code == 403
+    assert site.put(URL, config, format="json").status_code == 403
+    assert not ModuleSettings.objects.exists()
+    fresh = site.get(URL, secure=True)
+    assert fresh["Cache-Control"] == "private, no-store"
+    assert fresh.data["options"]["url"] == ai_service.LOCAL and not fresh.data["options"]["interval"]
+    assert not fresh.data["managed"] and not fresh.data["has_web_key"]
+
+
+def test_only_current_site_gets_saved_keys(api, ops, config, settings, gateway):
+    site = api(ops)
+    saved = save(site, config)
+    assert saved.status_code == 200 and saved.data["revision"] == 1
+    stored = ModuleSettings.objects.get().ai
+    for key in (config["web_key"], config["admin_key"]):
+        assert key not in json.dumps(stored) and key not in saved.content.decode()
+    assert ai_service.current().web_key == config["web_key"]
+    assert save(site, config).status_code == 409
+    reuse = {**config, "revision": 1, "admin_key": "", "web_key": ""}
+    assert save(site, reuse, url=REMOTE).status_code == 400
+    assert site.post(CHECK, {**reuse, "url": REMOTE}, format="json", secure=True).status_code == 400
+    assert not gateway
+    assert save(site, reuse).status_code == 200
+    assert ai_service.current().admin_key == config["admin_key"]
+    settings.SECRET_KEY = secrets.token_hex()
+    assert not ai_service.current().web_key and not ai_service.current().admin_key
+    assert not api(ops).get(URL, secure=True).data["has_web_key"]
+
+
+def test_legacy_mixed_urls_never_copy_credentials(api, ops, config, settings, gateway):
+    settings.PHASE_AI_BASE_URL = REMOTE
+    settings.PHASE_AI_API_KEY = config["web_key"]
+    settings.PHASE_CODEX_GATEWAY = ai_service.LOCAL
+    settings.PHASE_CODEX_ADMIN_KEY = config["admin_key"]
+    site = api(ops)
+    panel = site.get(URL, secure=True).data
+    assert not panel["managed"] and panel["new_admin_url"] and not panel["new_web_url"]
+    assert save(site, config, url=REMOTE, admin_key="", web_key="").status_code == 400
+    assert save(site, config, url=REMOTE, admin_key=None, web_key="", codex_groups=[], handoff_groups=[]).status_code == 200
+    assert ai_service.current().web_key == config["web_key"] and not ai_service.current().admin_key
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "https://[::1]/v1", "http://gateway.invalid", "magpie:3425", "169.254.169.254",
+    "https://@gateway.invalid", "localhost", "10.0.0.1", "192.168.0.2", "https://[::ffff:127.0.0.1]",
+    "gateway.invalid/v1#other", "gateway.invalid/v1?key=other", "gateway.invalid:65536", "gateway.invalid/admin",
+])
+def test_invalid_address(address):
+    with pytest.raises(ValueError):
+        ai_gateway.normalize(address)
+
+
+def test_remote_connection_uses_only_the_validated_ip(monkeypatch):
+    public = "8.8.8.8"
+    assert ai_gateway.normalize(public + ":8443") == f"https://{public}:8443/v1"
+    assert ai_gateway.normalize("gateway.invalid:443/v1/") == REMOTE
+    answers = [(None, None, None, None, (public, 443))]
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: answers)
+    monkeypatch.setattr(socket, "create_connection", lambda address, *args: address)
+    assert ai_gateway.public_connect(("gateway.invalid", 443), 5, None) == (public, 443)
+
+    def ipv4_only(address, *args):
+        if ":" in address[0]:
+            raise OSError("No IPv6 route")
+        return address
+
+    monkeypatch.setattr(socket, "create_connection", ipv4_only)
+    answers.insert(0, (None, None, None, None, ("2001:4860:4860::8888", 443)))
+    assert ai_gateway.public_connect(("gateway.invalid", 443), 5, None) == (public, 443)
+    answers.append((None, None, None, None, ("127.0.0.1", 443)))
+    with pytest.raises(ValueError):
+        ai_gateway.public_connect(("gateway.invalid", 443), 5, None)
+
+
+def test_check_only_reads_catalogs_and_filters_account_data(api, ops, config, gateway):
+    site = api(ops)
+    result = site.post(CHECK, {**config, "pool": "Lab"}, format="json", secure=True)
+    assert result.status_code == 200 and "private-account" not in result.content.decode()
+    assert result.data["web"]["models"] == [MODEL] and result.data["admin"]["status"] == "ok"
+    assert result.data["admin"]["pools"] == [{"name": "Lab", "id": "p1"}]
+    assert gateway == [(ai_service.LOCAL + "/models", config["web_key"], None),
+                       (ai_service.LOCAL + ai_gateway.ADMIN_PATH + "/models", config["admin_key"], None)]
+    assert not ModuleSettings.objects.exists() and not AIProbe.objects.exists()
+    assert site.post(CHECK, config, format="json", secure=True).status_code == 429
+
+
+def test_validation_and_group_scope(api, ops, advisor, other_advisor, config):
+    site = api(ops)
+    for change in ({"web_key": config["admin_key"]}, {"pool": "!exclude"}, {"codex_groups": []},
+                   {"codex_models": ["unqualified"]}, {"web_groups": ["0"]}, {"models": []}, {"models": [MODEL, MODEL]}):
+        assert save(site, config, **change).status_code == 400
+    assert save(site, config).status_code == 200
+    assert api(advisor).get("/api/ai/overview/").data["models"] == [MODEL]
+    assert api(other_advisor).get("/api/ai/overview/").status_code == 404
+    assert api(other_advisor).get("/api/codex/overview/", secure=True).status_code == 404
+    assert site.put("/api/system/modules/", {"enabled": ["reports"], "revision": 1}, format="json").status_code == 200
+    assert api(advisor).get("/api/ai/overview/").status_code == 404
+
+
+def test_web_stream_keeps_request_snapshot(api, ops, student_a, advisor, group, config, gateway):
+    site = api(ops)
+    save(site, config, url=REMOTE)
+    Access.objects.create(member=student_a, group=group, enabled=True, changed_by=advisor)
+    reply = api(student_a).post("/api/ai/send/", {
+        "model": MODEL, "question": "hello", "request_id": secrets.token_hex(16),
+    }, format="json")
+    assert reply.status_code == 200
+    assert save(site, config, revision=1, web_key=secrets.token_hex()).status_code == 200
+    assert json.loads(list(reply.streaming_content)[-1])["state"] == "done"
+    assert gateway[0][:2] == (REMOTE + "/responses", config["web_key"])
+    assert gateway[0][2]["tools"] == [{"type": "web_search"}]
+
+
+def test_manual_probe_consent_throttle_and_independent_usage(api, ops, config, gateway):
+    site = api(ops)
+    save(site, config)
+    body = {"revision": 1, "model": MODEL, "confirm": True}
+    for change in ({"model": "other"}, {"confirm": "true"}, {"confirm": False}):
+        assert site.post(PROBES, {**body, **change}, format="json", secure=True).status_code == 400
+    assert not gateway
+    assert site.post(PROBES, body, format="json", secure=True).data["status"] == "ok"
+    assert site.post(PROBES, body, format="json", secure=True).status_code == 429
+    status = site.get(PROBES, secure=True).data
+    assert status["manual"]["status"] == "ok" and not status["samples"] and not status["next_at"]
+    assert len(gateway) == 1 and not Usage.objects.exists()
+    url, key, payload = gateway[0]
+    assert (url, key) == (ai_service.LOCAL + "/responses", config["web_key"])
+    assert payload["model"] == MODEL and not payload["store"] and payload["stream"] and "tools" not in payload
+
+
+@pytest.mark.parametrize(("http", "body", "expected"), [
+    (200, OK, "ok"), (200, b'data: {"type":"response.completed","response":{}}\n\n', "no_text"),
+    (200, b'data: {"type":"response.output_text.delta","delta":"started"}\n\n', "incomplete"),
+    (200, b'data: {"type":"response.failed"}\n\n', "incomplete"),
+    (200, b"data: broken\n\n", "invalid"), (302, b"", "rejected"), (401, b"", "unauthorized"),
+    (403, b"", "unauthorized"), (404, b"", "not_found"), (429, b"", "limited"), (502, b"", "upstream"),
+    (None, TimeoutError(), "timeout"), (None, ssl.SSLCertVerificationError(), "certificate"),
+    (None, ConnectionError(), "unreachable"),
+])
+def test_diagnostics_are_bounded_and_sanitized(monkeypatch, http, body, expected):
+    @contextmanager
+    def exchange(*args):
+        if http is None:
+            raise body
+        reply = BytesIO(body + b"private-account")
+        reply.status = http
+        yield reply
+
+    monkeypatch.setattr(ai_gateway, "exchange", exchange)
+    result = ai_checks.check(REMOTE, secrets.token_hex(), ai_checks.completion)
+    assert result["status"] == expected and "private-account" not in str(result)
+
+
+def test_monitor_disabled_until_confirmed_and_stops_on_key_change(api, ops, config, gateway):
+    site = api(ops)
+    save(site, config)
+    assert schedule(site, confirm=False).status_code == 400
+    assert schedule(site, interval=1).status_code == 400
+    call_command("monitor_ai", once=True)
+    assert not gateway
+    assert schedule(site).status_code == 200
+    assert schedule(site).status_code == 409
+    call_command("monitor_ai", once=True)
+    due = ModuleSettings.objects.get().next_probe_at
+    assert timezone.now() + timedelta(minutes=14) < due <= timezone.now() + timedelta(minutes=15)
+    save(site, config, revision=2, web_key="", admin_key="", search=False)
+    assert ModuleSettings.objects.get().next_probe_at == due
+    ai_checks.run_due()
+    assert len(gateway) == 1
+    status = site.get(PROBES, secure=True).data
+    assert [r["status"] for r in status["samples"]] == ["ok"] and not status["manual"]
+    past = timezone.now() - timedelta(days=2)
+    ModuleSettings.objects.update(next_probe_at=past)
+    AIProbe.objects.update(started_at=past)
+    assert site.get(PROBES, secure=True).data["late"]
+    ai_checks.run_due()
+    ai_checks.run_due()
+    assert AIProbe.objects.count() == 1 and len(gateway) == 2
+    assert save(site, config, revision=3, web_key=secrets.token_hex()).status_code == 200
+    assert not ModuleSettings.objects.get().next_probe_at
+    assert not ai_service.current().interval
+    assert schedule(site, revision=4).status_code == 200
+    assert schedule(site, revision=5, interval=0, confirm=False).status_code == 200
+    ai_checks.run_due()
+    assert len(gateway) == 2
+
+
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_workers_claim_once(api, ops, config, gateway):
+    site = api(ops)
+    assert save(site, config).status_code == 200 and schedule(site).status_code == 200
+    ready = Barrier(2)
+
+    def worker():
+        try:
+            ready.wait(timeout=10)
+            ai_checks.run_due()
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        tasks = [pool.submit(worker) for _ in range(2)]
+        for task in tasks:
+            task.result(timeout=20)
+    assert AIProbe.objects.count() == len(gateway) == 1
+
+
+def test_late_results_cannot_turn_a_new_credential_green(api, ops, config, gateway, monkeypatch):
+    site = api(ops)
+    save(site, config)
+    assert schedule(site).status_code == 200
+    old = ai_service.current()
+    ai_checks.probe(old, MODEL, scheduled=False)
+    assert AIProbe.objects.count() == 1
+
+    def rotate(*args):
+        assert save(site, config, revision=2, web_key=secrets.token_hex()).status_code == 200
+        return {"status": "ok", "latency_ms": 10}
+
+    monkeypatch.setattr(ai_checks, "check", rotate)
+    ai_checks.run_due()
+    assert not AIProbe.objects.exists() and not ai_service.current().interval
+
+
+def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, student_a, advisor, group, gateway):
+    site = api(ops)
+    save(site, config, url=REMOTE)
+    caller = secrets.token_hex()
+    now = timezone.now()
+    grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, monthly_tokens=1000,
+                                      digest=digest(caller), policy=magpie.policy(), issued_at=now,
+                                      ticket_digest=digest(secrets.token_hex()), ticket_until=now + timedelta(minutes=2))
+    Handoff.objects.create(grant=grant, key_issued_at=now, label="demo", credential=secrets.token_hex(),
+                           expires_at=now + timedelta(minutes=5))
+    auth = {"HTTP_AUTHORIZATION": "Bearer " + caller}
+    check = "/api/codex/check/"
+    relay = "/api/codex/relay/"
+    assert api().get(check, **auth).status_code == 403
+    result = api().get(check, HTTP_X_PHASE_ROUTING="1", **auth)
+    assert result.status_code == 204 and result["X-Phase-Route"].endswith(relay)
+    assert api().post(relay, {}, format="json", secure=True).status_code == 403
+    assert api().post(relay, {}, format="json", **auth).status_code == 404
+    body = {"model": MODEL, "stream": True}
+    result = api().post(relay, body, format="json", secure=True, **auth)
+    assert result.status_code == 200 and b"".join(result.streaming_content) == OK
+    assert gateway == [(REMOTE + "/responses", caller, body)]
+    assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
+    grant.refresh_from_db()
+    assert not grant.ticket_digest and not Handoff.objects.exists()
+    assert api().get(check, **auth).status_code == 401
+    grant.policy = magpie.policy()
+    grant.save()
+    assert api().get(check, **auth)["X-Phase-Route"] == ai_service.LOCAL + "/responses"
+    assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404
