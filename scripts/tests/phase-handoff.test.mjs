@@ -38,13 +38,14 @@ function mock() {
       { type: 'reasoning', text: 'hidden' }, { type: 'commandExecution', text: 'hidden' },
     ],
   }
+  const turns = [turn]
   async function rpc(method, params) {
     if (method === 'thread/read') return { thread }
     if (method === 'thread/loaded/list') return { data: loaded }
     if (method === 'thread/resume') { assert.ok(thread.preview); return thread }
     if (method === 'thread/turns/list') {
       views.push(params.itemsView)
-      return { data: [params.itemsView === 'notLoaded' ? { ...turn, items: [] } : turn] }
+      return { data: params.itemsView === 'notLoaded' ? turns.map(t => ({ ...t, items: [] })) : turns }
     }
     calls.push({ method, params })
   }
@@ -54,8 +55,34 @@ function mock() {
   })
   const start = t => client.observe({ method: 'thread/started', params: { thread: t } })
   start(thread)
-  return { ...client, send, start, calls, turn, thread, views, loaded }
+  return { ...client, send, start, calls, turn, turns, thread, views, loaded }
 }
+
+test('reverting every turn clears the phone snapshot and invalidates old commands without detaching', async () => {
+  const c = mock()
+  c.thread.preview = '42'
+  await c.refresh()
+  await c.send('steer')
+  c.observe({ method: 'item/fileChange/requestApproval', id: 3, params: { threadId: 'local', turnId: 'current' } })
+  assert.equal(c.view.approvals, 1)
+  const { turn, revision, receipt } = c.view
+  c.turns.length = 0
+  await c.refresh()
+  assert.equal(c.view.state, 'waiting')
+  assert.equal(c.view.approvals, 0)
+  assert.equal(c.view.question + c.view.answer + c.view.turn, '')
+  assert.equal(c.view.receipt, receipt)
+  assert.notEqual(c.view.revision, revision)
+  const waiting = c.view.revision
+  await c.refresh()
+  assert.equal(c.view.revision, waiting)
+  await c.send('stop', revision)
+  assert.equal(c.calls.length, 1)
+  c.turns.push({ ...c.turn, id: 'again' })
+  await c.refresh()
+  assert.equal(c.view.state, 'running')
+  assert.notEqual(c.view.turn, turn)
+})
 
 test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
   const c = mock()

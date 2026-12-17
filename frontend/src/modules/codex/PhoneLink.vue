@@ -270,7 +270,7 @@ async function act(kind: Action | 'disconnect') {
         <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="question" :autosize="{ minRows: 2, maxRows: 6 }" />
         <el-button v-if="!current" text type="danger" @click="choose(devices[0]?.id ?? '')">清除草稿</el-button>
       </template>
-      <p v-else-if="!current && !error">在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。</p>
+      <el-empty v-else-if="!current && !error" :image-size="56" description="在电脑上开启一条 Phase 任务，离开时用手机查看进度、补充要求。" />
       <template v-if="current && !error">
         <div class="bar narrow">
           <el-select :model-value="selected" aria-label="选择电脑" :disabled="saving || !!pending" @change="choose">
@@ -285,9 +285,10 @@ async function act(kind: Action | 'disconnect') {
         <p v-else-if="!current.paired">请在生成配对码的电脑页面完成连接。</p>
         <p v-else-if="!keyring.has(selected)">请用手机扫描连接电脑页面上的二维码，并登录本人账号。</p>
         <p v-else-if="!current.online">等待电脑重新连接。超过一分钟未恢复，本次共享将结束。</p>
-        <p v-else-if="!task || task.state === 'waiting'">等待电脑发出第一条消息。请保持这次打开的 Codex 命令行运行。</p>
+        <p v-else-if="!task">正在同步电脑状态…</p>
         <template v-else>
-          <div ref="log" class="thread" role="log" aria-label="当前任务">
+          <p v-if="task.state === 'waiting'">等待电脑发出消息。请保持这次打开的 Codex 命令行运行。</p>
+          <div v-else ref="log" class="thread" role="log" aria-label="当前任务">
             <div v-if="task.question" class="bubble">{{ task.question }}</div>
             <div class="answer">{{ task.answer || (task.state === 'running' ? '正在处理…' : '') }}</div>
           </div>
@@ -297,7 +298,7 @@ async function act(kind: Action | 'disconnect') {
           <el-alert v-else-if="task.state === 'attention'" type="warning" show-icon :closable="false"
             title="Codex 需要你在电脑上确认或回答问题" />
           <el-input v-else-if="task.state === 'running' || question" v-model="question" type="textarea" aria-label="补充要求"
-            :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="800" placeholder="给当前任务补充要求…" />
+            :readonly="saving || !!pending" :autosize="{ minRows: 2, maxRows: 6 }" :maxlength="800" placeholder="给当前任务补充要求…" />
           <div v-if="approval || task.state === 'attention' || task.state === 'running'" class="bar actions">
             <el-button text type="danger" :disabled="!!pending || saving" @click="act('stop')">停止任务</el-button>
             <span v-if="pending" role="status">等待电脑确认…</span>
@@ -305,7 +306,7 @@ async function act(kind: Action | 'disconnect') {
             <el-button v-else-if="task.state === 'running'" type="primary" :disabled="!question.trim() || saving" @click="act('steer')">发送补充</el-button>
           </div>
           <el-alert v-else-if="task.state === 'failed'" type="error" :closable="false" title="任务失败，请在电脑上查看原因。" />
-          <p v-else>显示最近一轮的文字节选。请在电脑上开始下一轮。</p>
+          <p v-else-if="task.state !== 'waiting'">显示最近一轮的文字节选。请在电脑上开始下一轮。</p>
         </template>
         <div class="bar actions">
           <small>{{ current.paired ? '共享' : '配对码' }}至 {{ new Date(current.expires_at).toLocaleTimeString('zh-CN') }}</small>
@@ -319,7 +320,7 @@ async function act(kind: Action | 'disconnect') {
   <FormDialog v-model="adding" title="连接这台电脑" size="sm" confirm-text="生成配对码" :loading="saving"
     :disabled="!label.trim()" @submit="add">
     <template #before>
-      <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 需要已安装官方桌面版。</p>
+      <p>请先配置本地 Codex 和 Node.js 24 或更高版本。Windows 使用官方桌面版。macOS 和 Linux 请在终端确认能运行 <code>codex --version</code>。</p>
       <el-button tag="a" href="/phase-handoff.mjs" download="phase-handoff.mjs" :icon="Download">下载连接程序</el-button>
       <p>在你信任的工作目录打开终端，输入 <code>node </code>，把下载的文件拖进终端后回车。等程序提示配对时，再生成两分钟有效的配对码。</p>
     </template>

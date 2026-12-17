@@ -50,6 +50,12 @@ export function task(cwd, rpc, reply) {
   function change(state) {
     Object.assign(view, { state, revision: nonce() })
   }
+  function clearRequests() {
+    for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)
+    approval = undefined
+    view.approvals = 0
+    needsInput = false
+  }
   function running(id) {
     const requests = [...approvals.values()].filter(request => request.turnId === id)
     const first = requests[0]
@@ -114,7 +120,15 @@ export function task(cwd, rpc, reply) {
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }
     const { data } = await list('full')
-    if (view.state === 'detached' || !data.length) return
+    if (view.state === 'detached') return
+    if (!data.length) {
+      if (!turnId) return
+      // A revert can remove every turn without closing the shared thread.
+      clearRequests()
+      turnId = partial = undefined
+      Object.assign(view, { turn: '', question: '', answer: '' })
+      return change('waiting')
+    }
     const turn = data[0]
     if (turn.id !== turnId) view.turn = nonce()
     if (turn.status === 'inProgress') running(turn.id)
@@ -122,10 +136,7 @@ export function task(cwd, rpc, reply) {
       const status = finished[turn.status] ?? 'failed'
       if (turn.id !== turnId || view.state !== status) change(status)
       turnId = turn.id
-      for (const [id, item] of approvals) if (item.turnId === turnId) approvals.delete(id)
-      approval = undefined
-      view.approvals = 0
-      needsInput = false
+      clearRequests()
     }
     view.question = clip(turn.items.filter(i => i.type === 'userMessage')
       .flatMap(i => i.content.filter(c => c.type === 'text').map(c => c.text)).join('\n'))
@@ -203,7 +214,10 @@ async function connect(server, secret) {
     else pending.get(packet.id)?.(packet)
   }
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-  await rpc('initialize', { clientInfo: { name: 'phase_handoff', title: 'Phase', version: '1.0' } })
+  await rpc('initialize', {
+    clientInfo: { name: 'phase_handoff', title: 'Phase', version: '1.0' },
+    capabilities: { experimentalApi: true }, // Codex 0.134 gates excludeTurns and thread/turns/list.
+  })
   reply({ method: 'initialized' })
   const { config } = await rpc('config/read', { cwd: process.cwd() })
   return { ws, work, url, config }
@@ -288,8 +302,10 @@ async function main() {
     console.log('审批请留在电脑。切换任务、退出或超过 4 小时即结束共享。')
     if (await ask('确认是本人账号和授权目录后输入 YES 开始 ') !== 'YES') return
     const secret = randomBytes(32).toString('base64url')
-    server = spawn(exe, ['-c', 'model_provider="phase"', '-c', 'model=' + JSON.stringify(model),
-      '-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"',
+    // The 0.134 terminal reads its own provider and model even when using --remote.
+    const config = ['-c', 'model_provider="phase"', '-c', 'model=' + JSON.stringify(model),
+      '-c', 'approval_policy="on-request"', '-c', 'sandbox_mode="read-only"']
+    server = spawn(exe, [...config,
       'app-server', '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token',
       '--ws-token-sha256', createHash('sha256').update(secret).digest('hex')],
     { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -300,7 +316,7 @@ async function main() {
     }
     clearInterval(keep)
     await exchange(link.url, token, {})
-    const tui = spawn(exe, ['--remote', local.url, '--remote-auth-token-env', 'PHASE_LOCAL_SOCKET'],
+    const tui = spawn(exe, [...config, '--remote', local.url, '--remote-auth-token-env', 'PHASE_LOCAL_SOCKET'],
       { stdio: 'inherit', env: { ...process.env, PHASE_LOCAL_SOCKET: secret } })
     const completed = new Promise((resolve, reject) => { tui.once('exit', resolve); tui.once('error', reject) })
     // A phone disconnect only ends sharing. The local task stays in this terminal.
