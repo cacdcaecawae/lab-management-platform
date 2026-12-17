@@ -51,7 +51,7 @@ def test_own_records_only(api, ledger, gateway, student_a, student_b, manager, o
     assert (row["first"], row["text"], row["duration"], row["input"], row["cache_read"]) == (120, 500, 1110, 1392, 4608)
     assert row["model"] == MODEL and row["ok"] and row["cost"] == .0023
     assert b"private" not in result.content and gateway[0]["id"].encode() not in result.content
-    assert calls == [{"callerKey": gateway[0]["id"], "period": "7d", "via": "gateway", "offset": 0, "limit": 20}]
+    assert calls == [{"callerKey": gateway[0]["id"], "period": "7d", "via": "through", "offset": 0, "limit": 20}]
     for person in (student_b, manager, other_advisor):
         assert api(person).get(URL, secure=True).status_code == 404
     assert api(ops).get(URL, secure=True).status_code == 403
@@ -105,6 +105,10 @@ def test_fail_closed(api, ledger, student_a, gateway, monkeypatch):
         response = client.get(URL, secure=True)
         assert response.status_code == 503 and b"private" not in response.content
         part[key] = previous
+    for field, value in (("rejected", True), ("source", "log")):
+        data["rows"][0][field] = value
+        assert client.get(URL, secure=True).status_code == 503
+        del data["rows"][0][field]
     monkeypatch.setattr(ai_gateway, "exchange", lambda *a, **kw: (_ for _ in ()).throw(OSError("private")))
     result = client.get(URL, secure=True)
     assert result.status_code == 503 and b"private" not in result.content

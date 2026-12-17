@@ -28,6 +28,7 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     await flushPromises()
     expect(read).toHaveBeenCalledWith('7d', '', 1, expect.any(AbortSignal))
     expect(wrapper.text()).toContain('$9.00')
+    expect(wrapper.text()).toContain('21 次调用')
     expect(wrapper.text()).toContain('1 次未计价')
     expect(wrapper.get('summary').text()).toContain('270 ms')
     expect(wrapper.get('.extra').text()).toContain('6,000')

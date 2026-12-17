@@ -10,7 +10,8 @@ PAGE_SIZE = 20
 
 
 def record(row, caller, models):
-    if not isinstance(row, dict) or row.get("callerKeyId") != caller:
+    if (not isinstance(row, dict) or row.get("callerKeyId") != caller
+            or row.get("rejected") or row.get("source") not in (None, "", "through")):
         raise magpie.Unavailable()
     name = f'{row.get("provider")}/{row.get("model")}'
     if name not in models:
@@ -45,7 +46,7 @@ def personal(user, params):
     if not entry:
         raise magpie.Unavailable()
     offset = (page - 1) * PAGE_SIZE
-    query = {"callerKey": grant.caller, "period": period, "via": "gateway", "limit": PAGE_SIZE, "offset": offset}
+    query = {"callerKey": grant.caller, "period": period, "via": "through", "limit": PAGE_SIZE, "offset": offset}
     if model:
         provider, _, name = model.partition("/")
         query.update(provider=provider, model=name)

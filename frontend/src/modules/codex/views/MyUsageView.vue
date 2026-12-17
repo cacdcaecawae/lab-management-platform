@@ -92,7 +92,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
       </div>
       <template v-if="data">
         <div class="totals" aria-live="polite">
-          <span><b>{{ local(data.count) }}</b> 次请求</span>
+          <span><b>{{ local(data.count) }}</b> 次调用</span>
           <span><b>{{ local(data.tokens) }}</b> Token</span>
           <span>估算 <b>{{ formatUSD(data.cost) }}</b></span>
           <span v-if="data.unpriced" class="unpriced">{{ local(data.unpriced) }} 次未计价</span>
