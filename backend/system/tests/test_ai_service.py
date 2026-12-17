@@ -333,3 +333,23 @@ def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, stu
     grant.save()
     assert api().get(check, **auth)["X-Phase-Route"] == ai_service.LOCAL + "/responses"
     assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404
+
+
+def test_monitor_loop_survives_an_unexpected_error(monkeypatch, capsys):
+    from system.management.commands import monitor_ai
+
+    rounds = []
+
+    def fail():
+        rounds.append(1)
+        raise KeyError("url")
+
+    def stop_after_two(seconds):
+        if len(rounds) == 2:
+            raise SystemExit
+    monkeypatch.setattr(monitor_ai, "run_due", fail)
+    monkeypatch.setattr(monitor_ai.time, "sleep", stop_after_two)
+    with pytest.raises(SystemExit):
+        call_command("monitor_ai")
+    assert len(rounds) == 2
+    assert "AI 服务检测出错：KeyError" in capsys.readouterr().err

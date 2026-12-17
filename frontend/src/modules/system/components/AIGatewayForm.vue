@@ -115,7 +115,7 @@ async function submit(action: 'check' | 'save') {
     <el-button link type="primary" @click="discard(true)">重新加载</el-button>
   </el-alert>
   <el-alert v-if="!panel.managed && (panel.has_web_key || panel.has_admin_key)" :closable="false" type="info"
-    title="当前沿用部署配置。保存后，网页 AI 和本地 Codex 将共用本页地址，以本页设置为准。" />
+    title="当前沿用部署配置，保存后以本页为准。" />
   <el-form class="gateway" label-position="top" :disabled="!!pending" @submit.prevent>
     <div class="location">
       <el-radio-group :model-value="local" aria-label="部署位置" @change="setLocation($event === true)">
@@ -154,7 +154,7 @@ async function submit(action: 'check' | 'save') {
     <div class="actions">
       <el-button :loading="pending === 'check'" :disabled="!hasKey || needKey || !draft.url || conflict"
         @click="submit('check')">检查连接</el-button>
-      <span class="hint">{{ needKey ? '地址已变更，请重新输入或清除已有密钥。' : '读取模型和账号组，不发送试问。' }}</span>
+      <span v-if="needKey" class="hint">地址已变更，请重新输入或清除已有密钥。</span>
     </div>
     <h3>模型与账号组</h3>
     <div class="form-grid">
@@ -189,7 +189,6 @@ async function submit(action: 'check' | 'save') {
         </el-select>
       </el-form-item>
     </div>
-    <p class="hint">成员还需导师开通权限。全站开放范围可在<router-link :to="{ name: 'system-modules' }">功能管理</router-link>调整。</p>
   </el-form>
 </template>
 

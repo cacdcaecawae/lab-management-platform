@@ -36,7 +36,7 @@ const rate = computed(() => {
   return +(success.value * 100 / count).toFixed(1) + '%'
 })
 const status = computed(() => {
-  if (!options.interval) return '未开启'
+  if (!options.interval) return canProbe ? '未开启' : '待配置'
   if (!health.value || failure.value || conflict.value) return '状态待确认'
   if (health.value.late) return '检测逾期'
   return latest.value ? resultLabel(latest.value.status) : '等待首次检测'
@@ -143,7 +143,6 @@ async function run(stop = false) {
       {{ options.monitor_model }} · 每 {{ options.interval }} 分钟
       <span v-if="health?.next_at" class="time" :title="formatTime(health.next_at)"> · 下次 {{ formatTime(health.next_at).slice(-5) }}</span>
     </p>
-    <p v-else class="hint">{{ canProbe ? '选择一个网页模型定时试问。关闭网页后仍会运行。' : '请先在连接设置中保存网页调用密钥和模型。' }}</p>
     <p v-if="health?.late" class="warn">服务端未按时发起检测，请检查后端的 monitor_ai 进程。</p>
     <template v-if="options.interval || samples.length">
       <dl>
@@ -202,8 +201,7 @@ async function run(stop = false) {
         <el-radio-button v-for="n in panel.intervals" :key="n" :value="n">{{ n }}</el-radio-button>
       </el-radio-group>
     </el-form-item>
-    <p>{{ manual ? '将发送 1 次试问，不计入持续检测。' : '预计每天发送 ' + 1440 / interval + ' 次试问。关闭网页和成员入口后仍会运行。' }}</p>
-    <p class="hint">使用网页调用密钥，消耗网关额度。只发送固定短问题，不含成员消息。</p>
+    <p>{{ manual ? '发送 1 次试问' : '预计每天发送 ' + 1440 / interval + ' 次试问' }}，消耗网页调用密钥的额度。</p>
   </FormDialog>
   <el-dialog v-model="history" title="最近 24 小时的检测记录" width="min(560px, 95vw)" :fullscreen="phone">
     <el-table :data="[...samples].reverse()" empty-text="暂无检测记录" max-height="60vh">
