@@ -9,7 +9,7 @@ BAD = {"state": "invalid"}
 
 
 def gateway_space(now):
-    path = settings.PHASE_CODEX_HELPER.with_name("gateway-space")
+    path = settings.PHASE_CODEX_DIR / "gateway-space"
     try:
         with path.open("rb") as f:
             raw = f.read(1025)

@@ -1,9 +1,12 @@
 import json
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 
+from codex_access import dashboard
 from codex_access.models import CodexGrant
 from core import ai_gateway
 from core.models import ModuleSettings
@@ -90,6 +93,53 @@ def test_models_across_verified_pages(api, ledger, student_a):
     assert student.get(URL, {"page": 2}, secure=True).data["models"] == [MODEL]
 
 
+@pytest.mark.parametrize("period, buckets, last", [("today", 24, 2), ("7d", 7, 6), ("30d", 30, 29)])
+def test_filtered_trend_matches_overview_even_on_page_two(api, ledger, student_a, monkeypatch, period, buckets, last):
+    data, calls = ledger
+    start = datetime.fromisoformat("2026-01-01T00:00:00+08:00")
+    monkeypatch.setattr("codex_access.ledger.timezone", SimpleNamespace(now=lambda: start + timedelta(hours=2)))
+    delta = timedelta(hours=1) if period == "today" else timedelta(days=1)
+    summary = data["by"]["callerKey"][0]
+    caller = summary["id"]
+    summary.update(calls=21, cost=.0043, input=1472)
+    data.update(period=period, total=21, offset=20, calls=21)
+    data["series"] = [
+        {"time": (start + i * delta).isoformat(), "by": {"callerKey": {"foreign": {"cost": 999, "tokens": 100}}}}
+        for i in range(buckets)
+    ]
+    first = {"calls": 20, "cost": .002, "tokens": 80}
+    final = {"calls": 1, "cost": .0023, "tokens": 6420}
+    data["series"][0]["by"]["callerKey"][caller] = {**first, "name": "private"}
+    data["series"][last]["by"]["callerKey"][caller] = final
+    result = api(student_a).get(URL, {"page": 2, "period": period, "model": MODEL}, secure=True)
+    assert calls == [{"callerKey": caller, "period": period, "provider": "test", "model": "model",
+                      "via": "through", "limit": 20, "offset": 20}]
+    assert result.status_code == 200 and result.data["tokens"] == 6500
+    assert b"foreign" not in result.content and b"private" not in result.content and caller.encode() not in result.content
+    trend = result.data["trend"]
+    assert trend["points"] == [first] + [{"calls": 0, "cost": 0, "tokens": 0}] * (last - 1) + [final]
+    assert trend["labels"] == [f"{i:02d}:00" if period == "today" else f"01/{i + 1:02d}" for i in range(last + 1)]
+    overview = dashboard.trends(period, {caller: SimpleNamespace(member_id=student_a.pk, member=student_a)})
+    assert trend == {"labels": overview["labels"], "points": overview["members"][0]["points"]}
+
+
+def test_unverified_trend_keeps_records_without_inventing_zeros(api, ledger, student_a):
+    data, _ = ledger
+    caller = data["by"]["callerKey"][0]["id"]
+    empty = [{"time": f"2026-01-0{i}T00:00:00Z", "by": {"callerKey": {}}} for i in range(1, 8)]
+    point = {"tokens": 6420, "calls": 1, "cost": .0023}
+    client = api(student_a)
+    for invalid in (None, empty[:-1], empty[::-1], empty, [{"time": empty[0]["time"]}, *empty[1:]]):
+        data["series"] = invalid
+        result = client.get(URL, secure=True)
+        assert result.status_code == 200 and result.data["trend"] is None
+        assert result.data["tokens"] == 6420 and len(result.data["results"]) == 1
+    data["series"] = empty
+    for bad in ({"calls": 0}, {"tokens": 6419}, {"cost": .003}, {"cost": None}):
+        empty[0]["by"]["callerKey"] = {"foreign": point, caller: {**point, **bad}}
+        assert client.get(URL, secure=True).data["trend"] is None
+
+
 def test_pagination_no_timing_and_unknown_price(api, ledger, student_a):
     data, calls = ledger
     row = data["rows"][0]
@@ -113,7 +163,7 @@ def test_empty_and_module_visibility(api, ledger, student_a):
         result = api(student_a).get(URL, secure=True)
         if enabled:
             assert result.status_code == 200
-            assert result.data["results"] == [] and result.data["tokens"] == 0
+            assert result.data["results"] == [] and result.data["tokens"] == 0 and result.data["trend"] is None
         else:
             assert result.status_code == 404
     assert len(calls) == 2

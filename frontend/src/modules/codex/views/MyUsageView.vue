@@ -3,20 +3,23 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ArrowRight, Refresh } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
+import type { UsageMetric, UsagePeriod } from '@/api/types'
 import IconButton from '@/components/IconButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
+import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { formatTime, formatUSD } from '@/utils/format'
 import { modelLabel as label, modelNames } from '@/modules/assistant/api'
-import { codex, type MyUsage, type UsagePeriod } from '../api'
+import { codex, type MyUsage } from '../api'
 
 const auth = useAuthStore()
 const route = useRoute()
 const back = computed(() => (!auth.showModule('ai') || (route.query.from === 'codex' && auth.showModule('codex'))) ? 'codex' : 'ai')
 const period = ref<UsagePeriod>('7d')
+const metric = ref<UsageMetric>('cost')
 const model = ref('')
 const page = ref(1)
 const refresh = ref(0)
@@ -24,7 +27,11 @@ const loading = ref(false)
 const failure = ref('')
 const data = ref<MyUsage>()
 const quota = computed(() => data.value?.quota)
-const heading = ref<HTMLElement>()
+const lines = computed(() => [{
+  name: metric.value === 'cost' ? '估算费用' : 'Token', color: 'var(--lab-chart-1)',
+  values: data.value?.trend?.points.map(point => point[metric.value]) ?? [],
+}])
+const entries = ref<HTMLElement>()
 const local = (n: number | null) => n == null ? '—' : n.toLocaleString('zh-CN')
 const duration = (n: number | null) => n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
 const names = ref(new Map<string, string>())
@@ -44,9 +51,10 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
     if (controller.signal.aborted) return
     if (page.value > 1 && !next.results.length) { page.value = 1; return }
     data.value = next
-    if (previous.length && previous[2] !== page.value) {
+    const sameFilter = previous[0] === period.value && previous[1] === model.value && previous[3] === refresh.value
+    if (sameFilter && previous[2] !== page.value) {
       await nextTick()
-      heading.value?.scrollIntoView?.({ block: 'start' })
+      entries.value?.scrollIntoView?.({ block: 'start' })
     }
   } catch (error) {
     if (!controller.signal.aborted) {
@@ -77,8 +85,12 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
       </div>
     </el-card>
     <el-card v-if="!failure" shadow="never">
-      <div class="tools" ref="heading">
+      <div class="tools">
         <h2>使用记录</h2>
+        <el-radio-group v-if="data?.trend" v-model="metric" aria-label="用量指标">
+          <el-radio-button value="cost">费用</el-radio-button>
+          <el-radio-button value="tokens">Token</el-radio-button>
+        </el-radio-group>
         <PageToolbar :foldable="false">
           <el-radio-group v-model="period" aria-label="记录范围">
             <el-radio-button value="today">今日</el-radio-button>
@@ -96,9 +108,11 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
           <span><b>{{ local(data.tokens) }}</b> Token</span>
           <span>估算 <b>{{ formatUSD(data.cost) }}</b></span>
           <span v-if="data.unpriced" class="unpriced">{{ local(data.unpriced) }} 次未计价</span>
+          <span v-if="data.count && !data.trend">趋势暂不可用</span>
         </div>
+        <UsagePlot v-if="data.trend" class="trend" title="个人用量趋势" :labels="data.trend.labels" :lines="lines" :metric="metric" />
         <el-empty v-if="!data.results.length" :description="model ? '没有符合条件的使用记录' : '暂无使用记录'" />
-        <div v-else :key="refresh + '/' + period + '/' + page + '/' + model" class="entries">
+        <div v-else :key="refresh + '/' + period + '/' + page + '/' + model" ref="entries" class="entries">
           <div class="head" aria-hidden="true">
             <span>时间</span><span>模型</span><span>首响</span><span>总耗时</span><span>输入</span>
             <span>输出</span><span>缓存读</span><span>缓存写</span><span>估算费用</span>
@@ -138,14 +152,14 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 .budget > div + div { border-left: 1px solid var(--lab-border); padding-left: 20px; }
 .budget :deep(b) { font-size: var(--lab-heading); }
 .tools, .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.tools { justify-content: space-between; scroll-margin: 12px; }
-.tools h2 { font-size: var(--lab-heading); margin: 0; }
+.tools h2 { font-size: var(--lab-heading); margin: 0 auto 0 0; }
 .tools :deep(.page-toolbar) { margin: 0; }
 .tools .el-select { width: 192px; max-width: 100%; }
 .totals { padding: 16px 0; gap: 8px 20px; }
 .unpriced { color: var(--el-color-warning); }
 .failed { color: var(--el-color-danger); }
-.entries { container-type: inline-size; }
+.trend { margin: 0 0 16px; }
+.entries { container-type: inline-size; scroll-margin: 12px; }
 .head, summary {
   display: grid; grid-template-columns: 1.5fr 1.7fr repeat(2, 1fr) repeat(2, .85fr) repeat(2, 1fr) 1.25fr 16px;
   gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;

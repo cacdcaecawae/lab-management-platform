@@ -79,6 +79,24 @@ describe('LoginView (the home page)', () => {
     expect(open()).toBe(true)
   })
 
+  it('keeps the sheet open on backdrop clicks, including after dragging out of a field', async () => {
+    const { wrapper, open } = await show('/login')
+    await wrapper.get('main button').trigger('click')
+    const dialog = wrapper.get('dialog')
+    const user = wrapper.get<HTMLInputElement>('#login-user')
+    await user.setValue('12345')
+    await dialog.trigger('click')
+    expect(open()).toBe(true)
+
+    await user.trigger('mousedown')
+    await dialog.trigger('mouseup')
+    await dialog.trigger('click')
+    expect(open()).toBe(true)
+    expect(user.element.value).toBe('12345')
+    await dialog.get('button[aria-label="关闭"]').trigger('click')
+    expect(open()).toBe(false)
+  })
+
   it('stays on the home page for someone who only typed the address', async () => {
     const { open } = await show('/login?next=/') // where the guard sends the site's root
     expect(open()).toBe(false)

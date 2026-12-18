@@ -6,8 +6,8 @@ import { useNav } from './nav'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 
-// Phone only (DESIGN.md "手机"): the three pages people open most, then 菜单 for the sidebar (Phase and search, every
-// module, the account). 菜单 is the current one on any other page.
+// Phone only (DESIGN.md "手机"): the three pages people open most, plus Phase AI for those who have it, then 菜单 for
+// the sidebar (Phase and search, every module, the account). 菜单 is the current one on any other page.
 const emit = defineEmits<{ menu: [] }>()
 const route = useRoute()
 const notes = useNotificationsStore()
@@ -15,12 +15,12 @@ const auth = useAuthStore()
 const { modules } = useNav()
 const tabs = computed(() => {
   const pages = modules.value.flatMap(m => m.pages.map(p => ({ ...p, icon: p.icon ?? m.icon })))
-  const order = [auth.home, 'bookings', 'notifications', 'ai', 'ai-usage', 'reports', 'codex', ...pages.map(p => p.name)]
+  const order = [auth.home, 'ai', 'bookings', 'notifications', 'ai-usage', 'reports', 'codex', ...pages.map(p => p.name)]
   return [...new Set(order)].flatMap(name => {
     const page = pages.find(p => p.name === name)
     if (!page || name.startsWith('system-')) return []
     return name === 'bookings' ? [{ name, label: '预约', icon: Calendar }] : [page]
-  }).slice(0, 3)
+  }).slice(0, pages.some(p => p.name === 'ai') ? 4 : 3) // five with 菜单, the most a phone bar holds
 })
 const current = computed(() => tabs.value.find((t) => t.name === route.name)?.name ?? 'menu')
 </script>

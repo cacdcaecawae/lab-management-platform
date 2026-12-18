@@ -6,10 +6,11 @@
 
 | 文件 | 范围 | 实际走通 |
 |---|---|---|
-| [我的用量](./ai.md#我的用量) | 两个入口、金额与逐笔记录 | 2026-12-17，`feat/ai-usage-records`，临时 Magpie 与模拟模型，22 条记录，320、390、820、1400 宽，筛选、展开与翻页 |
+| [我的用量](./ai.md#我的用量) | 两个入口、个人趋势、金额与逐笔记录 | 2026-12-18，`feat/personal-usage-trend`，隔离 Magpie 与模拟上游，两名成员共 24 次，三个周期与导师总览逐点核对，320、390、820、1440 宽，键盘读数、翻页、模型筛选和切换指标不重复请求。2026-12-17，`feat/ai-usage-records`，临时 Magpie 与模拟模型，22 条记录，320、390、820、1400 宽，筛选、展开与翻页 |
 | [ai.md](./ai.md) | 授权、用量、私人对话、Word 预览与导出 | 2026-12-16，基于 `ee6b2b6` 的 `feat/phase-ai`，模拟 Responses，真实隔离转换，320、390 与 1440 宽。同日在 `33c22c5`（1440 宽，模拟 Responses）只走了开通、提问和键盘复制：把 `navigator.clipboard` 设为 `undefined` 来模拟内网 HTTP，真实的内网 HTTP 地址没有测 |
 | [AI 管理](./ai.md) · [成员密钥](./codex.md) | 组内管理、流量、共享金额、批量启停 | 2026-12-17，`feat/advisor-ai`，隔离 Magpie 与模拟模型。320、390、947 和 1440 宽，限额生效、停用、过期页面、单独开放入口和月份切换 |
 | [AI 总览](./ai.md#统一额度下的管理总览) | 组内趋势、模型占比、账号池 | 2026-12-17，`feat/ai-overview`，隔离 Magpie 与模拟上游，两名成员共 6 次请求，320 至 1400 宽，订阅窗口为模拟读数 |
+| [最近对话](./ai.md#入口) | 普通布局侧栏和全部对话 | 2026-12-18，`feat/ai-recent-sidebar`，隔离 Magpie 与模拟上游，空历史和 10 条对话，1280 × 550 滚动、折叠、切页、查看更多，320、390 和 1440 宽切换 |
 
 ## 跨模块复查
 
@@ -51,7 +52,7 @@
 
 | 功能 | 已走过的场景 | 最近验证 |
 |---|---|---|
-| [本地 Codex](./codex.md) | 分组授权、共享预算、密钥和本地配置 | 2026-12-18，隔离 Magpie、Nginx 和模拟上游。网页版与本地调用、换钥和撤销，320、390、1400 宽 |
+| [本地 Codex](./codex.md) | 分组授权、共享预算、密钥和本地配置 | 2026-12-18，隔离 Magpie、Nginx 和模拟上游。网页版与本地调用、换钥和撤销，320、390、1400 宽。另在 `feat/bundle-windows-assistant` 用模拟网关核对下载文件、成员权限和密钥状态，320、390、1440、1920 宽 |
 | [我的设备](./codex-handoff.md) | 本人授权、审批、停止、改名和撤销 | 2026-12-18，Windows 桌面包自带 Codex，隔离 HTTPS、WSS 和模拟上游，320、390、1360 宽 |
 
 ## 证据与跳过
@@ -105,7 +106,8 @@
 | [datasets.md](./datasets.md) | 数据集页：旧地址跳转、提交时的版本与 ZIP、被引用处、下载与 SHA256、隔离、项目成员看到的文件数字 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走）；改版前：2026-11-17 `d01c121`，2026-11-23 `e10bbb5` 实测预览与整包下载；2026-12-15 `fix/shared-file-stats-and-scripts` 上用脚本（Playwright 连本实例的 Chrome）走过 `datasets-member-numbers`，证据 `2026-12-15-followup-stats-scripts/` |
 | [notifications.md](./notifications.md) | 通知角标、跳转、已读和账号隔离 | 2026-11-23 issue #48 其余提案分支走过按模块筛选、单条标为已读和新增的几类通知；账号隔离未走 |
 | [lists.md](./lists.md) | 列表失败重试、失效页返回和勾选清理 | 2026-12-14，`feat/paged-list-recovery` 上用设备和报销验证查询失败、重试、分页和切换菜单，未给每个模块断网 |
-| [login.md](./login.md) | 首页、登录弹窗、首次登录改密、退出 | 2026-11-22 首页改版时走过 `home`、`home-next`、`login-ok`、`login-wrong`（见 login.md 顶部）；改版前没按本文件的步骤走过；2026-11-17 在本机试用栈（`scripts/trial.ps1`，不是 verify-lab 实例）上走过 `login-ok`、`login-wrong`、`login-first-change`（运维、管理员、学生各一次），`login-logout` 未走 |
+| [login.md](./login.md) | 首页、登录弹窗防误关、首次登录改密、退出 | 2026-11-22 首页改版时走过 `home`、`home-next`、`login-ok`、`login-wrong`（见 login.md 顶部）；改版前没按本文件的步骤走过；2026-11-17 在本机试用栈（`scripts/trial.ps1`，不是 verify-lab 实例）上走过 `login-ok`、`login-wrong`、`login-first-change`（运维、管理员、学生各一次），`login-logout` 未走 |
+| [登录框](./login.md) | 点击背景和拖选文字 | 2026-12-18，`c91b9f25`，Chrome 1440 宽拖选两个输入框后在框外松手、390 宽模拟触屏点击背景，输入保留，Esc 和关闭按钮可退出，重新打开后登录成功 |
 | [experiments.md](./experiments.md) | 实验与原始数据：草稿（项目选填）、现场照片、上传与同名拒绝、拖入文件夹、删除未锁定文件、提交锁定、导师退回、修改历史、项目内共享、隔离、预填 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走）；2026-12-15 `fix/v0.2.0-review` 上用脚本（Playwright 连本实例的 Chrome）走过 `experiments-submit-waits`（关提示不漏传、提交期间照片区不可点）和 `experiments-saving-readonly`（390 宽），证据 `2026-12-15-v021-fixes/`；同日 `fix/shared-file-stats-and-scripts` 上用脚本走过 `experiments-shared` 里列表"文件数"的部分，证据 `2026-12-15-followup-stats-scripts/` |
 | [runs.md](./runs.md) | 数据处理：缺项提示、只写方法说明也能提交、脚本与结果文件、版本固定、引用队友已提交的实验、被退回后不能提交、复制共用脚本、共用提示与删除确认、私有草稿新传的脚本不共享、旧实验的多份版本 | 2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走）；2026-12-15 `fix/v0.2.0-review` 上用脚本走过 `runs-copy-private-file`、`runs-legacy-versions`、`runs-saving-readonly`（390 宽），证据 `2026-12-15-v021-fixes/`；同日 `fix/shared-file-stats-and-scripts` 上用脚本走过 `runs-shared-scripts`、`runs-delete-confirm`（含另一个标签页删掉或新复制一条之后的确认框、结果文件夹共用；接口失败时的文字和"确认框出来前开始上传"只有前端测试），证据 `2026-12-15-followup-stats-scripts/` |
 | [reports.md](./reports.md) | 写周报、提交、需补充、重新提交、已阅，撤回、附图、带入本周记录、在汇总里批阅 | 其余流程待复验；2026-11-23 `e10bbb5` 实测跨年带入、上周缺报、未交名单失败后重试；`reports-manager-not-advisor` 在 R1 分支上走过；2026-11-25 在 #58 P4 分支走过 `reports-withdraw`、`reports-files`、`reports-week-records`、`reports-digest-review`，证据在 `2026-11-25-p4-reports/`；2026-12-15 `fix/v0.2.0-review` 上用脚本走过 `reports-files` 的上传与提交互锁（390 宽），证据 `2026-12-15-v021-fixes/` |
