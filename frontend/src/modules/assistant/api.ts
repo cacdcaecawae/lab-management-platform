@@ -98,7 +98,7 @@ export const assistant = {
       return { ...info, models: [], catalogError: true }
     }
   },
-  history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),
+  history: (page: number, search = '') => api.get<Page<Chat>>(base + 'conversations/', { page, search }),
   open: (id: number) => api.get<Chat & { turns: Turn[] }>(base + 'conversations/' + id + '/'),
   remove: (id: number) => api.delete(base + 'conversations/' + id + '/'),
   upload: (file: File) => {

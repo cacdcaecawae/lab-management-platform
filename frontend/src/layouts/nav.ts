@@ -103,16 +103,19 @@ const opened = reactive(restored ?? { uid: null as number | null, tabs: [] as Op
 watch(opened, (v) => sessionStorage.setItem(TABS_KEY, JSON.stringify(v)), { deep: true })
 
 export const openedTabs = () => opened.tabs
+// Phase AI is one tab whichever conversation it shows (/ai, /ai/<id>); the tab returns to the last one.
+export const tabPath = (r: Pick<RouteLocationNormalizedLoaded, 'name' | 'path'>) => (r.name === 'ai' ? '/ai' : r.path)
 
 export function trackTab(uid: number | undefined, r: RouteLocationNormalizedLoaded) {
   if (uid == null) return
   if (opened.uid !== uid) Object.assign(opened, { uid, tabs: [] })
   const name = String(r.name ?? '')
   if (!name || notTab(name)) return
-  const tab = opened.tabs.find((t) => t.path === r.path)
+  const path = tabPath(r)
+  const tab = opened.tabs.find((t) => t.path === path)
   if (tab) tab.full = r.fullPath
   else {
-    opened.tabs.push({ path: r.path, full: r.fullPath, title: String(r.meta.title ?? '') })
+    opened.tabs.push({ path, full: r.fullPath, title: String(r.meta.title ?? '') })
     if (opened.tabs.length > MAX_OPEN) opened.tabs.splice(opened.tabs.findIndex(t => !hasTabDraft(t.path)), 1)
   }
 }

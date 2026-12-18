@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
 import IconButton from '@/components/IconButton.vue'
+import { useLiveSearch } from '@/composables/useLiveSearch'
 import { useAuthStore } from '@/stores/auth'
 import { sidebarFolded } from '@/layouts/nav'
 import { phone } from '@/layouts/phone'
@@ -28,14 +29,19 @@ query?.addEventListener('change', resize)
 onBeforeUnmount(() => query?.removeEventListener('change', resize))
 const {
   overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, sendingFiles, failed, canSend,
-  historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
+  historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
   upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
-} = useChat(scroll)
+} = useChat(scroll, focus)
 const showRecent = computed(() => showing.value && !phone.value && !sidebarFolded.value && !!overview.value)
 // Wait for an idle chat on the first expansion. The clock may already have opened the same list.
 watch(() => showRecent.value && !locked.value, () => {
   if (!historyOpen.value) void history(false, false)
 }, { once: true })
+const filters = reactive({ search: '' })
+const keyword = useLiveSearch(filters)
+watch(() => filters.search, find)
+// The sidebar's 最近对话 shows the same list, so closing the drawer drops the search.
+watch(historyOpen, shown => { if (!shown) keyword.value = filters.search = '' })
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
 const suggestions = computed(() => [
   overview.value?.documents
@@ -45,6 +51,10 @@ const suggestions = computed(() => [
   { label: '润色英文摘要', prompt: '请在保留原意和所有数值的前提下润色这段英文摘要，并说明关键修改。' },
 ])
 
+// Not on a phone, where it would pop up the keyboard over the conversation.
+function focus() {
+  if (!phone.value) void nextTick(() => input.value?.focus())
+}
 function scroll(force = false) {
   const el = body.value
   if (el && (force || el.scrollHeight - el.scrollTop - el.clientHeight < 96)) {
@@ -83,7 +93,7 @@ function suggest(text: string) {
     <nav class="recent" aria-label="最近对话">
       <h3>最近对话</h3>
       <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
-              :title="chat.title" :aria-current="current?.id === chat.id" @click="open(chat)">{{ chat.title }}</button>
+              :title="chat.title" :aria-current="current?.id === chat.id" @click="go(chat)">{{ chat.title }}</button>
       <button v-if="chats.length > 8 || more" type="button" :disabled="locked" @click="history()">查看更多</button>
     </nav>
   </Teleport>
@@ -100,7 +110,7 @@ function suggest(text: string) {
         <IconButton v-if="ready" :icon="DataAnalysis" label="我的用量"
                     @click="$router.push({ name: 'my-usage' })" />
         <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
-        <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
+        <el-button :icon="Plus" :disabled="locked" @click="go()">新对话</el-button>
       </div>
       <div ref="body" class="transcript">
         <div v-if="!turns.length && overview" class="intro">
@@ -125,7 +135,7 @@ function suggest(text: string) {
               <span v-else-if="generating">正在生成…</span>
               <template v-if="!generating">
                 <el-button v-if="turn.state === 'running'" :disabled="locked" @click="stop">停止</el-button>
-                <el-button :disabled="locked" @click="open(current)">刷新回答</el-button>
+                <el-button :disabled="locked" @click="open(current?.id)">刷新回答</el-button>
               </template>
             </div>
             <div v-else-if="turn.state !== 'done'" class="warning">
@@ -191,8 +201,10 @@ function suggest(text: string) {
     <PreviewPane :file="preview" overlay @close="preview = undefined" />
   </el-dialog>
   <el-drawer v-model="historyOpen" title="最近对话" :size="'min(380px, 100vw)'" direction="rtl">
-    <div v-loading="busy">
-      <template v-if="overview?.drafts.length">
+    <el-input v-model="keyword" class="history-search" :prefix-icon="Search" placeholder="搜索对话" aria-label="搜索对话"
+              clearable @change="filters.search = keyword" />
+    <div v-loading="busy || !!listing">
+      <template v-if="overview?.drafts.length && !filters.search">
         <h3>未发送的附件</h3>
         <div v-for="file in overview.drafts" :key="file.id" class="history-row draft">
           <button type="button" :title="file.name" @click="restore(file)">添加 {{ file.name }}</button>
@@ -200,15 +212,15 @@ function suggest(text: string) {
         </div>
         <el-divider />
       </template>
-      <el-empty v-if="!busy && !chats.length" description="暂无对话" />
+      <el-empty v-if="!busy && !listing && !chats.length" :description="filters.search ? '没有符合条件的对话' : '暂无对话'" />
       <div v-for="chat in chats" :key="chat.id" class="history-row">
-        <button type="button" @click="open(chat)">
+        <button type="button" @click="go(chat)">
           {{ chat.title }}
           <small class="muted">{{ dayjs(chat.updated_at).format('M 月 D 日 HH:mm') }}</small>
         </button>
         <IconButton :icon="Delete" :label="'删除对话 ' + chat.title" @click="remove(chat)" />
       </div>
-      <el-button v-if="more" :disabled="busy" @click="history(true)">查看更多</el-button>
+      <el-button v-if="more" :disabled="busy || !!listing" @click="history(true)">查看更多</el-button>
     </div>
   </el-drawer>
 </template>
@@ -334,6 +346,7 @@ function suggest(text: string) {
 .warning { color: var(--el-color-warning); }
 .sources { font-size: var(--lab-caption); margin: 12px 0; }
 .sources a { color: var(--lab-link); }
+.history-search { margin-bottom: 12px; }
 .history-row { border-radius: 12px; margin-bottom: 4px; }
 .history-row > button:first-child { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
 .history-row.draft > button:first-child { white-space: normal; overflow-wrap: anywhere; }

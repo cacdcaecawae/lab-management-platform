@@ -1,12 +1,16 @@
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter, type RouteLocationNormalized } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { tabPath } from '@/layouts/nav'
 import { showActionError, showError } from '@/utils/errors'
 import { requestId } from '@/utils/requestId'
 import { assistant, type Attachment, type Chat, type Overview, type Turn } from './api'
 
-export function useChat(scroll: (force?: boolean) => void) {
+export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
+  const route = useRoute()
+  const router = useRouter()
   const overview = ref<Overview>()
   const showing = ref(true)
   const loadError = ref(false)
@@ -27,6 +31,8 @@ export function useChat(scroll: (force?: boolean) => void) {
   const preview = ref<Attachment>()
   const more = ref(false)
   const page = ref(0)
+  const search = ref('')
+  const listing = ref(0)
   const locked = computed(() => generating.value || !!sendingFiles.value || busy.value)
   const ready = computed(() => !!overview.value?.enabled && overview.value.configured)
   const canSend = computed(() => ready.value && !locked.value && !!overview.value?.models.some(item => item.id === model.value)
@@ -34,7 +40,30 @@ export function useChat(scroll: (force?: boolean) => void) {
   let active = true
   let controller: AbortController | undefined
   let unconfirmed: { fingerprint: string; id: string } | undefined
-  useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!files.value.length || !!sendingFiles.value || generating.value, 'tab')
+  let listed = 0
+  useUnsavedGuard({}, () => true, () => !!prompt.value.trim() || !!files.value.length || !!sendingFiles.value || generating.value,
+    tabPath(route))
+  // The conversation in the address (/ai/<id>); /ai is a new chat.
+  const linked = (r: RouteLocationNormalized = route) => (r.name === 'ai' ? Number(r.params.id) || undefined : undefined)
+  // Picking a conversation or 新对话 changes the address and this guard opens it, so Back and Forward work the same way.
+  const switching = new WeakSet<object>()
+  onBeforeRouteUpdate(to => {
+    if (linked(to) === current.value?.id) return true
+    switching.add(to)
+    return open(linked(to))
+  })
+  // One cancelled by a newer move (a second click, Back) may already have switched the screen. Only these resync:
+  // a cancelled replace from sync() itself would otherwise start another one, and so on.
+  const stopSync = router.afterEach((to, _from, failure) => { if (failure && switching.has(to)) sync() })
+  function go(chat?: Chat) {
+    if (chat?.id === current.value?.id) return open(chat?.id) // the same one: reload it, or clear a new chat's draft
+    return router.push(chat ? { name: 'ai', params: { id: chat.id } } : { name: 'ai' })
+  }
+  // Puts the address back on the conversation shown, without a history entry.
+  function sync() {
+    if (route.name !== 'ai' || linked() === current.value?.id) return
+    void router.replace(current.value ? { name: 'ai', params: { id: current.value.id } } : { name: 'ai' })
+  }
 
   function select(id: string, preferred = '') {
     const option = overview.value?.models.find(item => item.id === id)
@@ -70,21 +99,38 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
   }
 
+  // Only the newest request fills the list, so a slow answer to an older search cannot replace a newer one.
+  async function list(n: number) {
+    const ticket = ++listed
+    listing.value++
+    try {
+      const result = await assistant.history(n, search.value)
+      if (ticket !== listed) return
+      chats.value = n > 1 ? chats.value.concat(result.results) : result.results
+      more.value = !!result.next
+      page.value = n
+    } finally {
+      listing.value--
+    }
+  }
+
   async function history(append = false, show = true) {
     if (locked.value) return
     historyOpen.value = show
     busy.value = true
     try {
-      const n = append ? page.value + 1 : 1
-      const [result] = await Promise.all([assistant.history(n), show && !append ? refresh(false) : undefined])
-      chats.value = append ? chats.value.concat(result.results) : result.results
-      more.value = !!result.next
-      page.value = n
+      await Promise.all([list(append ? page.value + 1 : 1), show && !append ? refresh(false) : undefined])
     } catch (e) {
       showError(e)
     } finally {
       busy.value = false
     }
+  }
+
+  // The 最近对话 search box (title or question text). It neither waits for nor locks the rest of the page.
+  function find(text: string) {
+    search.value = text
+    return list(1).catch(showError)
   }
 
   function restoreOptions(turn: Turn) {
@@ -96,35 +142,37 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
   }
 
-  function forget(chat: Chat) {
-    if (chat.id === current.value?.id) {
+  function forget(id: number) {
+    if (id === current.value?.id) {
       const deleted = new Set(turns.value.flatMap(turn => turn.files.map(file => file.id)))
       files.value = files.value.filter(file => !deleted.has(file.id))
       turns.value = []
       preview.value = undefined
       current.value = undefined
       unconfirmed = undefined
+      sync()
     }
-    chats.value = chats.value.filter(c => c.id !== chat.id)
+    chats.value = chats.value.filter(c => c.id !== id)
   }
 
-  async function open(chat?: Chat, reload = false) {
-    if (locked.value) return
-    const same = chat && chat.id === current.value?.id
+  // Shows conversation `id` (none: a new chat). False when refused or failed; the route guard then keeps the address.
+  async function open(id?: number, reload = false) {
+    if (locked.value) return false
+    const same = !!id && id === current.value?.id
     if (!same && (prompt.value.trim() || files.value.length) && !await ElMessageBox.confirm(
       '切换对话会清空未发送的文字，附件可在最近对话里找回。', '切换对话',
       { confirmButtonText: '切换', cancelButtonText: '留下' },
-    ).then(() => true, () => false)) return
+    ).then(() => true, () => false)) return false
     busy.value = true
     const checking = reload ? refresh() : undefined
     try {
-      const data = chat && await assistant.open(chat.id)
-      current.value = chat
+      const data = id ? await assistant.open(id) : undefined
+      current.value = data && { id: data.id, title: data.title, updated_at: data.updated_at }
       turns.value = data?.turns ?? []
       historyOpen.value = false
       if (same) {
         scroll()
-        return
+        return true
       }
       const last = turns.value.at(-1)
       if (last) restoreOptions(last)
@@ -134,9 +182,12 @@ export function useChat(scroll: (force?: boolean) => void) {
       preview.value = undefined
       failed.value = []
       scroll(true)
+      focus()
+      return true
     } catch (e) {
-      if (chat && e instanceof ApiError && e.status === 404 && e.body.code !== 'module_disabled') forget(chat)
+      if (id && e instanceof ApiError && e.status === 404 && e.body.code !== 'module_disabled') forget(id)
       showError(e)
+      return false
     } finally {
       await checking
       busy.value = false
@@ -150,7 +201,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     busy.value = true
     try {
       await assistant.remove(chat.id)
-      forget(chat)
+      forget(chat.id)
     } catch (e) {
       showActionError(e)
       return
@@ -255,7 +306,7 @@ export function useChat(scroll: (force?: boolean) => void) {
       else if (runningId.value === turn.id && turn.state !== 'stopping') stopping.value = false
     }
     // A reopened conversation has no local stream to deliver the final frame.
-    if (!live && active && current.value) await open(current.value)
+    if (!live && active && current.value) await open(current.value.id)
   }
 
   async function send() {
@@ -277,6 +328,7 @@ export function useChat(scroll: (force?: boolean) => void) {
           unconfirmed = undefined
           runningId.value = event.turn.id
           current.value = event.conversation
+          sync()
           chats.value = [event.conversation, ...chats.value.filter(c => c.id !== event.conversation.id)]
           turns.value.push(event.turn)
           received = turns.value.at(-1)!
@@ -309,13 +361,20 @@ export function useChat(scroll: (force?: boolean) => void) {
       controller = undefined
       if (active && showing.value) await refresh(false)
       generating.value = false
-      if (active && showing.value && stale && current.value) await open(current.value)
+      if (active && showing.value && stale && current.value) await open(current.value.id)
       await nextTick()
       scroll()
     }
   }
 
-  onMounted(reloadModels)
+  // The sidebar's 最近对话 loads its own first page (ChatView), so mounting only opens the conversation.
+  onMounted(async () => {
+    const id = linked()
+    await (id ? open(id, true) : reloadModels())
+    if (!active) return
+    sync() // a deleted or missing conversation leaves /ai
+    focus()
+  })
   onDeactivated(() => {
     showing.value = false
     historyOpen.value = false
@@ -324,14 +383,17 @@ export function useChat(scroll: (force?: boolean) => void) {
   onActivated(async () => {
     if (showing.value) return
     showing.value = true
-    if (locked.value) return // In particular, let an existing stream deliver its final frame.
-    if (current.value) await open(current.value, true)
-    else await reloadModels()
+    // The menu and 我的用量's back link carry no id: they return to the conversation that was open.
+    const id = linked() ?? current.value?.id
+    // While locked, in particular, let an existing stream deliver its final frame.
+    if (!locked.value) await (id ? open(id, true) : reloadModels())
+    sync()
+    focus()
   })
-  onBeforeUnmount(() => { active = false; controller?.abort() })
+  onBeforeUnmount(() => { active = false; controller?.abort(); stopSync() })
   return {
     overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, sendingFiles, failed, canSend,
-    historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
+    historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
     upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
   }
 }
