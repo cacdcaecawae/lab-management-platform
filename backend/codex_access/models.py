@@ -25,8 +25,6 @@ class CodexGrant(models.Model):
     sealed_key = models.TextField(null=True, editable=False)
     digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
     policy = models.CharField(max_length=64, blank=True, editable=False)
-    ticket_digest = models.CharField(max_length=64, null=True, unique=True, editable=False)
-    ticket_until = models.DateTimeField(null=True)
     suffix = models.CharField(max_length=4, blank=True)
     issued_at = models.DateTimeField(null=True)
     changed_at = models.DateTimeField(auto_now=True)
@@ -55,16 +53,13 @@ class Handoff(models.Model):
 
 @receiver(ai_service.service_changed)
 def end_old_connections(sender, previous, service, **kwargs):
-    tickets = CodexGrant.objects.exclude(ticket_digest=None)
     connections = Handoff.objects.all()
     if previous.managed and (previous.url, previous.pool) == (service.url, service.pool):
-        tickets = tickets.exclude(group_id__in=service.groups)
         connections = connections.exclude(grant__group_id__in=service.handoff_groups)
     else:
         grants = CodexGrant.objects.all()
         grants.update(digest=None, suffix="", changed_at=timezone.now())
         grants.exclude(sealed_key=None).update(sealed_key="")
-    tickets.update(ticket_digest=None, ticket_until=None)
     connections.delete()
 
 
@@ -73,8 +68,6 @@ def end_sharing(sender, instance, raw, created, **kwargs):
     if raw or (created and instance.enabled is None):
         return
     selected = modules.defaults() if instance.enabled is None else instance.enabled
-    if "codex" not in selected:
-        CodexGrant.objects.exclude(ticket_digest=None).update(ticket_digest=None, ticket_until=None)
     if "handoff" not in selected:
         Handoff.objects.all().delete()
 
@@ -86,4 +79,4 @@ def invalidate_credentials(sender, instance, created, raw, update_fields, **kwar
     grants = CodexGrant.objects.filter(member_id=instance.pk)
     if instance.is_active and not instance.must_change_password:
         grants = grants.exclude(group_id=instance.group_id)
-    grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None, changed_at=timezone.now())
+    grants.update(digest=None, suffix="", changed_at=timezone.now())

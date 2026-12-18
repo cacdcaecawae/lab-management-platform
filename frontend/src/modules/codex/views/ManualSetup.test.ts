@@ -1,20 +1,25 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox } from 'element-plus'
+import { api, downloadAttachment } from '@/api/client'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import CodexView from './CodexView.vue'
 
-vi.mock('../api', () => ({ codex: {
-  overview: async () => ({
-    available: true, models: ['lab/group-model'],
-    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
-  }),
-} }))
+vi.mock('@/api/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@/api/client')>(),
+  downloadAttachment: vi.fn(),
+}))
 
-async function manualSetup() {
+afterEach(() => { vi.restoreAllMocks() })
+
+async function manualSetup(windows = false) {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    available: true, windows, handoff: false,
+    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
+  })
   const pinia = createPinia()
   useAuthStore(pinia).user = { id: 2, codex_enabled: true } as Me
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/codex', component: CodexView }] })
@@ -45,26 +50,56 @@ it('opens the Mac walkthrough on demand and releases the player on close', async
   }
 })
 
-it('copies separate desktop and command line settings without the personal key', async () => {
+it('copies only the site endpoint, the environment variable name and a one-launch prompt', async () => {
   const page = await manualSetup()
   const copy = vi.fn()
   try {
     vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
-    for (const summary of page.findAll('summary')) await summary.trigger('click')
-    for (const label of ['复制 Mac 启动命令', '复制提供商配置', '复制命令行配置', '复制密钥输入命令', '复制启动命令']) {
+    expect(page.find('[aria-label="下载 Windows 配置助手"]').exists()).toBe(false)
+    expect(page.text()).not.toMatch(/命令行配置|可用模型|\.toml|--profile/)
+    await page.get('summary').trigger('click')
+    for (const label of ['复制接口地址', '复制变量名', '复制 Mac 启动命令']) {
       await page.get(`button[aria-label="${label}"]`).trigger('click')
     }
     expect(copy.mock.calls.map(([text]) => text)).toEqual([
+      `${location.origin}/codex/v1`, 'PHASE_CODEX_KEY',
       `(printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo && test -n "$PHASE_CODEX_KEY" && open -a ChatGPT)`,
-      `[model_providers.phase]\nname = "Phase"\nbase_url = "${location.origin}/codex/v1"\nenv_key = "PHASE_CODEX_KEY"\nwire_api = "responses"`,
-      'model_provider = "phase"\nmodel = "group-model"',
-      "printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo",
-      'codex --profile phase',
     ])
     await flushPromises()
     expect(document.querySelectorAll('.el-message--success')).toHaveLength(1)
   } finally {
     vi.unstubAllGlobals()
+    page.unmount()
+  }
+})
+
+it('downloads a reusable Windows program independently of rotating the personal key', async () => {
+  const page = await manualSetup(true)
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ key: 'mock-private-key' })
+  try {
+    const download = page.get('button[aria-label="下载 Windows 配置助手"]')
+    for (let i = 0; i < 2; i++) {
+      await download.trigger('click')
+      await flushPromises()
+    }
+    expect(downloadAttachment).toHaveBeenCalledTimes(2)
+    expect(downloadAttachment).toHaveBeenCalledWith('/api/codex/assistant/', 'PhaseCodex.exe')
+    expect(confirm).not.toHaveBeenCalled()
+    const refresh = page.get('button[aria-label="刷新密钥"]')
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/codex/key/', { replace: true })
+    expect(downloadAttachment).toHaveBeenCalledTimes(2)
+    const key = page.get<HTMLInputElement>('input[aria-label="个人密钥"]')
+    expect(key.element.value).toBe('mock-private-key')
+    await page.findAll('button').find(b => b.text() === '关闭')!.trigger('click')
+    await vi.waitFor(() => expect(key.element.value).toBe(''))
+  } finally {
     page.unmount()
   }
 })

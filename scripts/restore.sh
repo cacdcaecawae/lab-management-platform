@@ -82,7 +82,7 @@ BEGIN
   END IF;
   IF to_regclass('public.codex_access_codexgrant') IS NOT NULL THEN
     UPDATE public.codex_access_codexgrant
-       SET digest = NULL, suffix = '', ticket_digest = NULL, ticket_until = NULL;
+       SET digest = NULL, suffix = '';
     IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
                AND table_name = 'codex_access_codexgrant' AND column_name = 'sealed_key') THEN
       UPDATE public.codex_access_codexgrant SET sealed_key = '' WHERE sealed_key IS NOT NULL;

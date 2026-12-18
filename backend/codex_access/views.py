@@ -1,11 +1,8 @@
 import hashlib
-import json
 import re
 import secrets
 import uuid
-import zipfile
 from contextlib import ExitStack
-from datetime import timedelta
 from http.client import HTTPException
 from io import BytesIO
 
@@ -19,7 +16,6 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework import serializers
 from rest_framework.exceptions import NotFound, PermissionDenied, Throttled, ValidationError
-from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -198,7 +194,6 @@ class Overview(BudgetView):
                 available = False
         rows = []
         restored = restore_pending()
-        service = ai_service.current()
         for member in people:
             grant = by_member.get(member.pk)
             entry = keys.get(grant.caller) if grant else None
@@ -220,10 +215,8 @@ class Overview(BudgetView):
             if member.pk == user.pk and "codex" in request.modules:
                 row["suffix"] = grant.suffix if issued else ""
                 row["issued_at"] = grant.issued_at if grant else None
-                row["setup_pending"] = bool(grant and grant.ticket_digest and grant.ticket_until
-                                            and grant.ticket_until > timezone.now())
             rows.append(row)
-        return Response({"available": available, "models": service.models, "members": rows,
+        return Response({"available": available, "members": rows,
                          "windows": windows_available(),
                          "handoff": "handoff" in request.modules})
 
@@ -238,7 +231,6 @@ class Dashboard(BudgetView):
 def revoke(grant):
     grant.digest = None
     grant.suffix = ""
-    grant.ticket_digest = grant.ticket_until = None
     grant.save()
 
 
@@ -340,8 +332,6 @@ class SetLimit(BudgetView):
                 elif magpie.write_limit(current):
                     current.sync_pending = False
                     current.pending_amount = None
-                else:
-                    current.ticket_digest = current.ticket_until = None
                 current.save()
                 synced = current.pending_amount is None and bool(current.quota_amount)
                 if synced:
@@ -366,7 +356,7 @@ class SetLimit(BudgetView):
         grant.changed_by = request.user
         if grant.sealed_key is None or not amount or request.data.get("recover") is True:
             grant.sealed_key = ""
-            grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
+            grant.digest = grant.issued_at = None
             grant.suffix = ""
         if not amount:
             # Keep the period until even a late gateway write can be verified.
@@ -384,7 +374,7 @@ class SetLimit(BudgetView):
             grant.identity = uuid.uuid4()
             grant.pending_amount = None
             grant.caller = grant.policy = grant.suffix = ""
-            grant.digest = grant.issued_at = grant.ticket_digest = grant.ticket_until = None
+            grant.digest = grant.issued_at = None
             grant.reset_at = timezone.now()
         magpie.stage_limit(grant, amount, period)
         grant.save()
@@ -410,20 +400,6 @@ def personal_grant(request):
     data = request.data if isinstance(request.data, dict) else {}
     if grant.digest and data.get("replace") is not True:
         raise Conflict("已有密钥，请确认刷新会让所有旧配置失效")
-    if grant.ticket_digest and grant.ticket_until and grant.ticket_until > timezone.now() and data.get("replace_setup") is not True:
-        raise Conflict("已有未激活的配置包，请刷新页面并确认将其作废")
-    return grant
-
-
-def activation_grant(ticket):
-    grant = CodexGrant.objects.select_related("member").select_for_update(of=("self",)).filter(
-        ticket_digest=digest(ticket), ticket_until__gt=timezone.now(), quota_amount__gt=0, sync_pending=False,
-        pending_amount__isnull=True,
-        group_id=F("member__group_id"), member__is_active=True, member__must_change_password=False,
-    ).first()
-    if (not grant or "codex" not in modules.for_user(grant.member)
-            or grant.sealed_key is None):
-        raise PermissionDenied("激活码已失效，请重新下载")
     return grant
 
 
@@ -433,28 +409,30 @@ def device_key(grant):
     grant.policy = magpie.policy()
     grant.suffix = key[-4:]
     grant.issued_at = timezone.now()
-    grant.ticket_digest = grant.ticket_until = None
     grant.save()
-    return Response({"key": key, "model": ai_service.current().models[0]}, status=201)
+    return Response({"key": key}, status=201)
 
 
-def issue(request, ticket=None):
+def issue(request):
     def read():
-        grant = activation_grant(ticket) if ticket else personal_grant(request)
+        grant = personal_grant(request)
         if grant.digest and (timezone.now() - grant.issued_at).total_seconds() < 10:
             raise Throttled(detail="密钥刚刚刷新，请稍后再试")
         return grant
 
     with transaction.atomic(durable=True):
         grant = read()
-        if grant.sealed_key:
-            magpie.internal_key(grant)
-            if not magpie.pool_allows(grant):
-                raise magpie.Unavailable()
-            return device_key(grant)
-        row, accounts = shared.prepare(grant)
-    ready = shared.provision(grant, row, accounts)
+        if not grant.sealed_key:
+            row, accounts = shared.prepare(grant)
+    if grant.sealed_key:
+        magpie.internal_key(grant)
+        if not magpie.pool_allows(grant):
+            raise magpie.Unavailable()
+        ready = grant
+    else:
+        ready = shared.provision(grant, row, accounts)
     with transaction.atomic():
+        lock_for_ticket(request, "codex")
         grant = read()
         if ready.changed_at != grant.changed_at:
             raise Conflict("授权已变化，请刷新后核对")
@@ -472,20 +450,9 @@ class Key(PerGroup):
         return Response({"synced": True})
 
 
-class Setup(PerGroup):
-    def delete(self, request):
-        canceled = CodexGrant.objects.filter(
-            member=request.user, group=request.user.group, ticket_digest__isnull=False, ticket_until__gt=timezone.now(),
-        ).update(ticket_digest=None, ticket_until=None)
-        if not canceled:
-            raise Conflict("配置包已失效或已激活，请刷新后核对密钥状态")
-        return Response(status=204)
-
-    @transaction.atomic
-    def post(self, request):
-        lock_for_ticket(request, "codex")
-        grant = personal_grant(request)
-        if not magpie.configured() or not windows_available():
+class WindowsAssistant(PerGroup):
+    def get(self, request):
+        if not windows_available():
             raise NotFound()
         try:
             with settings.PHASE_CODEX_HELPER.open("rb") as exe:
@@ -494,28 +461,4 @@ class Setup(PerGroup):
             raise NotFound() from None
         if not 0 < len(binary) <= MAX_HELPER:
             raise NotFound()
-        ticket = secrets.token_urlsafe(32)
-        grant.ticket_digest = digest(ticket)
-        grant.ticket_until = timezone.now() + timedelta(minutes=5)
-        grant.save(update_fields=["ticket_digest", "ticket_until"])
-        data = {"site": request.build_absolute_uri("/"), "ticket": ticket, "expires": grant.ticket_until.isoformat()}
-        out = BytesIO()
-        with zipfile.ZipFile(out, "w") as bundle:
-            bundle.writestr("PhaseCodex.exe", binary)
-            bundle.writestr("setup.json", json.dumps(data))
-        out.seek(0)
-        return FileResponse(out, as_attachment=True, filename="Phase-Codex.zip")
-
-
-class Activate(APIView):
-    authentication_classes = []
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        require_secure(request)
-        match = re.fullmatch(r"Bearer ([\w-]{43})", request.headers.get("Authorization", ""), re.ASCII)
-        if not match:
-            raise PermissionDenied("激活码无效")
-        response = issue(request, match[1])
-        response["Cache-Control"] = "private, no-store"
-        return response
+        return FileResponse(BytesIO(binary), as_attachment=True, filename="PhaseCodex.exe")

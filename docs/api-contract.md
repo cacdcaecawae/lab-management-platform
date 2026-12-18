@@ -610,13 +610,11 @@
 | 方法 | 路径 | 约定 |
 |---|---|---|
 | GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、results。每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
-| GET | `/api/codex/overview/` | `{available, windows, handoff, models, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
-| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥和激活码。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
-| POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 表示网关不可读、指定账号组不存在或未覆盖全部已配置提供商。这次请求不会作废旧密钥和配置包，排除原因后可以重试。旧密钥能不能用仍按当前配置判断，网关地址或账号组变化后需重新领取 |
-| DELETE | `/api/codex/key/` | 本人撤销，立即在本站作废密钥和配置包。不影响网页和预算。返回 `{synced}`。false 表示网关未确认停用，可能需要运维先核对，期间重新领取返回 409，不可继续使用旧密钥 |
-| POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效。助手文件缺失、为空或超过 4 MiB 时返回 404 |
-| DELETE | `/api/codex/setup/` | 本人作废待激活的配置包，保留当前密钥。成功 204，已过期、已激活或不存在时 409 |
-| POST | `/api/codex/activate/` | 配置助手以 Bearer 激活码换取本人 `{key, model}`，检查最新成员状态。重复、过期、已暂停返回 403。503 `rotation_unconfirmed` 时与手动领取一样暂停重领。503 `codex_gateway_unavailable` 时激活码没有用掉，有效期内可以重试 |
+| GET | `/api/codex/overview/` | `{available, windows, handoff, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
+| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
+| POST | `/api/codex/key/` | 本人领取。已有密钥时须提交 `{replace:true}`，未确认返回 409。201 返回 `{key}`，后续 GET 不再显示完整密钥。换钥保留网关用量，失败时需先核对额度和账号组。签发前在事务内重新核对模块和授权 |
+| DELETE | `/api/codex/key/` | 本人立即撤销本地密钥，返回 `{synced:true}`。网页和成员预算保留 |
+| GET | `/api/codex/assistant/` | 本地入口已开放的成员下载通用 PhaseCodex.exe，不含站点信息和凭据，不发放密钥。程序缺失、为空或超过 4 MiB 时返回 404 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部鉴权子请求 校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。指定账号组时，每次通过本地校验后还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
 
 `quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
@@ -662,7 +660,7 @@
 
 仅限已改初始密码的超级用户。`GET /api/system/modules/` 返回 `{revision, enabled, defaults, compact_default, modules: [{key, label, configured}]}`。`enabled` 为保存的全站选择，`null` 表示沿用 `defaults`，空数组表示关闭全部业务。`compact_default` 表示部署原本使用精简菜单。`configured` 仅描述部署配置是否齐备，不发送凭证、地址或对话内容。
 
-`PUT /api/system/modules/` 需要 CSRF，提交 `{revision, enabled}`，响应同 GET。版本过旧返回 409 `modules_changed`，应重新加载再编辑。重复、未知功能和只开手机接续未开本地 Codex 返回 400。保存是全量替换。关闭本地 Codex 使未激活的配置包失效，关闭手机接续清除临时配对。已有密钥在关闭期间暂停，原用量保留。
+`PUT /api/system/modules/` 需要 CSRF，提交 `{revision, enabled}`，响应同 GET。版本过旧返回 409 `modules_changed`，应重新加载再编辑。重复、未知功能和只开手机接续未开本地 Codex 返回 400。保存是全量替换。关闭手机接续清除临时配对。已有密钥在关闭期间暂停，原用量保留。
 
 功能名为 `ai`、`codex`、`handoff`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
 

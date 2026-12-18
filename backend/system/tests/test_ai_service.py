@@ -331,7 +331,7 @@ def test_late_results_cannot_turn_a_new_credential_green(api, ops, config, gatew
     assert not AIProbe.objects.exists() and not ai_service.current().interval
 
 
-def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, student_a, advisor, group, gateway):
+def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, student_a, advisor, group, gateway):
     site = api(ops)
     save(site, config, url=REMOTE)
     gateway.clear()
@@ -339,8 +339,7 @@ def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, stu
     internal = secrets.token_hex()
     now = timezone.now()
     grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, quota_amount=1000,
-                                      digest=digest(caller), policy=magpie.policy(), issued_at=now, quota_period="month",
-                                      ticket_digest=digest(secrets.token_hex()), ticket_until=now + timedelta(minutes=2))
+                                      digest=digest(caller), policy=magpie.policy(), issued_at=now, quota_period="month")
     grant.sealed_key = magpie.key_cipher(grant).encrypt(internal.encode()).decode()
     grant.save()
     Handoff.objects.create(grant=grant, key_issued_at=now, label="demo", credential=secrets.token_hex(),
@@ -359,7 +358,7 @@ def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, stu
     assert gateway == [(REMOTE + "/responses", internal, body)]
     assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
     grant.refresh_from_db()
-    assert not grant.ticket_digest and not Handoff.objects.exists()
+    assert not Handoff.objects.exists()
     assert api().get(check, **auth).status_code == 401
     assert not grant.sealed_key and not grant.digest
     assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404

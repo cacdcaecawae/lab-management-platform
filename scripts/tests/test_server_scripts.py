@@ -539,7 +539,7 @@ class ServerScripts(unittest.TestCase):
         self.assertTrue(any('nc' in c for c in calls[:-1]))
         self.assertFalse(any('IF EXISTS' in c or '--if-exists' in c for c in calls))  # never drop a kept database
         sql = (self.root / 'codex_sql').read_text()
-        self.assertIn('ticket_digest = NULL', sql)
+        self.assertIn("SET digest = NULL, suffix = '';", sql)
         self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
         self.assertIn('SET unconfirmed_tokens = 0', sql)
         self.assertIn("jsonb_set(ai, '{interval}', '0'), next_probe_at = NULL", sql)
