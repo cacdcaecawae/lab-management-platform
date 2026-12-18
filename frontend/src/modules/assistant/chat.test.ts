@@ -314,6 +314,7 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
 })
 
 it('copies the answer with its Markdown on a plain HTTP page, which has no clipboard API', async () => {
+  vi.spyOn(assistant, 'history').mockResolvedValue({ count: 0, results: [], previous: null, next: null })
   vi.spyOn(assistant, 'overview').mockResolvedValue({
     configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: false, search: false, history_days: 14, drafts: [],
@@ -332,7 +333,7 @@ it('copies the answer with its Markdown on a plain HTTP page, which has no clipb
     copied = Array.from(document.querySelectorAll('textarea')).at(-1)!.value
     return true
   })
-  const wrapper = mount(ChatView, { attachTo: document.body, global: { plugins: [ElementPlus, createPinia()] } })
+  const wrapper = mount(ChatView, { attachTo: document.body, global: { plugins: [ElementPlus, createPinia()], stubs: { teleport: true } } })
   await flushPromises()
   expect(wrapper.get('input[type=file]').attributes('accept')).not.toContain('.pdf')
   expect(wrapper.text()).not.toContain('读一篇论文')

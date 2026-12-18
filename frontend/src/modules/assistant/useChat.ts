@@ -2,13 +2,11 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
-import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { requestId } from '@/utils/requestId'
 import { assistant, type Attachment, type Chat, type Overview, type Turn } from './api'
 
 export function useChat(scroll: (force?: boolean) => void) {
-  const auth = useAuthStore()
   const overview = ref<Overview>()
   const showing = ref(true)
   const loadError = ref(false)
@@ -317,10 +315,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     }
   }
 
-  onMounted(async () => {
-    if (auth.focused) await history(false, false)
-    if (active) await reloadModels()
-  })
+  onMounted(reloadModels)
   onDeactivated(() => {
     showing.value = false
     historyOpen.value = false

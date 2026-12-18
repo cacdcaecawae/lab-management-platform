@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
 import IconButton from '@/components/IconButton.vue'
 import { useAuthStore } from '@/stores/auth'
+import { sidebarFolded } from '@/layouts/nav'
 import { phone } from '@/layouts/phone'
 import AnswerText from '../AnswerText.vue'
 import AttachmentCard from '../AttachmentCard.vue'
@@ -30,6 +31,11 @@ const {
   historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
   upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
+const showRecent = computed(() => showing.value && !phone.value && !sidebarFolded.value && !!overview.value)
+// Wait for an idle chat on the first expansion. The clock may already have opened the same list.
+watch(() => showRecent.value && !locked.value, () => {
+  if (!historyOpen.value) void history(false, false)
+}, { once: true })
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
 const suggestions = computed(() => [
   overview.value?.documents
@@ -92,12 +98,12 @@ function suggest(text: string) {
 </script>
 
 <template>
-  <Teleport v-if="showing && auth.focused && !phone && overview && chats.length" defer to="#ai-recent">
+  <Teleport v-if="showRecent && chats.length" defer to="#ai-recent">
     <nav class="recent" aria-label="最近对话">
       <h3>最近对话</h3>
       <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
               :title="chat.title" :aria-current="current?.id === chat.id" @click="open(chat)">{{ chat.title }}</button>
-      <button v-if="chats.length > 8 || more" type="button" @click="history()">查看更多</button>
+      <button v-if="chats.length > 8 || more" type="button" :disabled="locked" @click="history()">查看更多</button>
     </nav>
   </Teleport>
   <el-result v-if="loadError" icon="warning" title="暂时无法打开 Phase AI">
