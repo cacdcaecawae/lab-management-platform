@@ -2,13 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { errorMessage } from '@/utils/errors'
 import { formatUSD } from '@/utils/format'
-import { assistant, type Dashboard, type Metric, type Period } from './api'
+import type { UsageMetric, UsagePeriod } from '@/api/types'
+import UsagePlot from '@/components/UsagePlot.vue'
+import { assistant, type Dashboard } from './api'
 import AccountPool from './AccountPool.vue'
-import UsagePlot from './UsagePlot.vue'
 
 const props = defineProps<{ reload: number }>()
-const period = ref<Period>('7d')
-const metric = ref<Metric>('cost')
+const period = ref<UsagePeriod>('7d')
+const metric = ref<UsageMetric>('cost')
 const loading = ref(false)
 const failure = ref('')
 const data = ref<Dashboard>()
