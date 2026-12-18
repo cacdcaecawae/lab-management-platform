@@ -301,7 +301,7 @@ def test_with_mail_on_an_application_carries_the_code_mailed_to_its_address(api,
     assert ask_code("nope").status_code == 400 and ask_code(code, "not an address").status_code == 400 and not mailoutbox
     assert ask_code(code).status_code == 204
     [message] = mailoutbox
-    assert message.to == ["new@example.edu"] and message.subject == "[Phase] 注册验证码" and manager.group.name in message.body
+    assert message.to == ["new@example.edu"] and message.subject == "[Phase] 注册验证码" and f"【{manager.group.name}】" in message.body
     sent = re.search(r"\d{6}", message.body).group()
     again = ask_code(code, "New@Example.edu ")  # the same mailbox: one a minute
     assert again.status_code == 429 and "秒后再试" in again.data["message"] and len(mailoutbox) == 1
