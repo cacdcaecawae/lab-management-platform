@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { CircleCheck, CircleClose, EditPen, Plus, RefreshRight } from '@element-plus/icons-vue'
+import { CircleCheck, CircleClose, EditPen, RefreshRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
@@ -155,7 +155,10 @@ function submit() {
   </div>
   <table class="members keys" aria-label="成员密钥">
     <thead>
-      <tr><th>成员</th><th>状态</th><th>本期已用 / 上限 (USD)</th><th>周期</th><th>下次刷新</th><th>启用</th><th>操作</th></tr>
+      <tr>
+        <th>成员</th><th class="state">状态</th><th>本期已用 / 上限 (USD)</th><th class="period">周期</th>
+        <th class="reset">下次刷新</th><th class="switch">启用</th><th class="action">操作</th>
+      </tr>
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="row.id" :class="{ inactive: !row.enabled && !row.missing }">
@@ -179,14 +182,14 @@ function submit() {
           <span v-if="row.quota?.reset"><span class="mobile">刷新 </span>{{ formatTime(row.quota.reset) }}</span>
           <span v-else>—</span>
         </td>
+        <!-- one entry per action: the switch turns AI on (开通) and off, the button adjusts or rebuilds -->
         <td class="switch">
           <el-switch :model-value="row.enabled" :before-change="() => toggle(row)" :aria-label="row.name + ' AI'"
-            :disabled="busy || ((!row.active || row.operator_required) && !row.enabled)" />
+            :disabled="busy || ((!row.active || row.operator_required || row.missing) && !row.enabled)" />
         </td>
         <td class="action">
-          <IconButton v-if="row.active && !row.operator_required" :disabled="busy"
-            :icon="row.missing ? RefreshRight : row.enabled ? EditPen : Plus"
-            :label="row.missing ? '重建' : row.enabled ? '调整额度' : '开通'" @click="edit(row)" />
+          <IconButton v-if="row.active && !row.operator_required && (row.enabled || row.missing)" :disabled="busy"
+            :icon="row.missing ? RefreshRight : EditPen" :label="row.missing ? '重建' : '调整额度'" @click="edit(row)" />
         </td>
       </tr>
     </tbody>

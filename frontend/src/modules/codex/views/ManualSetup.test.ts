@@ -34,7 +34,10 @@ async function manualSetup(windows = false) {
 it('opens the Mac walkthrough on demand and releases the player on close', async () => {
   const page = await manualSetup()
   try {
-    expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
+    // numbered in the order a new member follows: the key, then the manual setup under 配置 Codex
+    const steps = page.findAll('.steps > li')
+    expect(steps.map(s => s.get('h3').text())).toEqual(['领取个人密钥', '配置 Codex'])
+    expect(steps[1]!.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
     expect(page.find('details[open]').exists()).toBe(false)
     expect(page.find('video').exists()).toBe(false)
     await page.findAll('button').find(b => b.text() === '播放 Mac 设置演示')!.trigger('click')
@@ -75,6 +78,7 @@ it('copies only the site endpoint, the environment variable name and a one-launc
 
 it('downloads a reusable Windows program independently of rotating the personal key', async () => {
   const page = await manualSetup(true)
+  expect(page.findAll('.steps > li')[1]!.find('button[aria-label="下载 Windows 配置助手"]').exists()).toBe(true)
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
     .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
   const post = vi.spyOn(api, 'post').mockResolvedValue({ key: 'mock-private-key' })

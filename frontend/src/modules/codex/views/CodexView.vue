@@ -170,67 +170,76 @@ async function changeKey(action: 'issue' | 'revoke') {
             <el-button v-if="auth.isSupervisor" type="primary" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员额度</el-button>
             <span v-else>本地 Codex 尚未开通</span>
           </div>
-          <section v-if="own.enabled || overview.windows" class="settings">
-            <div class="pair">
-              <span>接口地址</span><code>{{ base }}</code>
-              <IconButton label="复制接口地址" :icon="CopyDocument" @click="copy(base)" />
-            </div>
-            <div v-if="own.enabled" class="pair key">
-              <span>个人密钥</span>
-              <template v-if="own.issued">
-                <code>•••• {{ own.suffix }}</code>
-                <IconButton label="刷新密钥" :icon="Refresh" :disabled="!canIssue || busy" @click="changeKey('issue')" />
-                <el-button text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
-              </template>
-              <el-button v-else type="primary" :disabled="!canIssue" :loading="busy" @click="changeKey('issue')">
-                {{ own.issued_at ? '重新领取密钥' : '领取密钥' }}
-              </el-button>
-            </div>
-          </section>
-        </div>
-        <div v-if="overview.windows" class="helper">
-          <div class="pair">
-            <strong>Windows 配置助手</strong>
-            <IconButton label="下载 Windows 配置助手" :icon="Download" :loading="downloading" @click="downloadAssistant" />
-          </div>
-          <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。换密钥时再打开同一个助手。</span>
-          <span v-if="overview.handoff">需要远程操作时，在助手里开启「远程连接」并选择工作目录。</span>
-        </div>
-        <el-collapse v-if="own.enabled">
-          <el-collapse-item name="setup">
-            <template #title>
-              <span>手动配置 Codex</span><span class="platforms">Mac · Windows</span>
-            </template>
-            <el-button type="primary" link :icon="VideoPlay" @click="showMacDemo = true">播放 Mac 设置演示</el-button>
-            <ol class="setup">
-              <li>
-                让 ChatGPT 读取个人密钥。已设置好环境变量可直接到下一步。
-                <details>
-                  <summary>Mac 首次设置或更新密钥</summary>
-                  <p>保存工作，按 ⌘ Q 完全退出 ChatGPT。在「终端」运行下方命令。</p>
-                  <div class="snippet">
-                    <pre>{{ macStart }}</pre>
-                    <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
-                  </div>
-                  <p>看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符。仅本次启动有效。</p>
-                </details>
-                <details>
-                  <summary>Windows 手动设置密钥</summary>
-                  <p>在开始菜单搜索「编辑帐户的环境变量」。在用户变量中添加或更新 <code>PHASE_CODEX_KEY</code>，变量值填个人密钥。保存工作后完全退出并重启 ChatGPT。</p>
-                </details>
-              </li>
-              <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
-              <li>
-                名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填下方变量名。
+          <!-- the order a new member follows: the key first, then Codex, then (optional) the phone -->
+          <ol v-if="own.enabled || overview.windows" class="steps">
+            <li v-if="own.enabled">
+              <h3>领取个人密钥</h3>
+              <div class="pair key">
+                <template v-if="own.issued">
+                  <span>个人密钥</span><code>•••• {{ own.suffix }}</code>
+                  <IconButton label="刷新密钥" :icon="Refresh" :disabled="!canIssue || busy" @click="changeKey('issue')" />
+                  <el-button text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
+                </template>
+                <el-button v-else type="primary" :disabled="!canIssue" :loading="busy" @click="changeKey('issue')">
+                  {{ own.issued_at ? '重新领取密钥' : '领取密钥' }}
+                </el-button>
+              </div>
+            </li>
+            <li>
+              <h3>{{ own.enabled ? '配置 Codex' : '下载配置助手' }}</h3>
+              <div class="pair">
+                <span>接口地址</span><code>{{ base }}</code>
+                <IconButton label="复制接口地址" :icon="CopyDocument" @click="copy(base)" />
+              </div>
+              <div v-if="overview.windows" class="helper">
                 <div class="pair">
-                  <code>{{ variable }}</code>
-                  <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
+                  <strong>Windows 配置助手</strong>
+                  <IconButton label="下载 Windows 配置助手" :icon="Download" :loading="downloading" @click="downloadAssistant" />
                 </div>
-              </li>
-              <li>保存后在「模型提供商」里切换到 Phase，新建对话。使用个人订阅时切回 OpenAI，再新建对话。</li>
-            </ol>
-          </el-collapse-item>
-        </el-collapse>
+                <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。换密钥时再打开同一个助手。</span>
+              </div>
+              <el-collapse v-if="own.enabled">
+                <el-collapse-item name="setup">
+                  <template #title>
+                    <span>手动配置 Codex</span><span class="platforms">Mac · Windows</span>
+                  </template>
+                  <el-button type="primary" link :icon="VideoPlay" @click="showMacDemo = true">播放 Mac 设置演示</el-button>
+                  <ol class="setup">
+                    <li>
+                      让 ChatGPT 读取个人密钥。已设置好环境变量可直接到下一步。
+                      <details>
+                        <summary>Mac 首次设置或更新密钥</summary>
+                        <p>保存工作，按 ⌘ Q 完全退出 ChatGPT。在「终端」运行下方命令。</p>
+                        <div class="snippet">
+                          <pre>{{ macStart }}</pre>
+                          <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
+                        </div>
+                        <p>看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符。仅本次启动有效。</p>
+                      </details>
+                      <details>
+                        <summary>Windows 手动设置密钥</summary>
+                        <p>在开始菜单搜索「编辑帐户的环境变量」。在用户变量中添加或更新 <code>PHASE_CODEX_KEY</code>，变量值填个人密钥。保存工作后完全退出并重启 ChatGPT。</p>
+                      </details>
+                    </li>
+                    <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
+                    <li>
+                      名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填下方变量名。
+                      <div class="pair">
+                        <code>{{ variable }}</code>
+                        <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
+                      </div>
+                    </li>
+                    <li>保存后在「模型提供商」里切换到 Phase，新建对话。使用个人订阅时切回 OpenAI，再新建对话。</li>
+                  </ol>
+                </el-collapse-item>
+              </el-collapse>
+            </li>
+            <li v-if="overview.windows && overview.handoff">
+              <h3>远程连接（可选）</h3>
+              <p>在助手里开启「远程连接」并选择工作目录。</p>
+            </li>
+          </ol>
+        </div>
       </el-card>
       <MyDevices :key="auth.user?.id" v-if="!heldDraft && auth.showModule('handoff') && overview.handoff"
         @draft="heldDraft = $event" />
@@ -256,13 +265,14 @@ p { color: var(--lab-text-2); line-height: 1.6; margin: 8px 0; }
 .grow { flex: 1; }
 .intro { margin-bottom: 20px; }
 .badge { background: var(--lab-selected-bg); color: var(--lab-selected-fg); padding: 16px; display: flex; border-radius: var(--lab-radius-lg); font-size: var(--el-font-size-extra-large); }
-.personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: center; }
+.personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: start; }
 .meter, .hint { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
 .meter { display: grid; gap: 12px; }
 .meter .el-progress { margin: 16px 0; }
-.settings, .setup li { min-width: 0; }
+.steps li, .setup li { min-width: 0; }
+.steps h3 { margin: 0 0 4px; font-size: inherit; font-weight: 600; }
 .key { flex-wrap: wrap; }
-.helper { border-top: 1px solid var(--lab-border); padding: 8px 0; flex-wrap: wrap; gap: 4px 20px; }
+.helper { flex-wrap: wrap; gap: 4px 20px; }
 .helper span { color: var(--lab-text-2); line-height: 1.6; }
 .pair { min-height: 44px; }
 .pair span { flex: none; color: var(--lab-text-3); }
@@ -270,8 +280,9 @@ code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap:
 .platforms { margin-left: 12px; font-weight: 400; color: var(--lab-text-3); font-size: var(--el-font-size-small); }
 video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 132px); border-radius: var(--lab-radius); }
 summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
-.setup { display: grid; gap: 12px; line-height: 1.6; margin: 16px 0 0; padding-left: 24px; grid-template-columns: minmax(0, 1fr); }
-.setup li::marker { font-weight: 600; }
+.steps, .setup { display: grid; gap: 12px; line-height: 1.6; margin: 16px 0 0; padding-left: 24px; grid-template-columns: minmax(0, 1fr); }
+.steps { gap: 20px; margin: 0; }
+.steps > li::marker, .setup li::marker { font-weight: 600; }
 .snippet { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
 .snippet pre { margin: 4px 0; min-width: 0; flex: 1; line-height: 1.6; user-select: all; }
 .copy { margin-top: 16px; }
@@ -282,6 +293,5 @@ summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
   .badge { display: none; }
   .pair { gap: 8px; }
   .platforms { display: none; }
-  .helper { padding-bottom: 12px; }
 }
 </style>
