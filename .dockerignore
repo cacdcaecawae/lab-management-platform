@@ -3,6 +3,7 @@
 **/__pycache__
 **/.pytest_cache
 backend/var
+backend/PhaseCodex.exe
 run
 frontend/node_modules
 frontend/dist

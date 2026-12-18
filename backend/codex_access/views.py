@@ -34,7 +34,7 @@ MAX_HELPER = 4 * 1024 * 1024
 def restore_pending():
     # The host retains the pre-restore database when it has unmatched caller identities.
     try:
-        settings.PHASE_CODEX_HELPER.with_name("reconcile").stat()
+        (settings.PHASE_CODEX_DIR / "reconcile").stat()
     except FileNotFoundError:
         return False
     except OSError:

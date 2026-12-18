@@ -1,7 +1,9 @@
 """Read the gateway ledger. Only explicitly selected fields ever cross the API boundary."""
 import json
+import math
 from http.client import HTTPException
 
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import ValidationError
 
@@ -63,3 +65,35 @@ def period_of(params):
     if period not in ("today", "7d", "30d"):
         raise ValidationError("请选择今日、近 7 天或近 30 天")
     return period
+
+
+def series_with_labels(data, period):
+    series = data.get("series")
+    if (not isinstance(series, list) or len(series) != {"today": 24, "7d": 7, "30d": 30}[period]
+            or not all(isinstance(p, dict) for p in series)):
+        raise magpie.Unavailable()
+    times = [timestamp(point.get("time")) for point in series]
+    now = timezone.now()
+    end = sum(t <= now for t in times) if period == "today" else len(times)
+    if not end or any(b <= a for a, b in zip(times, times[1:])):
+        raise magpie.Unavailable()
+    labels = [t.strftime("%H:%M" if period == "today" else "%m/%d") for t in times[:end]]
+    return series[:end], labels
+
+
+def points(series, caller, summary):
+    # A missing caller can mean zero usage or a truncated dimension. Check the whole period.
+    result = []
+    for bucket in series:
+        by = bucket.get("by")
+        children = by.get("callerKey") if isinstance(by, dict) else None
+        if not isinstance(children, dict):
+            raise magpie.Unavailable()
+        part = children.get(caller, {"tokens": 0, "calls": 0, "cost": 0})
+        if not isinstance(part, dict) or magpie.cost(part) is None:
+            raise magpie.Unavailable()
+        result.append({"cost": magpie.cost(part), "tokens": number(part, "tokens"), "calls": number(part, "calls")})
+    if (any(sum(p[k] for p in result) != summary[k] for k in ("tokens", "calls"))
+            or not math.isclose(sum(p["cost"] for p in result), summary["cost"], abs_tol=1e-9)):
+        return None
+    return result

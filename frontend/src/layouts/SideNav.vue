@@ -65,7 +65,7 @@ async function logout() {
     </div>
     <div class="menu-scroll">
       <AppMenu :collapse="folded" />
-      <div v-if="foldable && auth.focused" v-show="!folded" id="ai-recent" />
+      <div v-if="foldable" id="ai-recent" />
     </div>
     <!-- pops up above the button, over the menu; a click outside closes it -->
     <el-dropdown trigger="click" placement="top-start" :show-arrow="false" :offset="4" popper-class="me-popper" class="me-menu">

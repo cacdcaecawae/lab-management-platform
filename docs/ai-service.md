@@ -44,6 +44,27 @@ networks:
 4. 选择课题组，留空则暂不开放。需要时在「账号组、联网搜索与远程连接」里选择开放[远程连接](codex-handoff.md)的组，只能从上述组中选择。点「保存」。自定义过全站范围时，在「功能管理」核对开放的入口。标准镜像自带[文档预览](../README.md#文档预览)。
 5. 切换地址之前核对新网关的成员身份与剩余额度，停用旧网关密钥。换地址需重新填入或明确清除原密钥。变更地址或账号组会使原本地策略失效，成员需要重新领取。单独切换到全新的 Magpie 实例不会迁移网关用量，先按[额度和用量异常](../README.md#本地-codex)核对再恢复使用。
 
+## 核对旧模型清单
+
+从 v0.4.0 升到 v0.5.0 或更高版本后，老成员可能只看到原来勾选的模型。旧清单留在 Magpie 的调用方上。保存「AI 服务」或刷新个人密钥都不会清除它。已升级的站点也可按下面的步骤处理。
+
+先完成升级并重新连接原网关。在 Phase 安装目录运行以下只读查询，按提示输入受影响成员的学号或工号。查询核对成员当前课题组、调用方名称和完整 ID，并显示网关保留的模型清单。记下结果以便恢复。
+
+```sh
+docker compose -f infra/docker-compose.prod.yml --env-file .env exec backend python manage.py shell -c '
+from django.db.models import F
+from codex_access import magpie
+from codex_access.models import CodexGrant
+g = CodexGrant.objects.exclude(caller="").get(member__username=input("学号或工号 ").strip(), group=F("member__group"))
+row = magpie.owned(g, magpie.request())
+print(g.label, g.caller, row.get("models"))
+'
+```
+
+1. 在同一网关的 Magpie 环境运行 [`magpie gateway-key models <id>`](https://github.com/yetone/magpie/blob/v0.1.6651/docs/reference.md#L766-L768)，把 `<id>` 换成查到的完整 ID。核对名称和清单。查不到、信息不一致、清单为空（`None` 或 `[]`）或用途不明时停止。账号组也会限制可用模型，保留这些限制。
+2. 只有确认该成员应使用账号范围内全部模型时，才运行 `magpie gateway-key models <id> all`。不要批量清除，运维在 Magpie 手动设置的清单也保存在这里。
+3. 请成员在网页 AI 点当前模型名，进入「选择模型」，点「刷新模型」核对。需要恢复时，按原清单逐项列出模型，例如 `magpie gateway-key models <id> provider/model-a provider/model-b`，再刷新确认。
+
 ## 一份预算如何分配
 
 1. 网关管理密钥负责创建每人的调用方。成员打开网页对话时，Phase 用该成员的凭证读取模型目录。只读目录不发试问。增删模型后重新打开对话页即可，无需刷新设备密钥。

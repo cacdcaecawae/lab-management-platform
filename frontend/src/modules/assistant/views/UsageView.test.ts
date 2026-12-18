@@ -61,6 +61,7 @@ const dashboard: Dashboard = {
 
 it('changes metrics and comparison without sending another request, preserving dollar totals', async () => {
   const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'test/a', name: 'Test A', efforts: [] }])
   const { wrapper } = await page(['ai'], '/')
   try {
     expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
@@ -74,7 +75,7 @@ it('changes metrics and comparison without sending another request, preserving d
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 $0.000045')
     await wrapper.get('input[value="tokens"]').setValue()
     expect(wrapper.get('.rank button').text()).toContain('学生乙')
-    expect(wrapper.get('.models .entry').text()).toContain('test/a')
+    expect(wrapper.findAll('.models .entry').map(e => e.text().replace(/\d.*/, ''))).toEqual(['Test A', 'b']) // the chat's names
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
     expect(wrapper.get('.stats').text()).toContain('$2.000045')
     await wrapper.get('[aria-label="隐藏学生乙"]').trigger('click')
@@ -119,6 +120,23 @@ it('limits batch selection to enabled members after filtering by status', async 
     expect(wrapper.get('.keys').text()).not.toContain('停用')
     await wrapper.get('.batch input').setValue(true)
     expect(wrapper.get('.batch').text()).toContain('已选 1 人')
+  } finally { wrapper.unmount() }
+})
+
+it('opens a member only with the switch; the row button adjusts or rebuilds', async () => {
+  const active = local.members[0]!
+  const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }
+  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local,
+    members: [active, { ...blank, id: 4, name: '甲一' }, { ...blank, id: 6, name: '甲三', missing: true }] })
+  const { wrapper } = await page(['ai'], '/?tab=keys')
+  try {
+    expect(wrapper.findAll('.keys tbody .action button').map(b => b.attributes('aria-label'))).toEqual(['调整额度', '重建'])
+    const switches = wrapper.findAll('.keys .el-switch')
+    expect(switches.map(s => s.classes('is-disabled'))).toEqual([false, false, true])
+    await switches[1]!.trigger('click')
+    await flushPromises()
+    const modal = wrapper.getComponent(FormDialog)
+    expect([modal.props('title'), modal.props('confirmText')]).toEqual(['成员额度 · 甲一', '开通'])
   } finally { wrapper.unmount() }
 })
 

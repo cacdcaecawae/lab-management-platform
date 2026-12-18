@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { formatUSD } from '@/utils/format'
-import type { Metric } from './api'
+import type { UsageMetric } from '@/api/types'
 
 const props = defineProps<{
-  title: string; labels: string[]; metric: Metric
+  title: string; labels: string[]; metric: UsageMetric
   lines: { name: string; color: string; values: number[] }[]
 }>()
 const root = useTemplateRef('root')

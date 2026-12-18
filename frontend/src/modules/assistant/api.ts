@@ -1,4 +1,5 @@
 import type { AIHealth } from '@/utils/aiStatus'
+import type { UsagePeriod, UsagePoint } from '@/api/types'
 import { api, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
@@ -51,9 +52,6 @@ type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
 }
 
 const base = '/api/ai/'
-export type Period = 'today' | '7d' | '30d'
-export type Metric = 'cost' | 'tokens'
-export type Point = { cost: number; tokens: number; calls: number }
 export type Reading = { used: number; reset: string | null; elapsed: number | null; blocked: boolean }
 export type PoolAccount = {
   plan: string; state: 'ready' | 'unknown' | 'stale' | 'off' | 'spent'
@@ -65,8 +63,8 @@ export type Dashboard = {
   spend: Record<'today' | 'month' | 'total', { calls: number; cost: number | null; unpriced: number } | null>
   trend: {
     labels: string[]
-    members: (Point & { id: number; name: string; unpriced: number; points: Point[] | null })[]
-    models: (Point & { model: string })[] | null
+    members: (UsagePoint & { id: number; name: string; unpriced: number; points: UsagePoint[] | null })[]
+    models: (UsagePoint & { model: string })[] | null
   } | null
   accounts: PoolAccount[] | null
 }
@@ -74,11 +72,19 @@ export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
+// Usage pages name a model as the chat does: its name in the reader's own catalog, else the id without the
+// provider, and the full id where two models would read the same.
+export const modelNames = () => assistant.catalog().then(
+  list => new Map(list.map(m => [m.id, m.name])), () => new Map<string, string>())
+export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
+  const label = (m: string) => names.get(m) ?? m.slice(m.indexOf('/') + 1)
+  return shown.some(m => m !== id && label(m) === label(id)) ? id : label(id)
+}
 
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
   catalog: () => api.post<GatewayModel[]>(base + 'catalog/', {}),
-  dashboard: (period: Period, signal: AbortSignal) =>
+  dashboard: (period: UsagePeriod, signal: AbortSignal) =>
     api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),

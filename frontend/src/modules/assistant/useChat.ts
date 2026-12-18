@@ -4,13 +4,11 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { tabPath } from '@/layouts/nav'
-import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { requestId } from '@/utils/requestId'
 import { assistant, type Attachment, type Chat, type Overview, type Turn } from './api'
 
 export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
-  const auth = useAuthStore()
   const route = useRoute()
   const router = useRouter()
   const overview = ref<Overview>()
@@ -369,11 +367,11 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
     }
   }
 
+  // The sidebar's 最近对话 loads its own first page (ChatView), so mounting only opens the conversation.
   onMounted(async () => {
     const id = linked()
-    if (auth.focused) await history(false, false)
-    if (!active) return
     await (id ? open(id, true) : reloadModels())
+    if (!active) return
     sync() // a deleted or missing conversation leaves /ai
     focus()
   })

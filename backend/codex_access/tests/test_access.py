@@ -474,14 +474,20 @@ def test_disable_while_checking_the_gateway_prevents_issue(api, advisor, ops, st
 
 def test_helper_is_a_generic_download_independent_of_personal_keys(
         api, advisor, student_a, student_b, gateway, settings, tmp_path):
+    # A previous install may still mount an old helper alongside the restore marker.
+    settings.PHASE_CODEX_DIR = tmp_path / "codex"
+    settings.PHASE_CODEX_DIR.mkdir()
+    (settings.PHASE_CODEX_DIR / "PhaseCodex.exe").write_bytes(b"old helper")
     path = settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
     client = api(student_a)
     url = BASE + "assistant/"
     for binary in (None, b"", bytes(4 * 1024 * 1024 + 1)):
         if binary is not None:
             path.write_bytes(binary)
+        assert not client.get(BASE + "overview/", secure=True).data["windows"]
         assert client.get(url, secure=True).status_code == 404
     path.write_bytes(b"test helper")
+    assert client.get(BASE + "overview/", secure=True).data["windows"]
     assert api().get(url, secure=True).status_code in (401, 403)
     assert client.get(url).status_code == 403
     set_limit(api(advisor), student_a, 500)
@@ -621,7 +627,7 @@ def test_legacy_grants_start_on_hold_after_migration(advisor, student_a):
 
 def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gateway, tmp_path, settings):
     teacher = api(advisor)
-    settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
+    settings.PHASE_CODEX_DIR = tmp_path
     marker = tmp_path / "reconcile"
     marker.mkdir()
     assert api(student_a).get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]

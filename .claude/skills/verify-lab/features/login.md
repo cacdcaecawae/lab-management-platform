@@ -12,6 +12,7 @@
 
 - `home`：打开网站地址（`/` 或 `/login`）停在首页，不弹登录框：顶栏左边标志和"Phase"，首屏 heading "Phase"、button "登录"、"科研资料存得住，课题组日常管得清。"，下面两张卡片"科研资料原样留存，每一步都可追溯""课题组的日常事务，一个平台管清楚"，页脚"Phase · 仅限课题组成员使用"。首屏的"登录"滚出屏幕后，顶栏右边出现"登录"。浏览器标签页标题是"Phase"，带标志图标。资料卡说明知识库文档保留上传版本，配置每日加密备份后可恢复数据库和附件。不支持 WebGL 时玻璃环换成静态图。
 - `home-next`：登录过期或打开某一页的链接（地址带 `next`）时，登录框直接打开；登录后到那一页。
+- `login-dismiss` 点登录框外或从输入框拖选到框外松手时，登录框和输入内容保留。点 × 或按 Esc 可以关闭。
 - `session-retry` 打开项目任务页时，首次读取会话失败会保留原地址并提供“重试”。慢请求有等待状态，15 秒没有结果可重试。访客仍需登录，已经登录的成员仍受目标页权限限制。
 - `login-ok`：首屏点"登录"，在 dialog "登录 Phase" 里用正确账号密码登录后进入工作台，左侧栏底部显示姓名和课题组。
 - `login-wrong`：密码错误时登录框里出现红字"用户名或密码错误"，仍停留在登录页；关掉登录框再打开，红字不在了。
@@ -39,6 +40,7 @@
 步骤：
 
 - **首页。** `new_page` 打开 `http://127.0.0.1:5273/`，`isolatedContext` 为 `s_a`。URL 变为 `/login`（不带 `next`），快照里没有 dialog，有 heading "Phase"、button "登录" 和两张卡片的标题。用 `emulate` 分别看 1440、1000、390 宽，各截一张整页图；390 宽时卡片上下排列。`evaluate_script` 读 `document.title`（"Phase"）和 `document.querySelector('canvas')` 是否存在（无头 Chrome 有 WebGL 时是 canvas，没有时是静态图）。
+- **登录框防误关** 在首页打开登录框，填入测试内容。分别从学号框和密码框内拖选文字，在框外松手，再直接点击背景。确认对话框保持打开、输入未变，未提交登录。按 Esc 关闭，重新打开后点「关闭」也能关闭。手机宽度轻触背景再重试。截图和快照中不保留密码。
 - **正常登录。** 在首页点首屏的 button "登录"，出现 dialog "登录 Phase"。textbox "学号 / 工号" 填 `s_a`，textbox "密码" 填 `Verify-2026!`，点 dialog 里的 button "登录"。URL 变为 `http://127.0.0.1:5273/`，快照里有 左侧栏的账号按钮（写着"学生甲"，下一行"验证课题组"）。
 - **密码错误。** `new_page` 打开登录页，`isolatedContext` 为 `wrong`。点 "登录"，填 `s_b` 和 `wrong-password`，点 dialog 里的 "登录"。URL 仍为 `/login`，弹窗里出现 alert "用户名或密码错误"。截图存证。只试一次，避免触发登录限速。
 - **带 next。** `new_page` 打开 `http://127.0.0.1:5273/datasets`，`isolatedContext` 为 `next`。URL 变为 `/login?next=/datasets`，dialog "登录 Phase" 已经打开。用 `s_b` / `Verify-2026!` 登录，URL 变为 `/datasets`。

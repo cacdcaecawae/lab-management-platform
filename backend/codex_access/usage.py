@@ -5,7 +5,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from core.params import plain_int
 
 from . import magpie, shared
-from .ledger import model_id, number, period_of, read, timestamp, tokens
+from .ledger import model_id, number, period_of, points, read, series_with_labels, timestamp, tokens
 
 PAGE_SIZE = 20
 
@@ -32,6 +32,20 @@ def record(row, caller, selected):
         "cache_write": None if unknown else number(row, "cache_write"),
         "cost": magpie.cost(row) if row.get("priced") is True else None,
     }
+
+
+def personal_trend(data, caller, summary, totals):
+    # A page of verified records remains useful if the gateway omits or truncates the chart.
+    if not summary or totals["cost"] is None:
+        return None
+    try:
+        if number(summary, "calls") != data["total"]:
+            return None
+        series, labels = series_with_labels(data, data["period"])
+        values = points(series, caller, {"calls": data["total"], **totals})
+    except magpie.Unavailable:
+        return None
+    return {"labels": labels, "points": values} if values is not None else None
 
 
 def personal(user, params):
@@ -80,12 +94,15 @@ def personal(user, params):
                   and type(p.get("calls")) is int and p["calls"] > 0}
         if len(counts) == len(parts) and sum(counts.values()) == summary.get("calls") == total and seen <= Counter(counts):
             models = list(counts)
+    totals = {
+        "tokens": tokens(summary) if summary else 0,
+        "cost": magpie.cost(summary) if summary else 0,
+        "unpriced": number(summary, "unpriced") if summary else 0,
+    }
+    trend = personal_trend(data, grant.caller, summary, totals)
     if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
         raise NotFound()
     return {
         "quota": magpie.quota(grant, entry, magpie.usage(entry)), "models": sorted(models),
-        "count": total, "results": items,
-        "tokens": tokens(summary) if summary else 0,
-        "cost": magpie.cost(summary) if summary else 0,
-        "unpriced": number(summary, "unpriced") if summary else 0,
+        "count": total, "results": items, "trend": trend, **totals,
     }

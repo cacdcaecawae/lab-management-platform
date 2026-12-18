@@ -63,7 +63,7 @@ services:
       # 立即更新 in 系统管理 → 版本 leaves a request for scripts/update-agent.sh, which runs on the server and writes status/.
       - ../run/update/request:/app/var/update/request
       - ../run/update/status:/app/var/update/status:ro
-      - ../run/codex:/app/var/codex:ro  # restore reconciliation marker and optional Windows helper
+      - ../run/codex:/app/var/codex:ro  # restore reconciliation marker and gateway disk usage
     depends_on:
       db:
         condition: service_healthy

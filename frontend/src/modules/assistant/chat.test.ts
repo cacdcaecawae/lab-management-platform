@@ -23,7 +23,7 @@ afterEach(() => {
 async function onRoute(page: Component, attachTo?: HTMLElement) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/ai/:id(\\d+)?', name: 'ai', component: page }] })
   await router.push('/ai')
-  return mount(RouterView, { attachTo, global: { plugins: [ElementPlus, createPinia(), router] } })
+  return mount(RouterView, { attachTo, global: { plugins: [ElementPlus, createPinia(), router], stubs: { teleport: true } } })
 }
 const useChatPage = (set: (chat: ReturnType<typeof useChat>) => void) => onRoute({ setup() { set(useChat(vi.fn())); return () => null } })
 
@@ -340,6 +340,7 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
 })
 
 it('copies the answer with its Markdown on a plain HTTP page, which has no clipboard API', async () => {
+  vi.spyOn(assistant, 'history').mockResolvedValue({ count: 0, results: [], previous: null, next: null })
   vi.spyOn(assistant, 'overview').mockResolvedValue({
     configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: false, search: false, history_days: 14, drafts: [],

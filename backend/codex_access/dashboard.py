@@ -55,23 +55,6 @@ def totals(data, members):
     return found
 
 
-def points(series, caller, summary):
-    result = []
-    for bucket in series:
-        by = bucket.get("by")
-        children = by.get("callerKey") if isinstance(by, dict) else None
-        if not isinstance(children, dict):
-            raise magpie.Unavailable()
-        part = children.get(caller, {"tokens": 0, "calls": 0, "cost": 0})
-        if not isinstance(part, dict) or magpie.cost(part) is None:
-            raise magpie.Unavailable()
-        result.append({"cost": magpie.cost(part), "tokens": ledger.number(part, "tokens"),
-                       "calls": ledger.number(part, "calls")})
-    if any(not math.isclose(sum(p[k] for p in result), summary[k], abs_tol=1e-9) for k in ("tokens", "calls", "cost")):
-        return None
-    return result
-
-
 def distribution(data, members, summaries, query):
     if not summaries:
         return []
@@ -109,31 +92,21 @@ def trends(period, members):
         return data
 
     data = query()
-    series = data.get("series")
-    if (not isinstance(series, list) or len(series) != {"today": 24, "7d": 7, "30d": 30}[period]
-            or not all(isinstance(p, dict) for p in series)):
-        raise magpie.Unavailable()
-    times = [ledger.timestamp(point.get("time")) for point in series]
-    now = timezone.now()
-    end = sum(t <= now for t in times) if period == "today" else len(times)
-    if not end or any(b <= a for a, b in zip(times, times[1:])):
-        raise magpie.Unavailable()
-    labels = [t.strftime("%H:%M" if period == "today" else "%m/%d") for t in times[:end]]
+    series, labels = ledger.series_with_labels(data, period)
     summaries = totals(data, members)
     rows = []
     for caller, stats in summaries.items():
-        series_for_member = points(series, caller, stats)
+        series_for_member = ledger.points(series, caller, stats)
         if series_for_member is None:
             # Magpie limits each series dimension to 24 entries. The period totals retain every caller.
             try:
-                filtered = query(callerKey=caller).get("series")
-                if (isinstance(filtered, list) and all(isinstance(p, dict) for p in filtered)
-                        and [p.get("time") for p in filtered] == [p.get("time") for p in series]):
-                    series_for_member = points(filtered, caller, stats)
+                filtered, _ = ledger.series_with_labels(query(callerKey=caller), period)
+                if [p["time"] for p in filtered] == [p["time"] for p in series]:
+                    series_for_member = ledger.points(filtered, caller, stats)
             except magpie.Unavailable:
                 pass
         rows.append({"id": members[caller].member_id, "name": members[caller].member.display_name, **stats,
-                     "points": series_for_member[:end] if series_for_member is not None else None})
+                     "points": series_for_member})
     try:
         shares = distribution(data, members, summaries, query)
     except magpie.Unavailable:

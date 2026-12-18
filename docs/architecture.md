@@ -111,6 +111,7 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 - 配置：环境变量（`.env`，不入库）。
 - 备份：`scripts/backup.sh` 把 `pg_dump` 的导出和上传文件写进同一个 restic 快照（restic 跑在 Compose 的 `restic` 服务里，profile `ops`），每天一份留 30 天、每月一份留 12 个月；`scripts/restore.sh` 恢复。
 - 推送 `vX.Y.Z` 标签后，GitHub Actions 检查同一提交并发布独立的文档预览、后端与前端镜像。预览使用 `backend:preview-vX.Y.Z`。运维从「系统管理 → 版本」请求更新，由宿主机上的助手运行 `scripts/update.sh`。脚本先拉取镜像，停站备份后切换 `.env` 的 `APP_VERSION`，检查站点和三项服务的运行版本。失败后仅在迁移记录未变时自动退回，有变化或无法核对时停站保留数据。见[发版与备份](../.agents/notes/implemented/process/2026-11-18-release-update-backup.md)及[网页更新](../.agents/notes/implemented/process/2026-11-21-one-click-update.md)。
+- [Windows 配置助手](../.agents/notes/implemented/process/2026-12-18-windows-assistant-release.md)由 Windows 构建机从同一标签编译和测试，跟随后端镜像更新。下载接口读取镜像里的只读程序，运维状态仍从 `run/codex` 挂载目录读取。
 
 ## [网页对话](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)
 
