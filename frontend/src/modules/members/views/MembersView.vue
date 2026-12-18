@@ -8,7 +8,7 @@ import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { suggest } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
-import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, renamedMessage, roleText } from '@/utils/format'
+import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, permissionsOf, renamedMessage } from '@/utils/format'
 import { authApi } from '@/api/auth'
 import { showError, useFieldErrors } from '@/utils/errors'
 import StorageUsage from '@/components/StorageUsage.vue'
@@ -16,7 +16,7 @@ import MemberSignups from '@/modules/members/components/MemberSignups.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { ArrowDown, Download, PieChart } from '@element-plus/icons-vue'
+import { ArrowDown, ChatDotRound, Download, EditPen, Key, Message, Phone, PieChart } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 // Base role and the 管理员 / 终审人 tags decide what one may do; identity, year, status and 词条 only describe the
@@ -153,16 +153,16 @@ async function doReset() {
 <template>
   <MemberSignups v-if="isManager" @approved="refreshMembers" />
   <el-card class="card">
-    <PageToolbar>
+    <PageToolbar class="member-filters">
       <el-input v-model="keyword" :placeholder="auth.isSupervisor ? '搜索姓名、学号、研究方向' : '搜索姓名、研究方向'" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.status" aria-label="状态" placeholder="全部状态" clearable>
         <el-option v-for="(s, value) in MEMBER_STATUS" :key="value" :label="s.label" :value="value" />
       </el-select>
-      <el-select v-model="filters.identity" aria-label="身份" placeholder="全部身份" clearable>
-        <el-option v-for="(label, value) in IDENTITY_LABELS" :key="value" :label="label" :value="value" />
-      </el-select>
       <el-select v-model="filters.role" aria-label="角色" placeholder="全部角色" clearable>
         <el-option v-for="(label, value) in ROLE_LABELS" :key="value" :label="label" :value="value" />
+      </el-select>
+      <el-select v-model="filters.identity" aria-label="身份" placeholder="全部身份" clearable>
+        <el-option v-for="(label, value) in IDENTITY_LABELS" :key="value" :label="label" :value="value" />
       </el-select>
       <el-select v-model="filters.flag" aria-label="权限" placeholder="全部权限" clearable>
         <el-option label="管理员" value="manager" />
@@ -180,49 +180,57 @@ async function doReset() {
         <el-button v-if="isManager" type="primary" @click="openForm(null)">新建成员</el-button>
       </template>
     </PageToolbar>
-    <el-table @sort-change="sort" :empty-text="filters.status || filters.identity || filters.role || filters.flag || filters.year || filters.tag || filters.search ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
-      <el-table-column prop="name" label="姓名" sortable="custom" min-width="124" fixed="left">
+    <el-table class="directory" @sort-change="sort" :empty-text="filters.status || filters.identity || filters.role || filters.flag || filters.year || filters.tag || filters.search ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
+      <el-table-column prop="name" label="姓名" sortable="custom" min-width="84" fixed="left" align="center">
+        <template #default="{ row }"><AccountLabel :name="row.name" /></template>
+      </el-table-column>
+      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="102" align="center" />
+      <el-table-column label="角色" min-width="52" align="center">
+        <template #default="{ row }">{{ ROLE_LABELS[row.role] }}</template>
+      </el-table-column>
+      <el-table-column label="身份" min-width="72" align="center">
+        <template #default="{ row }">{{ IDENTITY_LABELS[row.identity] }}</template>
+      </el-table-column>
+      <el-table-column label="权限" min-width="74" align="center">
         <template #default="{ row }">
-          <AccountLabel :name="row.name" :login="auth.isSupervisor ? row.username : undefined" />
+          <div v-if="row.is_manager || row.is_approver" class="actions member-tags">
+            <el-tag v-for="label in permissionsOf(row)" :key="label" type="info" disable-transitions>{{ label }}</el-tag>
+          </div>
         </template>
       </el-table-column>
-      <el-table-column label="角色 / 身份" min-width="114">
-        <template #default="{ row }">
-          <span class="account-role">{{ roleText(row as MemberListItem) }}</span>
-          <span v-if="row.identity" class="table-detail">{{ IDENTITY_LABELS[row.identity] }}</span>
-        </template>
-      </el-table-column>
-      <el-table-column label="年级" prop="enrollment_year" sortable="custom" width="88">
+      <el-table-column label="年级" prop="enrollment_year" sortable="custom" min-width="76" align="center">
         <template #default="{ row }">{{ row.enrollment_year ? `${row.enrollment_year}级` : '' }}</template>
       </el-table-column>
-      <el-table-column label="研究方向 / 词条" min-width="142">
+      <el-table-column :label="tagOptions.length ? '研究方向 / 词条' : '研究方向'" min-width="116" align="center" class-name="research-column">
         <template #default="{ row }">
-          {{ row.research_direction }}
+          <span v-if="row.research_direction">{{ row.research_direction }}</span>
           <div v-if="row.tags.length" class="actions member-tags">
             <el-tag v-for="t in row.tags" :key="t" type="info" disable-transitions>{{ t }}</el-tag>
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="188" class-name="contact-column">
+      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="176" class-name="contact-column" align="center">
         <template #default="{ row }">
-          <div v-if="row.email" class="contact"><span class="muted">邮箱</span>{{ row.email }}</div>
-          <div v-if="row.phone" class="contact"><span class="muted">电话</span>{{ row.phone }}</div>
-          <div v-if="row.wechat" class="contact"><span class="muted">微信号</span>{{ row.wechat }}</div>
+          <div v-if="row.email || row.phone || row.wechat" class="contact">
+            <template v-if="row.email"><el-icon role="img" aria-label="邮箱" title="邮箱"><Message /></el-icon>{{ row.email }}</template>
+            <template v-if="row.phone"><el-icon role="img" aria-label="电话" title="电话"><Phone /></el-icon>{{ row.phone }}</template>
+            <template v-if="row.wechat"><el-icon role="img" aria-label="微信号" title="微信号"><ChatDotRound /></el-icon>{{ row.wechat }}</template>
+          </div>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="96">
+      <el-table-column label="状态" min-width="80" align="center">
         <template #default="{ row }">
           <el-tag class="status-tag" :type="MEMBER_STATUS[row.member_status].type" disable-transitions>{{ MEMBER_STATUS[row.member_status].label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="isManager || auth.isApprover" label="操作" width="194" fixed="right">
+      <el-table-column v-if="isManager || auth.isApprover" label="操作" width="130" fixed="right" align="center">
         <template #default="{ row }">
           <template v-if="isManager">
             <!-- Managers handle plain student accounts and their own profile; the rest are managed by ops in 系统管理. -->
-            <el-button v-if="plain(row as MemberListItem) || row.id === auth.user?.id" link type="primary" @click="openForm(row as MemberListItem)">编辑</el-button>
+            <IconButton v-if="plain(row as MemberListItem) || row.id === auth.user?.id" label="编辑" :icon="EditPen" @click="openForm(row as MemberListItem)" />
             <template v-if="plain(row as MemberListItem)">
-              <el-button link type="primary" @click="openReset(row as MemberListItem)">重置密码</el-button>
-              <el-dropdown v-if="auth.isApprover" trigger="click" class="member-more">
+              <IconButton label="重置密码" :icon="Key" @click="openReset(row as MemberListItem)" />
+              <el-dropdown v-if="auth.isApprover" trigger="click">
                 <el-button link type="primary">更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
@@ -262,7 +270,10 @@ async function doReset() {
         <el-input v-model="form.name" />
       </el-form-item>
       <el-form-item label="角色">
-        <span>{{ editing ? roleText(editing) : ROLE_LABELS.student }}</span>
+        <span>{{ ROLE_LABELS[editing?.role ?? 'student'] }}</span>
+      </el-form-item>
+      <el-form-item v-if="editing && (editing.is_manager || editing.is_approver)" label="权限">
+        <span>{{ permissionsOf(editing).join('、') }}</span>
       </el-form-item>
       <el-form-item label="身份" :error="formErrors.fe('identity')">
         <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
@@ -320,6 +331,7 @@ async function doReset() {
 <style scoped>
 .member-tags {
   gap: 4px;
+  justify-content: center;
 }
 .member-tags .el-tag {
   height: auto;
@@ -333,20 +345,69 @@ async function doReset() {
   line-height: 1.4;
 }
 .contact {
-  display: grid;
-  grid-template-columns: 3.5em minmax(0, 1fr);
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 8px;
+  max-width: 100%;
+  text-align: left;
   overflow-wrap: anywhere;
 }
-.member-more {
-  vertical-align: middle;
+.contact .el-icon {
+  margin-top: 0.3em;
+  color: var(--lab-text-3);
+}
+@media (min-width: 1101px) {
+  .member-filters :deep(.page-toolbar-filters) {
+    column-gap: 5px;
+  }
+  .member-filters :deep(.page-toolbar-filters > .el-input) {
+    width: clamp(214px, 16vw, 240px);
+  }
+  .member-filters :deep(.page-toolbar-filters > .el-select) {
+    width: clamp(90px, 7vw, 132px);
+  }
+  .member-filters :deep(.el-select__wrapper) {
+    padding-inline: 6px;
+    gap: 4px;
+  }
 }
 @media (min-width: 769px) {
-  .member-more {
-    margin-left: 8px;
+  .directory :deep(.cell) {
+    padding-inline: 6px;
+    overflow-wrap: anywhere;
+  }
+  .directory :deep(.caret-wrapper) {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .directory :deep(td.el-table-fixed-column--right .cell) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+  }
+  .directory :deep(td .cell:empty)::before {
+    content: '—';
+    color: var(--lab-text-3);
   }
 }
 @media (max-width: 768px) {
-  :deep(.el-table__body td.contact-column) {
+  .directory :deep(td .cell) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .member-tags {
+    justify-content: start;
+  }
+  .directory :deep(td[data-label='角色']),
+  .directory :deep(td[data-label='身份']) {
+    flex-basis: calc(50% - 6px);
+  }
+  .directory :deep(td[data-label='学号 / 工号']),
+  .directory :deep(td.research-column),
+  .directory :deep(td.contact-column) {
     flex-basis: 100%;
     min-width: 0;
   }

@@ -14,9 +14,11 @@ export const MEMBER_STATUS: Record<string, { label: string; type: 'success' | 'i
   graduated: { label: '已毕业', type: 'info' },
   disabled: { label: '已停用', type: 'info' },
 }
+export const permissionsOf = (u: { is_manager?: boolean; is_approver?: boolean }) =>
+  [u.is_manager ? '管理员' : '', u.is_approver ? '终审人' : ''].filter(Boolean)
 // "学生 · 管理员", "导师 · 终审人": the base role, then the tags.
 export const roleText = (u: { role: string; is_manager?: boolean; is_approver?: boolean }) =>
-  [ROLE_LABELS[u.role], u.is_manager && '管理员', u.is_approver && '终审人'].filter(Boolean).join(' · ')
+  [ROLE_LABELS[u.role], ...permissionsOf(u)].filter(Boolean).join(' · ')
 
 // After editing an account (成员, 系统管理): a changed login name is spelled out, since the person signs in with it.
 export function renamedMessage(before: string | undefined, after: string): string {
