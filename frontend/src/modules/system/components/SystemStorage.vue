@@ -29,6 +29,7 @@ function describe(run: OpsRun) {
 }
 
 const disk = computed(() => usage.value?.disk.filesystem ?? null)
+const gateway = computed(() => info.value?.gateway)
 const usedPercent = computed(() => (disk.value ? Math.round((disk.value.used_bytes / disk.value.total_bytes) * 100) : 0))
 // Uploads stop when either the attachment disk or the upload spool runs low (core.disk); the spool can sit on a smaller
 // disk (always the server's own with a NAS). Shown only when it, not the attachment disk, is the one that limits.
@@ -76,6 +77,29 @@ const months = computed(() => usage.value?.month_keys.filter((m) => usage.value!
       剩余 {{ size(spool) }}
       <el-tag v-if="info?.disk_low" class="status-tag" type="danger" disable-transitions>不足，已暂停上传</el-tag>
     </el-descriptions-item>
+  </el-descriptions>
+
+  <el-descriptions v-if="gateway" title="AI 网关" :column="1" border label-width="140px" class="next">
+    <el-descriptions-item v-if="gateway.state === 'invalid'" label="容量采样">
+      <el-tag class="status-tag" type="danger">读数无效</el-tag>
+    </el-descriptions-item>
+    <template v-else>
+      <el-descriptions-item label="网关磁盘">
+        <el-progress class="bar" :percentage="Math.round(100 * (1 - gateway.free_bytes / gateway.total_bytes))"
+          :stroke-width="8" :show-text="false" :status="gateway.state === 'low' ? 'exception' : undefined"
+          :aria-label="'剩余 ' + size(gateway.free_bytes)" />
+        剩余 {{ size(gateway.free_bytes) }}，共 {{ size(gateway.total_bytes) }}
+        <el-tag v-if="gateway.state === 'low'" class="status-tag" type="danger">空间预警</el-tag>
+      </el-descriptions-item>
+      <el-descriptions-item label="用量账本">{{ size(gateway.ledger_bytes) }}</el-descriptions-item>
+      <el-descriptions-item v-if="gateway.days_left != null" label="按近 7 天增速">
+        {{ gateway.days_left ? '预计还能用 ' + gateway.days_left + ' 天' : '预计不足 1 天' }}
+      </el-descriptions-item>
+      <el-descriptions-item label="最近采样">
+        {{ formatTime(gateway.at) }}
+        <el-tag v-if="gateway.state === 'stale'" class="status-tag" type="warning">逾期</el-tag>
+      </el-descriptions-item>
+    </template>
   </el-descriptions>
 
   <el-descriptions v-if="info" title="备份" :column="1" border label-width="140px" class="next">

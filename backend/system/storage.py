@@ -10,6 +10,7 @@ from core.disk import free_bytes
 from core.nas_storage import nas_ready
 from core.permissions import IsSuperuser
 
+from .gateway_space import gateway_space
 from .models import OpsRun
 
 BACKUP_DUE = timedelta(hours=26)  # daily cron at 02:30 plus two hours of slack
@@ -44,7 +45,9 @@ class StorageView(APIView):
     def get(self, request):
         nas = bool(settings.LAB_NAS_STORAGE_ID)
         ready = nas_ready(settings.MEDIA_ROOT) if nas else None
-        backup, drill, attention = ops_status(timezone.now())
+        now = timezone.now()
+        backup, drill, attention = ops_status(now)
+        gateway = gateway_space(now)
         free = free_bytes()
         disk_low = free is not None and free < settings.MIN_FREE_DISK  # uploads are refused (core.disk)
         return Response({
@@ -54,5 +57,6 @@ class StorageView(APIView):
             "disk_low": disk_low,
             "backup": backup,
             "drill": drill,
-            "attention": attention or ready is False or disk_low,
+            "gateway": gateway,
+            "attention": attention or ready is False or disk_low or (gateway is not None and gateway["state"] != "ok"),
         })
