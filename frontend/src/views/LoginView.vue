@@ -46,11 +46,6 @@ async function submit() {
   }
 }
 
-// The sheet's content fills the dialog box, so a click lands on the dialog itself only on the blurred page around it.
-function outside(e: MouseEvent) {
-  if (e.target === sheet.value) sheet.value.close()
-}
-
 let bar: IntersectionObserver | undefined
 onMounted(() => {
   bar = new IntersectionObserver(([e]) => (scrolled.value = !e.isIntersecting))
@@ -98,7 +93,7 @@ onBeforeUnmount(() => bar?.disconnect())
     <footer>Phase · 仅限课题组成员使用</footer>
 
     <!-- native dialog: Esc, keeping focus inside and the blurred backdrop come with it -->
-    <dialog ref="sheet" aria-labelledby="login-title" @click="outside" @close="error = ''">
+    <dialog ref="sheet" aria-labelledby="login-title" @close="error = ''">
       <div class="sheet">
         <button class="x" type="button" aria-label="关闭" @click="sheet?.close()">
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
