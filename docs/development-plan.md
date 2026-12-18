@@ -192,7 +192,7 @@
 
 ## 本地 Codex 试点
 
-按组启用，本组管理员和导师在「AI 管理」中查看流量、批量启停，指定本组模型并管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
+按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，指定本组模型并管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
 
 通过隔离浏览器、临时 PostgreSQL、真实 Nginx 和 Magpie 验证成员操作、权限失效和流量记账。用模拟上游验证 Codex CLI 的独立配置。未接入个人订阅、生产域名或付费供应商，未验证真实账单和长期容量。
 

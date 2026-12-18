@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus, { ElDatePicker, ElInput } from 'element-plus'
+import ElementPlus, { ElDatePicker, ElInput, ElRadioGroup, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import FormDialog from '@/components/FormDialog.vue'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { codex, type Overview } from '@/modules/codex/api'
-import { assistant, type WebUsage } from '../api'
+import { assistant, type Dashboard, type WebUsage } from '../api'
 import UsageView from './UsageView.vue'
 
 const web: WebUsage = {
@@ -24,6 +24,7 @@ const local: Overview = {
     usage: { today: spend, month: spend, total: spend } }],
 }
 async function page(modules: string[], path = '/', ai_unified = false) {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const pinia = createPinia()
   const auth = useAuthStore(pinia)
   auth.user = { id: 1, role: 'advisor', is_supervisor: true, modules, ai_mode: 'full', codex_enabled: true, ai_unified } as Me
@@ -33,7 +34,7 @@ async function page(modules: string[], path = '/', ai_unified = false) {
   await flushPromises()
   return { wrapper, auth }
 }
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it('shows web requests without accessing local keys or exposing model tokens', async () => {
   const keys = vi.spyOn(codex, 'overview').mockResolvedValue(local)
@@ -83,19 +84,96 @@ it('discards a delayed response when a module is closed and uses the gateway wee
   } finally { wrapper.unmount() }
 })
 
-it('shows one spend total ranked by money even for a web-only unified group', async () => {
-  const usage = vi.spyOn(assistant, 'usage').mockResolvedValue(web)
-  const other = { ...local.members[0]!, id: 4, name: '学生丙',
-    usage: { today: spend, month: { calls: 1, cost: 2 }, total: spend } }
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, unified: true, members: [...local.members, other] })
+const amount = { ...spend, unpriced: 0 }
+const sample = { cost: 2, tokens: 4, calls: 1 }
+const low = { ...spend, tokens: 1000 }
+const dashboard: Dashboard = {
+  as_of: '2026-12-17T01:00:00Z', incomplete: false,
+  spend: { today: amount, month: { ...amount, cost: 2.000045 }, total: { ...amount, cost: 12, unpriced: 1 } },
+  trend: {
+    labels: ['12/16', '12/17'],
+    members: [
+      { ...low, id: 3, name: '学生乙', unpriced: 0, points: [low, { cost: 0, tokens: 0, calls: 0 }] },
+      { ...sample, id: 4, name: '学生丙', unpriced: 0, points: [{ cost: 0, tokens: 0, calls: 0 }, sample] },
+    ],
+    models: [{ ...low, model: 'test/a' }, { ...sample, model: 'test/b' }],
+  },
+  accounts: [{ plan: 'Pro', state: 'ready', read_at: null, week: null,
+    short: { used: 45, reset: '2026-12-17T04:30:00Z', elapsed: 30, blocked: false } }],
+}
+
+it('changes metrics and comparison without sending another request, preserving dollar totals', async () => {
+  const usage = vi.spyOn(assistant, 'usage')
+  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
   const { wrapper } = await page(['ai'], '/', true)
   try {
-    expect(wrapper.find('[aria-label="流量来源"]').exists()).toBe(false)
-    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['$2.000045', '6', '2'])
-    expect(wrapper.get('tbody th').text()).toBe('学生丙')
-    expect(wrapper.text()).not.toMatch(/token|网页权限/i)
-    expect(wrapper.text()).toContain('模型')
+    expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
+    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['$0.000045', '$2.000045', '$12.00'])
+    expect(wrapper.get('.stats').text()).toContain('部分未计价')
+    expect(wrapper.get('.rank button').text()).toContain('学生丙')
+    expect(wrapper.get('.bar i').attributes('style')).toContain('30%')
+    expect(wrapper.get('.reading button').text()).toContain('3 小时 30 分钟后重置')
+    const plot = wrapper.get('[aria-label="全组趋势"]')
+    await plot.trigger('keydown', { key: 'ArrowLeft' })
+    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 $0.000045')
+    await wrapper.get('input[value="tokens"]').setValue()
+    expect(wrapper.get('.rank button').text()).toContain('学生乙')
+    expect(wrapper.get('.models .entry').text()).toContain('test/a')
+    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
+    expect(wrapper.get('.stats').text()).toContain('$2.000045')
+    await wrapper.get('[aria-label="隐藏学生乙"]').trigger('click')
+    expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).not.toContain('乙')
+    await wrapper.get('.rank button').trigger('click')
+    expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).toContain('乙')
     expect(usage).not.toHaveBeenCalled()
+    expect(read).toHaveBeenCalledOnce()
+    await wrapper.get('input[value="30d"]').setValue()
+    await flushPromises()
+    expect(read.mock.calls.map(([p]) => p)).toEqual(['7d', '30d'])
+  } finally { wrapper.unmount() }
+})
+
+it('keeps verified totals and ranking if only part of a read is available', async () => {
+  vi.spyOn(assistant, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true,
+    trend: { ...dashboard.trend!, models: null, members: [{ ...dashboard.trend!.members[0]!, points: null }] } })
+  const { wrapper } = await page(['codex'], '/', true)
+  try {
+    expect(wrapper.text()).toContain('仅统计已核对的成员')
+    expect(wrapper.get('.rank button').text()).toContain('学生乙')
+    expect(wrapper.find('[aria-label="全组趋势"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('模型分布暂不可用')
+    expect(wrapper.text()).toContain('账号额度暂不可用')
+  } finally { wrapper.unmount() }
+})
+
+it('opens legacy model links at settings and can follow the site instead of a fixed list', async () => {
+  vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  const settings = { models: ['test/a'], selected: ['test/a'], revision: 2, inherit: false }
+  vi.spyOn(assistant, 'models').mockResolvedValue(settings)
+  const save = vi.spyOn(assistant, 'saveModels').mockResolvedValue({ ...settings, inherit: true })
+  const { wrapper } = await page(['codex'], '/?tab=models', true)
+  try {
+    const modal = wrapper.getComponent(FormDialog)
+    expect(modal.props('title')).toBe('本组模型权限')
+    modal.getComponent(ElRadioGroup).vm.$emit('update:modelValue', true)
+    await flushPromises()
+    modal.vm.$emit('submit')
+    await flushPromises()
+    expect(save).toHaveBeenCalledWith(2, ['test/a'], true)
+    expect(wrapper.findComponent(FormDialog).exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it('limits batch selection to enabled members after filtering by status', async () => {
+  const inactive = { ...local.members[0]!, id: 4, name: '停用', enabled: false }
+  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, unified: true, members: [...local.members, inactive] })
+  const { wrapper } = await page(['codex'], '/?tab=keys', true)
+  try {
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'on')
+    await flushPromises()
+    expect(wrapper.get('.keys').text()).not.toContain('停用')
+    await wrapper.get('.batch input').setValue(true)
+    expect(wrapper.get('.batch').text()).toContain('已选 1 人')
   } finally { wrapper.unmount() }
 })
 

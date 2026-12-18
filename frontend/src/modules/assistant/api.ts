@@ -61,7 +61,26 @@ type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
 
 const base = '/api/ai/'
 const modelSettings = base + 'management/models/'
-export type ModelSettings = { models: string[]; selected: string[]; revision: number }
+export type ModelSettings = { models: string[]; selected: string[]; revision: number; inherit: boolean }
+export type Period = 'today' | '7d' | '30d'
+export type Metric = 'cost' | 'tokens'
+export type Point = { cost: number; tokens: number; calls: number }
+export type Reading = { used: number; reset: string | null; elapsed: number | null; blocked: boolean }
+export type PoolAccount = {
+  plan: string; state: 'ready' | 'unknown' | 'stale' | 'off' | 'spent'
+  short: Reading | null; week: Reading | null; read_at: string | null
+}
+export type Dashboard = {
+  as_of: string
+  incomplete: boolean
+  spend: Record<'today' | 'month' | 'total', { calls: number; cost: number | null; unpriced: number } | null>
+  trend: {
+    labels: string[]
+    members: (Point & { id: number; name: string; unpriced: number; points: Point[] | null })[]
+    models: (Point & { model: string })[] | null
+  } | null
+  accounts: PoolAccount[] | null
+}
 export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
@@ -70,7 +89,10 @@ export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
   models: () => api.get<ModelSettings>(modelSettings),
-  saveModels: (revision: number, selected: string[]) => api.put<ModelSettings>(modelSettings, { revision, selected }),
+  saveModels: (revision: number, selected: string[], inherit: boolean) =>
+    api.put<ModelSettings>(modelSettings, { revision, selected, inherit }),
+  dashboard: (period: Period, signal: AbortSignal) =>
+    api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   overview: () => api.get<Overview>(base + 'overview/'),

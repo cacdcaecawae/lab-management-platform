@@ -30,6 +30,7 @@ from core.permissions import IsActiveMember, IsSupervisor
 
 from . import magpie, shared, usage
 from .models import CodexGrant
+from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
 
@@ -230,6 +231,13 @@ class Overview(BudgetView):
                          "unified": service.unified,
                          "windows": windows_available(),
                          "handoff": "handoff" in request.modules})
+
+
+class Dashboard(BudgetView):
+    permission_classes = [IsActiveMember, IsSupervisor]
+
+    def get(self, request):
+        return Response(group_usage(request.user, request.query_params))
 
 
 def revoke(grant):

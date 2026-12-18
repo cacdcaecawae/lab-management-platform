@@ -185,6 +185,7 @@ class GroupModels(GroupAI):
         if not service.unified:
             raise NotFound()
         return Response({"revision": ai_service.site().revision, "models": service.models,
+                         "inherit": str(request.user.group_id) not in service.group_models,
                          "selected": service.allowed_models(request.user.group_id)})
 
     @transaction.atomic
@@ -198,8 +199,16 @@ class GroupModels(GroupAI):
         selected = many(ai_checks.QUALIFIED).run_validation(request.data.get("selected"))
         if not selected or len(selected) != len(set(selected)) or not set(selected) <= set(service.models):
             raise ValidationError("请选择已接入的模型")
-        if selected != service.allowed_models(group):
-            updated = replace(service, group_models={**service.group_models, group: selected})
+        inherit = request.data.get("inherit", False)
+        if not isinstance(inherit, bool) or (inherit and selected != service.models):
+            raise ValidationError("请核对站点可用模型")
+        choices = dict(service.group_models)
+        if inherit:
+            choices.pop(group, None)
+        else:
+            choices[group] = selected
+        if choices != service.group_models:
+            updated = replace(service, group_models=choices)
             ai_service.service_changed.send(sender=Service, previous=service, service=updated)
             row.ai["group_models"] = updated.group_models
             row.revision += 1
