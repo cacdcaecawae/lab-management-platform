@@ -3,7 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import type { Me } from '@/api/types'
 import { router } from './index'
 import { postAuthTarget } from './post-auth'
-import { ApiError, authRequired } from '@/api/client'
+import { api, ApiError, authRequired } from '@/api/client'
+import { openedTabs } from '@/layouts/nav'
 import { useAuthStore } from '@/stores/auth'
 
 const me = vi.hoisted(() => vi.fn())
@@ -72,17 +73,81 @@ describe('route guard', () => {
     expect(auth.searchable).toBe(false)
   })
 
-  it('refreshes the current member’s modules without borrowing another login or changing roles', async () => {
+  it('refreshes the current member’s modules without changing roles', async () => {
     const auth = useAuthStore()
     auth.user = { ...student, modules: ['reports'] }
-    me.mockResolvedValueOnce({ ...student, id: 3, modules: ['ai'] })
-    await auth.refreshModules()
-    expect(auth.home).toBe('reports')
     me.mockResolvedValueOnce({ ...student, role: 'advisor', modules: ['ai'], ai_mode: 'ai' })
     await auth.refreshModules()
     expect(auth.home).toBe('ai')
     expect(auth.showModule('ai-usage')).toBe(false)
     expect(auth.showModule('reports')).toBe(false)
+  })
+
+  it.each([{ ...student, id: 3 }, { ...student, group: { id: 2 } }, ops])(
+    'clears the old page and tabs on a confirmed member or group change %#', async next => {
+      const auth = useAuthStore()
+      auth.user = { ...student, modules: ['reports'] }
+      openedTabs().push({ path: '/reports', full: '/reports', title: '周报' })
+      const replace = vi.fn()
+      vi.stubGlobal('location', { replace })
+      try {
+        me.mockResolvedValueOnce({ ...next, modules: [] })
+        expect(await auth.refreshModules()).toBe(false)
+        expect(auth.user).toBeNull()
+        expect(openedTabs()).toEqual([])
+        expect(replace).toHaveBeenCalledWith('/login')
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
+  it('holds requests until the same identity is verified and never retries a write by itself', async () => {
+    const auth = useAuthStore()
+    const member = { ...student, modules: ['ai'] }
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', send)
+    try {
+      document.cookie = 'csrftoken=first; path=/'
+      me.mockResolvedValueOnce(member).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(member)
+      await auth.load()
+      document.cookie = 'csrftoken=second; path=/'
+      await expect(api.post('/api/ai/send/', {})).rejects.toMatchObject({ status: 409 })
+      expect(auth.user?.id).toBe(student.id)
+      await expect(api.get('/api/ai/overview/')).rejects.toMatchObject({ status: 409 })
+      expect(send).not.toHaveBeenCalled()
+      await api.post('/api/ai/send/', {})
+      expect(send).toHaveBeenCalledOnce()
+      expect(send.mock.calls[0]![1].headers['X-CSRFToken']).toBe('second')
+    } finally {
+      document.cookie = 'csrftoken=; Max-Age=0; path=/'
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('ignores a refresh that predates another login in this tab', async () => {
+    const auth = useAuthStore()
+    auth.user = { ...student, modules: ['reports'] }
+    me.mockResolvedValueOnce({ ...student, id: 3, modules: ['ai'] })
+    const old = auth.refreshModules()
+    auth.user = { ...student, id: 4, modules: ['projects'] }
+    expect(await old).toBe(false)
+    expect(auth.home).toBe('projects')
+  })
+
+  it('ignores invalid checks but accepts an explicit sign-out while checking the session', async () => {
+    const auth = useAuthStore()
+    auth.loaded = true
+    auth.user = { ...student, modules: ['reports'] }
+    me.mockResolvedValueOnce({ id: 'invalid', modules: [], group: null })
+      .mockRejectedValueOnce(new ApiError(403, { code: 'http_403', message: '' }))
+      .mockRejectedValueOnce(new ApiError(403, { code: 'not_authenticated', message: '' }))
+    await auth.refreshModules()
+    await auth.refreshModules()
+    expect(auth.user?.id).toBe(student.id)
+    await auth.refreshModules()
+    expect(auth.user).toBeNull()
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('login'))
   })
 
   it('distinguishes inherited compact menus from an explicit site closure with the same two entries', async () => {

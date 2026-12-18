@@ -1,6 +1,8 @@
+import { nextTick } from 'vue'
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { authRequired } from '@/api/client'
+import { clearTabs } from '@/layouts/nav'
 import { postAuthTarget } from './post-auth'
 import AppLayout from '@/layouts/AppLayout.vue'
 // Business modules export lazy routes.
@@ -62,9 +64,16 @@ const routes: RouteRecordRaw[] = [
 export const router = createRouter({ history: createWebHistory(), routes })
 
 authRequired.modulesChanged = () => void useAuthStore().refreshModules()
+authRequired.verifySession = token => useAuthStore().verifySession(token)
 
 authRequired.handler = (code) => {
   const auth = useAuthStore()
+  if (code === 'session_changed') {
+    clearTabs()
+    // Unmount the previous member's editors before leaving. Never forward a private return URL.
+    void nextTick(() => location.replace('/login'))
+    return
+  }
   if (code === 'password_change_required') {
     if (auth.user) auth.user.must_change_password = true
     const current = router.currentRoute.value
