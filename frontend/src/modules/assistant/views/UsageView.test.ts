@@ -122,6 +122,23 @@ it('limits batch selection to enabled members after filtering by status', async 
   } finally { wrapper.unmount() }
 })
 
+it('opens a member only with the switch; the row button adjusts or rebuilds', async () => {
+  const active = local.members[0]!
+  const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }
+  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local,
+    members: [active, { ...blank, id: 4, name: '甲一' }, { ...blank, id: 6, name: '甲三', missing: true }] })
+  const { wrapper } = await page(['ai'], '/?tab=keys')
+  try {
+    expect(wrapper.findAll('.keys tbody .action button').map(b => b.attributes('aria-label'))).toEqual(['调整额度', '重建'])
+    const switches = wrapper.findAll('.keys .el-switch')
+    expect(switches.map(s => s.classes('is-disabled'))).toEqual([false, false, true])
+    await switches[1]!.trigger('click')
+    await flushPromises()
+    const modal = wrapper.getComponent(FormDialog)
+    expect([modal.props('title'), modal.props('confirmText')]).toEqual(['成员额度 · 甲一', '开通'])
+  } finally { wrapper.unmount() }
+})
+
 it('limits selection to visible rows and retries only unsuccessful members', async () => {
   const active = local.members[0]!
   const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }

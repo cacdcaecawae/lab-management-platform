@@ -2,7 +2,12 @@ import { afterEach, expect, it } from 'vitest'
 import { h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElCheckbox, ElDatePicker, ElOption, ElSelect } from 'element-plus'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { Me } from '@/api/types'
 import PageToolbar from '@/components/PageToolbar.vue'
+import { useAuthStore } from '@/stores/auth'
+import PhoneTabBar from './PhoneTabBar.vue'
 import { labelTableCells, pageHeaders, phone, topBarOwner } from './phone'
 
 afterEach(() => {
@@ -27,6 +32,23 @@ it('names every table cell after its column and marks the empty ones', () => {
   cells[2].textContent = '已校准' // the row was re-rendered with a value
   labelTableCells(document)
   expect(cells[2].hasAttribute('data-empty')).toBe(false)
+})
+
+it('puts Phase AI in the bottom bar after the start page for those who have it, five items at most', async () => {
+  const pinia = createPinia()
+  const auth = useAuthStore(pinia)
+  auth.user = { id: 1, role: 'student', group: { id: 1, name: '组' }, ai_mode: 'full' } as Me
+  const routes = ['workbench', 'ai', 'ai-usage', 'notifications', 'bookings', 'reports', 'members']
+    .map((name) => ({ path: '/' + name, name, component: { template: '<div />' } }))
+  const router = createRouter({ history: createMemoryHistory(), routes })
+  await router.push('/members')
+  const bar = mount(PhoneTabBar, { global: { plugins: [ElementPlus, pinia, router] } })
+  const items = () => bar.findAll('.item').map((i) => i.find('span').text())
+  expect(items()).toEqual(['工作台', 'Phase AI', '预约', '通知', '菜单'])
+  auth.user = { ...auth.user, ai_mode: 'off' }
+  await nextTick()
+  expect(items()).toEqual(['工作台', '预约', '通知', '菜单']) // without AI the bar is as before
+  bar.unmount()
 })
 
 it('on a phone the first toolbar of a list page moves its buttons to the top bar', async () => {

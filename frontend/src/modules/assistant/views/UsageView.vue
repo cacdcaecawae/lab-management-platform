@@ -98,15 +98,18 @@ watch([tab, reload], async (_, __, cleanup) => {
 </style>
 
 <style>
-.ai-admin .members { width: 100%; border-collapse: collapse; color: var(--lab-text); }
+/* fixed: enabling a member fills in the quota and the reset time without moving the columns */
+.ai-admin .members { width: 100%; border-collapse: collapse; table-layout: fixed; color: var(--lab-text); }
 .ai-admin .members :is(td, th) { text-align: left; padding: 12px; border-bottom: 1px solid var(--lab-border); }
 .ai-admin .members thead { background: var(--lab-bg-subtle); color: var(--lab-text-2); font-size: var(--lab-caption); }
 .ai-admin .members tbody th { max-width: 200px; overflow-wrap: anywhere; font-weight: 500; }
 .ai-admin .members tbody tr:hover { background: var(--lab-bg); }
-.ai-admin .members .meter { width: 26%; }
 .ai-admin .members .mobile { display: none; }
-.ai-admin .members .action { width: 80px; text-align: right; }
-.ai-admin .members .switch { width: 64px; }
+.ai-admin .members .action { text-align: right; }
+.ai-admin .members thead .state { width: 128px; }
+.ai-admin .members thead .period { width: 80px; }
+.ai-admin .members thead .reset { width: 152px; }
+.ai-admin .members thead :is(.switch, .action) { width: 72px; }
 @media (max-width: 960px) {
   .ai-admin .members, .ai-admin .members tbody { display: block; }
   .ai-admin .members thead { display: none; }
@@ -115,7 +118,6 @@ watch([tab, reload], async (_, __, cleanup) => {
   .ai-admin .members .mobile { display: inline; }
   .ai-admin .members tbody th { font-weight: 600; }
   .ai-admin .members tbody tr:hover { background: transparent; }
-  .ai-admin .members :is(.action, .switch, .meter) { width: auto; }
   .ai-admin .keys tr, .ai-admin .web tr { grid-template-columns: 1fr auto auto; }
   .ai-admin .members .switch { grid-row: 1; grid-column: 3; justify-self: end; }
   .ai-admin .keys .inactive :is(.meter, .period, .reset, .action) { display: none; }
