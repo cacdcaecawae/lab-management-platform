@@ -11,6 +11,7 @@ venv/
 
 # runtime data (uploaded files, db dumps, logs)
 backend/var/
+/backend/PhaseCodex.exe
 var/
 # one-click update (scripts/update-agent.sh): requests, progress, lock and log stay on the server
 /run/update/*

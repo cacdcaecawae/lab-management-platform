@@ -2,6 +2,8 @@
 
 Status: implemented
 
+下文记录早期激活包的设计。当前使用[可重复配置的助手](2026-12-18-codex-windows-provider.md)，构建、分发与签名状态见[镜像发布](../process/2026-12-18-windows-assistant-release.md)。
+
 ## Problem
 
 学生希望从 Phase 下载一次配置，在同一台电脑保留个人默认模型与订阅。网站无法直接改本机文件。通用安装包不应包含网关管理凭证、可复用的个人密钥或部署地址。

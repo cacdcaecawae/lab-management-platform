@@ -14,7 +14,7 @@ from .test_backup_status import URL, record, status
 
 @pytest.fixture
 def report(settings, tmp_path):
-    settings.PHASE_CODEX_HELPER = tmp_path / "helper"
+    settings.PHASE_CODEX_DIR = tmp_path
     return tmp_path / "gateway-space"
 
 

@@ -1,0 +1,46 @@
+name: Windows assistant
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - .github/workflows/windows-assistant.yml
+      - .github/workflows/release.yml
+      - clients/phase-codex/**
+      - infra/backend.Dockerfile
+      - .dockerignore
+      - backend/config/settings.py
+      - backend/codex_access/views.py
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: ./clients/phase-codex/build.ps1
+        shell: powershell
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-assistant
+          path: backend/var/codex-build/PhaseCodex.exe
+          if-no-files-found: error
+          overwrite: true
+
+  # Tags build this same target in release.yml. PRs never push images.
+  check-image:
+    if: github.event_name == 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-assistant
+          path: var
+      - run: |
+          docker build --target release -f infra/backend.Dockerfile -t phase-backend .
+          docker run --rm -v "$PWD/run/codex:/app/var/codex:ro" phase-backend cat /app/PhaseCodex.exe | cmp var/PhaseCodex.exe -
+        shell: bash

@@ -4,7 +4,7 @@
 
 ## 成员使用
 
-1. 登录 Phase，打开「本地 Codex」。领取个人密钥，下载 `PhaseCodex.exe`，核对来源和签名。保留这份程序，换钥时可以再用。
+1. 登录 Phase，打开「本地 Codex」。领取个人密钥，点「Windows 配置助手」旁的下载图标。程序目前未做 Windows 代码签名。在下载目录用 PowerShell 执行 `Get-FileHash .\PhaseCodex.exe -Algorithm SHA256`，与站点对应版本的 [GitHub 发布说明](https://github.com/cacdcaecawae/lab-management-platform/releases)核对。结果不一致时请勿运行。
 2. 双击助手，从网页复制接口地址和个人密钥。确认站点后点「保存」。助手把密钥存入当前用户的环境变量 `PHASE_CODEX_KEY`。登录该 Windows 账号的程序可以读取它，请只在本人可信的电脑使用。
 3. 新密钥在重启客户端后生效。先完成任务，再选「重启 ChatGPT」。选「稍后」可继续当前工作。如果应用仍在托盘，请从托盘正常退出后重新打开。
 4. 在「设置 → 模型提供商」切换到 Phase，新建对话，选择客户端提供的模型。用个人订阅时切回 OpenAI。操作方法见[官方网关说明](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway?gateway-auth=api-key)。
@@ -22,8 +22,9 @@
 
 ## 运维与构建
 
+- 正式版在 GitHub Actions 上从同一标签构建、测试并打包。升级站点就能更新可下载的助手。个人电脑上的副本不会自行更新，换密钥可以继续使用原文件。站点只分发镜像内的 `/app/PhaseCodex.exe`，忽略 `run/codex/` 中的旧程序。程序不含站点地址、预置密钥或激活码。
 - 在带 .NET Framework 4.8 的 Windows 上运行 `clients\phase-codex\build.ps1`。脚本调用系统编译器并运行隔离目录测试，输出在 `backend/var/codex-build/`。构建和测试不连接 Phase。首次构建会下载 [Tomlyn 0.20.0](https://www.nuget.org/packages/Tomlyn/0.20.0) 与其许可，校验 SHA-256 后嵌入程序。离线构建可以预先把两份相同文件放入输出目录的 `deps/`，程序的「开源许可」可查看许可条款。
-- 检查来源、签名并验证最终的 `PhaseCodex.exe`。只将这一个文件放到部署目录的 `run/codex/`。助手不会自行更新。测试程序、预置密钥、激活码和站点配置都不随二进制分发。
+- 本地调试 Django 时，可将构建出的程序复制到 `backend/PhaseCodex.exe`。默认的本机 Compose 构建不打包助手。要复测正式镜像，将程序放在仓库根目录的 `var/PhaseCodex.exe`，运行 `docker build --target release -f infra/backend.Dockerfile .`。空文件或超过 4 MiB 会使正式构建失败。
 - 程序检查系统配置、用户命名配置和 `%USERPROFILE%\.codex\config.toml`。只向原文件追加 `[model_providers.phase]`，通过 `env_key` 引用变量。原有默认模型、当前提供商、个人登录和其他配置保留。再次保存同一地址时只更新变量。遇到同名冲突、组织策略限制、不可写文件或 EFS 加密文件，请核对后手动配置。
 - 重启时助手按当前 Windows 用户的应用包定位 ChatGPT。若应用未能正常退出，助手停止重启并提示手动操作。
 

@@ -29,8 +29,9 @@ if not SECRET_KEY:
 ALLOWED_HOSTS = [*env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"), "localhost", "127.0.0.1"]
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
-# The local client only knows the site's public Responses route.
-PHASE_CODEX_HELPER = BASE_DIR / "var" / "codex" / "PhaseCodex.exe"
+# The host mounts the operational files over var/codex. Keep the release binary outside it.
+PHASE_CODEX_DIR = BASE_DIR / "var" / "codex"
+PHASE_CODEX_HELPER = BASE_DIR / "PhaseCodex.exe"
 
 INSTALLED_APPS = [
     "django.contrib.admin",
