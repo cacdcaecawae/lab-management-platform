@@ -16,11 +16,10 @@ export type Grant = {
   missing: boolean
   reset_at: string | null
   suffix?: string
-  setup_pending?: boolean
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
-export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
+export type Overview = { available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
 export type UsagePeriod = 'today' | '7d' | '30d'
 export type MyUsage = {
   models: string[]
@@ -49,10 +48,8 @@ export const codex = {
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
       revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
     }),
-  issue: (replace: boolean, replace_setup: boolean) => api.post<{ key: string }>(base + 'key/', { replace, replace_setup }),
-  setup: (replace: boolean, replace_setup: boolean) =>
-    downloadAttachment(base + 'setup/', 'Phase-Codex.zip', undefined, { replace, replace_setup }),
-  cancelSetup: () => api.delete<void>(base + 'setup/'),
+  issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
+  assistant: () => downloadAttachment(base + 'assistant/', 'PhaseCodex.exe'),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
   devices: (device: string, since: string, signal: AbortSignal) => api.get<Device[]>(handoffs, { device, since }, signal),
   pair: (label: string) => api.post<{ id: string; ticket: string; expires_at: string }>(handoffs, { label }),

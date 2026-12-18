@@ -12,7 +12,7 @@ import UsageView from './UsageView.vue'
 
 const spend = { calls: 5, cost: 0.000045 }
 const local: Overview = {
-  available: true, models: [], windows: false, handoff: false,
+  available: true, windows: false, handoff: false,
   members: [{ id: 3, name: '学生乙', active: true, issued: true, revision: 'v1', needs_refresh: false,
     sync_pending: false, operator_required: false, missing: false, reset_at: null,
     enabled: true, quota: { period: 'week', amount: 10, used: 0.01, reset: null },

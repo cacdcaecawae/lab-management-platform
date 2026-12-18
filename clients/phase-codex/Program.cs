@@ -4,6 +4,8 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
 namespace PhaseCodex
 {
     static class Program
@@ -11,33 +13,31 @@ namespace PhaseCodex
         [STAThread]
         public static int Main(string[] args)
         {
-            var source = AppDomain.CurrentDomain.BaseDirectory;
-            if (args.Length == 1 && args[0] == "token") return Install.PrintToken(source);
             if (args.Length != 0) return 1;
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             try
             {
-                var data = Activation.Load(Path.Combine(source, "setup.json"));
                 var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
                 var other = Environment.GetEnvironmentVariable("CODEX_HOME");
                 if (!UsesDefaultHome(other, home))
-                    throw new InvalidDataException("检测到自定义 CODEX_HOME。为保留现有配置，请使用页面的手动配置。");
-                var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "Phase", "Codex");
-                Application.Run(Dialog(data, () => {
+                    throw new InvalidDataException("检测到自定义 CODEX_HOME。请按网页说明在该目录手动配置。");
+                using (var dialog = Dialog(Install.ConfiguredUrl(home), (site, key) => {
                     var system = Path.Combine(Environment.GetFolderPath(
                         Environment.SpecialFolder.CommonApplicationData), "OpenAI", "Codex");
                     Install.CheckOtherConfig(Path.Combine(system, "requirements.toml"));
                     Install.CheckOtherConfig(Path.Combine(system, "config.toml"));
-                    return Install.Apply(home, folder, Application.ExecutablePath, data, data.Redeem);
-                }));
+                    Install.Apply(home, site, key,
+                        () => Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User),
+                        value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User));
+                }, Desktop.Restart))
+                    Application.Run(dialog);
                 return 0;
             }
             catch (Exception error)
             {
                 MessageBox.Show(error is InvalidDataException ? error.Message :
-                    "请从 Phase 下载配置包，解压全部文件后再打开助手。", "Phase · 本地 Codex",
+                    "请检查 Windows 账户权限和 .codex/config.toml。", "Phase · 本地 Codex",
                     MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 1;
             }
@@ -49,85 +49,104 @@ namespace PhaseCodex
                 String.Equals(other.Replace('/', '\\').TrimEnd('\\'), home, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static Form Dialog(Activation data, Func<string> activate)
+        internal static Form Dialog(string url, Action<string, string> apply, Func<bool> restart)
         {
             var blue = Color.FromArgb(0, 102, 204);
-            var dark = Color.FromArgb(28, 28, 30);
             var form = new Form {
                 Text = "Phase · 本地 Codex", StartPosition = FormStartPosition.CenterScreen,
-                Font = new Font("Microsoft YaHei UI", 10), ForeColor = dark, BackColor = Color.White,
+                Font = new Font("Microsoft YaHei UI", 10), ForeColor = Color.FromArgb(29, 29, 31), BackColor = Color.White,
                 FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                ClientSize = new Size(504, 328), AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi
+                ClientSize = new Size(508, 352), AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi
             };
             var title = new Label {
-                Text = "连接到课题组的 Phase", Left = 28, Top = 22, Width = 452, Height = 40,
+                Text = url == "" ? "添加 Phase 提供商" : "更新 Phase 密钥",
+                Left = 28, Top = 22, Width = 452, Height = 38,
                 Font = new Font(form.Font.FontFamily, 16, FontStyle.Bold)
             };
+            var address = new Label { Text = "接口地址", Left = 28, Top = 74, Width = 92, Height = 28 };
             var site = new TextBox {
-                Text = data.site, ReadOnly = true, Multiline = true, BorderStyle = BorderStyle.None,
-                Left = 30, Top = 68, Width = 444, Height = 28, BackColor = Color.White, ForeColor = blue,
-                AccessibleName = "请核对登录站点"
+                Text = url, ReadOnly = url != "", Left = 126, Top = 71, Width = 350,
+                AccessibleName = address.Text, TabStop = url == ""
+            };
+            var keyLabel = new Label { Text = "个人密钥", Left = 28, Top = 121, Width = 92, Height = 28 };
+            var key = new TextBox {
+                Left = 126, Top = 118, Width = 350, UseSystemPasswordChar = true, AccessibleName = keyLabel.Text
             };
             var info = new Label {
-                Left = 28, Width = 450, Top = 110, Height = 145,
-                Text = "请核对上方站点。仅支持 Windows 原生代理。\n" +
-                    "使用 WSL 时请取消，切换到 Windows 后再配置。\n\n" +
-                    "保留个人登录和默认模型。密钥由 Windows 加密保存。\n" +
-                    "请先完成正在运行的 Phase 任务。\n激活后旧密钥失效，其他设备需要重新配置。"
+                Left = 28, Width = 452, Top = 174, Height = 100,
+                Text = "从 Phase 的「本地 Codex」复制" + (url == "" ? "接口地址和" : "新的") + "个人密钥。\n\n" +
+                    "密钥存入当前 Windows 用户的环境变量，登录此账号的程序可以读取。"
             };
             var cancel = new Button {
-                Text = "取消", Left = 246, Top = 266, Width = 98, Height = 38,
+                Text = "取消", Left = 218, Top = 284, Width = 98, Height = 40,
                 FlatStyle = FlatStyle.Flat, DialogResult = DialogResult.Cancel
             };
             cancel.FlatAppearance.BorderSize = 0;
             var confirm = new Button {
-                Text = "确认配置", Left = 350, Top = 266, Width = 124, Height = 38,
+                Text = "保存", Left = 322, Top = 284, Width = 154, Height = 40,
                 BackColor = blue, ForeColor = Color.White, FlatStyle = FlatStyle.Flat
             };
             confirm.FlatAppearance.BorderSize = 0;
             var license = new LinkLabel {
-                Text = "开源许可", Left = 28, Top = 274, AutoSize = true, LinkColor = blue
+                Text = "开源许可", Left = 28, Top = 293, AutoSize = true, LinkColor = blue
             };
             license.LinkClicked += (sender, args) => {
                 using (var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("Tomlyn.License")))
                     MessageBox.Show(form, reader.ReadToEnd(), "Tomlyn · BSD-2-Clause");
             };
-            form.Controls.AddRange(new Control[] { title, site, info, license, cancel, confirm });
-            form.ActiveControl = cancel;
-            form.Load += (sender, args) => {
-                int extra = site.GetPositionFromCharIndex(site.TextLength - 1).Y - site.GetPositionFromCharIndex(0).Y;
-                form.Height += extra;
-                site.Height += extra;
-                foreach (var control in new Control[] { info, license, cancel, confirm }) control.Top += extra;
-            };
+            form.Controls.AddRange(new Control[] { title, address, site, keyLabel, key, info, license, cancel, confirm });
+            form.ActiveControl = url == "" ? site : key;
             cancel.Click += (sender, args) => form.Close();
             form.CancelButton = cancel;
             form.AcceptButton = confirm;
-            form.FormClosing += (sender, args) => args.Cancel = !confirm.Enabled;
+            bool saved = false;
+            form.FormClosing += (sender, args) => args.Cancel = !cancel.Enabled;
             confirm.Click += async (sender, args) => {
-                if (!cancel.Visible) { form.Close(); return; }
-                confirm.Enabled = cancel.Enabled = false;
-                confirm.Text = "正在配置…";
+                if (saved)
+                {
+                    confirm.Enabled = cancel.Enabled = false;
+                    confirm.Text = "正在重启…";
+                    bool opened;
+                    try { opened = await Task.Run(restart); }
+                    catch { opened = false; }
+                    cancel.Enabled = true;
+                    if (opened) { form.Close(); return; }
+                    form.ActiveControl = cancel;
+                    confirm.Visible = false;
+                    cancel.Text = "关闭";
+                    title.Text = "请手动重启 ChatGPT";
+                    info.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开。\n\n" +
+                        "在「设置 → 模型提供商」切换到 Phase，然后新建对话。";
+                    return;
+                }
+                var location = site.Text.Trim();
+                var value = key.Text.Trim();
+                confirm.Enabled = cancel.Enabled = site.Enabled = key.Enabled = false;
+                confirm.Text = "正在保存…";
                 try
                 {
-                    var model = await Task.Run(activate);
-                    title.Text = "Phase 已添加";
-                    info.Text = "个人订阅的任务可继续。空闲时完全退出 Codex 再打开。\n\n" +
-                        "在「设置 → 模型提供商」切换到 Phase。\n新建对话时选择 " + model + "，个人使用时切回原提供商。\n\n" +
-                        "命令行 0.134.0 及以上可用 codex --profile phase。";
+                    await Task.Run(() => apply(location, value));
+                    saved = true;
+                    key.Clear();
+                    foreach (var control in new Control[] { address, site, keyLabel, key }) control.Visible = false;
+                    title.Text = "Phase 已保存";
+                    info.Top = address.Top;
+                    info.Height = cancel.Top - info.Top;
+                    info.Text = "打开 ChatGPT，在「设置 → 模型提供商」切换到 Phase，新建对话。使用个人订阅时可随时切回 OpenAI。\n\n" +
+                        "重启后新密钥才会生效。重启可能中断正在运行的任务，请先保存工作。";
+                    cancel.Text = "稍后";
+                    confirm.Text = "重启 ChatGPT";
+                    form.AcceptButton = cancel;
                 }
                 catch (Exception error)
                 {
-                    title.Text = "还没有完成配置";
                     info.Text = error is InvalidDataException ? error.Message :
-                        "请检查文件权限和站点连接，并在 Phase 核对密钥状态。配置包请勿转发。";
+                        "保存失败，请检查磁盘空间、文件占用和 .codex 的读写权限。";
+                    confirm.Text = "保存";
+                    site.Enabled = key.Enabled = true;
                 }
-                confirm.Enabled = true;
-                cancel.Visible = false;
-                confirm.Text = "关闭";
-                form.CancelButton = confirm;
-                form.ActiveControl = confirm;
-                site.Select(0, 0);
+                confirm.Enabled = cancel.Enabled = true;
+                form.ActiveControl = saved ? (Control)cancel : key;
             };
             return form;
         }

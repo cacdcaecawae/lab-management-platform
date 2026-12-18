@@ -1,10 +1,7 @@
-import json
 import secrets
-import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import timedelta
-from io import BytesIO
 from threading import Event
 
 import pytest
@@ -92,16 +89,14 @@ def test_roles_and_opt_in(api, settings, advisor, other_advisor, manager, studen
     assert not gateway and not CodexGrant.objects.exists()
 
 
-def test_module_pause_checks_existing_keys_and_expires_activation(api, ops, advisor, student_a, gateway):
+def test_module_pause_checks_existing_keys(api, ops, advisor, student_a, gateway):
     site, client = api(ops), api(student_a)
     url = "/api/system/modules/"
     set_limit(api(advisor), student_a, 500)
     key = issue(client).data["key"]
-    CodexGrant.objects.update(ticket_digest=secrets.token_hex(), ticket_until=timezone.now() + timedelta(minutes=5))
     assert check(api(), key) == 204
     assert site.put(url, {"revision": 0, "enabled": ["ai", "reports"]}, format="json").status_code == 200
     assert check(api(), key) == 401 and not client.get("/api/auth/me/").data["codex_enabled"]
-    assert not CodexGrant.objects.get().ticket_digest
     assert client.get(BASE + "overview/", secure=True).status_code == 200
     assert issue(client).status_code == 404
     assert site.put(url, {"revision": 1, "enabled": ["codex"]}, format="json").status_code == 200
@@ -461,71 +456,45 @@ def test_invalid_usage_is_unknown():
     assert magpie.usage({"spend": {"month": {"calls": True, "tokens": -1}}}) is None
 
 
-def test_personal_setup_is_one_time_scoped_and_has_no_key(api, advisor, student_a, student_b, gateway, settings, tmp_path):
-    settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
-    teacher, client = api(advisor), api(student_a)
-    set_limit(teacher, student_a, 5000)
+def test_disable_while_checking_the_gateway_prevents_issue(api, advisor, ops, student_a, gateway, monkeypatch):
+    set_limit(api(advisor), student_a, 500)
+    client = api(student_a)
+    key = issue(client).data["key"]
+    CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
+
+    def pause(_):
+        result = api(ops).put("/api/system/modules/", {"revision": 0, "enabled": []}, format="json")
+        assert result.status_code == 200
+        return True
+
+    monkeypatch.setattr(magpie, "pool_allows", pause)
+    assert issue(client, True).status_code == 404
+    assert check(api(), key) == 401
+
+
+def test_helper_is_a_generic_download_independent_of_personal_keys(
+        api, advisor, student_a, student_b, gateway, settings, tmp_path):
+    path = settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
+    client = api(student_a)
+    url = BASE + "assistant/"
+    for binary in (None, b"", bytes(4 * 1024 * 1024 + 1)):
+        if binary is not None:
+            path.write_bytes(binary)
+        assert client.get(url, secure=True).status_code == 404
+    path.write_bytes(b"test helper")
+    assert api().get(url, secure=True).status_code in (401, 403)
+    assert client.get(url).status_code == 403
+    set_limit(api(advisor), student_a, 500)
+    key = issue(client).data["key"]
+    for user in (student_a, student_b, student_a):
+        response = api(user).get(url, secure=True)
+        assert response.status_code == 200 and "PhaseCodex.exe" in response["Content-Disposition"]
+        assert b"".join(response.streaming_content) == b"test helper"
+    assert check(api(), key) == 204
+    assert CodexGrant.objects.count() == 1
+    assert "models" not in client.get(BASE + "overview/", secure=True).data
     assert client.post(BASE + "setup/", secure=True).status_code == 404
-    with settings.PHASE_CODEX_HELPER.open("wb") as binary:
-        binary.truncate(4 * 1024 * 1024 + 1)
-    assert not client.get(BASE + "overview/", secure=True).data["windows"]
-    assert client.post(BASE + "setup/", secure=True).status_code == 404
-    assert not CodexGrant.objects.get().ticket_digest
-    settings.PHASE_CODEX_HELPER.write_bytes(b"test only")
-    assert api(student_b).post(BASE + "setup/", secure=True).status_code == 403
-
-    def ticket():
-        result = client.post(BASE + "setup/", {"replace": True, "replace_setup": True}, format="json", secure=True)
-        assert result["Cache-Control"] == "private, no-store"
-        with zipfile.ZipFile(BytesIO(b"".join(result.streaming_content))) as bundle:
-            assert bundle.namelist() == ["PhaseCodex.exe", "setup.json"]
-            data = json.loads(bundle.read("setup.json"))
-        assert set(data) == {"site", "ticket", "expires"} and data["site"] == "https://testserver/"
-        grant = CodexGrant.objects.get()
-        assert data["ticket"] not in str(grant.__dict__)
-        return data["ticket"]
-
-    def activate(code):
-        return api().post(BASE + "activate/", secure=True, HTTP_AUTHORIZATION="Bearer " + code)
-
-    canceled = ticket()
-    assert issue(client).status_code == 409
-    assert client.post(BASE + "setup/", secure=True).status_code == 409
-    assert client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
-    assert all("setup_pending" not in m for m in teacher.get(BASE + "overview/", secure=True).data["members"]
-               if m["id"] == student_a.id)
-    assert api(student_b).delete(BASE + "setup/", secure=True).status_code == 409
-    assert client.delete(BASE + "setup/", secure=True).status_code == 204
-    assert not client.get(BASE + "overview/", secure=True).data["members"][0]["setup_pending"]
-    assert activate(canceled).status_code == 403
-    first, second = ticket(), ticket()
-    assert len(gateway) == 1 and gateway[0]["readOnly"] and not CodexGrant.objects.get().digest
-    assert activate(first).status_code == 403
-    student_a.is_active = False
-    student_a.save(update_fields=["is_active"])
-    student_a.is_active = True
-    student_a.save(update_fields=["is_active"])
-    assert activate(second).status_code == 403
-    second = ticket()
-    CodexGrant.objects.update(ticket_until=timezone.now() - timedelta(seconds=1))
-    assert activate(second).status_code == 403
-    assert client.delete(BASE + "setup/", secure=True).status_code == 409
-    active = ticket()
-    update_ai(models=["other/model"])
-    assert activate(active).status_code == 503
-    update_ai(models=["test/model"])
-    response = activate(active)
-    assert response.status_code == 201 and response["Cache-Control"] == "private, no-store"
-    assert activate(active).status_code == 403
-    assert client.delete(BASE + "setup/", secure=True).status_code == 409
-    assert client.post(BASE + "setup/", secure=True).status_code == 409
-    canceled = ticket()
-    assert client.delete(BASE + "setup/", secure=True).status_code == 204
-    assert activate(canceled).status_code == 403
-    new = ticket()
-    assert check(api(), response.data["key"]) == 204
-    set_limit(teacher, student_a, 0)
-    assert activate(new).status_code == 403 and not CodexGrant.objects.get().ticket_digest
+    assert client.post(BASE + "activate/", secure=True).status_code == 404
 
 
 @pytest.mark.parametrize("readable", [True, False])
@@ -554,7 +523,6 @@ def test_ambiguous_limit_change_is_confirmed_or_blocked(api, advisor, student_a,
     assert check(api(), key) == (204 if readable else 401)
     if not readable:
         assert issue(student, True).status_code == 409
-        assert student.post(BASE + "setup/", {"replace": True}, format="json", secure=True).status_code == 409
     monkeypatch.setattr(magpie, "request", request)
     assert set_limit(teacher, student_a, 400).data["synced"]
     assert check(api(), key) == 204
@@ -799,8 +767,7 @@ def test_key_budget_upgrade_preserves_legacy_keys_and_downgrade_pauses_new_units
         grant = CodexGrant.objects.get()
         assert (grant.quota_amount, grant.quota_period, grant.digest) == (700, "", existing)
         CodexGrant.objects.create(group=advisor.group, member=student_a, changed_by=advisor, quota_amount=700,
-                                  quota_period="week", digest=secrets.token_hex(),
-                                  ticket_digest=secrets.token_hex())
+                                  quota_period="week", digest=secrets.token_hex())
         old = MigrationExecutor(connection).migrate(previous).apps.get_model("codex_access", "CodexGrant")
         assert old.objects.get(member_id=advisor.pk).digest == existing
         paused = old.objects.get(member_id=student_a.pk)

@@ -42,8 +42,7 @@ def connect(owner, api):
     return path, accepted.data["token"]
 
 
-@pytest.mark.parametrize("url", [BASE, "/api/codex/setup/"])
-def test_pausing_after_permission_check_cannot_leave_a_new_ticket(owner, api, ops, monkeypatch, url):
+def test_pausing_after_permission_check_cannot_leave_a_new_ticket(owner, api, ops, monkeypatch):
     initial = PerGroup.initial
 
     def pause(view, *args, **kwargs):
@@ -51,9 +50,9 @@ def test_pausing_after_permission_check_cannot_leave_a_new_ticket(owner, api, op
         assert api(ops).put("/api/system/modules/", {"revision": 0, "enabled": []}, format="json").status_code == 200
 
     monkeypatch.setattr(PerGroup, "initial", pause)
-    response = owner.post(url, {"label": "桌面", "replace": True}, format="json", secure=True)
+    response = owner.post(BASE, {"label": "桌面", "replace": True}, format="json", secure=True)
     assert response.status_code == 404 and response.data["code"] == "module_disabled"
-    assert not Handoff.objects.exists() and not CodexGrant.objects.get().ticket_digest
+    assert not Handoff.objects.exists()
 
 
 def test_closing_handoff_ends_old_connections_without_revoking_local_access(owner, api, ops):

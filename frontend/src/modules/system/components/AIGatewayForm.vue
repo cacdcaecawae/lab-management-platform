@@ -73,7 +73,7 @@ async function submit(action: 'check' | 'save') {
       warnings.push('保存后，新的请求将转到新网关。请先核对该网关的使用额度，并停用旧网关的密钥。')
     }
     if (props.panel.managed && (changed.value || draft.pool !== options.pool)) {
-      warnings.push('更改网关或账号组会使旧的本地密钥与配置包失效。')
+      warnings.push('更改网关或账号组会使旧的本地密钥失效。')
     }
     if (stopping.value) warnings.push('持续检测会停止，需要重新开启。')
     if (warnings.length && !await ElMessageBox.confirm(warnings.join(''), '确认保存', {
