@@ -74,7 +74,7 @@ print(g.label, g.caller, row.get("models"))
 
 ## 组内总览
 
-网关管理密钥还需只读访问 `/v1/magpie/` 下的 `usage/requests`、`accounts` 和 `quotas`，只允许 Phase 后端访问。在 [Magpie v0.1.6632](https://github.com/yetone/magpie/blob/v0.1.6632/docs/reference.md) 配合模拟上游验证。上线前核对网关时区，尤其是异机部署。图表的日期和「今日」的小时采用网关的分段，重置时间按浏览器本地时间显示。
+网关管理密钥还需只读访问 `/v1/magpie/` 下的 `usage/requests`、`accounts` 和 `quotas`，只允许 Phase 后端访问。在 [Magpie v0.1.6632](https://github.com/yetone/magpie/blob/v0.1.6632/docs/reference.md) 配合模拟上游验证。Magpie 按容器本地时间划分每周、每月预算和图表分段，在它的 compose `environment` 里加 `TZ: Asia/Shanghai`；容器默认 UTC，每月 1 日、每周一要到北京时间 08:00 才重置。上线前用 `magpie gateway-key limit <id> list` 核对窗口，尤其是异机部署。图表的日期和「今日」的小时采用网关的分段，重置时间按浏览器本地时间显示。
 
 - 趋势可选今日、近 7 天或近 30 天。选择费用或 Token，查看本组模型占比与成员排名。费用只含有估价的请求。Token 包含普通输入、输出和缓存读写，用于比较用量。光标、点按或左右键查看某个时段的值，点排名选择成员，点图例隐藏。
 - 账号池只读已有的额度，页面刷新不发送模型请求。每个编号代表当前列表中的一个匹配账号，账号增减后编号可能变化。进度条是已用额度，竖线是本期已过时间，点进度条可查剩余比例和重置时间。共享账号包含其他使用者的消耗，组内费用只统计当前成员在本组的调用方。

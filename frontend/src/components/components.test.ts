@@ -5,6 +5,7 @@ import { Printer } from '@element-plus/icons-vue'
 import StatusTag from './StatusTag.vue'
 import IconButton from './IconButton.vue'
 import PinnedDatasets from './PinnedDatasets.vue'
+import FormDialog from './FormDialog.vue'
 
 const global = { plugins: [ElementPlus] }
 
@@ -16,6 +17,14 @@ describe('StatusTag', () => {
     ['reviewed', '已阅'],
   ])('shows %s as %s', (status, label) => {
     expect(mount(StatusTag, { props: { status }, global }).text()).toBe(label)
+  })
+})
+
+describe('FormDialog', () => {
+  it('stays open on a click outside; 取消, × and Esc still close it', () => {
+    const dialog = mount(FormDialog, { props: { modelValue: true, title: '新建设备' }, global }).findComponent({ name: 'ElDialog' })
+    expect(dialog.props('closeOnClickModal')).toBe(false)
+    expect(dialog.props('closeOnPressEscape')).toBe(true)
   })
 })
 
