@@ -1,0 +1,187 @@
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { ArrowRight, Refresh } from '@element-plus/icons-vue'
+import dayjs from 'dayjs'
+import IconButton from '@/components/IconButton.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import PageToolbar from '@/components/PageToolbar.vue'
+import QuotaMeter from '@/components/QuotaMeter.vue'
+import { useAuthStore } from '@/stores/auth'
+import { errorMessage } from '@/utils/errors'
+import { formatTime, formatUSD } from '@/utils/format'
+import { codex, type MyUsage, type UsagePeriod } from '../api'
+
+const auth = useAuthStore()
+const route = useRoute()
+const back = computed(() => (!auth.showModule('ai') || (route.query.from === 'codex' && auth.showModule('codex'))) ? 'codex' : 'ai')
+const period = ref<UsagePeriod>('7d')
+const model = ref('')
+const page = ref(1)
+const refresh = ref(0)
+const loading = ref(false)
+const failure = ref('')
+const data = ref<MyUsage>()
+const quota = computed(() => data.value?.quota)
+const heading = ref<HTMLElement>()
+const local = (n: number | null) => n == null ? '—' : n.toLocaleString('zh-CN')
+const duration = (n: number | null) => n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
+function modelLabel(model: string) {
+  const name = model.slice(model.indexOf('/') + 1)
+  return data.value?.models.some(m => m !== model && m.endsWith('/' + name)) ? model : name
+}
+function inputTotal(row: MyUsage['results'][number], includeOutput = false) {
+  return row.cache_read == null || row.cache_write == null ? null : row.input + row.cache_read + row.cache_write + (includeOutput ? row.output : 0)
+}
+watch([model, period, refresh], () => { page.value = 1 })
+watch([period, model, page, refresh], async (_, previous, cleanup) => {
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  loading.value = true
+  failure.value = ''
+  try {
+    const next = await codex.usage(period.value, model.value, page.value, controller.signal)
+    if (controller.signal.aborted) return
+    if (page.value > 1 && !next.results.length) { page.value = 1; return }
+    data.value = next
+    if (previous.length && previous[2] !== page.value) {
+      await nextTick()
+      heading.value?.scrollIntoView?.({ block: 'start' })
+    }
+  } catch (error) {
+    if (!controller.signal.aborted) {
+      data.value = undefined
+      failure.value = errorMessage(error)
+    }
+  } finally {
+    if (!controller.signal.aborted) loading.value = false
+  }
+}, { immediate: true })
+</script>
+
+<template>
+  <div class="personal-usage" v-loading="loading">
+    <el-card shadow="never">
+      <template #header>
+        <PageHeader title="我的用量" :back="{ name: back }">
+          <IconButton label="刷新用量" :icon="Refresh" :disabled="loading" @click="refresh++" />
+        </PageHeader>
+      </template>
+      <el-result v-if="failure" icon="warning" title="用量暂不可用" :sub-title="failure">
+        <template #extra><el-button @click="model = ''; refresh++">重试</el-button></template>
+      </el-result>
+      <div v-if="quota" class="budget">
+        <div><span>{{ quota.period === 'week' ? '本周' : '本月' }}已用</span><QuotaMeter :quota="quota" /></div>
+        <div><span>剩余额度</span><b>{{ formatUSD(quota.used == null ? null : Math.max(0, quota.amount - quota.used)) }}</b></div>
+        <div><span>下次重置</span><b>{{ formatTime(quota.reset).slice(5) || '—' }}</b></div>
+      </div>
+    </el-card>
+    <el-card v-if="!failure" shadow="never">
+      <div class="tools" ref="heading">
+        <h2>使用记录</h2>
+        <PageToolbar :foldable="false">
+          <el-radio-group v-model="period" aria-label="记录范围">
+            <el-radio-button value="today">今日</el-radio-button>
+            <el-radio-button value="7d">近 7 天</el-radio-button>
+            <el-radio-button value="30d">近 30 天</el-radio-button>
+          </el-radio-group>
+          <el-select v-model="model" aria-label="筛选模型" placeholder="全部模型" clearable @clear="model = ''">
+            <el-option v-for="name in data?.models" :key="name" :value="name" :label="modelLabel(name)" />
+          </el-select>
+        </PageToolbar>
+      </div>
+      <template v-if="data">
+        <div class="totals" aria-live="polite">
+          <span><b>{{ local(data.count) }}</b> 次调用</span>
+          <span><b>{{ local(data.tokens) }}</b> Token</span>
+          <span>估算 <b>{{ formatUSD(data.cost) }}</b></span>
+          <span v-if="data.unpriced" class="unpriced">{{ local(data.unpriced) }} 次未计价</span>
+        </div>
+        <el-empty v-if="!data.results.length" :description="model ? '没有符合条件的使用记录' : '暂无使用记录'" />
+        <div v-else :key="refresh + '/' + period + '/' + page + '/' + model" class="entries">
+          <div class="head" aria-hidden="true">
+            <span>时间</span><span>模型</span><span>首响</span><span>总耗时</span><span>输入</span>
+            <span>输出</span><span>缓存读</span><span>缓存写</span><span>估算费用</span>
+          </div>
+          <details v-for="(row, i) in data.results" :key="i">
+            <summary>
+              <span class="time"><small>时间</small>{{ dayjs(row.time).format('MM/DD HH:mm:ss') }}</span>
+              <b class="model" :title="row.model"><span v-if="!row.ok" class="failed">失败 </span>{{ modelLabel(row.model) }}</b>
+              <span class="first"><small>首响</small>{{ duration(row.first) }}</span>
+              <span class="duration"><small>总耗时</small>{{ duration(row.duration) }}</span>
+              <span class="input"><small>输入</small>{{ local(row.input) }}</span>
+              <span class="output"><small>输出</small>{{ local(row.output) }}</span>
+              <span class="read"><small>缓存读</small>{{ local(row.cache_read) }}</span>
+              <span class="write"><small>缓存写</small>{{ local(row.cache_write) }}</span>
+              <b class="cost"><small>估算费用</small>{{ formatUSD(row.cost) }}</b>
+              <el-icon><ArrowRight /></el-icon>
+            </summary>
+            <div class="extra">
+              <span><small>状态</small>{{ row.ok ? '成功' : '失败' }}</span>
+              <span><small>首段文字</small>{{ duration(row.text) }}</span>
+              <span><small>输入合计（含缓存）</small>{{ local(inputTotal(row)) }}</span>
+              <span><small>Token 合计</small>{{ local(inputTotal(row, true)) }}</span>
+            </div>
+          </details>
+        </div>
+        <el-pagination v-if="data.count > 20" v-model:current-page="page" class="pager" :page-size="20" :total="data.count"
+          :disabled="loading" layout="total, prev, pager, next" />
+      </template>
+    </el-card>
+  </div>
+</template>
+
+<style scoped>
+.personal-usage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; font-variant-numeric: tabular-nums; }
+.budget { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 20px; }
+.budget > div { display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
+.budget > div + div { border-left: 1px solid var(--lab-border); padding-left: 20px; }
+.budget :deep(b) { font-size: var(--lab-heading); }
+.tools, .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.tools { justify-content: space-between; scroll-margin: 12px; }
+.tools h2 { font-size: var(--lab-heading); margin: 0; }
+.tools :deep(.page-toolbar) { margin: 0; }
+.tools .el-select { width: 192px; max-width: 100%; }
+.totals { padding: 16px 0; gap: 8px 20px; }
+.unpriced { color: var(--el-color-warning); }
+.failed { color: var(--el-color-danger); }
+.entries { container-type: inline-size; }
+.head, summary {
+  display: grid; grid-template-columns: 1.5fr 1.7fr repeat(2, 1fr) repeat(2, .85fr) repeat(2, 1fr) 1.25fr 16px;
+  gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;
+}
+.head { background: var(--lab-bg); border-radius: var(--lab-radius); }
+.head, .time, small { color: var(--lab-text-2); font-size: var(--lab-caption); }
+.head span:nth-child(-n+2), .time, .model { text-align: left; }
+summary { list-style: none; cursor: pointer; min-height: 48px; }
+summary::-webkit-details-marker { display: none; }
+summary small { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+details + details { border-top: 1px solid var(--lab-border); }
+summary:focus-visible { outline: 2px solid var(--lab-selected-fg); border-radius: var(--lab-radius); }
+summary:hover, details[open] { background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
+details[open] .el-icon { transform: rotate(90deg); }
+.extra { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 8px 16px 16px; overflow-wrap: anywhere; }
+.extra > span { display: grid; gap: 4px; }
+@container (max-width: 950px) {
+  .head { display: none; }
+  summary { grid-template-columns: repeat(4, minmax(0,1fr)) 16px; gap: 12px 4px; text-align: left; padding: 16px 0; }
+  summary span small { display: block; position: static; clip-path: none; width: auto; height: auto; }
+  .model { grid-area: 1 / 1 / 2 / 3; }
+  .cost { grid-area: 1 / 3 / 2 / 5; text-align: right; }
+  .el-icon { grid-area: 1 / 5; }
+  .time { grid-area: 2 / 1 / 3 / 3; }
+  .duration { grid-area: 2 / 4 / 3 / 6; }
+  .write { grid-area: 3 / 4 / 4 / 6; }
+  .extra { grid-template-columns: repeat(2, minmax(0,1fr)); padding-inline: 0; }
+}
+@media (max-width: 768px) {
+  .budget { grid-template-columns: 1fr 1fr; gap: 16px 8px; }
+  .budget > div:first-child { grid-column: 1 / -1; }
+  .budget > div:nth-child(2) { border: 0; padding: 0; }
+  .budget > div:last-child { padding-left: 12px; }
+  .tools :deep(.page-toolbar) { width: 100%; }
+  .tools .el-select { width: 100%; }
+  .totals { font-size: var(--lab-caption); gap: 8px 12px; }
+  .el-radio-button :deep(.el-radio-button__inner) { padding-inline: 12px; }
+}
+</style>

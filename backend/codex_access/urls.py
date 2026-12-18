@@ -4,6 +4,7 @@ from . import handoff, views
 
 urlpatterns = [
     path("overview/", views.Overview.as_view()),
+    path("usage/", views.MyUsage.as_view()),
     path("members/<int:pk>/", views.SetLimit.as_view()),
     path("key/", views.Key.as_view()),
     path("setup/", views.Setup.as_view()),

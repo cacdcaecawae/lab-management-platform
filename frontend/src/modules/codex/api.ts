@@ -22,6 +22,20 @@ export type Grant = {
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
 export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[]; unified?: boolean }
+export type UsagePeriod = 'today' | '7d' | '30d'
+export type MyUsage = {
+  models: string[]
+  quota: NonNullable<Grant['quota']>
+  count: number
+  tokens: number
+  cost: number | null
+  unpriced: number
+  results: {
+    time: string; model: string; ok: boolean
+    first: number | null; text: number | null; duration: number
+    input: number; output: number; cache_read: number | null; cache_write: number | null; cost: number | null
+  }[]
+}
 export type Device = {
   id: string; label: string; paired: boolean; online: boolean; expires_at: string; snapshot: string; version: string
 }
@@ -29,6 +43,8 @@ const base = '/api/codex/'
 export const handoffs = base + 'handoffs/'
 
 export const codex = {
+  usage: (period: UsagePeriod, model: string, page: number, signal: AbortSignal) =>
+    api.get<MyUsage>(base + 'usage/', { period, model, page }, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
   change: (member: Grant, budget: Budget | null, recover: boolean, unified: boolean) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {

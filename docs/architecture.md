@@ -23,6 +23,8 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 
 [AI 服务](ai-service.md)与功能开关共用 `core.ModuleSettings` 单行设置和版本号。一个请求只读一份网关快照，流式回调沿用其凭证和地址。网页密钥和管理密钥各自加密，派生密钥区分地址和用途。异机每次连接核对 DNS 的全部结果，TCP 使用已检查的地址，TLS 保留原始主机名。后端容器在迁移完成后启动单独的 `monitor_ai` 进程，启用前不发模型请求。各进程在事务内领取到期任务，事务外调用模型。结果表只保留模型、时间、是否定时、耗时和状态。
 
+[我的用量](../.agents/notes/implemented/feature/2026-12-17-personal-ai-records.md)在服务器上按当前成员、课题组和网关调用方读取。本人可查近期请求指标。管理员与导师的汇总权限不授予其他人的逐条记录。Phase 不再落一份明细。
+
 ## 后端 Django Apps
 
 按层排列，下层不引用上层。"可以引用"一列由 `scripts/check_module_deps.py` 检查（后端测试 `backend/tests/test_module_deps.py` 会运行它），新增模块或依赖时同时改脚本和这张表。方案见[模块边界](../.agents/notes/implemented/architecture/2026-11-17-module-boundaries.md)。

@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager, suppress
 from http.client import HTTPConnection, HTTPSConnection
 from threading import Timer
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from .ai_service import LOCAL
 
@@ -67,7 +67,7 @@ def public_connect(address, timeout, source_address):
 
 
 @contextmanager
-def exchange(url, data, content_type, key=None, managed=False, seconds=None):
+def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, params=None):
     target = urlsplit(url)
     if (target.scheme not in {"http", "https"} or not target.hostname or target.username is not None
             or target.query or target.fragment):
@@ -102,7 +102,9 @@ def exchange(url, data, content_type, key=None, managed=False, seconds=None):
         timer.daemon = True
         timer.start()
         try:
-            client.request("GET" if data is None else "POST", target.path, data, headers)
+            # Keep configured URLs query-free. Only callers in the backend construct query parameters.
+            path = target.path + ("?" + urlencode(params) if params else "")
+            client.request("GET" if data is None else "POST", path, data, headers)
             with client.getresponse() as response:
                 yield response
         finally:

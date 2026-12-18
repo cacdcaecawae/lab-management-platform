@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, Monitor, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { CopyDocument, DataAnalysis, Monitor, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import macDemo from '@/assets/codex-mac.mp4'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { formatTime, formatUSD } from '@/utils/format'
@@ -183,6 +183,8 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
           <div class="grow">
             <h2>在电脑上使用 Phase</h2>
           </div>
+          <IconButton v-if="overview.unified && own.enabled" label="我的用量" :icon="DataAnalysis" :disabled="busy"
+            @click="$router.push({ name: 'my-usage', query: { from: 'codex' } })" />
           <IconButton label="刷新用量" :icon="Refresh" :disabled="busy" @click="load" />
         </div>
         <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon

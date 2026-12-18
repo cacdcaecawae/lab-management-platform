@@ -28,7 +28,7 @@ from core import ai_gateway, ai_service, modules
 from core.exceptions import Conflict
 from core.permissions import IsActiveMember, IsSupervisor
 
-from . import magpie, shared
+from . import magpie, shared, usage
 from .models import CodexGrant
 
 MAX_HELPER = 4 * 1024 * 1024
@@ -170,6 +170,13 @@ class BudgetView(PerGroup):
         super().initial(request, *args, **kwargs)
         if "codex" not in request.modules and not (ai_service.current().unified and "ai" in request.modules):
             raise NotFound(code="module_disabled")
+
+
+class MyUsage(BudgetView):
+    def get(self, request):
+        if not ai_service.current().unified or restore_pending():
+            raise NotFound()
+        return Response(usage.personal(request.user, request.query_params))
 
 
 class Overview(BudgetView):

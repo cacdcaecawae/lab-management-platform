@@ -1,0 +1,66 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { createPinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { expect, it, vi } from 'vitest'
+import { codex, type MyUsage } from '../api'
+import MyUsageView from './MyUsageView.vue'
+
+const usage: MyUsage = {
+  quota: { amount: 25, used: 16, period: 'month', reset: null },
+  count: 21, cost: .01, tokens: 6420, unpriced: 1, models: ['test/model'],
+  results: [{
+    time: '2026-12-17T03:00:00Z', model: 'test/model', ok: true, first: 270, text: 450, duration: 2140,
+    input: 1392, output: 420, cache_read: 4608, cache_write: 0, cost: .01,
+  }],
+}
+
+async function mountPage() {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: MyUsageView }] })
+  await router.push('/')
+  return mount(MyUsageView, { global: { plugins: [ElementPlus, createPinia(), router] } })
+}
+
+it('separates cache reads, shows missing timing as unknown and clears an older page on filter change', async () => {
+  const read = vi.spyOn(codex, 'usage').mockResolvedValue(usage)
+  const wrapper = await mountPage()
+  try {
+    await flushPromises()
+    expect(read).toHaveBeenCalledWith('7d', '', 1, expect.any(AbortSignal))
+    expect(wrapper.text()).toContain('$9.00')
+    expect(wrapper.text()).toContain('21 次调用')
+    expect(wrapper.text()).toContain('1 次未计价')
+    expect(wrapper.get('summary').text()).toContain('270 ms')
+    expect(wrapper.get('.extra').text()).toContain('6,000')
+    expect(wrapper.get('.extra').text()).toContain('6,420')
+    let finish!: (value: MyUsage) => void
+    read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    await wrapper.get('.btn-next').trigger('click')
+    await flushPromises()
+    const args = read.mock.lastCall!
+    expect(args[2]).toBe(2)
+    read.mockResolvedValue({ ...usage, results: [{ ...usage.results[0]!, first: null, cache_read: null }] })
+    await wrapper.get('input[type="radio"][value="today"]').setValue()
+    await flushPromises()
+    expect(read).toHaveBeenLastCalledWith('today', '', 1, expect.any(AbortSignal))
+    expect(args[3].aborted).toBe(true)
+    finish(usage)
+    await flushPromises()
+    expect(wrapper.get('.first').text()).toContain('—')
+    expect(wrapper.get('.read').text()).toContain('—')
+    expect(wrapper.get('.extra').text()).not.toContain('6,420')
+    read.mockRejectedValueOnce(new Error('private'))
+    await wrapper.get('[aria-label="刷新用量"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('summary').exists()).toBe(false)
+    expect(wrapper.text()).toContain('用量暂不可用')
+    expect(wrapper.text()).not.toContain('private')
+    read.mockResolvedValue({ ...usage, results: [], count: 0 })
+    await wrapper.get('.el-result button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('暂无使用记录')
+  } finally {
+    wrapper.unmount()
+    read.mockRestore()
+  }
+})
