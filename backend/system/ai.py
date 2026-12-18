@@ -126,9 +126,9 @@ def site_policy(service):
         "模型": "、".join(service.models), "开放课题组": groups(service.web_groups),
         "手机接续": groups(service.handoff_groups), "联网搜索": audit.flag(service.search),
         "检测模型": service.monitor_model, "检测间隔": f"{service.interval} 分钟" if service.interval else "关闭",
+        # One budget copies these from the shared fields: switching must not read as local access removed.
+        "本地模型": "、".join(service.codex_models), "本地课题组": groups(service.codex_groups),
     }
-    if not service.unified:
-        fields.update({"本地模型": "、".join(service.codex_models), "本地课题组": groups(service.codex_groups)})
     return fields
 
 
