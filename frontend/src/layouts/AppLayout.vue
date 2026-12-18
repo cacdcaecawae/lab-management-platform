@@ -27,7 +27,8 @@ const tabs = computed(() => openedTabs().filter(t => {
   return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name), String(r.name))
 }))
 const onTab = computed(() => tabs.value.some((t) => t.path === route.path))
-const keepChat = computed(() => route.name === 'ai' || tabs.value.some(t => t.path === '/ai'))
+// Disabling a module hides its tabs. Only closing a tab should discard its draft.
+const keepChat = computed(() => route.name === 'ai' || openedTabs().some(t => router.resolve(t.full).name === 'ai'))
 onBeforeRouteLeave(() => confirmClosingTabs())
 const homeTab = computed(() => auth.user?.group && auth.home !== 'workbench' ? router.resolve({ name: auth.home }) : null)
 const dot = (t: OpenedTab) => {
@@ -41,7 +42,7 @@ async function close(t: OpenedTab) {
   closeTab(t.path)
 }
 async function closeAll() {
-  if (!await confirmClosingTabs(tabs.value.filter(t => t.path !== homeTab.value?.path).map(t => t.path))) return
+  if (!await confirmClosingTabs(openedTabs().filter(t => t.path !== homeTab.value?.path).map(t => t.path))) return
   if (homeTab.value) {
     if (route.name !== auth.home && (await router.push({ name: auth.home }))) return
     closeOtherTabs(route.path)
@@ -53,7 +54,7 @@ async function closeAll() {
 // The ▾ menu at the right end: every open tab (handy once they no longer fit), then close others / close all.
 async function onMenu(command: string) {
   if (command === 'others') {
-    if (await confirmClosingTabs(tabs.value.filter(t => t.path !== route.path).map(t => t.path))) closeOtherTabs(route.path)
+    if (await confirmClosingTabs(openedTabs().filter(t => t.path !== route.path).map(t => t.path))) closeOtherTabs(route.path)
   }
   else if (command === 'all') void closeAll()
   else router.push(command)
