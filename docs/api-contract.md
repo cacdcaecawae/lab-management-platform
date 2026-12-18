@@ -609,7 +609,7 @@
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
-| GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、results。每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
+| GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、trend、results。trend 含 labels 和逐时或逐日的 points（calls、cost、tokens），与合计同受 period 和 model 筛选，覆盖全部页。无记录或分时数据无法核对时为 null。results 每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
 | GET | `/api/codex/overview/` | `{available, windows, handoff, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
 | PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
 | POST | `/api/codex/key/` | 本人领取。已有密钥时须提交 `{replace:true}`，未确认返回 409。201 返回 `{key}`，后续 GET 不再显示完整密钥。换钥保留网关用量，失败时需先核对额度和账号组。签发前在事务内重新核对模块和授权 |

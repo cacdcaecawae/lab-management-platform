@@ -1,4 +1,5 @@
 import { api, downloadAttachment } from '@/api/client'
+import type { UsagePeriod, UsagePoint } from '@/api/types'
 
 type Spend = { calls: number; cost: number | null }
 export type Budget = { period: 'month' | 'week'; amount: number }
@@ -20,7 +21,6 @@ export type Grant = {
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
 export type Overview = { available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
-export type UsagePeriod = 'today' | '7d' | '30d'
 export type MyUsage = {
   models: string[]
   quota: NonNullable<Grant['quota']>
@@ -28,6 +28,7 @@ export type MyUsage = {
   tokens: number
   cost: number | null
   unpriced: number
+  trend: { labels: string[]; points: UsagePoint[] } | null
   results: {
     time: string; model: string; ok: boolean
     first: number | null; text: number | null; duration: number

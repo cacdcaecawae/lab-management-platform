@@ -198,6 +198,8 @@
 
 网页和本地入口共用「我的用量」。按模型和最近 1、7、30 天逐条看首响、总耗时、Token、缓存和估算费用，展开查看首段文字时间。通过两个入口在隔离站检查空状态、翻页、筛选与 320 至 1400 宽。核对 22 次模拟模型调用。未测真实计费与大量并发写入时的连续翻页。
 
+2026-12-18 增加[个人用量趋势](../.agents/notes/implemented/feature/2026-12-18-personal-usage-trend.md)（#138）。今日按小时、近 7 天和近 30 天按天查看估算费用或 Token。切换模型同时更新趋势和明细，翻页保留整个时段的趋势。
+
 ## 本地 Codex 试点
 
 按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。由 Magpie 决定模型范围。Windows 助手支持换钥和可选的本人设备授权。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
