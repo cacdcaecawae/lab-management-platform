@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
@@ -37,6 +37,8 @@ const verify = ref(false)
 const sending = ref(false)
 const wait = ref(0) // seconds until another code can be asked for (the server holds an address for a minute)
 let timer = 0
+// Only a plausible address can ask for a code; the server checks it properly.
+const addressed = computed(() => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim()))
 onMounted(async () => {
   if (!code) return
   try {
@@ -126,7 +128,7 @@ async function submit() {
           <!-- held while its code is being sent: the code and the minute's hold are that address's -->
           <el-input v-model="form.email" autocomplete="email" :disabled="sending">
             <template v-if="verify" #append>
-              <el-button :loading="sending" :disabled="!!wait" @click="sendCode">{{ wait ? `${wait} 秒后可重发` : '发送验证码' }}</el-button>
+              <el-button class="auth-code" :loading="sending" :disabled="!addressed || !!wait" @click="sendCode">{{ wait ? `${wait} 秒后可重发` : '发送验证码' }}</el-button>
             </template>
           </el-input>
         </el-form-item>

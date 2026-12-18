@@ -106,6 +106,10 @@ describe('RegisterView', () => {
     const inputs = () => wrapper.findAll('input')
     const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
     expect(inputs()).toHaveLength(6) // the code's field joined the five
+    for (const unfinished of ['', 'new@', 'new@example']) {
+      await inputs()[2].setValue(unfinished)
+      expect(button('发送验证码')!.attributes('disabled')).toBe('')
+    }
     await inputs()[2].setValue('new@example.edu')
     await button('发送验证码')!.trigger('click')
     await flushPromises()
