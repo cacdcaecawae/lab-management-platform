@@ -6,7 +6,7 @@ from . import ai_service
 MODULES = {
     "ai": "网页 AI",
     "codex": "本地 Codex",
-    "handoff": "手机接续",
+    "handoff": "远程连接",
     "reports": "周报",
     "meetings": "组会",
     "projects": "项目与任务",

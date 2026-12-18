@@ -5,20 +5,23 @@ import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { expect, it, vi } from 'vitest'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { codex } from '../api'
 import CodexView from './CodexView.vue'
 
-vi.mock('../api', () => ({ handoffs: '', codex: {
+vi.mock('../api', () => ({ codex: {
   overview: async () => ({
     available: true, windows: false, handoff: true,
-    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
+    members: [{ id: 2, active: true, issued: false, enabled: false, quota: null }],
   }),
-  devices: async () => [{ id: 'device', label: '测试电脑', paired: true, online: true, snapshot: 'fixture' }],
-  send: vi.fn(),
 } }))
-vi.mock('../handoff', () => ({
-  takeHandoff: () => ({ id: 'device', secret: crypto.randomUUID() }),
-  readTask: async () => ({ state: 'running', revision: '1' }),
+vi.mock('../MyDevices.vue', () => ({
+  default: {
+    data: () => ({ draft: '' }),
+    emits: ['draft'],
+    beforeUnmount(this: { draft: string; $emit: (event: string, data: string) => void }) {
+      if (this.draft) this.$emit('draft', this.draft)
+    },
+    template: '<textarea aria-label="补充要求" v-model="draft"/><button>发送补充</button>',
+  },
 }))
 
 it('disconnects without losing the unsent phone draft or sending it to a new pairing', async () => {
@@ -48,6 +51,5 @@ it('disconnects without losing the unsent phone draft or sending it to a new pai
     await wrapper.findAll('button').find(b => b.text() === '清除草稿')!.trigger('click')
     await flushPromises()
     expect(wrapper.get<HTMLTextAreaElement>('textarea[aria-label="补充要求"]').element.value).toBe('')
-    expect(codex.send).not.toHaveBeenCalled()
   } finally { confirm.mockRestore(); wrapper.unmount() }
 })

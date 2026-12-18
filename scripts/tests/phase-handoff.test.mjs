@@ -1,35 +1,50 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import test from 'node:test'
 
-import { pairing, task } from '../../frontend/public/phase-handoff.mjs'
-import { command, readTask, secret } from '../../frontend/src/modules/codex/handoff.ts'
+import { channel, checkDevice, task } from '../../clients/phase-codex/phase-handoff.mjs'
+import { command, readTask } from '../../frontend/src/modules/codex/handoff.ts'
 
-test('only the matching device and direction can read each encrypted packet', async () => {
+const cwd = realpathSync.native(process.cwd())
+const secret = () => randomBytes(32).toString('base64url')
+
+test('saved device authorization binds one site and canonical work directory', () => {
+  const site = 'https://phase.invalid'
+  const device = { site, cwd, id: randomUUID(), token: secret(), key: secret() }
+  assert.equal(checkDevice(device, site, cwd), device)
+  assert.throws(() => checkDevice(device, 'https://elsewhere.invalid', cwd))
+  assert.throws(() => checkDevice(device, site, join(cwd, 'elsewhere')))
+  assert.throws(() => checkDevice({ ...device, token: '' }, site, cwd))
+})
+
+test('only the matching device, key and direction can read each packet', async () => {
   const id = randomUUID()
   const key = secret()
-  const code = 'https://phase.invalid/api/codex/handoffs/' + id + '/agent/#' + secret() + '.' + key
-  const link = pairing(code)
-  assert.equal(link.url.hash, '')
-  assert.throws(() => pairing(code.replace('https:', 'http:')))
-  assert.throws(() => pairing(code.replace('/agent/', '/login/')))
-  assert.throws(() => pairing(code.replace('phase.invalid', 'user@phase.invalid')))
-  const packet = link.encode({ question: '试件温度' })
-  assert.deepEqual(await readTask(key, id, packet), { question: '试件温度' })
+  const link = channel({ id, key })
+  const snapshot = { cwd, source: 'existing', revision: 'one', state: 'running', question: '试件温度' }
+  const packet = link.encode(snapshot)
+  assert.deepEqual(await readTask(key, id, packet), snapshot)
   await assert.rejects(readTask(key, randomUUID(), packet))
   await assert.rejects(readTask(secret(), id, packet))
   assert.throws(() => link.decode(packet))
+  assert.throws(() => link.decode('A'.repeat(12289)))
+  assert.throws(() => link.encode({ answer: '文'.repeat(30000) }))
   const op = { kind: 'steer', revision: randomUUID(), id: randomUUID(), text: '核对温度' }
-  assert.deepEqual(link.decode(await command(key, id, op)), op)
+  const { ts, ...decoded } = link.decode(await command(key, id, op))
+  assert.ok(Math.abs(ts - Date.now()) < 20000)
+  assert.deepEqual(decoded, op)
   const other = await command(key, randomUUID(), op)
   assert.throws(() => link.decode(other))
 })
 
-function mock() {
+function mock({ shared = true } = {}) {
   const calls = []
   const views = []
   const loaded = ['local']
-  const thread = { id: 'local', cwd: 'project', modelProvider: 'phase', path: 'rollout', preview: '', status: { type: 'idle' } }
+  const thread = { id: 'local', cwd, modelProvider: 'personal', status: { type: 'active' } }
+  const listed = [thread]
   const turn = {
     id: 'current', status: 'inProgress',
     items: [
@@ -39,28 +54,119 @@ function mock() {
     ],
   }
   const turns = [turn]
+  let resumed = 0
   async function rpc(method, params) {
-    if (method === 'thread/read') return { thread }
+    if (method === 'thread/read') return { thread: listed.find(t => t.id === params.threadId) }
     if (method === 'thread/loaded/list') return { data: loaded }
-    if (method === 'thread/resume') { assert.ok(thread.preview); return thread }
+    if (method === 'thread/list') {
+      assert.deepEqual(params, { cwd, currentAccountOnly: true, includedThreadIds: loaded, limit: 100 })
+      return { data: listed }
+    }
+    if (method === 'thread/resume') {
+      assert.ok(params.excludeTurns)
+      assert.ok(loaded.includes(params.threadId))
+      resumed++
+      return { thread: listed.find(t => t.id === params.threadId), cwd }
+    }
     if (method === 'thread/turns/list') {
       views.push(params.itemsView)
       return { data: params.itemsView === 'notLoaded' ? turns.map(t => ({ ...t, items: [] })) : turns }
     }
     calls.push({ method, params })
+    if (method === 'thread/start') return { thread, cwd, sandbox: { type: 'readOnly' } }
   }
-  const client = task('project', rpc, reply => calls.push(reply))
-  const send = (kind, revision = client.view.revision) => client.apply({
+  const client = task(cwd, rpc, reply => calls.push(reply), shared)
+  const send = (kind, revision = client.view.revision, overrides = {}) => client.apply({
     id: randomUUID(), kind, revision, text: '补充', threadId: 'other', turnId: 'other', cwd: 'other',
+    approval: client.view.approval?.id, ts: Date.now(), ...overrides,
   })
-  const start = t => client.observe({ method: 'thread/started', params: { thread: t } })
-  start(thread)
-  return { ...client, send, start, calls, turn, turns, thread, views, loaded }
+  return { ...client, send, calls, turn, turns, thread, views, loaded, listed, resumes: () => resumed }
 }
+
+test('shared control only resumes a single active task already loaded in the approved directory', async () => {
+  for (const change of [{ cwd: 'elsewhere' }, { parentThreadId: 'p' }, { status: { type: 'idle' } }, { id: 'not-loaded' }]) {
+    const c = mock()
+    Object.assign(c.thread, change)
+    await c.refresh()
+    assert.equal(c.resumes(), 0)
+    assert.equal(c.view.question, '')
+    assert.equal(c.view.state, 'waiting')
+  }
+  const c = mock()
+  c.listed.push({ ...c.thread, id: 'another' })
+  c.loaded.push('another')
+  await c.refresh()
+  assert.equal(c.resumes(), 0)
+  assert.equal(c.view.state, 'attention')
+  await c.send('start')
+  assert.deepEqual(c.calls, [])
+  c.listed.pop()
+  await c.refresh()
+  assert.equal(c.resumes(), 1)
+  assert.equal(c.view.source, 'existing')
+  c.thread.cwd = 'elsewhere'
+  await c.refresh()
+  await c.send('stop')
+  assert.equal(c.view.question, '')
+  assert.deepEqual(c.calls, [])
+})
+
+test('new active work replaces a completed conversation and account changes clear its snapshot', async () => {
+  const c = mock()
+  await c.refresh()
+  c.turn.status = 'completed'
+  await c.refresh()
+  const previous = c.view.revision
+  c.thread.status.type = 'idle'
+  c.loaded.push('next')
+  c.listed.push({ ...c.thread, id: 'next', status: { type: 'active' } })
+  c.turn.id = 'second-turn'
+  c.turn.status = 'inProgress'
+  await c.refresh()
+  assert.equal(c.resumes(), 2)
+  assert.deepEqual(c.calls, [{ method: 'thread/unsubscribe', params: { threadId: 'local' } }])
+  await c.send('stop', previous)
+  assert.equal(c.calls.length, 1)
+  await c.send('stop')
+  assert.equal(c.calls.at(-1).params.threadId, 'next')
+  c.observe({ method: 'account/updated' })
+  assert.equal(c.view.source, 'waiting')
+  assert.equal(c.view.question + c.view.answer, '')
+})
+
+test('disconnect while preparing a new thread never sends the actual turn', async () => {
+  const link = new AbortController()
+  const c = task(cwd, async method => {
+    assert.equal(method, 'thread/start')
+    link.abort()
+    return { cwd, thread: { id: 'local', cwd }, sandbox: { type: 'readOnly' } }
+  }, assert.fail, false)
+  await c.apply({ kind: 'start', id: randomUUID(), revision: c.view.revision, ts: Date.now(), text: 'hello' }, link.signal)
+  assert.equal(c.view.ok, false)
+  assert.equal(c.view.source, 'waiting')
+})
+
+test('phone-initiated task takes no provider, workspace or approval overrides from the browser', async () => {
+  const c = mock({ shared: false })
+  await c.refresh()
+  assert.equal(c.view.state, 'waiting')
+  assert.equal(c.view.source, 'waiting')
+  await c.send('start', c.view.revision, { modelProvider: 'someone', sandbox: 'danger-full-access' })
+  assert.equal(c.view.source, 'new')
+  await c.refresh()
+  await c.send('start')
+  assert.deepEqual(c.calls, [
+    { method: 'thread/start', params: { cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' } },
+    { method: 'turn/start', params: { threadId: 'local', input: [{ type: 'text', text: '补充' }] } },
+  ])
+  c.turn.status = 'completed'
+  await c.refresh()
+  await c.send('start')
+  assert.deepEqual(c.calls[2], c.calls[1])
+})
 
 test('reverting every turn clears the phone snapshot and invalidates old commands without detaching', async () => {
   const c = mock()
-  c.thread.preview = '42'
   await c.refresh()
   await c.send('steer')
   c.observe({ method: 'item/fileChange/requestApproval', id: 3, params: { threadId: 'local', turnId: 'current' } })
@@ -86,9 +192,10 @@ test('reverting every turn clears the phone snapshot and invalidates old command
 
 test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
   const c = mock()
+  c.thread.status.type = 'idle'
   await c.refresh()
   assert.equal(c.view.state, 'waiting')
-  c.thread.preview = '42'
+  c.thread.status.type = 'active'
   await c.refresh()
   assert.equal(c.view.question, '42')
   assert.equal(c.view.answer, '测量值')
@@ -115,7 +222,6 @@ test('fresh local thread waits for the first message, exposes only text, pins th
 
 test('approval belongs to this device and turn, only an outstanding request can be declined', async () => {
   const c = mock()
-  c.thread.preview = '42'
   await c.refresh()
   const request = (threadId, turnId, id) => c.observe({
     method: 'item/commandExecution/requestApproval', params: { threadId, turnId, command: 'hidden' }, id,
@@ -138,7 +244,7 @@ test('approval belongs to this device and turn, only an outstanding request can 
 
 test('in-flight answer and requests requiring local input remain visible without exposing tools', async () => {
   const c = mock()
-  c.thread.preview = '42'
+  await c.refresh()
   c.observe({ method: 'item/agentMessage/delta', params: { threadId: 'local', turnId: 'current', itemId: 'reply', delta: '42 MPa' } })
   c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: { activeFlags: ['waitingOnUserInput'] } } })
   await c.refresh()
@@ -154,7 +260,6 @@ test('in-flight answer and requests requiring local input remain visible without
 
 test('each approval has a stable target and stale replies cannot decline the next one', async () => {
   const c = mock()
-  c.thread.preview = '42'
   await c.refresh()
   const request = id => c.observe({
     method: 'item/fileChange/requestApproval', id, params: { threadId: 'local', turnId: 'current' },
@@ -180,7 +285,7 @@ test('each approval has a stable target and stale replies cannot decline the nex
 
 test('a failed turn is distinct from an interrupted one and clears previous approvals', async () => {
   const c = mock()
-  c.thread.preview = '42'
+  await c.refresh()
   c.observe({ method: 'item/fileChange/requestApproval', id: 4, params: { threadId: 'local', turnId: 'current' } })
   await c.refresh()
   const before = c.view.revision
@@ -198,8 +303,8 @@ test('a failed turn is distinct from an interrupted one and clears previous appr
 
 test('resume keeps the start of a streamed reply and idle polls omit items until the next turn', async () => {
   const c = mock()
-  c.thread.preview = '42'
   const info = { threadId: 'local', turnId: 'current' }
+  await c.refresh()
   c.observe({ method: 'item/started', params: { ...info, item: { type: 'agentMessage', id: 'a', text: '暂不' } } })
   c.observe({ method: 'item/agentMessage/delta', params: { ...info, itemId: 'a', delta: '通过' } })
   await c.refresh()
@@ -219,45 +324,96 @@ test('resume keeps the start of a streamed reply and idle polls omit items until
   assert.notEqual(c.view.turn, turn)
 })
 
-test('resuming another saved thread ends control even when the first stays loaded', async () => {
-  const c = mock()
-  c.thread.preview = '42'
-  await c.refresh()
-  c.start({ id: 'child', parentThreadId: c.thread.id })
-  c.loaded.push('child')
-  await c.refresh()
-  assert.equal(c.view.state, 'running')
-  c.loaded.push('saved')
-  await c.refresh()
-  assert.equal(c.view.state, 'detached')
-  await c.send('stop')
-  assert.deepEqual(c.calls, [])
-})
-
 test('two clients can see their own receipts, and replay never replaces a receipt', async () => {
   const c = mock()
-  c.thread.preview = '42'
   await c.refresh()
-  const op = { id: randomUUID(), kind: 'steer', text: '单位', revision: c.view.revision }
+  const op = { id: randomUUID(), kind: 'steer', ts: Date.now(), text: '单位', revision: c.view.revision }
   await c.apply(op)
   await c.send('stop', op.revision)
   await c.apply(op)
-  assert.deepEqual(c.view.receipts, [{ id: op.id, note: '已补充到当前任务' }])
+  assert.deepEqual(c.view.receipts, [{ id: op.id, note: '已补充到当前任务', ok: true }])
   assert.equal(c.view.note, '状态已变化，未执行')
   assert.equal(c.calls.length, 1)
   for (let n = 0; n < 12; n++) await c.send('stop', op.revision)
   assert.equal(c.view.receipts.length, 7)
 })
 
-test('another thread, directory or personal provider ends control', async () => {
-  for (const change of [{ cwd: 'elsewhere' }, { id: 'unrelated' }, { modelProvider: 'other' }]) {
-    const c = mock()
-    c.thread.preview = '42'
-    await c.refresh()
-    c.start({ ...c.thread, ...change })
-    await c.refresh()
-    await c.send('steer')
-    assert.equal(c.view.state, 'detached')
-    assert.deepEqual(c.calls, [])
+test('expiry, loss of connection and duplicate operations invalidate outstanding actions', async () => {
+  const c = mock()
+  await c.refresh()
+  const revision = c.view.revision
+  for (const ts of [undefined, 'now', Date.now() - 30000, Date.now() + 30000]) await c.send('steer', revision, { ts })
+  c.invalidate()
+  await c.send('stop', revision)
+  assert.deepEqual(c.calls, [])
+  const id = randomUUID()
+  await c.send('steer', undefined, { id })
+  await c.send('steer', undefined, { id })
+  assert.equal(c.calls.length, 1)
+})
+
+test('one explicit command is approved, never an exec policy change or another concurrent request', async () => {
+  const c = mock()
+  await c.refresh()
+  const params = { threadId: 'local', turnId: 'current', itemId: 'tool', cwd, environmentId: 'local', kind: 'command',
+    reason: '核对', command: 'echo hello', availableDecisions: ['accept', 'cancel'], proposedExecpolicyAmendment: ['echo'] }
+  const request = (id, extra = {}) => c.observe({ method: 'item/commandExecution/requestApproval', params: { ...params, ...extra }, id })
+  request(0)
+  const { approval, revision } = c.view
+  assert.deepEqual(approval, { id: approval.id, cwd, reason: '核对', detail: params.command, canAccept: true })
+  request(1, { itemId: 'another' })
+  await c.send('accept', revision, { approval: 'another' })
+  assert.deepEqual(c.calls, [])
+  await c.send('accept')
+  assert.equal(c.view.ok, true)
+  assert.equal(c.view.approvals, 1)
+  await c.send('accept', revision, { approval: approval.id })
+  await c.send('accept', undefined, { approval: approval.id })
+  assert.deepEqual(c.calls, [{ id: 0, result: { decision: 'accept' } }])
+  await c.send('decline')
+  for (const p of [{ command: '' }, { cwd: join(cwd, '..') }, { environmentId: 'remote' },
+    { networkApprovalContext: {} }, { additionalPermissions: {} }, { availableDecisions: ['cancel'] },
+    { command: 'x'.repeat(40960) }, { command: 'show\u202efile' }]) {
+    request(2, p)
+    assert.equal(c.view.approval.canAccept, false)
+    await c.send('accept')
+    assert.equal(c.view.ok, false)
+    c.observe({ method: 'serverRequest/resolved', params: { threadId: 'local', requestId: 2 } })
   }
+  assert.equal(c.calls.length, 2)
+})
+
+test('file approval needs the full matching patch, with all changes inside the authorized directory', async () => {
+  const c = mock()
+  await c.refresh()
+  const itemId = 'patch'
+  const info = { threadId: 'local', turnId: 'current' }
+  const file = { path: join(cwd, 'sample.txt'), kind: { type: 'add' }, diff: '试验\n' }
+  function request(id, changes) {
+    c.observe({ method: 'item/started', params: { ...info, item: { id: itemId, type: 'fileChange', changes } } })
+    c.observe({ method: 'item/fileChange/requestApproval', id, params: { ...info, itemId } })
+  }
+  request(1, [file])
+  assert.ok(c.view.approval.canAccept)
+  assert.ok(c.view.approval.detail.includes(file.path))
+  assert.ok(c.view.approval.detail.includes(file.diff))
+  await c.send('accept')
+  assert.deepEqual(c.calls, [{ id: 1, result: { decision: 'accept' } }])
+  request(2, [file])
+  c.observe({ method: 'item/started', params: { ...info, item: {
+    id: itemId, type: 'fileChange', changes: [{ ...file, diff: 'changed' }],
+  } } })
+  await c.send('accept')
+  assert.equal(c.view.ok, false)
+  assert.match(c.view.approval.detail, /changed/)
+  for (const changes of [[], [{ ...file, diff: 'a'.repeat(50000) }], [file, { ...file, path: join(cwd, '../sample.txt') }],
+    [{ ...file, kind: { type: 'update', move_path: join(cwd, '../sample.txt') } }]]) {
+    request(2, changes)
+    assert.equal(c.view.approval.canAccept, false)
+    assert.equal(c.view.approval.detail, '')
+    await c.send('accept')
+    c.observe({ method: 'item/completed', params: { ...info, item: { id: itemId, type: 'fileChange' } } })
+    assert.equal(c.view.approvals, 0)
+  }
+  assert.equal(c.calls.length, 1)
 })

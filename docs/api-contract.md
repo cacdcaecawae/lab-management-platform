@@ -602,7 +602,7 @@
 
 ## 本地 Codex
 
-`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除激活、电脑连接程序和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。仅开放网页时，仍可使用成员概览和额度接口。
+`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除电脑认领、撤销自身授权和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。仅开放网页时，仍可使用成员概览和额度接口。
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
@@ -618,21 +618,23 @@
 
 网页读取成员目录或设备首次领取密钥时启用同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。额度或凭证写入结果不明时阻止重领，需运维离线核对。
 
-同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址、本地模型或账号组后，原密钥不再通过新策略检查。
+同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
 
-### 可选的手机接续
+### 本人设备和远程连接
 
-本地概览的 `handoff` 字段表示组内已打开试用。以下路径均在 `/api/codex/handoffs/` 下。仅本人，必须持有本组有效的本地授权。导师不能读取其他人的连接。详见[接续说明](codex-handoff.md)。
+`handoff` 表示当前课题组开放远程。以下相对路径均在 `/api/codex/handoffs/` 下。本人还需具备本地入口，无须持有个人模型密钥或金额额度。只有助手的 `claim/` 改用独立 Bearer 凭证。详见[远程连接](codex-handoff.md)。
 
 | 方法 | 相对路径 | 约定 |
 |---|---|---|
-| POST | 根路径 | `{label}` 1 至 32 字，返回 201 和 `{id, ticket, expires_at}`。最多四条，两分钟内配对 |
-| GET | 根路径 | 返回 `[{id, label, paired, online, expires_at, version, snapshot}]`。只对查询参数 `device` 指定的编号返回最新密文。`since` 等于已解密的 `version` 时仅返回状态，`snapshot` 为空串 |
-| POST | `{id}/` | `{command}` 加密操作，202 只表示等待电脑领取。十秒过期，至多一条，离线或已有操作返回 409 |
-| DELETE | `{id}/` | 断开并删除本站的连接记录，204。已被电脑接收的操作可能继续 |
-| POST | `{id}/agent/` | 不用登录 Cookie。以 Bearer 一次性配对码发送 `{claim:true}`，换取 `{token, member, label, model}`。之后用 Bearer 连接凭证提交 `{snapshot?}`，取回 `{command}`，只取一次。发送 `{close:true}` 结束。请求体超过 34 KiB 返回 413。未授权或已过期返回 403 |
+| POST | 根路径 | `{label, owner, challenge}`。名称 1 至 32 字，owner 为当前用户整数编号，challenge 为助手一次性凭证的 SHA-256 小写十六进制摘要。201 返回 `{id}`。重复授权或账号变化返回 409 |
+| POST | `claim/` | 助手以一次性凭证认领，两分钟内有效。等待时 202，首次成功返回 `{id, member, label, token, key}`。token 用于设备连接，key 仅保护此设备消息 |
+| DELETE | `claim/` | 助手以设备 token 撤销自身授权，204 |
+| GET | 根路径 | 本人已连通过的设备 `[{id, label, seen_at, online}]`，离线仍可见 |
+| PATCH | `{id}/` | `{label}` 修改设备名，成功返回该设备 |
+| DELETE | `{id}/` | 本人撤销，204。不能取消已交给电脑执行的操作 |
+| POST | `{id}/connect/` | 本人获取 `{ticket, key}`。ticket 绑定当前登录会话与设备，一次有效，30 秒过期 |
 
-密文为无填充的 Base64URL。AES-256-GCM 每条随机 12 字节 IV，后接密文和 16 字节认证标签，附加认证数据为连接 UUID 加 `/snapshot` 或 `/command`。两类编码后上限分别为 32768 和 8192 字符。加密状态只保留最近八条操作回执。连接程序只接受当前任务状态对应的补充文字、请求停止或拒绝操作。
+WSS 路径为 `/ws/codex/{id}/`。浏览器要求同源和有效登录会话。首帧在 5 秒内发送，浏览器发 `{ticket}`，无 Cookie 和 Origin 的电脑端发 `{token}`。收到 `{ready:true}` 后，电脑发 `{snapshot}`，浏览器发 `{command}`。状态和操作分别用设备 UUID 加 `/snapshot` 或 `/command` 作附加认证数据。AES-256-GCM 使用随机 12 字节 IV，按 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。中继只在内存保留最新状态，按当前授权转发。4403 表示授权无效，4404 表示设备离线。操作按任务、轮次、状态版本、审批编号和时效核对，断线后不重放。
 
 ## 系统管理 `/api/system/`
 
@@ -649,7 +651,7 @@
 | POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
 | PUT | `ai/probes/` | 同上加 `interval`，分钟数取 5、15、30、60。停止只需 `{revision, interval: 0}`。响应同 `GET ai/` |
 
-提交 `revision, url, web_key, admin_key, groups, search, handoff_groups, pool`。两端共用课题组和成员预算。admin_key 用于授权和查询，web_key 仅供可选检测。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略协议和 /v1。课题组为去重数组，空组列表不开放，手机接续必须是开放课题组的子集。账号组可填单个编号、名称或空字符串。连接变化或传 `sync_catalog: true` 时自动读取管理目录，用于检测和统计。`options` 不返回密钥。定时检测需要单独确认。
+提交 `revision, url, web_key, admin_key, groups, search, handoff_groups, pool`。两端共用课题组和成员预算。admin_key 用于授权和查询，web_key 仅供可选检测。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略协议和 /v1。课题组为去重数组，空组列表不开放，远程连接必须是开放课题组的子集。账号组可填单个编号、名称或空字符串。连接变化或传 `sync_catalog: true` 时自动读取管理目录，用于检测和统计。`options` 不返回密钥。定时检测需要单独确认。
 
 检测结果只使用固定状态码。`ok` 表示成功，`unset`、`pool`、`empty` 表示目录或范围配置问题，`unauthorized`、`limited`、`certificate`、`timeout`、`unreachable`、`not_found`、`rejected`、`upstream`、`invalid` 表示连接或请求失败，`incomplete` 和 `no_text` 表示流未完成或没有返回文字。失败结果也随 HTTP 200 返回，区别于运维接口本身的参数错误、鉴权失败和限流。
 

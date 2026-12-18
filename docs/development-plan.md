@@ -122,7 +122,7 @@
 
 ## Windows 上配置本地 Codex（2026-12-16）
 
-- [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。需要站点提供本地 Codex 授权和一次性激活接口。构建产物单独审核、签名和部署。见[决策记录](../.agents/notes/implemented/feature/2026-12-16-codex-windows.md)。
+- [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。当前助手直接使用本人领取的密钥，可重复打开，并可选[远程连接](codex-handoff.md)。构建产物单独审核、签名和部署。见[决策记录](../.agents/notes/implemented/feature/2026-12-16-codex-windows.md)。
 
 ## 本机试用与学校邮箱（2026-11-17）
 
@@ -200,7 +200,7 @@
 
 ## 本地 Codex 试点
 
-按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，指定本组模型并管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。支持可选的 Windows 短时激活包。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
+按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。由 Magpie 决定模型范围。Windows 助手支持换钥和可选的本人设备授权。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
 
 通过隔离浏览器、临时 PostgreSQL、真实 Nginx 和 Magpie 验证成员操作、权限失效和流量记账。用模拟上游验证 Codex CLI 的独立配置。未接入个人订阅、生产域名或付费供应商，未验证真实账单和长期容量。
 

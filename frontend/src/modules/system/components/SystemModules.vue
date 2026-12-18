@@ -72,7 +72,7 @@ async function save() {
   const effects = []
   if (!selected.value.length) effects.push('成员将只能使用个人账号功能。')
   if (closing('codex')) effects.push('本地密钥将暂停使用。')
-  if (closing('handoff')) effects.push('当前手机连接将断开，再次使用需要重新配对。')
+  if (closing('handoff')) effects.push('已授权的设备会断开，再次使用需要从助手重新授权。')
   if (closing('members')) effects.push('课题组的自助注册和审核将暂停。')
   if (effects.length && !await ElMessageBox.confirm(effects.join(''), '确认调整全站功能', {
     type: 'warning', confirmButtonText: '确认保存', cancelButtonText: '取消',

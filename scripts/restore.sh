@@ -80,6 +80,13 @@ BEGIN
        SET ai = jsonb_set(ai, '{interval}', '0'), next_probe_at = NULL, revision = revision + 1
      WHERE ai IS NOT NULL AND (next_probe_at IS NOT NULL OR ai->>'interval' <> '0');
   END IF;
+  -- A backup must not reauthorize a device that the owner revoked later.
+  IF to_regclass('public.codex_access_deviceticket') IS NOT NULL THEN
+    DELETE FROM public.codex_access_deviceticket;
+  END IF;
+  IF to_regclass('public.codex_access_handoff') IS NOT NULL THEN
+    DELETE FROM public.codex_access_handoff;
+  END IF;
   IF to_regclass('public.codex_access_codexgrant') IS NOT NULL THEN
     UPDATE public.codex_access_codexgrant
        SET digest = NULL, suffix = '';

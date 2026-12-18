@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from assistant.models import Usage
 from codex_access import magpie
-from codex_access.models import CodexGrant, Handoff
+from codex_access.models import CodexGrant
 from codex_access.views import digest
 from core import ai_gateway, ai_service
 from core.models import ModuleSettings
@@ -342,8 +342,6 @@ def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, stud
                                       digest=digest(caller), policy=magpie.policy(), issued_at=now, quota_period="month")
     grant.sealed_key = magpie.key_cipher(grant).encrypt(internal.encode()).decode()
     grant.save()
-    Handoff.objects.create(grant=grant, key_issued_at=now, label="demo", credential=secrets.token_hex(),
-                           expires_at=now + timedelta(minutes=5))
     auth = {"HTTP_AUTHORIZATION": "Bearer " + caller}
     check = "/api/codex/check/"
     relay = "/api/codex/relay/"
@@ -358,7 +356,6 @@ def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, stud
     assert gateway == [(REMOTE + "/responses", internal, body)]
     assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
     grant.refresh_from_db()
-    assert not Handoff.objects.exists()
     assert api().get(check, **auth).status_code == 401
     assert not grant.sealed_key and not grant.digest
     assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404

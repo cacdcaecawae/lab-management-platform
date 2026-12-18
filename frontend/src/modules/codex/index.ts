@@ -1,7 +1,7 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { acceptHandoff } from './handoff'
 
-// Strip the key before the router can copy it into a login redirect or a page tab.
+// Strip the public challenge before the router can copy it into a login redirect or a page tab.
 acceptHandoff()
 window.addEventListener('popstate', acceptHandoff)
 window.addEventListener('hashchange', acceptHandoff)

@@ -30,9 +30,11 @@ $zip = [IO.Compression.ZipFile]::OpenRead($package)
 try {
     [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('lib/netstandard2.0/Tomlyn.dll'), $toml, $true)
 } finally { $zip.Dispose() }
-$flags = '/nologo', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Security.dll'
+$flags = '/nologo', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
 $flags += "/resource:$toml,Tomlyn.dll", "/resource:$license,Tomlyn.License"
-$source = 'Program.cs', 'Desktop.cs', 'Install.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
+$bridge = Join-Path $PSScriptRoot 'phase-handoff.mjs'
+$flags += "/resource:$bridge,phase-handoff.mjs"
+$source = 'Program.cs', 'Desktop.cs', 'Install.cs', 'Bridge.cs', 'RemoteTab.cs' | ForEach-Object { Join-Path $PSScriptRoot $_ }
 $app = Join-Path $output 'PhaseCodex.exe'
 $tests = Join-Path $output 'Tests.exe'
 & $compiler @flags /target:winexe "/out:$app" @source

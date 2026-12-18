@@ -381,11 +381,6 @@ class SetLimit(BudgetView):
         return grant, before
 
 
-def lock_for_ticket(request, key):
-    if key not in modules.for_group(request.user.group_id, modules.lock_settings().enabled):
-        raise NotFound(code="module_disabled")
-
-
 def personal_grant(request):
     grant = CodexGrant.objects.select_for_update(of=("self",)).filter(
         member=request.user, group=request.user.group, member__group_id=F("group_id"),
@@ -432,7 +427,8 @@ def issue(request):
     else:
         ready = shared.provision(grant, row, accounts)
     with transaction.atomic():
-        lock_for_ticket(request, "codex")
+        if "codex" not in modules.for_group(request.user.group_id, modules.lock_settings().enabled):
+            raise NotFound(code="module_disabled")
         grant = read()
         if ready.changed_at != grant.changed_at:
             raise Conflict("授权已变化，请刷新后核对")

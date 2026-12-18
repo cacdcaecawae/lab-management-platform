@@ -11,6 +11,19 @@
     add_header Referrer-Policy "same-origin" always;
     include /etc/nginx/lab/codex/*.inc;
 
+    # Both peers authenticate in the first frame. Avoid logging private device paths.
+    location ^~ /ws/codex/ {
+        access_log off;
+        proxy_pass http://backend:8091;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_read_timeout 60s;
+        proxy_buffering off;
+    }
+
     location /api/ {
         proxy_pass http://backend:8000;
         proxy_set_header Host $host;

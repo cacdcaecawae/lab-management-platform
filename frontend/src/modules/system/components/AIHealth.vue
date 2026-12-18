@@ -73,7 +73,7 @@ async function run(stop = false) {
       </el-tag>
     </div>
     <p class="hint">联网搜索{{ options.search ? '已启用' : '未启用' }} · 文档预览{{ panel.documents ? '已配置' : '未配置' }}</p>
-    <p class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 手机接续{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
+    <p class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 远程连接{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
   </section>
   <div class="line info">
     <span class="hint">{{ options.url }}</span>

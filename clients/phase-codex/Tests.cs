@@ -176,7 +176,7 @@ namespace PhaseCodex
             }
         }
 
-        static void CheckDialog()
+        static void CheckDialog(string root)
         {
             Application.EnableVisualStyles();
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
@@ -189,6 +189,8 @@ namespace PhaseCodex
                     Check(Install.Origin(site) == Site && key == sample, "wrong inputs");
                     saved++;
                 }, () => { restarted++; return false; }))
+                using (var remote = new RemoteTab(dialog,
+                    new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial))
                 {
                     dialog.ShowInTaskbar = false;
                     dialog.Opacity = 0;
@@ -196,12 +198,20 @@ namespace PhaseCodex
                     dialog.Shown += async (sender, args) => {
                         try
                         {
-                            var address = dialog.Controls.OfType<TextBox>().Single(t => !t.UseSystemPasswordChar);
-                            var masked = dialog.Controls.OfType<TextBox>().Single(t => t.UseSystemPasswordChar);
+                            var tabs = (TabControl)dialog.Controls["pages"];
+                            Check(tabs.SelectedIndex == 0, "wrong initial tab");
+                            tabs.SelectedIndex = 1;
+                            Check(dialog.AcceptButton == null && dialog.CancelButton == null &&
+                                tabs.TabPages[1].Controls.OfType<CheckBox>().Count(b => !b.Checked) == 2,
+                                "remote control enabled by default");
+                            tabs.SelectedIndex = 0;
+                            var local = tabs.TabPages[0];
+                            var address = local.Controls.OfType<TextBox>().Single(t => !t.UseSystemPasswordChar);
+                            var masked = local.Controls.OfType<TextBox>().Single(t => t.UseSystemPasswordChar);
                             Check(address.ReadOnly == accept && address.Text == initial && masked.Text == "", "initial state");
                             if (!accept) address.Text = Site;
                             masked.Text = sample;
-                            var save = dialog.Controls.OfType<Button>().Single(b => b.Text == "保存");
+                            var save = local.Controls.OfType<Button>().Single(b => b.Text == "保存");
                             var cancel = (Button)dialog.CancelButton;
                             save.PerformClick();
                             await WaitFor(() => save.Enabled);
@@ -226,6 +236,72 @@ namespace PhaseCodex
             Console.WriteLine(app == null ? "Desktop package not present." : "ChatGPT package found. No restart attempted.");
         }
 
+        static void CheckRemote(string root)
+        {
+            var folder = Path.Combine(root, "remote");
+            bool registered = false;
+            Action<bool> startup = enabled => registered = enabled;
+            var store = new DeviceStore(folder, startup);
+            Check(store.Bound == null && !store.Login, "remote must be opt-in");
+            var message = new BridgeMessage { type = "authorize", url = Site + "/codex#authorize=" + new string('a', 64) };
+            Check(message.Authorization(Site) == message.url, "authorization URL");
+            Refused(() => message.Authorization("https://other.invalid"));
+            message.url += "&next=other";
+            Refused(() => message.Authorization(Site));
+            var device = new Device { site = Site, cwd = root, id = Guid.NewGuid().ToString(),
+                key = SampleKey(), token = SampleKey(), member = "本人", label = "电脑" };
+            var receipt = new BridgeMessage { type = "confirm", cwd = root, member = "本人", label = "电脑" };
+            Check(receipt.Matches(device, Site) && receipt.Confirmation(Site).Contains(root), "confirmation");
+            Check(receipt.Confirmation(Site).Contains("沿用本机权限"), "authority on existing threads");
+            receipt.cwd = folder;
+            Check(!receipt.Matches(device, Site), "directory changed after consent");
+            string longest = String.Concat(Enumerable.Repeat(Char.ConvertFromUtf32(0x10400), 150));
+            receipt.member = longest + " (" + longest + ")";
+            Check(receipt.Confirmation(Site).Contains(receipt.member), "valid account was shortened");
+            receipt.member = "甲\n乙";
+            Refused(() => receipt.Confirmation(Site));
+            store.Save(device, false);
+            Check(!registered, "registered without consent");
+            var data = Path.Combine(folder, "device.dat");
+            var content = Encoding.UTF8.GetString(File.ReadAllBytes(data));
+            Check(!content.Contains(device.token) && !content.Contains(device.key), "unprotected device");
+            store.Save(device, true);
+            var loaded = new DeviceStore(folder, startup);
+            Check(registered && loaded.Login && loaded.Bound.token == device.token && loaded.Bound.label == device.label,
+                "saved login state");
+            loaded.Save(device, false);
+            Check(!registered && !new DeviceStore(folder, startup).Login, "autostart still enabled");
+            loaded.Save(null, false);
+            Check(!registered && !File.Exists(data) && new DeviceStore(folder, startup).Bound == null, "revocation");
+
+            File.WriteAllText(data, "unreadable");
+            var damaged = new DeviceStore(folder, startup);
+            Check(damaged.Unreadable && !damaged.Login && damaged.Bound == null, "used an unreadable device");
+            damaged.Save(device, false);
+            Check(!registered && !new DeviceStore(folder, startup).Unreadable, "explicit re-authorization failed");
+
+            var app = Desktop.AppFolder();
+            if (app == null || !File.Exists(Path.Combine(app, @"resources\cua_node\bin\node.exe"))) return;
+            using (var bridge = new Bridge(app, "invalid", root, null, null))
+            {
+                var line = bridge.Child.StandardOutput.ReadLineAsync();
+                Check(line.Wait(6000) && line.Result != null, "embedded script did not start");
+                var result = BridgeMessage.Json.Deserialize<BridgeMessage>(line.Result);
+                Check(result.type == "status" && result.state == "error", "invalid origin was accepted");
+                bridge.Stop();
+                Check(bridge.Child.WaitForExit(5000), "bridge hung after stdin closed");
+            }
+            using (var bridge = new Bridge(app, Site, root, null, null))
+            {
+                var line = bridge.Child.StandardOutput.ReadLineAsync();
+                Check(line.Wait(6000) && line.Result != null, "missing authorization request");
+                bridge.Stop();
+                BridgeMessage.Json.Deserialize<BridgeMessage>(line.Result).Authorization(Site);
+                Check(bridge.Child.WaitForExit(5000), "bridge did not stop at authorization");
+            }
+            Console.WriteLine("Bundled Node passed embedded script validation and cancellation checks.");
+        }
+
         [STAThread]
         public static void Main()
         {
@@ -234,7 +310,8 @@ namespace PhaseCodex
             try
             {
                 Run(root, Path.Combine(dir, "PhaseCodex.exe"));
-                CheckDialog();
+                CheckDialog(root);
+                CheckRemote(root);
             }
             catch (Exception error)
             {
