@@ -143,12 +143,12 @@ def trends(period, members, models):
 
 def overview(user, params):
     service = ai_service.current()
-    if not service.unified or set(params) - {"period"}:
+    if set(params) - {"period"}:
         raise NotFound()
     period = ledger.period_of(params)
     grants = list(CodexGrant.objects.filter(group_id=user.group_id, member__group_id=user.group_id,
                                             member__pending=False).exclude(caller="").select_related("member").order_by("pk"))
-    models = service.allowed_models(user.group_id)
+    models = service.models
     revision = (ai_service.site().revision, user.group_id, period, models,
                 [(g.member_id, g.member.display_name, g.identity, g.caller, g.changed_at) for g in grants])
     key = hashlib.sha256(repr(revision).encode()).hexdigest()

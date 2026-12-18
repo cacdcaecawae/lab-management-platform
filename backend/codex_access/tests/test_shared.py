@@ -20,7 +20,7 @@ from codex_access.models import CodexGrant
 from core import ai_gateway, ai_service
 from core.models import ModuleSettings
 
-from .test_access import BASE, gateway, issue, save_quota, set_limit
+from .test_access import BASE, gateway, issue, save_quota
 
 MODELS = "/api/ai/management/models/"
 SERVICE = "/api/system/ai/"
@@ -29,19 +29,25 @@ MODEL = "test/model"
 
 
 @pytest.fixture
-def site(api, ops, group, gateway):
-    return configure(api, ops, group)
+def site(api, ops, group, gateway, monkeypatch):
+    return configure(api, ops, group, monkeypatch)
 
 
-def configure(api, ops, group):
+def catalog(monkeypatch, *models):
+    monkeypatch.setattr("system.ai_checks.catalog", lambda service, admin: {"status": "ok", "models": list(models)})
+
+
+def configure(api, ops, group, monkeypatch):
+    catalog(monkeypatch, MODEL)
     config = {
         "revision": 0, "url": ai_service.LOCAL, "web_key": "", "admin_key": secrets.token_hex(),
-        "models": [MODEL], "web_groups": [str(group.pk)], "handoff_groups": [], "unified": True,
+        "groups": [str(group.pk)], "handoff_groups": [],
         "pool": "Demo", "search": False,
     }
     result = api(ops).put(SERVICE, config, format="json", secure=True)
     assert result.status_code == 200 and not result.data["has_web_key"]
-    assert result.data["options"]["models"] == result.data["options"]["codex_models"] == [MODEL]
+    assert result.data["options"]["models"] == [MODEL]
+    assert ai_service.current().models == [MODEL]
     return config
 
 
@@ -80,12 +86,12 @@ def route(api, key, *, internal=False):
 @pytest.mark.parametrize("first", ["web", "device"])
 def test_shared_caller_and_device_lifecycle(first, site, api, manager, student_a, group, gateway, requests):
     admin, student = api(manager), api(student_a)
-    assert student.get("/api/auth/me/").data["ai_unified"]
+    assert "ai_unified" not in student.get("/api/auth/me/").data
     Access.objects.create(group=group, member=student_a, changed_by=manager, enabled=False, monthly_requests=1)
     assert send(student) == 403
-    assert set_limit(admin, student_a, 123).status_code == 409
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
-    assert admin.patch(f"/api/ai/members/{student_a.pk}/", {"enabled": False}, format="json").status_code == 409
+    assert admin.patch(BASE + f"members/{student_a.pk}/", {"monthly_tokens": 123}, secure=True, format="json").status_code == 400
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
+    assert admin.patch(f"/api/ai/members/{student_a.pk}/", {"enabled": False}, format="json").status_code == 404
     if first == "web":
         assert send(student) == 200
         assert not CodexGrant.objects.get().digest
@@ -109,30 +115,28 @@ def test_shared_caller_and_device_lifecycle(first, site, api, manager, student_a
         body = admin.get(url, secure=True).content
         assert all(v.encode() not in body for v in (secret, key, site["admin_key"]))
         assert b"tokens" not in body
-    assert save_quota(admin, student_a, {**BUDGET, "amount": 15}, unified=True).data["synced"]
+    assert save_quota(admin, student_a, {**BUDGET, "amount": 15}).data["synced"]
     CodexGrant.objects.update(issued_at=timezone.now() - timezone.timedelta(minutes=1))
     new = issue(student, replace=True).data["key"]
     assert route(api, key).status_code == 401
     assert route(api, new, internal=True)["X-Phase-Authorization"] == "Bearer " + secret
     assert student.delete(BASE + "key/", secure=True).data["synced"]
     assert route(api, new).status_code == 401 and send(student) == 200 and requests[-1] == secret
-    assert save_quota(admin, student_a, None, unified=True).data["synced"]
+    assert save_quota(admin, student_a, None).data["synced"]
     assert send(student) == 403 and gateway[0]["off"]
     assert issue(student).status_code == 403
 
 
 def test_shared_web_only_and_model_scope(site, api, manager, other_manager, student_a, gateway, requests, ops):
     admin, student = api(manager), api(student_a)
-    assert student.get(MODELS, secure=True).status_code == 403
-    assert api(other_manager).get(MODELS, secure=True).status_code == 404
-    assert admin.put(MODELS, {"revision": 1, "selected": ["test/other"]}, format="json", secure=True).status_code == 400
-    assert admin.put(MODELS, {"revision": 1, "selected": []}, format="json", secure=True).status_code == 400
-    assert admin.put(MODELS, {"revision": 0, "selected": [MODEL]}, format="json", secure=True).status_code == 409
+    for actor in (student, admin, api(other_manager)):
+        assert actor.get(MODELS, secure=True).status_code == 404
+        assert actor.put(MODELS, {"selected": [MODEL]}, format="json", secure=True).status_code == 404
     assert api(ops).put("/api/system/modules/", {"revision": 1, "enabled": ["ai"]}, format="json").status_code == 200
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
     assert send(student) == 200 and len(requests) == 1
     assert issue(student).status_code == 404
-    assert send(student, "test/other") == 400 and len(requests) == 1
+    assert send(student, "test/other") == 200 and len(requests) == 2
     assert api(ops).put("/api/system/modules/", {"revision": 2, "enabled": []}, format="json").status_code == 200
     assert admin.get(MODELS, secure=True).status_code == 404
     assert admin.get(BASE + "overview/", secure=True).status_code == 404
@@ -142,7 +146,7 @@ def test_shared_remote_stream_uses_member_only(site, api, student_a, manager, re
     row = ModuleSettings.objects.get()
     row.ai = replace(ai_service.current(), url="https://gateway.invalid/v1").encrypted()
     row.save()
-    assert save_quota(api(manager), student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(api(manager), student_a, BUDGET).data["synced"]
     student = api(student_a)
     key = issue(student).data["key"]
     assert send(student) == 200
@@ -154,39 +158,28 @@ def test_shared_remote_stream_uses_member_only(site, api, student_a, manager, re
     assert len(requests) == 2 and requests[0] == requests[1] and key != requests[0]
 
 
-def test_group_model_default_and_scope(site, settings, api, ops, manager, other_manager, group, gateway, requests):
-    second = "test/small"
-    choices = [MODEL, second]
-    both = [str(group.pk), str(other_manager.group_id)]
-    admin, other = api(manager), api(other_manager)
-    updated = {**site, "revision": 1, "models": choices, "web_groups": both}
-    assert api(ops).put(SERVICE, updated, format="json", secure=True).status_code == 200
-    assert save_quota(admin, manager, BUDGET, unified=True).data["synced"]
-    assert save_quota(other, other_manager, BUDGET, unified=True).data["synced"]
-    settings.PHASE_CODEX_MODELS = choices
-    key = issue(admin).data["key"]
-    other_key = issue(other).data["key"]
-    assert admin.get(MODELS).status_code == 403
-    result = admin.put(MODELS, {"revision": 2, "selected": choices[::-1]}, format="json", secure=True)
-    assert result.data["selected"] == choices[::-1]
+def test_gateway_model_changes_do_not_rotate_or_overwrite_keys(site, api, manager, ops, student_a,
+                                                              gateway, requests, monkeypatch):
+    admin, student = api(manager), api(student_a)
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
+    gateway[0]["models"] = ["test/restricted"]
+    key = issue(student).data["key"]
+    assert gateway[0]["models"] == ["test/restricted"]
+    old = CodexGrant.objects.get()
+    catalog(monkeypatch, "test/new")
+    saved = api(ops).put(SERVICE, {**site, "sync_catalog": True, "revision": 1}, format="json", secure=True)
+    assert saved.status_code == 200
+    assert send(student, "test/new") == 200
     assert route(api, key, internal=True).status_code == 204
-    assert admin.get("/api/ai/overview/").data["models"] == choices[::-1]
-    result = admin.put(MODELS, {"revision": 3, "selected": [second]}, format="json", secure=True)
-    assert result.data["selected"] == [second]
-    assert route(api, key, internal=True).status_code == 401
-    assert route(api, other_key, internal=True).status_code == 204
-    assert other.get(MODELS, secure=True).data["selected"] == choices
-    assert send(admin, MODEL) == 400
-    settings.PHASE_CODEX_MODELS = [second]
-    assert send(admin, second) == 200
-    assert issue(admin).data["model"] == second
-    assert len(gateway) == 2 and gateway[0]["models"] == [second]
+    assert CodexGrant.objects.get().sealed_key == old.sealed_key
+    assert save_quota(admin, student_a, {**BUDGET, "amount": 12}).data["synced"]
+    assert gateway[0]["models"] == ["test/restricted"]
 
 
 def test_cannot_reuse_another_members_gateway_key(site, api, manager, student_a, gateway, requests):
     admin = api(manager)
     for user in (manager, student_a):
-        assert save_quota(admin, user, BUDGET, unified=True).data["synced"]
+        assert save_quota(admin, user, BUDGET).data["synced"]
         assert send(api(user)) == 200
     assert requests[0] != requests[1]
     stolen = CodexGrant.objects.get(member=manager).sealed_key
@@ -195,29 +188,17 @@ def test_cannot_reuse_another_members_gateway_key(site, api, manager, student_a,
     assert len(requests) == 2
 
 
-def test_upgrade_requires_explicit_budget(api, group, manager, student_a, ops, gateway, requests):
-    student, admin = api(student_a), api(manager)
+def test_web_grant_without_money_never_allows_ai(site, api, group, manager, student_a, gateway):
+    student = api(student_a)
     Access.objects.create(group=group, member=student_a, changed_by=manager, enabled=True, monthly_requests=12)
-    assert set_limit(admin, student_a, 5000).data["synced"]
-    old_key = issue(student).data["key"]
-    original = CodexGrant.objects.get()
-    configure(api, ops, group)
-    row = student.get(BASE + "overview/", secure=True).data["members"][0]
-    assert row["legacy"] and not row["enabled"] and not row["issued"] and row["quota"] is None
     assert not student.get("/api/ai/overview/").data["enabled"]
     assert send(student) == 403 and issue(student).status_code == 403
-    assert student.post(BASE + "setup/", {}, format="json", secure=True).status_code == 403
-    assert route(api, old_key, internal=True).status_code == 401
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
-    assert send(student) == 200 and issue(student).status_code == 201
-    assert len(gateway) == 1 and gateway[0]["id"] == original.caller and gateway[0]["limit"]["cost"] == 8
-    assert Access.objects.get().monthly_requests == 12
-    assert route(api, old_key, internal=True).status_code == 401
+    assert not gateway
 
 
 def test_restore_holds_both_channels_and_keeps_identity(site, api, manager, student_a, gateway, requests):
     student, admin = api(student_a), api(manager)
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
     key = issue(student).data["key"]
     assert send(student) == 200
     original = CodexGrant.objects.get()
@@ -227,10 +208,10 @@ def test_restore_holds_both_channels_and_keeps_identity(site, api, manager, stud
     held = CodexGrant.objects.get()
     assert held.caller == original.caller and held.sealed_key == "" and held.sync_pending and held.pending_amount == 0
     assert route(api, key, internal=True).status_code == 401 and send(student) == 403
-    assert save_quota(admin, student_a, BUDGET, unified=True).status_code == 409
+    assert save_quota(admin, student_a, BUDGET).status_code == 409
     call_command("hold_codex", confirm=True)
     assert send(student) == 403
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
     assert send(student) == 200 and requests[0] != requests[1]
     assert len(gateway) == 1 and CodexGrant.objects.get().caller == original.caller
     assert route(api, key, internal=True).status_code == 401
@@ -241,15 +222,12 @@ def test_restore_holds_both_channels_and_keeps_identity(site, api, manager, stud
 def test_rollback_leaves_a_readable_gateway_without_reusing_the_probe_key(group, shared):
     model_group = str(group.pk)
     due = timezone.now() + timezone.timedelta(minutes=5)
-    service = ai_service.Service(
-        url=ai_service.LOCAL, models=[MODEL], web_groups=[model_group], search=False, pool="",
-        codex_models=[MODEL], codex_groups=[model_group], handoff_groups=[model_group],
-        web_key=secrets.token_hex(), admin_key=secrets.token_hex(), monitor_model=MODEL, interval=15,
-        unified=shared, group_models={model_group: [MODEL]} if shared else {},
-    )
-    saved = service.encrypted()
-    if not shared:
-        assert "unified" not in saved
+    # Historical migration fixture, independent of the current settings format.
+    saved = dict(url=ai_service.LOCAL, models=[MODEL], web_groups=[model_group], search=False, pool="",
+                 codex_models=[MODEL], codex_groups=[model_group], handoff_groups=[model_group],
+                 web_key=secrets.token_hex(), admin_key=secrets.token_hex(), monitor_model=MODEL, interval=15)
+    if shared:
+        saved.update(unified=True, group_models={model_group: [MODEL]})
     row = ModuleSettings.objects.create(pk=1, ai=saved, next_probe_at=due)
     executor = MigrationExecutor(connection)
     current = executor.loader.graph.leaf_nodes()

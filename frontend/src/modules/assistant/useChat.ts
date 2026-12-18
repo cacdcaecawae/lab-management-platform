@@ -41,7 +41,7 @@ export function useChat(scroll: (force?: boolean) => void) {
     try {
       const result = await assistant.overview()
       overview.value = result
-      if (!result.models.includes(model.value)) model.value = result.models[0] ?? ''
+      if (!result.models.some(m => m.id === model.value)) model.value = result.models[0]?.id ?? ''
       loadError.value = false
     } catch (e) {
       if (!overview.value) loadError.value = true
@@ -67,7 +67,7 @@ export function useChat(scroll: (force?: boolean) => void) {
   }
 
   function restoreOptions(turn: Turn) {
-    if (overview.value?.models.includes(turn.model)) model.value = turn.model
+    if (overview.value?.models.some(m => m.id === turn.model)) model.value = turn.model
     else if (model.value) ElMessage.warning('原模型已不可用，请在发送前确认当前模型')
     effort.value = turn.effort
   }

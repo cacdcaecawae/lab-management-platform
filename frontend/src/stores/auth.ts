@@ -31,7 +31,7 @@ export const useAuthStore = defineStore('auth', () => {
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
   function showModule(name: string, page?: string): boolean {
-    if (name === 'my-usage') return !!user.value?.ai_unified && (showModule('ai') || showModule('codex'))
+    if (name === 'my-usage') return showModule('ai') || showModule('codex')
     if (name === 'ai-usage') return isSupervisor.value && (showModule('ai') || showModule('codex'))
     if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false
     if (name === 'codex') return !!user.value?.codex_enabled
@@ -58,8 +58,8 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const next = await authApi.me(controller.signal)
       if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return false
-      if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode || current.ai_unified !== next.ai_unified) {
-        Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled, ai_unified: next.ai_unified })
+      if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode) {
+        Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled })
       }
       return true
     } catch {

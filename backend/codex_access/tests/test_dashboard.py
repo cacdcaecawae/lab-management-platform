@@ -9,7 +9,7 @@ from codex_access.pool import allowance
 from core.models import ModuleSettings
 
 from .test_access import BASE, gateway, save_quota
-from .test_shared import BUDGET, MODEL, MODELS, SERVICE, site
+from .test_shared import BUDGET, MODEL, MODELS, SERVICE, catalog, site
 
 URL = BASE + "dashboard/"
 
@@ -80,7 +80,7 @@ def test_supervisor_scope_and_cache(api, site, gateway, manager, advisor, studen
     monkeypatch.setattr(ledger, "read", read)
     dashboard.cache.clear()
     admin = api(manager)
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
     assert api(student_a).get(URL, secure=True).status_code == 403
     assert api(other_manager).get(URL, secure=True).status_code == 404
     assert api(ops).get(URL, secure=True).status_code == 403
@@ -96,7 +96,7 @@ def test_supervisor_scope_and_cache(api, site, gateway, manager, advisor, studen
     assert rows[0]["tokens"] == 10 and rows[0]["points"][0]["calls"] == 1
     assert len(calls) == 4
     assert admin.get(URL, secure=True).data == data.data and len(calls) == 4
-    assert save_quota(admin, student_a, None, unified=True).status_code == 200
+    assert save_quota(admin, student_a, None).status_code == 200
     assert admin.get(URL, secure=True).status_code == 200 and len(calls) == 8
     ModuleSettings.objects.filter(pk=1).update(enabled=[])
     assert admin.get(URL, secure=True).status_code == 404
@@ -133,16 +133,11 @@ def test_pool_matches_pins_and_models_and_never_forces_refresh(site, monkeypatch
     assert allowance(snapshot, [MODEL])[0]["state"] == "unknown"
 
 
-def test_group_can_follow_new_site_models_again(site, api, manager, ops):
+def test_dashboard_has_no_second_model_policy(site, api, manager, ops, monkeypatch):
+    catalog(monkeypatch, MODEL, "test/small")
+    panel = api(ops).put(SERVICE, {**site, "revision": 1, "sync_catalog": True}, format="json", secure=True)
+    assert panel.data["options"]["models"] == [MODEL, "test/small"]
     admin = api(manager)
-    assert admin.get(MODELS, secure=True).data["inherit"]
-    custom = {"revision": 1, "selected": [MODEL], "inherit": False}
-    assert not admin.put(MODELS, custom, format="json", secure=True).data["inherit"]
-    panel = api(ops).put(SERVICE, {**site, "revision": 2, "models": [MODEL, "test/small"]}, format="json", secure=True)
-    assert panel.status_code == 200
-    assert admin.get(MODELS, secure=True).data["selected"] == [MODEL]
-    follow = {"revision": 3, "selected": [MODEL], "inherit": True}
-    assert admin.put(MODELS, follow, format="json", secure=True).status_code == 400
-    follow["selected"].append("test/small")
-    result = admin.put(MODELS, follow, format="json", secure=True)
-    assert result.data["inherit"] and result.data["selected"] == follow["selected"]
+    assert admin.get(MODELS, secure=True).status_code == 404
+    assert admin.put(MODELS, {"selected": [MODEL]}, format="json", secure=True).status_code == 404
+    assert "group_models" not in ModuleSettings.objects.get().ai

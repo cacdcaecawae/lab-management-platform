@@ -35,7 +35,7 @@ def personal(user, params):
         raise NotFound()
     period = period_of(params)
     page = plain_int(params.get("page", "1"), digits=8)
-    models = ai_service.current().allowed_models(user.group_id)
+    models = ai_service.current().models
     model = params.get("model")
     if not page or (model and model not in models):
         raise ValidationError("请核对页码和模型")
@@ -71,7 +71,7 @@ def personal(user, params):
     if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
         raise NotFound()
     return {
-        "quota": magpie.quota(grant, entry, magpie.usage(entry, unified=True)), "models": models,
+        "quota": magpie.quota(grant, entry, magpie.usage(entry)), "models": models,
         "count": total, "results": items,
         "tokens": tokens(summary) if summary else 0,
         "cost": magpie.cost(summary) if summary else 0,

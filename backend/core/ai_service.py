@@ -4,7 +4,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from cryptography.fernet import Fernet, InvalidToken
-from django.conf import settings
 from django.dispatch import Signal
 from django.utils.crypto import salted_hmac
 
@@ -59,10 +58,8 @@ def cipher(url, purpose):
 class Service:
     url: str
     models: list
-    web_groups: list
+    groups: list
     search: bool
-    codex_models: list
-    codex_groups: list
     handoff_groups: list
     pool: str
     web_key: str = field(repr=False)
@@ -70,29 +67,12 @@ class Service:
     monitor_model: str = ""
     interval: int = 0
     managed: bool = True
-    unified: bool = False
-    group_models: dict = field(default_factory=dict)
-
-    def allowed_models(self, group_id):
-        if not self.unified:
-            return self.codex_models
-        allowed = self.group_models.get(str(group_id), self.models)
-        return [m for m in allowed if m in self.models]
-
-    @property
-    def codex_url(self):
-        return self.url if self.managed else settings.PHASE_CODEX_GATEWAY
 
     @classmethod
     def load(cls, data):
-        if data is None:
-            return cls(
-                url=settings.PHASE_AI_BASE_URL, models=settings.PHASE_AI_MODELS, web_groups=settings.PHASE_AI_GROUPS,
-                search=settings.PHASE_AI_SEARCH, codex_models=settings.PHASE_CODEX_MODELS,
-                codex_groups=settings.PHASE_CODEX_GROUPS, handoff_groups=settings.PHASE_CODEX_HANDOFF_GROUPS,
-                pool=settings.PHASE_CODEX_POOL, web_key=settings.PHASE_AI_API_KEY,
-                admin_key=settings.PHASE_CODEX_ADMIN_KEY, managed=False,
-            )
+        if not data or "groups" not in data:
+            return cls(url=LOCAL, models=[], groups=[], handoff_groups=[], search=False, pool="",
+                       web_key="", admin_key="", managed=False)
         values = data.copy()
         for key in ("web_key", "admin_key"):
             if values[key]:
@@ -104,17 +84,13 @@ class Service:
 
     def options(self):
         return {
-            "url": self.url, "models": self.models, "web_groups": self.web_groups, "search": self.search,
-            "codex_models": self.codex_models, "codex_groups": self.codex_groups, "handoff_groups": self.handoff_groups,
-            "pool": self.pool, "monitor_model": self.monitor_model, "interval": self.interval, "unified": self.unified,
+            "url": self.url, "models": self.models, "groups": self.groups, "search": self.search,
+            "handoff_groups": self.handoff_groups, "pool": self.pool,
+            "monitor_model": self.monitor_model, "interval": self.interval,
         }
 
     def encrypted(self):
         values = self.options()
-        if self.unified:
-            values["group_models"] = self.group_models
-        else:
-            values.pop("unified")
         for key in ("web_key", "admin_key"):
             plain = getattr(self, key)
             values[key] = cipher(self.url, key).encrypt(plain.encode()).decode() if plain else ""

@@ -5,15 +5,7 @@ export interface Usage {
   requests: number
   completed: number
 }
-export type WebUsage = { month: string; members: Member[]; daily: { day: number; requests: number }[] }
-export interface Member {
-  id: number | null
-  name: string
-  active: boolean
-  enabled: boolean
-  monthly_requests: number
-  usage: Usage | null
-}
+export type GatewayModel = { id: string; name: string; efforts: string[] }
 export interface Attachment {
   id: number
   name: string
@@ -22,12 +14,10 @@ export interface Attachment {
   truncated: boolean
 }
 export interface Overview {
-  unified?: boolean
   configured: boolean
   enabled: boolean
-  monthly_requests: number
   usage: Usage | null
-  models: string[]
+  models: GatewayModel[]
   documents: boolean
   search: boolean
   history_days: number
@@ -60,8 +50,6 @@ type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
 }
 
 const base = '/api/ai/'
-const modelSettings = base + 'management/models/'
-export type ModelSettings = { models: string[]; selected: string[]; revision: number; inherit: boolean }
 export type Period = 'today' | '7d' | '30d'
 export type Metric = 'cost' | 'tokens'
 export type Point = { cost: number; tokens: number; calls: number }
@@ -88,20 +76,15 @@ export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
-  models: () => api.get<ModelSettings>(modelSettings),
-  saveModels: (revision: number, selected: string[], inherit: boolean) =>
-    api.put<ModelSettings>(modelSettings, { revision, selected, inherit }),
+  catalog: () => api.post<GatewayModel[]>(base + 'catalog/', {}),
   dashboard: (period: Period, signal: AbortSignal) =>
     api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
-  overview: () => api.get<Overview>(base + 'overview/'),
-  usage: (month: string, signal?: AbortSignal) => api.get<WebUsage>(base + 'usage/', { month }, signal),
-  change: (member: Member, enabled: boolean, monthly_requests: number) => {
-    const fields: Partial<Member> = {}
-    if (enabled !== member.enabled) fields.enabled = enabled
-    if (monthly_requests !== member.monthly_requests) fields.monthly_requests = monthly_requests
-    if (Object.keys(fields).length) return api.patch(base + 'members/' + member.id + '/', fields)
+  async overview(): Promise<Overview> {
+    const info = await api.get<Omit<Overview, 'models'>>(base + 'overview/')
+    const models = info.enabled && info.configured ? await assistant.catalog() : []
+    return { ...info, models }
   },
   history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),
   open: (id: number) => api.get<Chat & { turns: Turn[] }>(base + 'conversations/' + id + '/'),

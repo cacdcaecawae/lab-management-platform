@@ -15,8 +15,7 @@ from core.models import ModuleSettings
 
 from .models import AIProbe
 
-MODEL = r"[\w.-]+(?:/[\w.-]+)?"
-QUALIFIED = r"[\w.-]+/[\w.-]+"
+MODEL = r"[\w.-]+(?:/[\w.+:/-]+)?"
 
 
 def check(url, key, parse, data=None):
@@ -52,11 +51,11 @@ def catalog(service, *, admin):
         items = payload.get("models" if admin else "data") if isinstance(payload, dict) else None
         if not isinstance(items, list):
             return "invalid"
-        pattern = QUALIFIED if admin else MODEL
+        pattern = gateway.MODEL_ID if admin else MODEL
         result["models"] = list(dict.fromkeys(
             item["id"] for item in items if isinstance(item, dict) and isinstance(item.get("id"), str)
             and len(item["id"]) <= 128 and re.fullmatch(pattern, item["id"])
-        ))[:1000]
+        ))
         if admin:
             groups = payload.get("groups")
             if isinstance(groups, list):
@@ -65,10 +64,15 @@ def catalog(service, *, admin):
                     and all(isinstance(g.get(k), str) and 0 < len(g[k]) <= 128 and g[k].isprintable()
                             for k in ("name", "id"))
                 ][:500]
-            try:
-                gateway.pool({"accountGroups": groups}, service)
-            except gateway.Unavailable:
-                return "pool"
+            if service.pool:
+                try:
+                    _, providers = gateway.account_group(groups, service.pool)
+                except gateway.Unavailable:
+                    result["models"] = []
+                    return "pool"
+                if any(m.partition("/")[0].lower() not in providers for m in result["models"]):
+                    result["models"] = []
+                    return "pool"
         return "ok" if result["models"] else "empty"
 
     path = gateway.ADMIN_PATH if admin else ""

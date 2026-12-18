@@ -11,11 +11,11 @@ const url = 'http://magpie:3425/v1'
 const panel = (managed: boolean): AIService => ({
   revision: 4, enabled: null, managed, local_url: url,
   options: {
-    url, models: managed ? [model] : [], web_groups: [], search: false, codex_models: [], pool: '',
-    codex_groups: [], handoff_groups: [], interval: managed ? 15 : 0, monitor_model: managed ? model : '',
+    url, models: managed ? [model] : [], groups: [], search: false, pool: '',
+    handoff_groups: [], interval: managed ? 15 : 0, monitor_model: managed ? model : '',
   },
-  groups: [{ id: '1', name: '测试组' }], has_web_key: managed, has_admin_key: false,
-  new_admin_url: false, new_web_url: false, documents: false, intervals: [5, 15, 30, 60],
+  groups: [{ id: '1', name: '测试组' }], has_web_key: managed, has_admin_key: managed,
+  documents: false, intervals: [5, 15, 30, 60],
 })
 const health = (): AIHealth => ({
   revision: 4, configured: true, model, interval: 15, as_of: '2026-12-01T12:00:00Z', next_at: '2026-12-01T12:05:00Z', late: false,
@@ -86,11 +86,11 @@ it('shows daily request count and waits for explicit confirmation', async () => 
   wrapper.unmount()
 })
 
-it('checks only the draft, selects a single discovered model and forgets typed keys on host change', async () => {
+it('discovers multiple models without a selector and forgets typed keys on host change', async () => {
   const { wrapper, button, tryModel, schedule } = await open(false)
   const check = vi.spyOn(systemApi, 'checkAI').mockResolvedValue({
     web: { models: [], status: 'unset', pools: [], latency_ms: null },
-    admin: { models: [model], status: 'ok', latency_ms: 9, pools: [] },
+    admin: { models: [model, 'demo/new'], status: 'ok', latency_ms: 9, pools: [] },
   })
   const save = vi.spyOn(systemApi, 'saveAI').mockResolvedValue(panel(true))
   expect(wrapper.text()).not.toContain('本地 Codex 模型')
@@ -99,8 +99,9 @@ it('checks only the draft, selects a single discovered model and forgets typed k
   await button('检查连接').trigger('click')
   await flushPromises()
   expect(check).toHaveBeenCalledTimes(1)
-  expect(check.mock.calls[0]![0].unified).toBe(true)
-  expect(wrapper.text()).toContain(model)
+  expect(check.mock.calls[0]![0]).not.toHaveProperty('models')
+  expect(wrapper.text()).not.toContain(model)
+  expect(wrapper.text()).not.toContain('改用统一额度')
   expect(save).not.toHaveBeenCalled()
   expect(tryModel).not.toHaveBeenCalled()
   expect(schedule).not.toHaveBeenCalled()
@@ -123,4 +124,21 @@ it('only sends one manual probe after confirmation from the refresh icon', async
     expect(tryModel).toHaveBeenCalledExactlyOnceWith({ revision: 4, model, confirm: true })
     expect(read).toHaveBeenCalledTimes(2)
   } finally { wrapper.unmount() }
+})
+
+it('saves a single gateway without selecting a model or prechecking the directory', async () => {
+  const { wrapper, button } = await open(false)
+  const check = vi.spyOn(systemApi, 'checkAI')
+  const save = vi.spyOn(systemApi, 'saveAI').mockResolvedValue(panel(true))
+  const secret = crypto.randomUUID()
+  await wrapper.get('input[aria-label="网关管理密钥"]').setValue(secret)
+  await button('保存').trigger('click')
+  await flushPromises()
+  expect(check).not.toHaveBeenCalled()
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    url, groups: [], handoff_groups: [], pool: '', search: false,
+    revision: 4, web_key: '', admin_key: secret, sync_catalog: false,
+  })
+  expect(wrapper.text()).not.toContain(secret)
+  wrapper.unmount()
 })

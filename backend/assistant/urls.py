@@ -5,7 +5,7 @@ from . import views
 urlpatterns = [
     path("overview/", views.Overview.as_view()),
     path("usage/", views.GroupUsage.as_view()),
-    path("members/<int:pk>/", views.Grant.as_view()),
+    path("catalog/", views.Catalog.as_view()),
     path("conversations/", views.History.as_view()),
     path("conversations/<int:pk>/", views.ConversationDetail.as_view()),
     path("send/", views.Send.as_view()),

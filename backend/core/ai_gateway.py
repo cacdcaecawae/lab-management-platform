@@ -137,12 +137,12 @@ def events(response):
             return
 
 
-def pool(snapshot, service):
+MODEL_ID = re.compile(r"^[\w.-]+/[\w.+:/-]+\Z")
+
+
+def account_group(groups, ref):
     # Magpie keeps an account group as "@<its random id>", whether the site names it by id or by name.
-    if not service.pool:
-        return []
-    ref = service.pool.lower()
-    groups = snapshot.get("accountGroups")
+    ref = ref.lower()
     if not isinstance(groups, list):
         raise Unavailable()
     groups = [g for g in groups if isinstance(g, dict) and isinstance(g.get("id"), str) and g["id"]]
@@ -153,6 +153,13 @@ def pool(snapshot, service):
     # Magpie permits every account of a provider absent from a nonempty group.
     providers = {a.partition("/")[0].lower() for a in found[0]["accounts"]
                  if isinstance(a, str) and re.fullmatch(r"[\w.-]+/[^!\s].*", a)}
-    if any(m.partition("/")[0].lower() not in providers for m in service.codex_models):
+    return found[0]["id"], providers
+
+
+def pool(snapshot, service):
+    if not service.pool:
+        return []
+    group, providers = account_group(snapshot.get("accountGroups"), service.pool)
+    if any(m.partition("/")[0].lower() not in providers for m in service.models):
         raise Unavailable()
-    return ["@" + found[0]["id"]]
+    return ["@" + group]

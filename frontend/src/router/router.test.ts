@@ -100,14 +100,14 @@ describe('route guard', () => {
   })
 
   it('opens personal usage from either unified entry without granting AI management', async () => {
-    me.mockResolvedValue({ ...student, ai_unified: true, ai_mode: 'ai', modules: ['ai'] })
+    me.mockResolvedValue({ ...student, ai_mode: 'ai', modules: ['ai'] })
     await router.push('/ai/mine')
     expect(router.currentRoute.value.name).toBe('my-usage')
     const auth = useAuthStore()
     expect(auth.showModule('ai-usage')).toBe(false)
     Object.assign(auth.user!, { modules: ['codex'], codex_enabled: true })
     expect(auth.showModule('my-usage')).toBe(true)
-    auth.user!.ai_unified = false
+    auth.user!.modules = []
     expect(auth.showModule('my-usage')).toBe(false)
   })
 

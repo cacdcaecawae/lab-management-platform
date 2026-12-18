@@ -80,12 +80,11 @@
 
 | 方法 | 相对路径 | 约定 |
 |---|---|---|
-| GET | `overview/` | `{enabled, unified, monthly_requests, configured, models, search, documents, history_days, usage, drafts}`，统一模式的 enabled 来自共同预算，monthly_requests 固定 0。未发送附件保留 24 小时 |
-| GET | `usage/?month=YYYY-MM` | 本组管理员或导师查看，默认本站时区本月，统一模式省略成员网页专用权限。返回 `{month, daily: [{day, requests}], members: [{id, name, active, enabled, monthly_requests, usage}]}`。daily 按日期升序列出有请求的日子。用量按产生时的组保留，已转组成员不返回身份 |
-| PATCH | `members/{id}/` | 仅旧模式，统一授权返回 409。管理员或导师修改本组成员 `{enabled?, monthly_requests?}`，上限 0 表示不限，最多 1000000 次 |
-| GET | `/api/codex/dashboard/?period=7d` | 统一模式下的本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出调用数和估计费用。网关直接拦截的请求不计入调用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
+| GET | `overview/` | `{enabled, configured, search, documents, history_days, usage, drafts}`。授权来自共同预算。未发送附件保留 24 小时 |
+| GET | `usage/?month=YYYY-MM` | 本组管理员或导师按月查看网页请求统计，包括 `month, daily, members`，已转组成员不返回身份 |
+| POST | `catalog/` | 已开通的成员获取该成员的实时模型列表 `[{id,name,efforts}]`，可按需启用内部凭证。只读模型目录，不试问 |
+| GET | `/api/codex/dashboard/?period=7d` | 本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出调用数和估计费用。网关直接拦截的请求不计入调用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
 | GET | `management/health/` | 本组管理员和导师查看全站选定模型的健康记录，只需开放网页或本地其中一项。与运维的 `GET ai/probes/` 共用快照，不含网关地址、凭证、账号、提示词和回答。要求 HTTPS，只读，不触发检测 |
-| GET / PUT | `management/models/` | 统一模式。管理员或导师获取本组 `{revision, models, selected, inherit}`，提交 `{revision, selected, inherit?}`。inherit 省略表示固定名单，true 表示跟随站点且所选必须与站点模型、顺序一致。至少一个可用模型，首项默认。变更模型集合会作废本组设备密钥及配置包，单独排序不影响密钥。门户只开放网页或本地一端时仍可管理 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
 | GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
 | POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。AI 请求体上限为 9 MiB，超出返回 413。只收可解码且不超过 1600 万像素的静态 PNG 或 JPEG 图片。图片无效返回 400，原件和预览合计会使磁盘余量过低时返回 507。文档预览未配置或不可用时返回 503 |
@@ -93,7 +92,7 @@
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
 | GET | `turns/{id}/word/` | 下载有正文的回答，格式为 DOCX |
 | POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额，等待结束帧后再重试 |
-| POST | `send/` | `{request_id, conversation_id?, last_turn_id?, model, effort?, question, files?}`。追问须同时带会话和最后看到的轮次编号。上下文所需图片无法读取时，返回 404 `missing_image`，提示本人核对文件，不扣次数。发现新轮次时返回 409 `stale_conversation`，不扣次数，核对对话后再发。请求编号用 UUID，模型须在白名单。深度为空串或 low / medium / high。问题至多 12000 字，至多 3 份附件，可用未发送的草稿或同一会话中失败、中断轮次的原件编号，按数组顺序提交，共 80000 字，每条会话最多 100 轮 |
+| POST | `send/` | `{request_id, conversation_id?, last_turn_id?, model, effort?, question, files?}`。追问须同时带会话和最后看到的轮次编号。上下文所需图片无法读取时，返回 404 `missing_image`，提示本人核对文件，不发给模型。发现新轮次时返回 409 `stale_conversation`，不发给模型，核对对话后再发。请求编号用 UUID，模型为网关完整标识，由 Magpie 判定访问权限。深度可留空，或使用目录提供的 none / minimal / low / medium / high / xhigh / max。问题至多 12000 字，至多 3 份附件，可用未发送的草稿或同一会话中失败、中断轮次的原件编号，按数组顺序提交，共 80000 字，每条会话最多 100 轮 |
 
 成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，收到停止请求为 stopping，结束后为 done / interrupted / failed。连接丢失应从历史核对。首帧未确认时，重发未改动的草稿沿用原请求编号。当前或历史上下文中的图片缺失返回 404，指出文件名，保留草稿且不扣次数。相同编号或本人并发返回 409，旧模式次数超额、站点忙或文档预览正忙返回 429，模型未配置返回 503。 统一模式下，网关返回 429 会通过流的结束行提示限流或额度不足。
 
@@ -603,23 +602,23 @@
 
 ## 本地 Codex
 
-`Me` 增加只读字段 `codex_enabled`，统一模式另有 `ai_unified: true`。只向试点组开放，默认关闭。除激活、电脑连接程序和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。 统一模式且仅开放网页时，仍可使用成员概览和额度接口。
+`Me` 增加只读字段 `codex_enabled`。只向试点组开放，默认关闭。除激活、电脑连接程序和鉴权子请求外，使用本站会话、改密检查与 CSRF 保护。正式站须用 HTTPS。仅开放网页时，仍可使用成员概览和额度接口。
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
-| GET | `/api/codex/usage/` | 统一预算下，网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（本组开放的完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、results。每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
-| GET | `/api/codex/overview/` | `{unified, available, windows, handoff, models, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、legacy、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。仅旧版返回 monthly_tokens 和 usage 的 tokens。重建后仅统计 reset_at 之后的用量 |
-| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{unified, revision, quota: {period, amount}, recover?}`，或 `{unified, revision, enabled:false}` 暂停并撤销密钥和激活码。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
-| POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 表示网关不可读、指定账号组不存在或未覆盖全部已配置提供商。这次请求不会作废旧密钥和配置包，排除原因后可以重试。旧密钥能不能用仍按当前配置判断，站点改过模型或账号组设置后它本来就要刷新 |
-| DELETE | `/api/codex/key/` | 本人撤销，立即在本站作废密钥和配置包。统一模式不影响网页和预算。返回 `{synced}`。false 表示网关未确认停用，可能需要运维先核对，期间重新领取返回 409，不可继续使用旧密钥 |
+| GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、results。每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
+| GET | `/api/codex/overview/` | `{available, windows, handoff, models, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
+| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥和激活码。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
+| POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 表示网关不可读、指定账号组不存在或未覆盖全部已配置提供商。这次请求不会作废旧密钥和配置包，排除原因后可以重试。旧密钥能不能用仍按当前配置判断，网关地址或账号组变化后需重新领取 |
+| DELETE | `/api/codex/key/` | 本人撤销，立即在本站作废密钥和配置包。不影响网页和预算。返回 `{synced}`。false 表示网关未确认停用，可能需要运维先核对，期间重新领取返回 409，不可继续使用旧密钥 |
 | POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效。助手文件缺失、为空或超过 4 MiB 时返回 404 |
 | DELETE | `/api/codex/setup/` | 本人作废待激活的配置包，保留当前密钥。成功 204，已过期、已激活或不存在时 409 |
 | POST | `/api/codex/activate/` | 配置助手以 Bearer 激活码换取本人 `{key, model}`，检查最新成员状态。重复、过期、已暂停返回 403。503 `rotation_unconfirmed` 时与手动领取一样暂停重领。503 `codex_gateway_unavailable` 时激活码没有用掉，有效期内可以重试 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部鉴权子请求 校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。指定账号组时，每次通过本地校验后还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
 
-`quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。未切换到统一额度的旧客户端可传 `{monthly_tokens, recover?}`，0 表示停用。该写法不能覆盖已设的金额，也不适用于统一模式。
+`quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
 
-统一模式首次发问或领密钥时使用同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。此前的独立授权流程仍适用于未切换的旧站点。旧模式领取或激活时，503 `limit_unconfirmed` 表示网关额度与本站不符，已暂停使用。导师核对后再保存。领密钥和配置包激活都有可能收到 503 `rotation_unconfirmed`。核对成功后先暂停并作废旧凭证及激活码，再写入模型权限、账号池并轮换密钥。任一写入结果不明时阻止重领，先由运维离线核对。最初的只读查询失败不会作废旧密钥。
+网页读取成员目录或设备首次领取密钥时启用同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。额度或凭证写入结果不明时阻止重领，需运维离线核对。
 
 同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址、本地模型或账号组后，原密钥不再通过新策略检查。
 
@@ -645,14 +644,14 @@
 
 | 方法 | 相对路径 | 行为 |
 |---|---|---|
-| GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, new_web_url, new_admin_url, groups, enabled, intervals, documents`。首次保存前 `managed=false` 表示读取部署配置。两个 `new_*_url` 表示原密钥不可用于建议地址。课题组 id 为字符串 |
-| PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或网页密钥变化会清除旧检测记录。更换网页密钥、网关或移除正在检测的模型会取消定时检测 |
+| GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, groups, enabled, intervals, documents`。尚未按当前格式保存时 `managed=false`。课题组 id 为字符串 |
+| PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或检测密钥变化会清除旧检测记录。更换检测密钥、网关或移除正在检测的模型会取消定时检测 |
 | POST | `ai/check/` | 同一表单，仅用草稿查询目录。返回 `web` 和 `admin`，各含 `status, latency_ms, models, pools`。账号组只含 id 和显示名。3 秒内重复检查返回 429 |
 | GET | `ai/probes/` | 返回 `revision, configured, model, interval, as_of, next_at, late, samples, manual`。configured 表示已配调用凭证及模型，interval 为 0 时未开启。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |
 | POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
 | PUT | `ai/probes/` | 同上加 `interval`，分钟数取 5、15、30、60。停止只需 `{revision, interval: 0}`。响应同 `GET ai/` |
 
-新站提交 `unified:true` 和 `revision, url, web_key, admin_key, models, web_groups, search, handoff_groups, pool`。模型使用完整的提供商前缀，网页与电脑共用 models 和 web_groups。admin_key 用于授权和查询，web_key 仅供可选检测，不配置传空字符串。兼容模式还要传 codex_models、codex_groups，切换到统一模式后不能切回。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略 https:// 和 /v1。模型、课题组均为去重数组，首个模型作默认。空组列表不开放，手机接续必须是本地 Codex 组的子集。账号组可填单个编号、名称或空字符串。`options` 只含非密钥字段和 `monitor_model, interval`。定时设置只由专门的接口开启，保存配置不会暗中开通试问。
+提交 `revision, url, web_key, admin_key, groups, search, handoff_groups, pool`。两端共用课题组和成员预算。admin_key 用于授权和查询，web_key 仅供可选检测。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略协议和 /v1。课题组为去重数组，空组列表不开放，手机接续必须是开放课题组的子集。账号组可填单个编号、名称或空字符串。连接变化或传 `sync_catalog: true` 时自动读取管理目录，用于检测和统计。`options` 不返回密钥。定时检测需要单独确认。
 
 检测结果只使用固定状态码。`ok` 表示成功，`unset`、`pool`、`empty` 表示目录或范围配置问题，`unauthorized`、`limited`、`certificate`、`timeout`、`unreachable`、`not_found`、`rejected`、`upstream`、`invalid` 表示连接或请求失败，`incomplete` 和 `no_text` 表示流未完成或没有返回文字。失败结果也随 HTTP 200 返回，区别于运维接口本身的参数错误、鉴权失败和限流。
 

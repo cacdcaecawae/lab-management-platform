@@ -12,9 +12,9 @@ from . import magpie
 
 def read(path, params, timeout=4):
     service = ai_service.current()
-    if not service.unified or not magpie.configured():
+    if not magpie.configured():
         raise magpie.Unavailable()
-    url = service.codex_url + "/magpie/" + path
+    url = service.url + "/magpie/" + path
     try:
         with ai_gateway.exchange(url, None, "application/json", service.admin_key, service.managed,
                                  timeout, params=params) as response:

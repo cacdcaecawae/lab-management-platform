@@ -16,7 +16,7 @@ URL = BASE + "usage/"
 
 @pytest.fixture
 def ledger(site, api, student_a, manager, gateway, monkeypatch):
-    assert save_quota(api(manager), student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(api(manager), student_a, BUDGET).data["synced"]
     caller = gateway[0]["id"]
     summary = {"id": caller, "calls": 1, "input": 1392, "output": 420, "cache_read": 4608, "cache_write": 0,
                "unpriced": 0, "cost": .0023, "name": "private"}
@@ -60,7 +60,7 @@ def test_own_records_only(api, ledger, gateway, student_a, student_b, manager, o
     for params in ({"period": "all"}, {"page": 0}, {"page": "-1"}, {"model": "test/other"}):
         assert client.get(URL, params, secure=True).status_code == 400
     assert len(calls) == 1
-    assert save_quota(api(manager), student_a, None, unified=True).status_code == 200
+    assert save_quota(api(manager), student_a, None).status_code == 200
     assert client.get(URL, secure=True).status_code == 404
 
 
@@ -116,7 +116,7 @@ def test_fail_closed(api, ledger, student_a, gateway, monkeypatch):
     assert client.get(URL, secure=True).status_code == 404
 
 
-def test_unified_only(api, gateway, student_a):
+def test_inactive_member_has_no_usage(api, gateway, student_a):
     assert api(student_a).get(URL, secure=True).status_code == 404
 
 

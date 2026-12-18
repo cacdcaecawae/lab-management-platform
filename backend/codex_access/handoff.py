@@ -146,7 +146,7 @@ class Connector(APIView):
             changed = ["credential", "expires_at"]
             user = row.grant.member
             result = {"token": token, "member": f"{user.display_name} ({user.username})", "label": row.label,
-                      "model": ai_service.current().allowed_models(user.group_id)[0].split("/")[-1]}
+                      "model": ai_service.current().models[0].split("/")[-1]}
         elif data == {"close": True}:
             row.delete()
             return Response(status=204)

@@ -14,17 +14,16 @@ from rest_framework.generics import ListAPIView
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import User
-from codex_access import shared
-from core import ai_service, audit
+from codex_access import magpie, shared
+from core import ai_service
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
-from core.modules import web_configured
+from core.modules import codex_configured
 from core.permissions import IsActiveMember, IsSupervisor
 
 from . import documents, gateway, ledger
 from .models import Access, Attachment, Conversation, Turn, Usage
-from .serializers import AccessUpdate, ConversationInfo, FileInfo, Prompt, TurnInfo
+from .serializers import ConversationInfo, FileInfo, Prompt, TurnInfo
 
 
 def own(user):
@@ -48,8 +47,13 @@ class PrivateView(APIView):
         return response
 
 
-def allowance(access):
-    return {"enabled": bool(access and access.enabled), "monthly_requests": access.monthly_requests if access else 0}
+class Catalog(PrivateView):
+    def post(self, request):
+        grant, key = shared.for_web(request.user)
+        models = magpie.catalog(key)
+        if not shared.active(request.user).filter(pk=grant.pk, changed_at=grant.changed_at).exists():
+            raise Conflict("授权已变化，请重新加载")
+        return Response(models)
 
 
 class Overview(PrivateView):
@@ -57,11 +61,9 @@ class Overview(PrivateView):
         access = own(request.user)
         totals = ledger.summary(access, ledger.month_start())
         service = ai_service.current()
-        rights = ({"enabled": shared.active(request.user).exists(), "monthly_requests": 0}
-                  if service.unified else allowance(access.first()))
         return Response({
-            **rights, "configured": web_configured(), "unified": service.unified,
-            "models": ledger.models(request.user), "search": service.search,
+            "enabled": shared.active(request.user).exists(), "configured": codex_configured(),
+            "search": service.search,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,
             "usage": totals.get(request.user.pk), "drafts": FileInfo(
                 attachments(request.user).filter(turn=None).order_by("-pk"), many=True
@@ -84,43 +86,15 @@ class GroupUsage(PrivateView):
         group = request.user.group
         grants = Access.objects.filter(group=group)
         totals = ledger.summary(grants, month)
-        unified = ai_service.current().unified
-        by_member = {} if unified else {g.member_id: g for g in grants}
         rows = []
         for user in group.members.filter(pending=False).order_by("name", "pk"):
-            rights = {} if unified else allowance(by_member.get(user.pk))
             rows.append({"id": user.pk, "name": user.display_name, "active": user.is_active,
-                         **rights, "usage": totals.pop(user.pk, None)})
+                         "usage": totals.pop(user.pk, None)})
         # A transfer must not expose the new group's identity or grant management over its members.
         for usage in totals.values():
-            rows.append({"id": None, "name": "已离组成员", "active": False, **allowance(None), "usage": usage})
+            rows.append({"id": None, "name": "已离组成员", "active": False, "usage": usage})
         daily = ledger.month_usage(grants, month).values(day=ExtractDay("created_at")).annotate(requests=Count("pk"))
         return Response({"month": month.strftime("%Y-%m"), "members": rows, "daily": list(daily.order_by("day"))})
-
-
-def web_access(access):
-    return {"启用": audit.flag(access and access.enabled), "每月次数": (access.monthly_requests or "不限") if access else None}
-
-
-class Grant(PrivateView):
-    permission_classes = [IsActiveMember, IsSupervisor]
-
-    @transaction.atomic
-    def patch(self, request, pk):
-        if ai_service.current().unified:
-            raise Conflict("本站已改用统一额度，请在成员密钥中设置")
-        user = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
-        form = AccessUpdate(data=request.data, partial=True)
-        form.is_valid(raise_exception=True)
-        if not form.validated_data or (form.validated_data.get("enabled") and not user.is_active):
-            raise ValidationError("请确认成员在籍并选择要修改的授权")
-        before = web_access(Access.objects.filter(member=user, group=user.group).first())
-        access, _ = Access.objects.update_or_create(
-            member=user, group=user.group, defaults={**form.validated_data, "changed_by": request.user}
-        )
-        if before != web_access(access):
-            audit.record(request.user, "web", target=user, before=before, after=web_access(access))
-        return Response(allowance(access))
 
 
 class History(PrivateView, ListAPIView):
@@ -199,19 +173,15 @@ class GatewayUnavailable(APIException):
 
 class Send(PrivateView):
     def post(self, request):
-        if not web_configured():
+        if not codex_configured():
             raise GatewayUnavailable()
         prompt = Prompt(data=request.data)
         prompt.is_valid(raise_exception=True)
         ledger.cleanup(opportunistic=True)
         ledger.expire_running()
         service = ai_service.current()
-        budget = None
-        if service.unified:
-            if prompt.validated_data["model"] not in ledger.models(request.user):
-                raise ValidationError({"model": "请选择允许使用的模型"})
-            budget, key = shared.for_web(request.user)
-            service = replace(service, web_key=key)
+        budget, key = shared.for_web(request.user)
+        service = replace(service, web_key=key)
         turn, data = ledger.reserve(request.user, prompt.validated_data, budget)
         response = StreamingHttpResponse(stream(turn, data, service),
                                          content_type="application/x-ndjson; charset=utf-8")

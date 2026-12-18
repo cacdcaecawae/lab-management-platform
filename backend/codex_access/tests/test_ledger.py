@@ -28,7 +28,7 @@ def test_query_only_from_backend(monkeypatch):
 
 def test_malformed_or_oversized_gateway_data(monkeypatch):
     monkeypatch.setattr(magpie, "configured", lambda: True)
-    service = SimpleNamespace(unified=True, codex_url=ai_service.LOCAL, admin_key="", managed=True)
+    service = SimpleNamespace(url=ai_service.LOCAL, admin_key="", managed=True)
     monkeypatch.setattr(ai_service, "current", lambda: service)
     response = Mock(status=200)
     monkeypatch.setattr(ai_gateway, "exchange", lambda *a, **kw: nullcontext(response))

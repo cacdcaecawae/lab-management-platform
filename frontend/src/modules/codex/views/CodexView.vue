@@ -183,7 +183,7 @@ async function changeKey(action: 'issue' | 'revoke' | 'setup') {
           <div class="grow">
             <h2>在电脑上使用 Phase</h2>
           </div>
-          <IconButton v-if="overview.unified && own.enabled" label="我的用量" :icon="DataAnalysis" :disabled="busy"
+          <IconButton v-if="own.enabled" label="我的用量" :icon="DataAnalysis" :disabled="busy"
             @click="$router.push({ name: 'my-usage', query: { from: 'codex' } })" />
           <IconButton label="刷新用量" :icon="Refresh" :disabled="busy" @click="load" />
         </div>

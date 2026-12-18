@@ -13,7 +13,7 @@ class CodexGrant(models.Model):
     group = models.ForeignKey("accounts.ResearchGroup", on_delete=models.PROTECT)
     changed_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
     # Keep the on-disk column names for restore.sh and pre-upgrade snapshots.
-    quota_amount = models.PositiveBigIntegerField(db_column="monthly_tokens", default=0)  # tokens or US cents
+    quota_amount = models.PositiveBigIntegerField(db_column="monthly_tokens", default=0)  # US cents when a period is set
     quota_period = models.CharField(max_length=5, blank=True, default="")  # empty only for legacy token limits
     sync_pending = models.BooleanField(default=False)
     # Positive = outstanding quota, zero = a key change or restore requires confirmation.
@@ -57,22 +57,15 @@ class Handoff(models.Model):
 def end_old_connections(sender, previous, service, **kwargs):
     tickets = CodexGrant.objects.exclude(ticket_digest=None)
     connections = Handoff.objects.all()
-    unchanged = (previous.codex_url, previous.codex_models, previous.pool, previous.unified) == (
-        service.codex_url, service.codex_models, service.pool, service.unified)
-    if unchanged:
-        tickets = tickets.exclude(group_id__in=service.codex_groups)
+    if previous.managed and (previous.url, previous.pool) == (service.url, service.pool):
+        tickets = tickets.exclude(group_id__in=service.groups)
         connections = connections.exclude(grant__group_id__in=service.handoff_groups)
+    else:
+        grants = CodexGrant.objects.all()
+        grants.update(digest=None, suffix="", changed_at=timezone.now())
+        grants.exclude(sealed_key=None).update(sealed_key="")
     tickets.update(ticket_digest=None, ticket_until=None)
     connections.delete()
-    if service.unified:
-        grants = CodexGrant.objects.all()
-        if unchanged:
-            changed = [g for g in service.group_models.keys() | previous.group_models.keys()
-                       if set(service.allowed_models(g)) != set(previous.allowed_models(g))]
-            grants = grants.filter(group_id__in=changed)
-        Handoff.objects.filter(grant__in=grants).delete()
-        grants.update(digest=None, suffix="", ticket_digest=None, ticket_until=None, changed_at=timezone.now())
-        grants.exclude(sealed_key=None).update(sealed_key="")
 
 
 @receiver(post_save, sender="core.ModuleSettings")

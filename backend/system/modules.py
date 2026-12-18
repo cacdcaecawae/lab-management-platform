@@ -25,10 +25,10 @@ class Selection(serializers.Serializer):
 
 def panel(row):
     service = ai_service.current()
-    local = set(service.codex_groups)
+    local = set(service.groups)
     configured = bool(local) and modules.codex_configured()
     status = {
-        "ai": modules.web_configured() and (not service.managed or bool(service.web_groups)),
+        "ai": configured,
         "codex": configured,
         "handoff": configured and bool(local.intersection(service.handoff_groups)),
     }

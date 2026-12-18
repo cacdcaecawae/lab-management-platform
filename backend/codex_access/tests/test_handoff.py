@@ -8,15 +8,14 @@ from codex_access import magpie
 from codex_access.models import CodexGrant, Handoff
 from codex_access.views import PerGroup, digest
 
+from .site import setup_ai, update_ai
+
 BASE = "/api/codex/handoffs/"
 
 
 @pytest.fixture
 def owner(settings, group, advisor, student_a, api):
-    settings.PHASE_CODEX_MODELS = ["test/model"]
-    settings.PHASE_CODEX_ADMIN_KEY = secrets.token_hex()
-    settings.PHASE_CODEX_GROUPS = settings.PHASE_CODEX_HANDOFF_GROUPS = [str(group.pk)]
-    settings.PHASE_CODEX_GATEWAY = "https://gateway.invalid/v1"
+    setup_ai(group, handoff_groups=[str(group.pk)])
     CodexGrant.objects.create(group=group, member=student_a, changed_by=advisor, quota_amount=5000,
                               digest=digest(secrets.token_hex()), policy=magpie.policy(), issued_at=timezone.now())
     return api(student_a)
@@ -153,12 +152,12 @@ def test_permissions_are_checked_on_every_exchange(owner, api, settings, student
     elif reason == "rotate":
         CodexGrant.objects.update(issued_at=timezone.now() + timedelta(seconds=10), digest=secrets.token_hex())
     elif reason == "disabled":
-        settings.PHASE_CODEX_HANDOFF_GROUPS = []
+        update_ai(handoff_groups=[])
         assert owner.get(BASE, secure=True).status_code == 404
     elif reason == "hold":
         CodexGrant.objects.update(sync_pending=True)
     elif reason == "policy":
-        settings.PHASE_CODEX_MODELS = ["test/changed"]
+        update_ai(pool="test")
     else:
         if reason == "group":
             student_a.group = other_group

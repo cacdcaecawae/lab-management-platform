@@ -12,7 +12,7 @@ from accounts.models import User
 from codex_access import magpie
 from codex_access.models import CodexGrant
 from codex_access.tests.test_access import gateway, issue, save_quota
-from codex_access.tests.test_shared import BUDGET, MODEL, MODELS, SERVICE, site
+from codex_access.tests.test_shared import BUDGET, MODEL, MODELS, SERVICE, catalog, site
 from core import audit
 from core.models import AdminEvent, ModuleSettings
 
@@ -27,10 +27,10 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
         assert api(user).get(URL).status_code == 403
     assert api(ops).post(URL, {}, format="json").status_code == 405
     actor, viewer = api(advisor), api(ops)
-    assert save_quota(actor, other_manager, BUDGET, unified=True).status_code == 404
+    assert save_quota(actor, other_manager, BUDGET).status_code == 404
     assert not AdminEvent.objects.filter(action="budget").exists()
-    assert save_quota(actor, student_a, BUDGET, unified=True).status_code == 200
-    batch = {"unified": True, "batch": str(uuid.uuid4())}
+    assert save_quota(actor, student_a, BUDGET).status_code == 200
+    batch = {"batch": str(uuid.uuid4())}
     updated = {"amount": 12.34, "period": "month"}
     assert save_quota(actor, student_a, updated, **batch).data["synced"]
     assert save_quota(actor, student_b, updated, revision="stale", **batch).status_code == 409
@@ -61,12 +61,12 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
     assert viewer.get(URL).data["results"][0]["batch_label"] == "批量停用 AI"
     assert viewer.get(URL, {"action": "budget"}).data["count"] == 3
     assert viewer.get(URL, {"group": other_manager.group_id}).data["count"] == 0
-    assert save_quota(actor, student_a, BUDGET, batch="bad", unified=True).status_code == 400
+    assert save_quota(actor, student_a, BUDGET, batch="bad").status_code == 400
 
 
 def test_batch_label_uses_the_whole_batch_when_filtered_by_conflict(api, site, advisor, student_a, student_b, ops):
     actor, viewer = api(advisor), api(ops)
-    batch = {"unified": True, "batch": str(uuid.uuid4())}
+    batch = {"batch": str(uuid.uuid4())}
     assert save_quota(actor, student_a, BUDGET, **batch).data["synced"]
     assert save_quota(actor, student_b, BUDGET, revision="stale", **batch).status_code == 409
     row = viewer.get(URL, {"outcome": "conflict"}).data["results"][0]
@@ -76,25 +76,23 @@ def test_batch_label_uses_the_whole_batch_when_filtered_by_conflict(api, site, a
     assert viewer.get(URL).data["results"][0]["batch_label"] == "批量调整额度"
 
 
-def test_site_group_model_and_credential_changes_are_safe(api, ops, manager, student_a, site):
+def test_site_group_model_and_credential_changes_are_safe(api, ops, manager, student_a, site, monkeypatch):
     viewer = api(ops)
     extra = "test/lite"
-    body = {**site, "revision": 1, "models": [MODEL, extra], "web_key": secrets.token_hex()}
+    catalog(monkeypatch, MODEL, extra)
+    body = {**site, "revision": 1, "sync_catalog": True, "web_key": secrets.token_hex()}
     assert viewer.put(SERVICE, body, format="json", secure=True).status_code == 200
-    selection = {"selected": [MODEL], "revision": 2}
-    assert api(manager).put(MODELS, selection, format="json", secure=True).status_code == 200
-    model = AdminEvent.objects.get(action="models")
-    assert model.actor_id == manager.pk and model.group_id == manager.group_id
-    assert model.changes[-1]["new"] == MODEL
-    assert save_quota(api(manager), student_a, BUDGET, unified=True).data["synced"]
+    assert api(manager).put(MODELS, {}, format="json", secure=True).status_code == 404
+    assert not AdminEvent.objects.filter(action="models").exists()
+    assert save_quota(api(manager), student_a, BUDGET).data["synced"]
     key = issue(api(student_a)).data["key"]
-    assert viewer.put("/api/system/modules/", {"revision": 3, "enabled": ["reports", "ai"]}, format="json").status_code == 200
+    assert viewer.put("/api/system/modules/", {"revision": 2, "enabled": ["reports", "ai"]}, format="json").status_code == 200
     assert "周报" in AdminEvent.objects.get(action="modules").changes[0]["new"]
     assert viewer.put("/api/system/mail/", MAIL, format="json").status_code == 200
     response = viewer.get(URL)
     raw = response.content.decode()
-    assert "调用凭证" in raw and "授权码" in raw
-    assert response.data["count"] == 6
+    assert "检测凭证" in raw and "授权码" in raw
+    assert response.data["count"] == 5
     for value in (key, body["url"], body["admin_key"], body["web_key"], body["pool"],
                   MAIL["mail_host"], MAIL["mail_username"], MAIL["mail_password"]):
         assert value and value not in raw
@@ -154,26 +152,16 @@ def test_retention_filters_and_page_bounds(api, ops, group):
     assert AdminEvent.objects.count() == 43
 
 
-def test_legacy_web_and_finance_changes_use_selected_fields_only(api, settings, student_a, manager, ops):
-    settings.PHASE_AI_MODE = "full"
-    settings.PHASE_AI_BASE_URL = "https://provider.invalid/v1"
-    settings.PHASE_AI_API_KEY = secrets.token_hex()
-    settings.PHASE_AI_MODELS = ["test-model"]
+def test_finance_changes_use_selected_fields_only(api, manager, ops):
     admin = api(manager)
-    rule = {"enabled": True, "monthly_requests": 40}
-    path = f"/api/ai/members/{student_a.pk}/"
-    assert admin.patch(path, rule, format="json").status_code == 200
-    assert admin.patch(path, rule, format="json").status_code == 200
-    event = AdminEvent.objects.get(action="web")
-    assert event.target_id == student_a.pk and event.changes[-1]["new"] == 40
     address = secrets.token_hex(4) + "@example.invalid"
     assert admin.patch("/api/reimbursements/finance-email/", {"finance_email": address}, format="json").status_code == 200
     viewer = api(ops)
     group = f"/api/system/groups/{manager.group_id}/"
     assert viewer.patch(group, {"name": "新组名"}, format="json").status_code == 200
     log = viewer.get(URL).content.decode()
-    assert address not in log and settings.PHASE_AI_API_KEY not in log
-    assert "财务邮箱" in log and "新组名" in log and event.group in log
+    assert address not in log
+    assert "财务邮箱" in log and "新组名" in log
 
 
 def test_module_write_and_event_commit_together(api, ops, monkeypatch):
@@ -193,13 +181,12 @@ def test_module_write_and_event_commit_together(api, ops, monkeypatch):
     assert settings.enabled is None and not AdminEvent.objects.exists()
 
 
-def test_switching_to_one_budget_keeps_local_access_in_the_log():
+def test_site_audit_skips_automatically_discovered_names():
     from dataclasses import replace
 
     from core.ai_service import LOCAL, Service
     from system.ai import site_policy
 
-    legacy = Service(url=LOCAL, models=["p/m"], web_groups=["1"], search=False, codex_models=["p/m"],
-                     codex_groups=["1"], handoff_groups=[], pool="", web_key="w", admin_key="a")
-    before, after = site_policy(legacy), site_policy(replace(legacy, unified=True))
-    assert {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {"统一额度"}
+    original = Service(url=LOCAL, models=["p/m"], groups=["1"], search=False,
+                       handoff_groups=[], pool="", web_key="w", admin_key="a")
+    assert site_policy(original) == site_policy(replace(original, models=["p/new"]))

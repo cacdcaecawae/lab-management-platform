@@ -21,16 +21,13 @@ class Unavailable(APIException):
 
 def policy():
     service = ai_service.current()
-    fields = [service.codex_models, service.pool, service.codex_url]
-    if service.unified:
-        fields = ["unified", service.pool, service.codex_url]
+    fields = [service.pool, service.url]
     return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
 def key_cipher(grant):
     purpose = f"caller:{grant.group_id}:{grant.member_id}:{grant.identity}:{grant.caller}:{policy()}"
-    models = sorted(ai_service.current().allowed_models(grant.group_id))
-    return ai_service.cipher(ai_service.current().codex_url, purpose + json.dumps(models))
+    return ai_service.cipher(ai_service.current().url, purpose)
 
 
 def internal_key(grant):
@@ -47,7 +44,7 @@ def request(action="", **body):
         raise Unavailable()
     service = ai_service.current()
     try:
-        url = service.codex_url + ai_gateway.ADMIN_PATH + ("/" + action if action else "")
+        url = service.url + ai_gateway.ADMIN_PATH + ("/" + action if action else "")
         data = json.dumps(body).encode() if action else None
         with ai_gateway.exchange(url, data, "application/json", service.admin_key, service.managed, 4) as response:
             if response.status != 200:
@@ -60,6 +57,35 @@ def request(action="", **body):
     if not all(isinstance(k, dict) and isinstance(k.get("id"), str) and k["id"] for k in result["keys"]):
         raise Unavailable()
     return result
+
+
+def catalog(key):
+    """Use the member's credential, never the admin's directory, for chat choices."""
+    service = ai_service.current()
+    try:
+        with ai_gateway.exchange(service.url + "/models", None, "application/json", key, True, 5) as response:
+            if response.status != 200:
+                raise Unavailable()
+            data = json.loads(response.read(4 * 1024**2))
+    except (OSError, HTTPException, ValueError, RecursionError, ai_gateway.Unavailable):
+        raise Unavailable() from None
+    if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise Unavailable()
+    choices = {}
+    for item in data["data"]:
+        model = item.get("id") if isinstance(item, dict) else None
+        if not isinstance(model, str) or len(model) > 128 or not ai_gateway.MODEL_ID.fullmatch(model):
+            continue
+        name = item.get("display_name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 128 or not name.isprintable():
+            name = model.partition("/")[2]
+        levels = item.get("reasoning_levels")
+        if not isinstance(levels, list):
+            options = item.get("supported_reasoning_levels")
+            levels = [p.get("effort") for p in options if isinstance(p, dict)] if isinstance(options, list) else []
+        efforts = [v for v in ("none", "minimal", "low", "medium", "high", "xhigh", "max") if v in levels]
+        choices[model] = {"id": model, "name": name, "efforts": efforts}
+    return list(choices.values())
 
 
 def missing(grant, keys):
@@ -83,9 +109,7 @@ def change(grant, action, **fields):
 
 
 def limit_for(grant, amount):
-    if grant.quota_period:
-        return {"period": grant.quota_period, "cost": amount / 100}
-    return {"period": "month", "tokens": amount}
+    return {"period": grant.quota_period, "cost": amount / 100}
 
 
 def matches_limit(row, grant, amount):
@@ -150,12 +174,9 @@ def pool(snapshot):
         raise Unavailable() from None
 
 
-def matches_access(row, accounts, group_id):
-    models = row.get("models")
+def matches_access(row, accounts):
     return (not row.get("off") and not row.get("readOnly") and row.get("mcp") == ["-"]
-            and isinstance(models, list) and all(isinstance(m, str) for m in models)
-            and models and sorted(models) == sorted(ai_service.current().allowed_models(group_id))
-            and (row.get("accounts") or []) == accounts)
+            and (not accounts or row.get("accounts") == accounts))
 
 
 def pool_allows(grant):
@@ -165,20 +186,15 @@ def pool_allows(grant):
     try:
         snapshot = request()
         row = confirmed_caller(grant, snapshot)
-        return row is not None and matches_access(row, pool(snapshot), grant.group_id)
+        return row is not None and matches_access(row, pool(snapshot))
     except Unavailable:
         return False
 
 
 def rotate(grant, row, accounts):
-    models = ai_service.current().allowed_models(grant.group_id)
-    if not models:
-        raise Unavailable()
     if row.get("mcp") != ["-"]:
         change(grant, "mcp-key", mcp=["-"])
-    if row.get("models") != models:
-        change(grant, "models-key", models=models)
-    if (row.get("accounts") or []) != accounts:
+    if accounts and row.get("accounts") != accounts:
         change(grant, "accounts-key", accounts=accounts)
     if row.get("readOnly"):
         change(grant, "access-key", readOnly=False)
@@ -189,7 +205,7 @@ def rotate(grant, row, accounts):
     if not matches_limit(row, grant, grant.quota_amount):
         raise Unavailable()
     secret = result.get("secret")
-    if (pool(result) != accounts or not matches_access(row, accounts, grant.group_id) or not isinstance(secret, str)
+    if (pool(result) != accounts or not matches_access(row, accounts) or not isinstance(secret, str)
             or not re.fullmatch(r"[!-~]{32,192}", secret)
             or secret in (ai_service.current().admin_key, ai_service.current().web_key)):
         raise Unavailable()
@@ -201,12 +217,12 @@ def cost(values):
     return value if type(value) in (float, int) and 0 <= value < 2**53 else None
 
 
-def usage(row, *, unified=False):
+def usage(row):
     spend = row.get("spend")
     if not isinstance(spend, dict):
         return None
     result = {}
-    fields = ("calls",) if unified else ("calls", "tokens")
+    fields = ("calls",)
     for period in ("today", "month", "total"):
         values = spend.get(period)
         if not isinstance(values, dict) or any(type(values.get(k)) is not int or values[k] < 0 for k in fields):
