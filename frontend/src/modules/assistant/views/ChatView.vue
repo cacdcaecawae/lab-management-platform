@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
 import IconButton from '@/components/IconButton.vue'
@@ -11,6 +10,7 @@ import AnswerText from '../AnswerText.vue'
 import AttachmentCard from '../AttachmentCard.vue'
 import ModelPicker from '../ModelPicker.vue'
 import PreviewPane from '../PreviewPane.vue'
+import { copyText as copy } from '@/utils/clipboard'
 import { showActionError } from '@/utils/errors'
 import { assistant } from '../api'
 import { useChat } from '../useChat'
@@ -65,25 +65,6 @@ function paste(event: ClipboardEvent) {
   event.preventDefault()
   void upload(Array.from(event.clipboardData.files))
 }
-async function copy(text: string) {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    // Plain HTTP pages have no clipboard API (as in MemberSignups). The page shows the answer without its Markdown.
-    const button = document.activeElement
-    const field = document.createElement('textarea')
-    field.value = text
-    field.style.position = 'fixed'
-    field.style.opacity = '0'
-    document.body.append(field)
-    field.select()
-    const copied = document.execCommand('copy')
-    field.remove()
-    if (button instanceof HTMLElement) button.focus() // select() took the focus: Tab goes on from the button
-    if (!copied) return ElMessage.warning('无法访问剪贴板，请选中文字复制')
-  }
-  ElMessage.success('已复制')
-}
 function suggest(text: string) {
   if (busy.value || generating.value) return
   if (!prompt.value.trim()) prompt.value = text
@@ -132,7 +113,7 @@ function suggest(text: string) {
             </div>
             <div class="question">{{ turn.question }}</div>
             <div class="who"><img :src="phase" alt="" />{{ overview?.models.find(m => m.id === turn.model)?.name ?? turn.model }}</div>
-            <AnswerText v-if="turn.answer" :text="turn.answer" />
+            <AnswerText v-if="turn.answer" :text="turn.answer" :live="turn.state === 'running' || turn.state === 'stopping'" />
             <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
               <span v-if="turn.state === 'stopping'">正在停止…</span>
               <span v-else-if="generating">正在生成…</span>
@@ -282,14 +263,8 @@ function suggest(text: string) {
 .empty .transcript { flex: none; overflow: visible; }
 .empty { overflow: auto; }
 .empty .intro { margin: 0 auto; text-align: center; padding: 24px 16px 28px; }
-.empty:has(.model-button[aria-expanded="true"][data-list="true"]) .intro { visibility: hidden; }
+.empty:has(.model-button[aria-expanded="true"]) .intro { visibility: hidden; }
 .editor:has(.model-button[aria-expanded="true"]) textarea::placeholder { color: transparent; }
-@media (min-height: 680px) {
-  .empty:has(.model-button[aria-expanded="true"]) .intro { transform: translateY(-48px); }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .intro { transition: transform 0.16s ease; }
-}
 .intro img { width: 68px; height: 68px; }
 .intro h2 { font-size: var(--lab-display); margin: 16px 0 0; font-weight: 600; letter-spacing: -0.02em; }
 .intro p { color: var(--lab-text-3); margin: 12px 0 20px; }

@@ -198,7 +198,7 @@ it('can open history through a failed catalog request and recovers the last avai
   }
 })
 
-it('only sends levels offered by the selected model and omits the slider when no levels were advertised', async () => {
+it('only sends levels offered by the selected model and omits the levels when none were advertised', async () => {
   const { wrapper, go } = await setup()
   const send = vi.spyOn(assistant, 'send').mockResolvedValue()
   const panel = () => document.querySelector<HTMLElement>('.options')!
@@ -207,11 +207,10 @@ it('only sends levels offered by the selected model and omits the slider when no
     await trigger.trigger('click')
     await vi.waitFor(() => expect(panel()).toBeTruthy())
     expect(trigger.attributes('aria-expanded')).toBe('true')
-    const range = panel().querySelector('input')!
-    expect(range.max).toBe('4')
-    expect(range.getAttribute('aria-valuetext')).toBe('Medium')
-    range.value = range.max
-    range.dispatchEvent(new Event('input'))
+    const levels = Array.from(panel().querySelectorAll<HTMLInputElement>('[aria-label="思考深度"] input[type=radio]'))
+    expect(levels.map(level => level.parentElement!.textContent)).toEqual(['Low', 'Medium', 'High', 'Extra High', 'Max'])
+    expect(levels.find(level => level.checked)?.value).toBe('medium')
+    levels.at(-1)!.click()
     await flushPromises()
     expect(trigger.text()).toBe('AstraMax')
     await go('/reports/5')
@@ -224,8 +223,6 @@ it('only sends levels offered by the selected model and omits the slider when no
     expect(send.mock.calls[0]?.[0]).toMatchObject({ model: 'lab/astra', effort: 'max' })
     await wrapper.get('.model-button').trigger('click')
     await vi.waitFor(() => expect(panel()).toBeTruthy())
-    panel().querySelector('button.pick')?.dispatchEvent(new MouseEvent('click'))
-    await flushPromises()
     panel().querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!.click()
     await flushPromises()
     expect(panel().querySelector('input')).toBeNull()

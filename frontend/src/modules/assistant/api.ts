@@ -74,6 +74,14 @@ export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
+// Usage pages name a model as the chat does: its name in the reader's own catalog, else the id without the
+// provider, and the full id where two models would read the same.
+export const modelNames = () => assistant.catalog().then(
+  list => new Map(list.map(m => [m.id, m.name])), () => new Map<string, string>())
+export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
+  const label = (m: string) => names.get(m) ?? m.slice(m.indexOf('/') + 1)
+  return shown.some(m => m !== id && label(m) === label(id)) ? id : label(id)
+}
 
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
