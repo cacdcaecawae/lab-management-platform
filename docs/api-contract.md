@@ -63,6 +63,9 @@
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
 | POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
+| GET | `/api/auth/password/forgot/` | 匿名。`{available}`：站点的邮件启用时为 true，登录框据此显示"忘记密码？"。不计入限速 |
+| POST | `/api/auth/password/forgot/` | 匿名，要 CSRF。`{username, email}` → 204。学号和邮箱同属一个在籍账号（不含运维账号、待审核和已停用的账号，邮箱不分大小写）时，给该账号的邮箱发 6 位验证码，10 分钟有效。对不上、邮件没发出去也一样返回 204，不透露账号是否存在；同一学号和邮箱 60 秒内再要 429，不论对不对得上。地址不合法 400；邮件没启用 409 `mail_off`；同一来源地址每小时 30 次 |
+| POST | `/api/auth/password/reset/` | 匿名，要 CSRF。`{username, email, email_code, password}` → 204，设新密码、清除"需修改初始密码"，该账号其他已登录的会话失效，并给邮箱发"密码已修改"。验证码不对、过期、已用过，或学号和邮箱对不上，都是 400（`errors.email_code`），猜错 5 次作废；密码不合规则 400（`errors.password`），验证码仍可再用。同一来源地址每小时 30 次，和发验证码分开计数 |
 | GET | `/api/auth/register/` | 匿名。`{verify_email}` 在启用邮件时要求邮箱和验证码。关闭成员管理时返回 `{verify_email: false, open: false}`，暂停申请和验证码发送，保留原链接。已经打开的表单请求验证码或提交时返回 403 `module_disabled`，不消耗验证码的尝试次数。不计入注册限速 |
 | GET | `/api/auth/member-options/` | 已开放表单按原角色选择成员时使用。分页，仅返回本组非待审核成员的 `{id, name}`。可传 `is_active=true` |
 | POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |

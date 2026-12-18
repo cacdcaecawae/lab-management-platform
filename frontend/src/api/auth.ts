@@ -18,4 +18,9 @@ export const authApi = {
   // What the registration page needs before its form: whether the address is checked with a mailed code.
   registration: () => api.get<{ verify_email: boolean; open?: boolean }>('/api/auth/register/'),
   emailCode: (body: { code: string; email: string }) => api.post<void>('/api/auth/register/email-code/', body),
+  // A forgotten password, reset with a code mailed to the account's own address (only while the site's mail is on).
+  forgotPassword: () => api.get<{ available: boolean }>('/api/auth/password/forgot/'),
+  resetCode: (body: { username: string; email: string }) => api.post<void>('/api/auth/password/forgot/', body),
+  resetPassword: (body: { username: string; email: string; email_code: string; password: string }) =>
+    api.post<void>('/api/auth/password/reset/', body),
 }

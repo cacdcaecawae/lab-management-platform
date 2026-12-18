@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ApiError } from '@/api/client'
+import { authApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { postAuthTarget } from '@/router/post-auth'
 import icon from '@/assets/phase-icon.png'
@@ -21,6 +22,7 @@ const loading = ref(false)
 const sheet = ref<HTMLDialogElement>()
 const enter = ref<HTMLButtonElement>()
 const scrolled = ref(false) // the big 登录 has scrolled away: the bar offers one
+const forgot = ref(false) // while the site's mail is on, a forgotten password is reset by mail
 // Signed in (the sidebar's Phase leads here): the button goes in instead of opening the sheet; ops has only 系统管理.
 const enterLabel = computed(() => {
   if (!auth.user) return '登录'
@@ -54,6 +56,7 @@ onMounted(() => {
   bar = new IntersectionObserver(([e]) => (scrolled.value = !e.isIntersecting))
   bar.observe(enter.value!)
   if (next) sheet.value!.showModal()
+  authApi.forgotPassword().then((r) => (forgot.value = r.available), () => {})
 })
 onBeforeUnmount(() => bar?.disconnect())
 </script>
@@ -111,6 +114,7 @@ onBeforeUnmount(() => bar?.disconnect())
             <input id="login-pass" v-model="form.password" type="password" placeholder=" " autocomplete="current-password" required />
             <label for="login-pass">密码</label>
           </div>
+          <router-link v-if="forgot" class="forgot" :to="{ name: 'forgot-password' }">忘记密码？</router-link>
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <button class="dark" type="submit" :disabled="loading">{{ loading ? '正在登录…' : '登录' }}</button>
         </form>
@@ -383,6 +387,17 @@ dialog[open] {
   color: var(--el-color-danger);
   font-size: 14px;
   text-align: left;
+}
+.forgot {
+  display: block;
+  width: fit-content;
+  margin: -4px 2px 6px auto;
+  color: var(--el-color-primary);
+  font-size: 13px;
+  text-decoration: none;
+}
+.forgot:hover {
+  text-decoration: underline;
 }
 .sheet .dark {
   width: 100%;

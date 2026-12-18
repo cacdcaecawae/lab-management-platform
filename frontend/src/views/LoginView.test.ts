@@ -6,6 +6,8 @@ import { ApiError } from '@/api/client'
 
 const login = vi.hoisted(() => vi.fn())
 const signedIn = vi.hoisted(() => ({ user: null as null | { group: object | null } }))
+const forgotPassword = vi.hoisted(() => vi.fn())
+vi.mock('@/api/auth', () => ({ authApi: { forgotPassword } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
   login, home: 'workbench', showModule: () => true, get user() { return signedIn.user },
 }) }))
@@ -24,6 +26,7 @@ async function show(path: string) {
       { path: '/login', name: 'login', component: page },
       { path: '/', name: 'workbench', component: page },
       { path: '/datasets', name: 'datasets', component: page },
+      { path: '/forgot-password', name: 'forgot-password', component: page },
     ],
   })
   await router.push(path)
@@ -43,6 +46,16 @@ describe('LoginView (the home page)', () => {
   beforeEach(() => {
     login.mockReset()
     signedIn.user = null
+    forgotPassword.mockResolvedValue({ available: false })
+  })
+
+  it('offers 忘记密码 only while the site can mail a code', async () => {
+    expect((await show('/login')).wrapper.text()).not.toContain('忘记密码')
+    forgotPassword.mockResolvedValue({ available: true })
+    const { wrapper } = await show('/login')
+    expect(wrapper.get('a.forgot').attributes('href')).toBe('/forgot-password')
+    forgotPassword.mockRejectedValue(new TypeError('offline'))
+    expect((await show('/login')).wrapper.find('a.forgot').exists()).toBe(false)
   })
 
   it('signed in (the sidebar leads here), its button goes in instead of opening the sheet', async () => {
