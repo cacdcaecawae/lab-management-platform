@@ -650,6 +650,10 @@ a:focus-visible {
   width: 100%;
   margin-top: 4px;
 }
+/* the input's append slot greys its button, hover too: blue once the address can be sent a code */
+.el-input-group__append button.el-button.auth-code:not(.is-disabled) {
+  color: var(--el-color-primary);
+}
 
 /* ---------- Phone (DESIGN.md "手机"): up to 768px, same breakpoint as layouts/phone.ts ---------- */
 @media (max-width: 768px) {

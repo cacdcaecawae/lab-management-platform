@@ -21,6 +21,8 @@ def test_a_message_carries_its_text_and_the_same_text_in_the_sites_dress(mailout
     assert "&lt;b&gt;10&lt;/b&gt; 分钟内有效 &nbsp;&amp; 两个空格" in page
     assert page.count("482915") == 1 and ">482915</div>&lt;b&gt;" in page
     assert "<script" not in page and "http" not in page  # nothing fetched from anywhere: the mark travels with the message
+    # QQ Mail drops a style holding the font shorthand or quoted names: the text then loses its padding, the code its size
+    assert "font:" not in page and "'" not in page
     # the mark the page shows (cid:) is in the message, as part of it and not as a file attached
     [logo] = message.attachments
     assert 'src="cid:phase-logo"' in page and logo["Content-ID"] == "<phase-logo>"

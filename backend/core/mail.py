@@ -23,33 +23,35 @@ logger = logging.getLogger(__name__)
 TIMEOUT = 10  # seconds; a test mail waits this long at most for an unreachable server
 SITE = "Phase"  # the sender's name in the mailbox, and the word beside the mark
 
-# Tables and inline styles only: mail clients drop style sheets, and some of them every rule they do not know.
+# Tables and inline styles only: mail clients drop style sheets, and some of them every rule they do not know. QQ Mail
+# dropped every style attribute holding the font shorthand with quoted family names (2026-12-17: the text lost its
+# padding, the code its size), so: long-hand properties and unquoted names.
 # Colours are the site's (frontend/src/styles/theme.css). The mark travels inside the message (cid:), so it shows
 # where the site itself is not reachable from the mailbox.
-FONT = "-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif"
+FONT = "font-family:PingFang SC,Microsoft YaHei,Segoe UI,Helvetica,Arial,sans-serif;"
 PAGE = f"""<!DOCTYPE html>
 <html lang="zh-CN"><body style="margin:0;padding:0;background:#f2f3f5;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f3f5;"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e5ea;border-radius:12px;">
 <tr><td style="padding:18px 28px;border-bottom:1px solid #e5e5ea;">
 <img src="cid:phase-logo" width="28" height="28" alt="" style="vertical-align:middle;border:0;">
-<span style="vertical-align:middle;padding-left:6px;font:600 18px/28px {FONT};color:#1d1d1f;">{SITE}</span>
+<span style="vertical-align:middle;padding-left:6px;{FONT}font-size:18px;line-height:28px;font-weight:600;color:#1d1d1f;">{SITE}</span>
 </td></tr>
-<tr><td style="padding:24px 28px;font:15px/1.7 {FONT};color:#1d1d1f;word-break:break-word;overflow-wrap:anywhere;"><!--body--></td></tr>
-<tr><td style="padding:14px 28px;border-top:1px solid #e5e5ea;font:12px/1.6 {FONT};color:#6e6e73;">此邮件由 {SITE} 自动发送。</td></tr>
+<tr><td style="padding:24px 28px;{FONT}font-size:15px;line-height:1.7;color:#1d1d1f;word-break:break-word;word-wrap:break-word;"><!--body--></td></tr>
+<tr><td style="padding:14px 28px;border-top:1px solid #e5e5ea;{FONT}font-size:12px;line-height:1.6;color:#6e6e73;">此邮件由 {SITE} 自动发送。</td></tr>
 </table>
 </td></tr></table>
 </body></html>"""
 CODE = (
     '<div style="margin:10px 0 16px;padding:14px 0;background:#f2f3f5;border-radius:10px;text-align:center;'
-    f'font:600 30px/1.2 {FONT};letter-spacing:8px;color:#1d1d1f;">%s</div>'
+    f'{FONT}font-size:30px;line-height:1.2;font-weight:600;letter-spacing:8px;color:#1d1d1f;">%s</div>'
 )
 
 
 BUTTON = (
     '<table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:20px;"><tr>'
     '<td style="background:#0071e3;border-radius:8px;">'
-    f'<a href="%s" style="display:inline-block;padding:9px 22px;font:600 14px/20px {FONT};color:#ffffff;'
+    f'<a href="%s" style="display:inline-block;padding:9px 22px;{FONT}font-size:14px;line-height:20px;font-weight:600;color:#ffffff;'
     f'text-decoration:none;">打开 {SITE}</a></td></tr></table>'
 )
 
