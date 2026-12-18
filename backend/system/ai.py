@@ -32,21 +32,13 @@ def credential():
 
 class Configuration(serializers.Serializer):
     url = serializers.CharField(max_length=300)
-    unified = serializers.BooleanField(default=False)
     web_key = credential()
     admin_key = credential()
-    models = many(ai_checks.MODEL)
-    codex_models = many(ai_checks.QUALIFIED)
     pool = serializers.CharField(max_length=128, allow_blank=True)
     search = serializers.BooleanField()
-    web_groups = many(r"[0-9]+", 20)
-    codex_groups = many(r"[0-9]+", 20)
+    groups = many(r"[0-9]+", 20)
     handoff_groups = many(r"[0-9]+", 20)
-
-    def to_internal_value(self, data):
-        if isinstance(data, dict) and data.get("unified") is True:
-            data = {**data, "codex_models": data.get("models"), "codex_groups": data.get("web_groups")}
-        return super().to_internal_value(data)
+    sync_catalog = serializers.BooleanField(default=False)
 
     def validate_url(self, value):
         try:
@@ -61,20 +53,16 @@ class Configuration(serializers.Serializer):
 
     def validate(self, data):
         old = self.context["service"]
-        if old.unified and not data["unified"]:
-            raise ValidationError("本站已使用统一额度，请刷新页面")
-        if data["unified"]:
-            if data["models"] != data["codex_models"] or data["web_groups"] != data["codex_groups"]:
-                raise ValidationError("网页和本地应使用相同的模型和课题组")
-            data["group_models"] = old.group_models
-        for field, url in (("web_key", old.url), ("admin_key", old.codex_url)):
+        if set(self.initial_data) - set(self.fields) - {"revision"}:
+            raise ValidationError("连接设置已更新，请刷新页面后再保存")
+        for field, url in (("web_key", old.url), ("admin_key", old.url)):
             if data[field] == "" and getattr(old, field):
                 if data["url"] != url:
                     raise ValidationError({field: "地址已变更，请重新输入或清除原密钥"})
                 data[field] = getattr(old, field)
             data[field] = data[field] or ""
         if data["web_key"] and data["web_key"] == data["admin_key"]:
-            raise ValidationError("调用密钥和管理密钥不能相同")
+            raise ValidationError("检测密钥和管理密钥不能相同")
         for field, values in data.items():
             if isinstance(values, list) and len(set(values)) != len(values):
                 raise ValidationError({field: "不能重复选择"})
@@ -90,28 +78,23 @@ def check_revision(data, row):
 
 def proposal(data, row):
     check_revision(data, row)
-    form = Configuration(data=data, context={"service": Service.load(row.ai)})
+    old = Service.load(row.ai)
+    form = Configuration(data=data, context={"service": old})
     form.is_valid(raise_exception=True)
-    return Service(**form.validated_data)
+    fields = form.validated_data
+    refresh = fields.pop("sync_catalog") or not old.managed or any(
+        fields[key] != getattr(old, key) for key in ("url", "admin_key", "pool"))
+    models = [] if refresh else old.models
+    return Service(**fields, models=models)
 
 
 def panel(row):
     service = Service.load(row.ai)
     groups = [{"id": str(pk), "name": name} for pk, name in ResearchGroup.objects.order_by("pk").values_list("pk", "name")]
     options = service.options()
-    try:
-        options["url"] = ai_gateway.normalize(service.url or service.codex_url or LOCAL)
-    except ValueError:
-        options["url"] = LOCAL  # Never echo credentials or paths embedded in a legacy URL.
-    if not service.managed and row.enabled is None and settings.PHASE_AI_MODE == "off":
-        options["web_groups"] = []
-    elif not service.managed and service.web_key and not service.web_groups:
-        options["web_groups"] = [g["id"] for g in groups]
     return Response({
         "revision": row.revision, "managed": service.managed, "options": options, "local_url": LOCAL,
         "has_web_key": bool(service.web_key), "has_admin_key": bool(service.admin_key),
-        "new_web_url": bool(service.web_key and service.url != options["url"]),
-        "new_admin_url": bool(service.admin_key and service.codex_url != options["url"]),
         "documents": bool(settings.PHASE_AI_PREVIEW_URL), "groups": groups,
         "enabled": row.enabled, "intervals": INTERVALS,
     })
@@ -122,25 +105,17 @@ def site_policy(service):
         return "、".join(f"#{pk}" for pk in ids) or "无"
 
     fields = {
-        "配置来源": "站点" if service.managed else "部署", "统一额度": audit.flag(service.unified),
-        "模型": "、".join(service.models), "开放课题组": groups(service.web_groups),
-        "手机接续": groups(service.handoff_groups), "联网搜索": audit.flag(service.search),
-        "检测模型": service.monitor_model, "检测间隔": f"{service.interval} 分钟" if service.interval else "关闭",
-        # One budget copies these from the shared fields: switching must not read as local access removed.
-        "本地模型": "、".join(service.codex_models), "本地课题组": groups(service.codex_groups),
+        "开放课题组": groups(service.groups), "手机接续": groups(service.handoff_groups),
+        "联网搜索": audit.flag(service.search), "检测模型": service.monitor_model,
+        "检测间隔": f"{service.interval} 分钟" if service.interval else "关闭",
     }
     return fields
-
-
-def group_policy(service, group):
-    return {"范围": "自选模型" if group in service.group_models else "跟随站点",
-            "可用模型": "、".join(service.allowed_models(group))}
 
 
 def save(row, service, user):
     old = Service.load(row.ai)
     modified = [label for key, label in (("url", "网关地址"), ("pool", "账号组"),
-                                        ("admin_key", "管理凭证"), ("web_key", "调用凭证"))
+                                        ("admin_key", "管理凭证"), ("web_key", "检测凭证"))
                 if getattr(service, key) != getattr(old, key)]
     before, after = site_policy(old), site_policy(service)
     if modified or before != after:
@@ -170,19 +145,34 @@ class AIServiceView(OpsAI):
     def get(self, request):
         return panel(ai_service.site())
 
-    @transaction.atomic
     def put(self, request):
-        row = modules.lock_settings()
+        row = ai_service.site()
         service = proposal(request.data, row)
+        if service.groups and not service.admin_key:
+            raise ValidationError("请填写网关管理密钥")
+        if not set(service.handoff_groups) <= set(service.groups):
+            raise ValidationError("手机接续只能选择已开放的课题组")
+        if service.admin_key and not service.models:
+            # Never wait on Magpie while holding the settings lock.
+            catalog = ai_checks.catalog(service, admin=True)
+            if catalog["status"] != "ok":
+                message = {
+                    "pool": "请核对账号组及其可用模型",
+                    "empty": "网关没有可用模型，请检查 Magpie",
+                    "unauthorized": "网关管理密钥无效或权限不足",
+                }.get(catalog["status"], "无法读取 Magpie 目录，请检查连接")
+                raise ValidationError(message)
+            models = catalog["models"]
+            service = replace(service, models=models)
+        return self.commit(request, service)
+
+    @transaction.atomic
+    def commit(self, request, service):
+        row = modules.lock_settings()
+        check_revision(request.data, row)
         groups = {str(pk) for pk in ResearchGroup.objects.values_list("pk", flat=True)}
-        if not set(service.web_groups + service.codex_groups) <= groups:
+        if not set(service.groups) <= groups:
             raise ValidationError("课题组已变化，请刷新后重试")
-        if not set(service.handoff_groups) <= set(service.codex_groups):
-            raise ValidationError("手机接续需要先为该课题组开放本地 Codex")
-        if service.web_groups and not service.unified and not (service.web_key and service.models):
-            raise ValidationError("开放网页 AI 需要网页密钥和模型")
-        if service.codex_groups and not (service.admin_key and service.codex_models):
-            raise ValidationError("请填写网关管理密钥并选择模型")
         old = Service.load(row.ai)
         ai_service.service_changed.send(sender=Service, previous=old, service=service)
         if old.url != service.url or old.web_key != service.web_key:
@@ -206,51 +196,11 @@ class GroupAI(OpsAI):
             raise NotFound(code="module_disabled")
 
 
-class GroupModels(GroupAI):
-    def get(self, request):
-        service = ai_service.current()
-        if not service.unified:
-            raise NotFound()
-        return Response({"revision": ai_service.site().revision, "models": service.models,
-                         "inherit": str(request.user.group_id) not in service.group_models,
-                         "selected": service.allowed_models(request.user.group_id)})
-
-    @transaction.atomic
-    def put(self, request):
-        row = modules.lock_settings()
-        check_revision(request.data, row)
-        service = ai_service.current()
-        group = str(request.user.group_id)
-        if not service.unified or not modules.for_user(request.user).intersection({"ai", "codex"}):
-            raise NotFound()
-        selected = many(ai_checks.QUALIFIED).run_validation(request.data.get("selected"))
-        if not selected or len(selected) != len(set(selected)) or not set(selected) <= set(service.models):
-            raise ValidationError("请选择已接入的模型")
-        inherit = request.data.get("inherit", False)
-        if not isinstance(inherit, bool) or (inherit and selected != service.models):
-            raise ValidationError("请核对站点可用模型")
-        choices = dict(service.group_models)
-        if inherit:
-            choices.pop(group, None)
-        else:
-            choices[group] = selected
-        if choices != service.group_models:
-            updated = replace(service, group_models=choices)
-            ai_service.service_changed.send(sender=Service, previous=service, service=updated)
-            row.ai["group_models"] = updated.group_models
-            row.revision += 1
-            row.save(update_fields=["ai", "revision", "changed_at"])
-            audit.record(request.user, "models", group=request.user.group, before=group_policy(service, group),
-                         after=group_policy(updated, group))
-            ai_service.site(lock=True)
-        return self.get(request)
-
-
 class CheckView(OpsAI):
     def post(self, request):
         service = proposal(request.data, ai_service.site())
-        if not (service.web_key or service.admin_key):
-            raise ValidationError("请至少填写一种密钥")
+        if not service.admin_key:
+            raise ValidationError("请填写网关管理密钥")
         if not cache.add("ai-service:check", True, 3):
             raise Throttled(detail="刚刚检查过连接，请稍后重试")
         return Response({"web": ai_checks.catalog(service, admin=False), "admin": ai_checks.catalog(service, admin=True)})

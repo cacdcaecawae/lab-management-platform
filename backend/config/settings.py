@@ -30,12 +30,6 @@ ALLOWED_HOSTS = [*env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1"), "loca
 CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 # The local client only knows the site's public Responses route.
-PHASE_CODEX_GROUPS = env_list("PHASE_CODEX_GROUPS")
-PHASE_CODEX_HANDOFF_GROUPS = env_list("PHASE_CODEX_HANDOFF_GROUPS")
-PHASE_CODEX_MODELS = env_list("PHASE_CODEX_MODELS")
-PHASE_CODEX_ADMIN_KEY = os.environ.get("PHASE_CODEX_ADMIN_KEY", "")
-PHASE_CODEX_GATEWAY = os.environ.get("PHASE_CODEX_GATEWAY", "").rstrip("/")
-PHASE_CODEX_POOL = os.environ.get("PHASE_CODEX_POOL", "").strip()
 PHASE_CODEX_HELPER = BASE_DIR / "var" / "codex" / "PhaseCodex.exe"
 
 INSTALLED_APPS = [
@@ -163,11 +157,6 @@ APP_VERSION = os.environ.get("APP_VERSION") or "local"
 
 # Explicit opt-in. The router only controls presentation. Every AI endpoint checks group membership again.
 PHASE_AI_MODE = os.environ.get("PHASE_AI_MODE", "off")
-PHASE_AI_GROUPS = env_list("PHASE_AI_GROUPS")
-PHASE_AI_BASE_URL = os.environ.get("PHASE_AI_BASE_URL", "").rstrip("/")
-PHASE_AI_API_KEY = os.environ.get("PHASE_AI_API_KEY", "")
-PHASE_AI_MODELS = env_list("PHASE_AI_MODELS")
-PHASE_AI_SEARCH = os.environ.get("PHASE_AI_SEARCH") == "1"
 PHASE_AI_PREVIEW_URL = os.environ.get("PHASE_AI_PREVIEW_URL", "").rstrip("/")
 PHASE_AI_HISTORY_DAYS = max(1, int(os.environ.get("PHASE_AI_HISTORY_DAYS") or "14"))
 PHASE_AI_PARALLEL = max(1, int(os.environ.get("PHASE_AI_PARALLEL") or "4"))

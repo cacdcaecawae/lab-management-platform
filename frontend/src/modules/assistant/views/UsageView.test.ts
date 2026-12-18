@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus, { ElDatePicker, ElInput, ElRadioGroup, ElSelect } from 'element-plus'
+import ElementPlus, { ElInput, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -7,14 +7,9 @@ import FormDialog from '@/components/FormDialog.vue'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { codex, type Overview } from '@/modules/codex/api'
-import { assistant, type Dashboard, type WebUsage } from '../api'
+import { assistant, type Dashboard } from '../api'
 import UsageView from './UsageView.vue'
 
-const web: WebUsage = {
-  month: '2026-05', daily: [{ day: 7, requests: 2 }],
-  members: [{ id: 2, name: '学生甲', active: true, enabled: true, monthly_requests: 20,
-    usage: { requests: 2, completed: 1 } }],
-}
 const spend = { calls: 5, cost: 0.000045 }
 const local: Overview = {
   available: true, models: [], windows: false, handoff: false,
@@ -23,11 +18,11 @@ const local: Overview = {
     enabled: true, quota: { period: 'week', amount: 10, used: 0.01, reset: null },
     usage: { today: spend, month: spend, total: spend } }],
 }
-async function page(modules: string[], path = '/', ai_unified = false) {
+async function page(modules: string[], path = '/') {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const pinia = createPinia()
   const auth = useAuthStore(pinia)
-  auth.user = { id: 1, role: 'advisor', is_supervisor: true, modules, ai_mode: 'full', codex_enabled: true, ai_unified } as Me
+  auth.user = { id: 1, role: 'advisor', is_supervisor: true, modules, ai_mode: 'full', codex_enabled: true } as Me
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: UsageView }] })
   await router.push(path)
   const wrapper = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router] } })
@@ -36,51 +31,13 @@ async function page(modules: string[], path = '/', ai_unified = false) {
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it('shows web requests without accessing local keys or exposing model tokens', async () => {
-  const keys = vi.spyOn(codex, 'overview').mockResolvedValue(local)
-  vi.spyOn(assistant, 'usage').mockResolvedValue(web)
+it('uses the same weekly amount and controls for a web-only group', async () => {
+  vi.spyOn(codex, 'overview').mockResolvedValue(local)
   const { wrapper } = await page(['ai'], '/?tab=keys')
   try {
-    expect(wrapper.text()).not.toContain('成员密钥')
-    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['50%', '2', '1'])
-    expect(wrapper.find('[aria-label="5 月 7 日 · 2 次请求"]').exists()).toBe(true)
-    await wrapper.get('[aria-label="刷新数据"]').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).not.toMatch(/token/i)
-    expect(keys).not.toHaveBeenCalled()
-  } finally { wrapper.unmount() }
-})
-
-it('loads the selected month, then restores the current month to edit web permissions', async () => {
-  const usage = vi.spyOn(assistant, 'usage').mockResolvedValue(web)
-  const { wrapper } = await page(['ai'])
-  try {
-    wrapper.getComponent(ElDatePicker).vm.$emit('update:modelValue', '2026-04')
-    await flushPromises()
-    await wrapper.get('#tab-web').trigger('click')
-    await flushPromises()
-    expect(usage.mock.calls.map(([month]) => month)).toEqual(['', '2026-04', ''])
-  } finally { wrapper.unmount() }
-})
-
-it('discards a delayed response when a module is closed and uses the gateway week for the meter', async () => {
-  let finish!: (data: WebUsage) => void
-  const usage = vi.spyOn(assistant, 'usage').mockReturnValue(new Promise(resolve => { finish = resolve }))
-  vi.spyOn(codex, 'overview').mockResolvedValue(local)
-  const { wrapper, auth } = await page(['ai', 'codex'], '/?tab=web')
-  try {
-    auth.user!.modules = ['codex']
-    await flushPromises()
-    expect(usage.mock.calls[0]![1]?.aborted).toBe(true)
-    finish(web)
-    await flushPromises()
-    expect(wrapper.text()).not.toContain('学生甲')
-    expect(wrapper.text()).toContain('$0.000045')
-    await wrapper.get('#tab-keys').trigger('click')
-    await flushPromises()
     expect(wrapper.get('.keys').text()).toContain('每周')
     expect(wrapper.get('.quota').text()).toContain('$0.01 / $10.00')
-    expect(usage).toHaveBeenCalledOnce()
+    expect(wrapper.text()).not.toContain('网页权限')
   } finally { wrapper.unmount() }
 })
 
@@ -103,9 +60,8 @@ const dashboard: Dashboard = {
 }
 
 it('changes metrics and comparison without sending another request, preserving dollar totals', async () => {
-  const usage = vi.spyOn(assistant, 'usage')
   const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
-  const { wrapper } = await page(['ai'], '/', true)
+  const { wrapper } = await page(['ai'], '/')
   try {
     expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
     expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['$0.000045', '$2.000045', '$12.00'])
@@ -125,7 +81,6 @@ it('changes metrics and comparison without sending another request, preserving d
     expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).not.toContain('乙')
     await wrapper.get('.rank button').trigger('click')
     expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).toContain('乙')
-    expect(usage).not.toHaveBeenCalled()
     expect(read).toHaveBeenCalledOnce()
     await wrapper.get('input[value="30d"]').setValue()
     await flushPromises()
@@ -136,7 +91,7 @@ it('changes metrics and comparison without sending another request, preserving d
 it('keeps verified totals and ranking if only part of a read is available', async () => {
   vi.spyOn(assistant, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true,
     trend: { ...dashboard.trend!, models: null, members: [{ ...dashboard.trend!.members[0]!, points: null }] } })
-  const { wrapper } = await page(['codex'], '/', true)
+  const { wrapper } = await page(['codex'], '/')
   try {
     expect(wrapper.text()).toContain('仅统计已核对的成员')
     expect(wrapper.get('.rank button').text()).toContain('学生乙')
@@ -146,28 +101,18 @@ it('keeps verified totals and ranking if only part of a read is available', asyn
   } finally { wrapper.unmount() }
 })
 
-it('opens legacy model links at settings and can follow the site instead of a fixed list', async () => {
+it('does not offer separate model restrictions', async () => {
   vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
-  const settings = { models: ['test/a'], selected: ['test/a'], revision: 2, inherit: false }
-  vi.spyOn(assistant, 'models').mockResolvedValue(settings)
-  const save = vi.spyOn(assistant, 'saveModels').mockResolvedValue({ ...settings, inherit: true })
-  const { wrapper } = await page(['codex'], '/?tab=models', true)
-  try {
-    const modal = wrapper.getComponent(FormDialog)
-    expect(modal.props('title')).toBe('本组模型权限')
-    modal.getComponent(ElRadioGroup).vm.$emit('update:modelValue', true)
-    await flushPromises()
-    modal.vm.$emit('submit')
-    await flushPromises()
-    expect(save).toHaveBeenCalledWith(2, ['test/a'], true)
-    expect(wrapper.findComponent(FormDialog).exists()).toBe(false)
-  } finally { wrapper.unmount() }
+  const { wrapper } = await page(['codex'], '/?tab=models')
+  expect(wrapper.find('[aria-label="本组模型权限"]').exists()).toBe(false)
+  expect(wrapper.findComponent(FormDialog).exists()).toBe(false)
+  wrapper.unmount()
 })
 
 it('limits batch selection to enabled members after filtering by status', async () => {
   const inactive = { ...local.members[0]!, id: 4, name: '停用', enabled: false }
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, unified: true, members: [...local.members, inactive] })
-  const { wrapper } = await page(['codex'], '/?tab=keys', true)
+  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, members: [...local.members, inactive] })
+  const { wrapper } = await page(['codex'], '/?tab=keys')
   try {
     wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'on')
     await flushPromises()
@@ -182,10 +127,10 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
   const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }
   const rows = [active, { ...blank, id: 4, name: '甲一' }, { ...blank, id: 5, name: '甲二' },
     { ...blank, id: 6, name: '甲三', missing: true }, { ...blank, id: 7, name: '甲四', active: false }]
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, members: rows, unified: true })
+  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, members: rows })
   const change = vi.spyOn(codex, 'change').mockResolvedValue({ synced: true })
     .mockResolvedValueOnce({ synced: true }).mockRejectedValueOnce(new Error('连接失败'))
-  const { wrapper } = await page(['ai', 'codex'], '/?tab=keys', true)
+  const { wrapper } = await page(['ai', 'codex'], '/?tab=keys')
   try {
     await wrapper.get('.batch input').setValue(true)
     await wrapper.get('[aria-label="批量启用"]').trigger('click')
@@ -197,10 +142,10 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     modal.vm.$emit('submit')
     await flushPromises()
     expect(change.mock.calls.map(([r]) => r.id)).toEqual([4, 5])
-    const batch = change.mock.calls[0]![4]
+    const batch = change.mock.calls[0]![3]
     expect(batch).toMatch(/^[a-f\d-]{36}$/)
-    expect(change.mock.calls[0]!.slice(1)).toEqual([{ period: 'month', amount: 2.25 }, false, true, batch])
-    expect(change.mock.calls[1]![4]).toBe(batch)
+    expect(change.mock.calls[0]!.slice(1)).toEqual([{ period: 'month', amount: 2.25 }, false, batch])
+    expect(change.mock.calls[1]![3]).toBe(batch)
     expect(wrapper.get('.batch').text()).toContain('已选 1 人')
     expect(wrapper.get('.failed').element.closest('tr')?.textContent).toContain('甲二')
     await wrapper.get('[aria-label="批量启用"]').trigger('click')
@@ -214,26 +159,24 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     expect(change).toHaveBeenCalledTimes(2)
     wrapper.getComponent(FormDialog).vm.$emit('submit')
     await flushPromises()
-    expect(change.mock.calls[2]).toEqual([active, null, false, true, expect.any(String)])
-    expect(change.mock.calls[2]![4]).not.toBe(batch)
+    expect(change.mock.calls[2]).toEqual([active, null, false, expect.any(String)])
+    expect(change.mock.calls[2]![3]).not.toBe(batch)
   } finally { wrapper.unmount() }
 })
 
 it('reads saved health without requesting usage, gateway access or probe controls', async () => {
-  const usage = vi.spyOn(assistant, 'usage')
   const keys = vi.spyOn(codex, 'overview')
   const sample = { started_at: '2026-12-01T11:50:00Z', model: 'test/example', status: 'ok', latency_ms: 123 }
   const health = vi.spyOn(assistant, 'health').mockResolvedValue({
     revision: 5, as_of: '2026-12-01T12:00:00Z', model: sample.model, interval: 15, configured: true,
     manual: null, samples: [sample], next_at: '2026-12-01T12:05:00Z', late: false,
   })
-  const { wrapper } = await page(['codex'], '/?tab=health', true)
+  const { wrapper } = await page(['codex'], '/?tab=health')
   try {
     expect(wrapper.get('.health .status-tag').text()).toBe('正常')
     expect(wrapper.findAll('.health button').map(b => b.attributes('aria-label'))).toEqual(['检测记录'])
     expect(wrapper.text()).toContain('123 ms')
     expect(health).toHaveBeenCalledOnce()
-    expect(usage).not.toHaveBeenCalled()
     expect(keys).not.toHaveBeenCalled()
   } finally { wrapper.unmount() }
 })

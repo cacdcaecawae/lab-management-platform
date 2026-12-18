@@ -22,26 +22,33 @@ from rest_framework.test import APIClient
 
 from assistant import documents, gateway
 from assistant.models import Access, Attachment, Conversation, PendingFileDeletion, Usage
+from codex_access import magpie
+from codex_access.models import CodexGrant
+from codex_access.tests.site import setup_ai, update_ai
 from core.nas_storage import StorageUnavailable
 
 BASE = "/api/ai/"
-MODEL = "lab-model"
+MODEL = "lab/test"
+MEMBER_KEY = uuid.uuid4().hex
+URL = "https://provider.invalid/v1"
 
 
 @pytest.fixture(autouse=True)
-def config(settings):
-    settings.PHASE_AI_MODE = "full"
-    settings.PHASE_AI_MODELS = [MODEL]
-    settings.PHASE_AI_BASE_URL = "https://provider.invalid/v1"
-    settings.PHASE_AI_API_KEY = uuid.uuid4().hex
-    settings.PHASE_AI_GROUPS = []
-    settings.PHASE_AI_SEARCH = False
+def config(settings, group, other_group):
+    setup_ai(group, url=URL, models=[MODEL], groups=[str(group.pk), str(other_group.pk)])
     settings.PHASE_AI_HISTORY_DAYS = 14
+
+
+def enable(member, advisor):
+    row = CodexGrant(group=member.group, member=member, changed_by=advisor, quota_amount=500, quota_period="month")
+    row.sealed_key = magpie.key_cipher(row).encrypt(MEMBER_KEY.encode()).decode()
+    row.save()
+    return Access.objects.create(group=member.group, member=member, changed_by=advisor)
 
 
 @pytest.fixture
 def grant(group, student_a, advisor):
-    return Access.objects.create(group=group, member=student_a, enabled=True, changed_by=advisor)
+    return enable(student_a, advisor)
 
 
 def prompt(**extra):
@@ -64,8 +71,8 @@ def provider(monkeypatch, settings):
 
     @contextmanager
     def fake(url, data, content_type, key, managed):
-        assert url == settings.PHASE_AI_BASE_URL + "/responses"
-        assert key == settings.PHASE_AI_API_KEY
+        assert url == URL + "/responses"
+        assert key == MEMBER_KEY
         calls.append(json.loads(data))
         final = {
             "usage": {"input_tokens": 103, "input_tokens_details": {"cached_tokens": 30}, "output_tokens": 18},
@@ -93,30 +100,25 @@ def test_approval_group_and_config(api, student_a, advisor, other_advisor, manag
     assert api(ops).get(BASE + "overview/").status_code == 403
     assert api().get(BASE + "overview/").status_code == 403
     url = f"{BASE}members/{student_a.id}/"
-    assert client.patch(url, {"enabled": True}, format="json").status_code == 403
+    assert api(manager).patch(url, {"enabled": True}, format="json").status_code == 404
     assert client.get(BASE + "usage/").status_code == 403
     assert api(manager).get(BASE + "usage/").status_code == 200
-    assert api(manager).patch(url, {"enabled": True}, format="json").data["enabled"]
-    assert api(other_advisor).patch(url, {"enabled": True}, format="json").status_code == 404
-    assert api(advisor).patch(url, {"enabled": True}, format="json").data["enabled"]
-    assert client.get(BASE + "overview/").data["enabled"]
-    assert api(advisor).patch(url, {"enabled": False}, format="json").status_code == 200
-    assert api(advisor).patch(url, {"monthly_requests": 50}, format="json").data == {
-        "enabled": False, "monthly_requests": 50,
-    }
-    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
     assert api(advisor).get(BASE + "usage/?month=xx").status_code == 400
-    settings.PHASE_AI_GROUPS = [str(other_advisor.group_id)]
+    enable(student_a, advisor)
+    assert client.get(BASE + "overview/").data["enabled"]
+    CodexGrant.objects.update(quota_amount=0)
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
+    update_ai(groups=[str(other_advisor.group_id)])
     assert client.get(BASE + "overview/").status_code == 404
     assert client.get("/api/auth/me/").data["ai_mode"] == "off"
-    settings.PHASE_AI_MODE = "off"
+    update_ai(groups=[])
     assert api(other_advisor).get(BASE + "usage/").status_code == 404
 
 
 def test_thread_context_export_and_stats(api, grant, advisor, student_a, provider, settings):
     client = api(student_a)
     data = prompt(effort="high")
-    settings.PHASE_AI_SEARCH = True
+    update_ai(search=True)
     frames = consume(client.post(BASE + "send/", data, format="json"))
     item = frames[0]
     assert frames[-1]["state"] == "done"
@@ -146,12 +148,13 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert client.delete(f"{BASE}conversations/{pk}/").status_code == 204
     assert not Conversation.objects.exists() and Usage.objects.count() == 2
     stats = client.get(BASE + "overview/").data["usage"]
-    assert stats == dict(requests=2, completed=2, input_tokens=206, cached_tokens=60, output_tokens=36, unmetered=0)
+    assert stats == dict(requests=2, completed=2)
+    assert sum(u.input_tokens for u in Usage.objects.all()) == 206
     result = api(advisor).get(BASE + "usage/")
     assert next(m for m in result.data["members"] if m["id"] == student_a.id)["usage"] == stats
     assert sum(item["requests"] for item in result.data["daily"]) == 2
     assert "对比" not in result.content.decode()
-    assert settings.PHASE_AI_API_KEY not in result.content.decode()
+    assert MEMBER_KEY not in result.content.decode()
 
 
 def test_late_connection_never_sends_the_request(monkeypatch):
@@ -310,7 +313,7 @@ def test_chat_and_attachment_privacy(api, grant, student_a, student_b, manager, 
     owner = api(student_a)
     file = text_upload(owner)
     for user in [student_b, advisor, manager, other_advisor]:
-        Access.objects.create(group=user.group, member=user, enabled=True, changed_by=advisor)
+        enable(user, advisor)
         stranger = api(user)
         link = f"{BASE}files/{file}/"
         for path in [link, link + "?text=1", link + "pages/1/"]:
@@ -352,9 +355,8 @@ def test_limits_and_disconnected_stream(api, grant, student_a, provider):
     result.close()
     row = Usage.objects.get()
     assert row.state == "interrupted" and row.turn.answer == "# 对比\n"
-    grant.monthly_requests = 1
-    grant.save()
-    assert client.post(BASE + "send/", prompt(), format="json").status_code == 429
+    CodexGrant.objects.update(quota_amount=0)
+    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
     assert len(provider) == 1
 
 
@@ -418,7 +420,7 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     assert client.get(url).status_code == 404
     assert not client.get(BASE + "overview/").data["drafts"]
     assert client.get(BASE + "conversations/").data["count"] == 0
-    settings.PHASE_AI_MODE = "off"
+    update_ai(groups=[])
     with django_capture_on_commit_callbacks(execute=True):
         call_command("prune_ai")
     assert all(not f.storage.exists(f.name) for f in blobs)
@@ -535,7 +537,7 @@ def test_concurrent_windows_share_one_slot(api, grant, student_a, provider):
 def test_slow_image_read_does_not_reserve_the_last_slot(api, grant, student_a, student_b, advisor, provider,
                                                        settings, monkeypatch):
     settings.PHASE_AI_PARALLEL = 1
-    Access.objects.create(group=grant.group, member=student_b, enabled=True, changed_by=advisor)
+    enable(student_b, advisor)
     image = Attachment.objects.create(access=grant, name="test.png", size=3, original=SimpleUploadedFile("test.png", b"abc"))
     reading, resume = Event(), Event()
     original = gateway.open_stored
@@ -569,7 +571,7 @@ def test_slow_image_read_does_not_reserve_the_last_slot(api, grant, student_a, s
 @pytest.mark.django_db(transaction=True)
 def test_recovery_and_budget(api, student_a, student_b, grant, advisor, provider, settings):
     settings.PHASE_AI_PARALLEL = 1
-    Access.objects.create(group=grant.group, member=student_b, enabled=True, changed_by=advisor)
+    enable(student_b, advisor)
     client = api(student_a)
     other = api(student_b)
     first = client.post(BASE + "send/", prompt(), format="json")
@@ -578,9 +580,9 @@ def test_recovery_and_budget(api, student_a, student_b, grant, advisor, provider
     Usage.objects.update(created_at=timezone.now() - timedelta(minutes=6))
     consume(other.post(BASE + "send/", prompt(), format="json"))
     assert Usage.objects.get(access=grant).state == "interrupted"
-    assert client.get(BASE + "overview/").data["usage"]["unmetered"] == 1
+    assert Usage.objects.get(access=grant).input_tokens is None
     assert len(provider) == 1
-    settings.PHASE_AI_API_KEY = ""
+    update_ai(admin_key="")
     assert client.post(BASE + "send/", prompt(), format="json").status_code == 503
     assert Usage.objects.count() == 2
 
@@ -597,7 +599,7 @@ def test_unmetered_and_non_xml_text(api, grant, student_a, monkeypatch):
     client = api(student_a)
     frames = consume(client.post(BASE + "send/", prompt(question="问题\x01"), format="json"))
     assert frames[1]["delta"] == "数值"
-    assert client.get(BASE + "overview/").data["usage"]["unmetered"] == 1
+    assert Usage.objects.get(access=grant).input_tokens is None
     word = client.get(f"{BASE}turns/{frames[0]['turn']['id']}/word/")
     assert Document(BytesIO(b"".join(word.streaming_content))).paragraphs[1].text == "数值"
 
@@ -698,3 +700,29 @@ def test_preview_slot_returns_busy_without_calling_converter(api, grant, student
             text_upload(api(student_a))
         assert pool.submit(upload).result(timeout=10) == 400
     assert not Attachment.objects.filter(name="file.docx").exists()
+
+def test_member_catalog_uses_scoped_key_without_exposing_provider_data(api, grant, student_a, monkeypatch):
+    from core import ai_gateway
+
+    rows = [{"id": "demo/gpt-6.3-astra", "display_name": "GPT-6.3 Astra", "reasoning_levels": [
+        "low", "high", "max", "ultra", "persistent"], "private": "hidden"},
+        {"id": "new/other", "supported_reasoning_levels": [{"effort": "medium"}]},
+        {"id": "bad\n/name"}, None, {"id": ["invalid"]}]
+
+    @contextmanager
+    def directory(url, data, content_type, key, managed, seconds):
+        assert (url, key, data) == (URL + "/models", MEMBER_KEY, None)
+        response = BytesIO(json.dumps({"data": rows}).encode())
+        response.status = 200
+        yield response
+
+    monkeypatch.setattr(ai_gateway, "exchange", directory)
+    client = api(student_a)
+    result = client.post(BASE + "catalog/")
+    assert result.data == [{"id": "demo/gpt-6.3-astra", "name": "GPT-6.3 Astra", "efforts": ["low", "high", "max"]},
+                           {"id": "new/other", "name": "other", "efforts": ["medium"]}]
+    rows.clear()
+    assert client.post(BASE + "catalog/").data == []
+    assert not Usage.objects.exists()
+    CodexGrant.objects.update(quota_amount=0)
+    assert client.post(BASE + "catalog/").status_code == 403

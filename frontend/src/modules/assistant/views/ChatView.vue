@@ -31,7 +31,6 @@ const {
   upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
-const usage = computed(() => overview.value?.usage)
 const suggestions = [
   { label: '读一篇论文', prompt: '请梳理这篇论文的研究问题、方法和主要证据，并指出还需要验证的地方。' },
   { label: '核对实验数据', prompt: '请核对数据中的单位、异常值和可能的记录错误，列出检查依据。' },
@@ -112,14 +111,15 @@ function suggest(text: string) {
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item v-for="item in overview.models" :key="item" :command="item">{{ item }}</el-dropdown-item>
+              <el-dropdown-item v-for="item in overview.models" :key="item.id" :command="item.id">{{ item.name }}</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <span v-else-if="ready">Magpie 暂无可用模型</span>
         <span class="grow" />
         <IconButton v-if="!phone && auth.showModule('codex') && $router.hasRoute('codex')" :icon="Monitor"
                     label="本地 Codex" :disabled="locked" @click="$router.push({ name: 'codex' })" />
-        <IconButton v-if="overview?.unified && ready" :icon="DataAnalysis" label="我的用量" :disabled="locked"
+        <IconButton v-if="ready" :icon="DataAnalysis" label="我的用量" :disabled="locked"
                     @click="$router.push({ name: 'my-usage' })" />
         <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
         <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
@@ -130,7 +130,7 @@ function suggest(text: string) {
           <h2>{{ ready ? '今天想研究什么？' : 'Phase AI' }}</h2>
           <template v-if="!ready">
             <p>{{ !overview.configured ? '模型服务尚未配置' : '管理员或导师开通后即可使用网页对话' }}</p>
-            <el-button v-if="auth.isSupervisor" :icon="Setting" @click="$router.push({ name: 'ai-usage', query: { tab: overview.unified ? 'keys' : 'web' } })">设置成员权限</el-button>
+            <el-button v-if="auth.isSupervisor" :icon="Setting" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员权限</el-button>
             <el-button :icon="Refresh" @click="refresh">刷新</el-button>
           </template>
         </div>
@@ -207,7 +207,6 @@ function suggest(text: string) {
           <button v-for="item in suggestions" :key="item.label" type="button" @click="suggest(item.prompt)">{{ item.label }}</button>
         </div>
         <p class="muted note">
-          <span v-if="overview?.monthly_requests">已用 {{ usage?.requests ?? 0 }} / {{ overview.monthly_requests }} 次</span>
           <span>对话闲置 {{ overview?.history_days }} 天后清理</span>
         </p>
       </div>

@@ -15,6 +15,9 @@ from specimens.models import Specimen
 from workbench.reminders import build_digests
 
 
+from codex_access.tests.site import setup_ai, update_ai
+from core import ai_service
+
 URL = "/api/system/modules/"
 
 
@@ -24,14 +27,12 @@ def save(client, keys, revision=0):
 
 def test_only_ops_can_change_modules_and_an_old_form_cannot_overwrite(api, ops, advisor, manager, student_a, settings):
     settings.PHASE_AI_MODE = "off"
-    settings.PHASE_AI_API_KEY = secrets.token_hex()
     for member in (None, advisor, manager, student_a):
         assert api(member).get(URL).status_code == save(api(member), ["ai"]).status_code == 403
     site = api(ops)
     first = site.get(URL)
     assert first["Cache-Control"] == "no-store" and first.data["enabled"] is None
     assert "ai" not in first.data["defaults"] and "reports" in first.data["defaults"]
-    assert settings.PHASE_AI_API_KEY not in first.content.decode()
     for invalid in (["unknown"], ["ai", "ai"], ["handoff"], ["system"], "reports", [None]):
         assert save(site, invalid).status_code == 400
     assert not ModuleSettings.objects.exists()
@@ -48,35 +49,32 @@ def test_only_ops_can_change_modules_and_an_old_form_cannot_overwrite(api, ops, 
     assert api(student_a).get("/api/ai/overview/").status_code == 404
 
 
-def test_configuration_hint_uses_the_gateway_rules_without_exposing_credentials(api, ops, settings):
-    settings.PHASE_CODEX_GATEWAY = "https://gateway.invalid"
-    settings.PHASE_CODEX_GROUPS = settings.PHASE_CODEX_HANDOFF_GROUPS = ["1"]
-    settings.PHASE_CODEX_POOL = ""
-    settings.PHASE_CODEX_ADMIN_KEY = secrets.token_hex()
+def test_configuration_hint_uses_the_gateway_rules_without_exposing_credentials(api, ops, group):
+    setup_ai(group, handoff_groups=[str(group.pk)])
     site = api(ops)
-    for model, ready in (("invalid", False), ("example/model", True)):
-        settings.PHASE_CODEX_MODELS = [model]
+    for key in (secrets.token_hex(), ""):
+        update_ai(admin_key=key)
         response = site.get(URL)
         states = {m["key"]: m["configured"] for m in response.data["modules"]}
-        assert states["codex"] is states["handoff"] is ready
-        assert settings.PHASE_CODEX_ADMIN_KEY not in response.content.decode()
-        assert settings.PHASE_CODEX_GATEWAY not in response.content.decode()
+        assert states["codex"] is states["handoff"] is states["ai"] is bool(key)
+        assert not key or key not in response.content.decode()
+        assert ai_service.current().url not in response.content.decode()
 
 
 def test_group_and_personal_permissions_remain_in_force(api, ops, student_a, other_advisor, settings):
     settings.PHASE_AI_MODE = "ai-reports"
-    settings.PHASE_AI_GROUPS = [str(student_a.group_id)]
-    settings.PHASE_CODEX_GROUPS = []
+    setup_ai(student_a.group)
     student, other = api(student_a), api(other_advisor)
     inherited = student.get("/api/auth/me/").data
     assert inherited["ai_mode"] == "ai-reports" and "research" in inherited["modules"]
     assert student.get("/api/experiments/").status_code == 200
     assert other.get("/api/projects/").status_code == 200  # out of the deployment pilot
-    assert save(api(ops), ["ai", "codex", "handoff", "reports"]).status_code == 200
+    assert save(api(ops), ["ai", "reports"]).status_code == 200
     assert student.get("/api/experiments/").status_code == 403
     assert student.get("/api/ai/overview/").data["enabled"] is False
     assert student.get("/api/ai/usage/").status_code == 403
-    assert student.get("/api/codex/overview/", secure=True).status_code == 404
+    assert student.get("/api/codex/overview/", secure=True).status_code == 200
+    assert student.post("/api/codex/key/", secure=True).status_code == 404
     assert other.get("/api/auth/me/").data["modules"] == ["reports"]
     assert other.get("/api/ai/overview/").status_code == 404
     assert other.get("/api/projects/").status_code == 403

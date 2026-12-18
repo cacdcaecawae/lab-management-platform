@@ -13,7 +13,7 @@ from django.core.management import call_command
 from django.db import connections
 from django.utils import timezone
 
-from assistant.models import Access, Usage
+from assistant.models import Usage
 from codex_access import magpie
 from codex_access.models import CodexGrant, Handoff
 from codex_access.views import digest
@@ -35,8 +35,8 @@ OK = b'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type"
 def config(group):
     return {
         "revision": 0, "url": ai_service.LOCAL, "web_key": secrets.token_hex(), "admin_key": secrets.token_hex(),
-        "web_groups": [str(group.pk)], "codex_groups": [str(group.pk)], "handoff_groups": [str(group.pk)],
-        "models": [MODEL], "codex_models": [MODEL], "pool": "", "search": True,
+        "groups": [str(group.pk)], "handoff_groups": [str(group.pk)],
+        "pool": "", "search": True,
     }
 
 
@@ -50,7 +50,13 @@ def schedule(site, revision=1, interval=15, **patch):
 
 
 @pytest.fixture
-def gateway(monkeypatch):
+def directory():
+    return {"data": [{"id": MODEL}], "models": [{"id": MODEL}], "accounts": ["private-account"],
+            "groups": [{"id": "p1", "name": "Lab", "accounts": ["test/private-account"]}]}
+
+
+@pytest.fixture
+def gateway(monkeypatch, directory):
     calls = []
 
     @contextmanager
@@ -58,10 +64,7 @@ def gateway(monkeypatch):
         assert managed
         body = data.read() if hasattr(data, "read") else data
         calls.append((url, key, json.loads(body) if body else None))
-        stream = BytesIO(OK if body else json.dumps({
-            "data": [{"id": MODEL}], "models": [{"id": MODEL}], "accounts": ["private-account"],
-            "groups": [{"id": "p1", "name": "Lab", "accounts": ["test/private-account"]}],
-        }).encode())
+        stream = BytesIO(OK if body else json.dumps(directory).encode())
         stream.status = 200
         stream.getheader = lambda *args: "text/event-stream; charset=utf-8"
         yield stream
@@ -101,25 +104,40 @@ def test_only_current_site_gets_saved_keys(api, ops, config, settings, gateway):
     reuse = {**config, "revision": 1, "admin_key": "", "web_key": ""}
     assert save(site, reuse, url=REMOTE).status_code == 400
     assert site.post(CHECK, {**reuse, "url": REMOTE}, format="json", secure=True).status_code == 400
-    assert not gateway
     assert save(site, reuse).status_code == 200
+    assert gateway == [(ai_service.LOCAL + ai_gateway.ADMIN_PATH + "/models", config["admin_key"], None)]
     assert ai_service.current().admin_key == config["admin_key"]
     settings.SECRET_KEY = secrets.token_hex()
     assert not ai_service.current().web_key and not ai_service.current().admin_key
     assert not api(ops).get(URL, secure=True).data["has_web_key"]
 
 
-def test_legacy_mixed_urls_never_copy_credentials(api, ops, config, settings, gateway):
-    settings.PHASE_AI_BASE_URL = REMOTE
-    settings.PHASE_AI_API_KEY = config["web_key"]
-    settings.PHASE_CODEX_GATEWAY = ai_service.LOCAL
-    settings.PHASE_CODEX_ADMIN_KEY = config["admin_key"]
+def test_gateway_is_authoritative_and_failed_sync_preserves_settings(api, ops, config, gateway, directory):
     site = api(ops)
-    panel = site.get(URL, secure=True).data
-    assert not panel["managed"] and panel["new_admin_url"] and not panel["new_web_url"]
-    assert save(site, config, url=REMOTE, admin_key="", web_key="").status_code == 400
-    assert save(site, config, url=REMOTE, admin_key=None, web_key="", codex_groups=[], handoff_groups=[]).status_code == 200
-    assert ai_service.current().web_key == config["web_key"] and not ai_service.current().admin_key
+    directory["models"].extend([{"id": "extra/other"}, {"id": MODEL}])
+    assert save(site, config, pool="Lab").status_code == 400
+    result = save(site, config)
+    assert result.data["options"]["models"] == [MODEL, "extra/other"]
+    assert not {"unified", "codex_models", "codex_groups", "web_groups"} & set(result.data["options"])
+    before = ModuleSettings.objects.get().ai
+    directory["models"].clear()
+    assert save(site, config, revision=1, sync_catalog=True).status_code == 400
+    assert ModuleSettings.objects.get().ai == before
+    directory["models"].append({"id": MODEL})
+    assert save(site, config, revision=1, pool="Lab").data["options"]["models"] == [MODEL]
+
+
+def test_revision_rechecked_after_discovery(api, ops, config, monkeypatch):
+    site = api(ops)
+    ModuleSettings.objects.create(pk=1)
+
+    def racing(*args, **kwargs):
+        ModuleSettings.objects.update(revision=2)
+        return {"status": "ok", "models": [MODEL]}
+
+    monkeypatch.setattr(ai_checks, "catalog", racing)
+    assert save(site, config).status_code == 409
+    assert ModuleSettings.objects.get().ai is None
 
 
 @pytest.mark.parametrize("address", [
@@ -166,13 +184,14 @@ def test_check_only_reads_catalogs_and_filters_account_data(api, ops, config, ga
     assert site.post(CHECK, config, format="json", secure=True).status_code == 429
 
 
-def test_validation_and_group_scope(api, ops, advisor, other_advisor, config):
+def test_validation_and_group_scope(api, ops, advisor, other_advisor, config, gateway):
     site = api(ops)
-    for change in ({"web_key": config["admin_key"]}, {"pool": "!exclude"}, {"codex_groups": []},
+    for change in ({"web_key": config["admin_key"]}, {"admin_key": ""}, {"pool": "!exclude"},
+                   {"codex_groups": []}, {"unified": False}, {"unified": True},
                    {"codex_models": ["unqualified"]}, {"web_groups": ["0"]}, {"models": []}, {"models": [MODEL, MODEL]}):
         assert save(site, config, **change).status_code == 400
     assert save(site, config).status_code == 200
-    assert api(advisor).get("/api/ai/overview/").data["models"] == [MODEL]
+    assert api(advisor).get("/api/ai/overview/").status_code == 200
     assert api(other_advisor).get("/api/ai/overview/").status_code == 404
     assert api(other_advisor).get("/api/codex/overview/", secure=True).status_code == 404
     assert site.put("/api/system/modules/", {"enabled": ["reports"], "revision": 1}, format="json").status_code == 200
@@ -182,20 +201,26 @@ def test_validation_and_group_scope(api, ops, advisor, other_advisor, config):
 def test_web_stream_keeps_request_snapshot(api, ops, student_a, advisor, group, config, gateway):
     site = api(ops)
     save(site, config, url=REMOTE)
-    Access.objects.create(member=student_a, group=group, enabled=True, changed_by=advisor)
+    grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, quota_amount=1000,
+                                      quota_period="month", caller="member")
+    member_key = secrets.token_hex()
+    grant.sealed_key = magpie.key_cipher(grant).encrypt(member_key.encode()).decode()
+    grant.save()
+    gateway.clear()
     reply = api(student_a).post("/api/ai/send/", {
         "model": MODEL, "question": "hello", "request_id": secrets.token_hex(16),
     }, format="json")
     assert reply.status_code == 200
-    assert save(site, config, revision=1, web_key=secrets.token_hex()).status_code == 200
+    assert save(site, config, revision=1, url=REMOTE, web_key=secrets.token_hex()).status_code == 200
     assert json.loads(list(reply.streaming_content)[-1])["state"] == "done"
-    assert gateway[0][:2] == (REMOTE + "/responses", config["web_key"])
+    assert gateway[0][:2] == (REMOTE + "/responses", member_key)
     assert gateway[0][2]["tools"] == [{"type": "web_search"}]
 
 
 def test_manual_probe_consent_throttle_and_independent_usage(api, ops, config, gateway):
     site = api(ops)
     save(site, config)
+    gateway.clear()
     body = {"revision": 1, "model": MODEL, "confirm": True}
     for change in ({"model": "other"}, {"confirm": "true"}, {"confirm": False}):
         assert site.post(PROBES, {**body, **change}, format="json", secure=True).status_code == 400
@@ -236,6 +261,7 @@ def test_diagnostics_are_bounded_and_sanitized(monkeypatch, http, body, expected
 def test_monitor_disabled_until_confirmed_and_stops_on_key_change(api, ops, config, gateway):
     site = api(ops)
     save(site, config)
+    gateway.clear()
     assert schedule(site, confirm=False).status_code == 400
     assert schedule(site, interval=1).status_code == 400
     call_command("monitor_ai", once=True)
@@ -271,6 +297,7 @@ def test_monitor_disabled_until_confirmed_and_stops_on_key_change(api, ops, conf
 def test_concurrent_workers_claim_once(api, ops, config, gateway):
     site = api(ops)
     assert save(site, config).status_code == 200 and schedule(site).status_code == 200
+    gateway.clear()
     ready = Barrier(2)
 
     def worker():
@@ -307,11 +334,15 @@ def test_late_results_cannot_turn_a_new_credential_green(api, ops, config, gatew
 def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, student_a, advisor, group, gateway):
     site = api(ops)
     save(site, config, url=REMOTE)
+    gateway.clear()
     caller = secrets.token_hex()
+    internal = secrets.token_hex()
     now = timezone.now()
     grant = CodexGrant.objects.create(member=student_a, group=group, changed_by=advisor, quota_amount=1000,
-                                      digest=digest(caller), policy=magpie.policy(), issued_at=now,
+                                      digest=digest(caller), policy=magpie.policy(), issued_at=now, quota_period="month",
                                       ticket_digest=digest(secrets.token_hex()), ticket_until=now + timedelta(minutes=2))
+    grant.sealed_key = magpie.key_cipher(grant).encrypt(internal.encode()).decode()
+    grant.save()
     Handoff.objects.create(grant=grant, key_issued_at=now, label="demo", credential=secrets.token_hex(),
                            expires_at=now + timedelta(minutes=5))
     auth = {"HTTP_AUTHORIZATION": "Bearer " + caller}
@@ -325,14 +356,12 @@ def test_codex_uses_selected_gateway_and_drops_old_tickets(api, ops, config, stu
     body = {"model": MODEL, "stream": True}
     result = api().post(relay, body, format="json", secure=True, **auth)
     assert result.status_code == 200 and b"".join(result.streaming_content) == OK
-    assert gateway == [(REMOTE + "/responses", caller, body)]
+    assert gateway == [(REMOTE + "/responses", internal, body)]
     assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
     grant.refresh_from_db()
     assert not grant.ticket_digest and not Handoff.objects.exists()
     assert api().get(check, **auth).status_code == 401
-    grant.policy = magpie.policy()
-    grant.save()
-    assert api().get(check, **auth)["X-Phase-Route"] == ai_service.LOCAL + "/responses"
+    assert not grant.sealed_key and not grant.digest
     assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404
 
 
@@ -359,7 +388,8 @@ def test_monitor_loop_survives_an_unexpected_error(monkeypatch, capsys):
 @pytest.mark.parametrize("entry", ["ai", "codex"])
 def test_health_is_one_read_only_site_result(entry, api, ops, manager, advisor, other_manager, student_a, config, gateway):
     site = api(ops)
-    assert save(site, config, unified=True).status_code == 200
+    assert save(site, config).status_code == 200
+    gateway.clear()
     assert schedule(site).status_code == 200
     assert site.put("/api/system/modules/", {"revision": 2, "enabled": [entry]}, format="json").status_code == 200
     for reader in (site, api(manager), api(advisor)):

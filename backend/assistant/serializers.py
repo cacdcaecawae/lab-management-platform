@@ -1,14 +1,8 @@
 from rest_framework import serializers
 
-from .models import Access, Attachment, Conversation, Turn
+from core.ai_gateway import MODEL_ID
 
-
-class AccessUpdate(serializers.ModelSerializer):
-    monthly_requests = serializers.IntegerField(min_value=0, max_value=1000000, required=False)
-
-    class Meta:
-        model = Access
-        fields = ["enabled", "monthly_requests"]
+from .models import Attachment, Conversation, Turn
 
 
 class FileInfo(serializers.ModelSerializer):
@@ -38,7 +32,7 @@ class Prompt(serializers.Serializer):
     conversation_id = serializers.IntegerField(min_value=1, max_value=2**63-1, required=False)
     last_turn_id = serializers.IntegerField(min_value=1, max_value=2**63-1, required=False)
     question = serializers.CharField(max_length=12000)
-    model = serializers.CharField(max_length=128)
-    effort = serializers.ChoiceField(choices=["", "low", "medium", "high"], default="")
+    model = serializers.RegexField(MODEL_ID, max_length=128)
+    effort = serializers.ChoiceField(choices=["", "none", "minimal", "low", "medium", "high", "xhigh", "max"], default="")
     files = serializers.ListField(child=serializers.IntegerField(min_value=1, max_value=2**63-1),
                                   max_length=3, default=list)

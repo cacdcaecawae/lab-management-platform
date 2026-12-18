@@ -9,7 +9,7 @@ from codex_access.pool import allowance
 from core.models import ModuleSettings
 
 from .test_access import BASE, gateway, save_quota
-from .test_shared import BUDGET, MODEL, MODELS, SERVICE, site
+from .test_shared import BUDGET, MODEL, MODELS, SERVICE, catalog, site
 
 URL = BASE + "dashboard/"
 
@@ -41,7 +41,7 @@ def test_large_group_fills_missing_series_without_foreign_caller(monkeypatch):
 
     monkeypatch.setattr(ledger, "read", read)
     members = {str(i): SimpleNamespace(member_id=i, member=SimpleNamespace(display_name=str(i))) for i in range(30)}
-    data = dashboard.trends("30d", members, [MODEL])
+    data = dashboard.trends("30d", members)
     assert len(data["members"]) == len(data["labels"]) == 30
     assert sum(m["points"][0]["tokens"] for m in data["members"]) == 4650
     assert data["models"][0]["tokens"] == 4650
@@ -54,7 +54,7 @@ def test_incomplete_supplement_is_not_zero(monkeypatch):
             raise magpie.Unavailable()
         return fixture(2, params["period"], 1)
     monkeypatch.setattr(ledger, "read", read)
-    result = dashboard.trends("7d", {"1": SimpleNamespace(member_id=3, member=SimpleNamespace(display_name="学生"))}, [MODEL])
+    result = dashboard.trends("7d", {"1": SimpleNamespace(member_id=3, member=SimpleNamespace(display_name="学生"))})
     assert result["members"][0]["points"] is None
     assert result["members"][0]["tokens"] == 20 and result["models"] is None
 
@@ -80,7 +80,7 @@ def test_supervisor_scope_and_cache(api, site, gateway, manager, advisor, studen
     monkeypatch.setattr(ledger, "read", read)
     dashboard.cache.clear()
     admin = api(manager)
-    assert save_quota(admin, student_a, BUDGET, unified=True).data["synced"]
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
     assert api(student_a).get(URL, secure=True).status_code == 403
     assert api(other_manager).get(URL, secure=True).status_code == 404
     assert api(ops).get(URL, secure=True).status_code == 403
@@ -96,14 +96,15 @@ def test_supervisor_scope_and_cache(api, site, gateway, manager, advisor, studen
     assert rows[0]["tokens"] == 10 and rows[0]["points"][0]["calls"] == 1
     assert len(calls) == 4
     assert admin.get(URL, secure=True).data == data.data and len(calls) == 4
-    assert save_quota(admin, student_a, None, unified=True).status_code == 200
+    assert save_quota(admin, student_a, None).status_code == 200
     assert admin.get(URL, secure=True).status_code == 200 and len(calls) == 8
     ModuleSettings.objects.filter(pk=1).update(enabled=[])
     assert admin.get(URL, secure=True).status_code == 404
 
 
 def test_pool_matches_pins_and_models_and_never_forces_refresh(site, monkeypatch):
-    snapshot = {"accountGroups": [{"id": "a", "name": "Demo", "accounts": ["test/one", "test/two"]}]}
+    snapshot = {"accountGroups": [{"id": "a", "name": "Demo", "accounts": ["test/one", "test/two"]}],
+                "accountNames": {"test/one": "private", "test/two": "private"}}
     now = timezone.now()
     windows = [
         {"name": "5 hours", "used": 45, "resetsAt": (now + timedelta(hours=3.5)).isoformat()},
@@ -133,16 +134,25 @@ def test_pool_matches_pins_and_models_and_never_forces_refresh(site, monkeypatch
     assert allowance(snapshot, [MODEL])[0]["state"] == "unknown"
 
 
-def test_group_can_follow_new_site_models_again(site, api, manager, ops):
+def test_dashboard_has_no_second_model_policy(site, api, manager, ops, monkeypatch):
+    catalog(monkeypatch, MODEL, "test/small")
+    panel = api(ops).put(SERVICE, {**site, "revision": 1, "sync_catalog": True}, format="json", secure=True)
+    assert panel.data["options"]["models"] == [MODEL, "test/small"]
     admin = api(manager)
-    assert admin.get(MODELS, secure=True).data["inherit"]
-    custom = {"revision": 1, "selected": [MODEL], "inherit": False}
-    assert not admin.put(MODELS, custom, format="json", secure=True).data["inherit"]
-    panel = api(ops).put(SERVICE, {**site, "revision": 2, "models": [MODEL, "test/small"]}, format="json", secure=True)
-    assert panel.status_code == 200
-    assert admin.get(MODELS, secure=True).data["selected"] == [MODEL]
-    follow = {"revision": 3, "selected": [MODEL], "inherit": True}
-    assert admin.put(MODELS, follow, format="json", secure=True).status_code == 400
-    follow["selected"].append("test/small")
-    result = admin.put(MODELS, follow, format="json", secure=True)
-    assert result.data["inherit"] and result.data["selected"] == follow["selected"]
+    assert admin.get(MODELS, secure=True).status_code == 404
+    assert admin.put(MODELS, {"selected": [MODEL]}, format="json", secure=True).status_code == 404
+    assert "group_models" not in ModuleSettings.objects.get().ai
+
+
+def test_model_distribution_uses_live_records_for_own_group_only(monkeypatch):
+    def read(path, params, timeout):
+        reply = fixture(2, params["period"], 2)
+        reply["by"]["modelAt"] = [{"id": "test/new"}, {"id": "other/private"}]
+        if params.get("provider") == "other":
+            reply["by"]["callerKey"].pop(0)
+        return reply
+
+    monkeypatch.setattr(ledger, "read", read)
+    members = {"0": SimpleNamespace(member_id=1, member=SimpleNamespace(display_name="学生"))}
+    rows = dashboard.trends("7d", members)["models"]
+    assert len(rows) == 1 and rows[0]["model"] == "test/new" and rows[0]["calls"] == 1

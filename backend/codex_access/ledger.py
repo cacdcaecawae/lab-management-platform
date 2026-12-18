@@ -12,9 +12,9 @@ from . import magpie
 
 def read(path, params, timeout=4):
     service = ai_service.current()
-    if not service.unified or not magpie.configured():
+    if not magpie.configured():
         raise magpie.Unavailable()
-    url = service.codex_url + "/magpie/" + path
+    url = service.url + "/magpie/" + path
     try:
         with ai_gateway.exchange(url, None, "application/json", service.admin_key, service.managed,
                                  timeout, params=params) as response:
@@ -37,6 +37,10 @@ def number(data, key):
     if type(value) is not int or not 0 <= value < 2**53:
         raise magpie.Unavailable()
     return value
+
+
+def model_id(value):
+    return isinstance(value, str) and len(value) <= 128 and ai_gateway.MODEL_ID.fullmatch(value) is not None
 
 
 def tokens(data):

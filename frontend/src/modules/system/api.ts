@@ -22,28 +22,22 @@ export type ModulePanel = ModuleSelection & {
 
 export type GatewayOptions = {
   url: string
-  models: string[]
-  web_groups: string[]
-  unified?: boolean
+  groups: string[]
   search: boolean
-  codex_models: string[]
-  codex_groups: string[]
   handoff_groups: string[]
   pool: string
 }
 export type AIService = ModuleSelection & {
-  options: GatewayOptions & { monitor_model: string; interval: number }
+  options: GatewayOptions & { models: string[]; monitor_model: string; interval: number }
   managed: boolean
   local_url: string
   has_web_key: boolean
   has_admin_key: boolean
-  new_web_url: boolean
-  new_admin_url: boolean
   groups: { id: string; name: string }[]
   documents: boolean
   intervals: number[]
 }
-export type GatewayWrite = GatewayOptions & { revision: number; web_key: string | null; admin_key: string | null }
+export type GatewayWrite = GatewayOptions & { sync_catalog?: boolean; revision: number; web_key: string | null; admin_key: string | null }
 type Catalog = {
   models: string[]
   pools: { id: string; name: string }[]

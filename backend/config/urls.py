@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.urls import include, path
 
 from codex_access.views import check as codex_check
-from system.ai import GroupHealth, GroupModels
+from system.ai import GroupHealth
 from workbench.storage import GroupStorageView, OpsStorageView
 from workbench.search import SearchView
 from workbench.suggestions import SuggestionsView
@@ -18,7 +18,6 @@ urlpatterns = [
     path("api/auth/", include("accounts.urls")),
     path("api/ai/", include("assistant.urls")),
     path("api/ai/management/health/", GroupHealth.as_view()),
-    path("api/ai/management/models/", GroupModels.as_view()),
     path("api/dashboard/", DashboardView.as_view()),
     path("api/", include("core.notification_urls")),
     path("api/search/", SearchView.as_view(), name="global-search"),

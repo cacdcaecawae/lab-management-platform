@@ -11,7 +11,7 @@ import { errorMessage, showActionError, useFieldErrors } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
 import { requestId } from '@/utils/requestId'
 
-const props = defineProps<{ rows: Grant[]; unified: boolean }>()
+const props = defineProps<{ rows: Grant[] }>()
 const emit = defineEmits<{ saved: [] }>()
 const open = ref(false)
 const busy = ref(false)
@@ -57,7 +57,7 @@ async function applyBatch(rows: Grant[], budget: Budget | null) {
   for (const row of rows) {
     if (closed) return
     try {
-      const result = await codex.change(row, budget, false, props.unified, batchId)
+      const result = await codex.change(row, budget, false, batchId)
       if (!result.synced) failed[row.id] = '本站已暂停访问，网关待核对'
     } catch (e) {
       failed[row.id] = errorMessage(e)
@@ -78,13 +78,11 @@ function status(row: Grant) {
   if (!row.active) return '账号停用'
   if (row.operator_required) return '待运维核对'
   if (row.missing) return '记录缺失'
-  if (row.legacy) return row.enabled ? '旧版额度' : '待确认'
   if (row.sync_pending) return '额度待同步'
   if (!row.quota?.amount) return row.quota ? '已停用' : '未开通'
   if (row.needs_refresh) return '待刷新'
   if (row.quota.used != null && row.quota.used >= row.quota.amount) return '已用完'
-  if (props.unified) return row.issued ? '已领密钥' : '已启用'
-  return row.issued ? '已领取' : '待领取'
+  return row.issued ? '已领密钥' : '已启用'
 }
 function edit(row: Grant) {
   if (busy.value) return
@@ -105,12 +103,12 @@ async function save(row: Grant, budget: Budget | null) {
     if (!budget || recover) {
       const message = recover
         ? '将作废旧密钥，原用量不会计入新额度。请按本期剩余量设置，下期恢复正常上限。'
-        : row.name + (props.unified ? ' 将无法继续使用网页和本地 AI，个人密钥和配置包会失效。' : ' 的个人密钥和未激活的配置包将失效。')
-      if (!await ElMessageBox.confirm(message, recover ? '重建网关记录' : props.unified ? '停用成员 AI' : '停用本地 Codex', {
+        : row.name + ' 将无法继续使用网页和本地 AI，个人密钥和配置包会失效。'
+      if (!await ElMessageBox.confirm(message, recover ? '重建网关记录' : '停用成员 AI', {
         type: 'warning', confirmButtonText: recover ? '重建' : '停用', cancelButtonText: '取消',
       }).then(() => true, () => false)) return
     }
-    const result = await codex.change(row, budget, recover, props.unified)
+    const result = await codex.change(row, budget, recover)
     if (!result.synced) ElMessage.warning('本站已暂停访问，网关额度待核对。')
     else ElMessage.success(budget ? '已保存额度' : '已停用')
     delete failures.value[row.id]
@@ -182,7 +180,7 @@ function submit() {
           <span v-else>—</span>
         </td>
         <td class="switch">
-          <el-switch :model-value="row.enabled" :before-change="() => toggle(row)" :aria-label="row.name + (unified ? ' AI' : ' 本地 Codex')"
+          <el-switch :model-value="row.enabled" :before-change="() => toggle(row)" :aria-label="row.name + ' AI'"
             :disabled="busy || ((!row.active || row.operator_required) && !row.enabled)" />
         </td>
         <td class="action">
@@ -201,9 +199,8 @@ function submit() {
     <p v-if="batch" class="names">{{ batch.rows.map(r => r.name).join('、') }}</p>
     <el-progress v-if="batch && busy" :percentage="Math.floor(completed * 100 / batch.rows.length)" aria-label="完成进度" />
     <el-alert v-if="batch?.action === '批量停用'" type="warning" :closable="false"
-      :title="unified ? '网页和本地 AI 将同时停用，个人密钥和配置包会失效。' : '个人密钥和未激活的配置包将失效。'" />
+      title="网页和本地 AI 将同时停用，个人密钥和配置包会失效。" />
     <el-alert v-if="member?.sync_pending" title="上次同步未确认，请核对后重新保存。" type="warning" :closable="false" />
-    <el-alert v-if="member?.legacy || batch?.rows.some(r => r.legacy) && batch.action !== '批量停用'" title="请核对本期已用金额后设置上限。" type="info" :closable="false" />
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
     <el-form-item v-if="batch?.action !== '批量停用'" :label="batch ? '每人额度（美元）' : '额度（美元）'" :error="invalid" required>
       <el-input v-model.trim="amount" :disabled="busy" inputmode="decimal" placeholder="输入金额">

@@ -7,7 +7,6 @@ export type Grant = {
   name: string
   active: boolean
   enabled: boolean
-  legacy?: boolean
   quota: (Budget & { used: number | null; reset: string | null }) | null
   revision: string | null
   issued: boolean
@@ -21,7 +20,7 @@ export type Grant = {
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
-export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[]; unified?: boolean }
+export type Overview = { models: string[]; available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
 export type UsagePeriod = 'today' | '7d' | '30d'
 export type MyUsage = {
   models: string[]
@@ -46,9 +45,9 @@ export const codex = {
   usage: (period: UsagePeriod, model: string, page: number, signal: AbortSignal) =>
     api.get<MyUsage>(base + 'usage/', { period, model, page }, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
-  change: (member: Grant, budget: Budget | null, recover: boolean, unified: boolean, batch?: string) =>
+  change: (member: Grant, budget: Budget | null, recover: boolean, batch?: string) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
-      revision: member.revision, unified, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
+      revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
     }),
   issue: (replace: boolean, replace_setup: boolean) => api.post<{ key: string }>(base + 'key/', { replace, replace_setup }),
   setup: (replace: boolean, replace_setup: boolean) =>

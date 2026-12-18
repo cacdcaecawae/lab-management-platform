@@ -41,16 +41,13 @@ it('decodes a split Chinese character and requires a final status before closing
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('sends only edited member settings so a quota change cannot reverse a pause', async () => {
-  const patch = vi.spyOn(api, 'patch').mockResolvedValue(undefined)
-  const member = { id: 4, enabled: true, monthly_requests: 20, active: true, name: '同学', usage: null }
-  await assistant.change(member, true, 0)
-  await assistant.change(member, false, 20)
-  await assistant.change(member, true, 20)
-  expect(patch.mock.calls).toEqual([
-    ['/api/ai/members/4/', { monthly_requests: 0 }],
-    ['/api/ai/members/4/', { enabled: false }],
-  ])
+it('only asks for a personal model catalog after activation', async () => {
+  const info = vi.spyOn(api, 'get').mockResolvedValue({ configured: true, enabled: false })
+  const catalog = vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'p/new', name: 'New', efforts: ['max'] }])
+  expect((await assistant.overview()).models).toEqual([])
+  expect(catalog).not.toHaveBeenCalled()
+  info.mockResolvedValue({ configured: true, enabled: true })
+  expect((await assistant.overview()).models[0]?.id).toBe('p/new')
 })
 
 it('renders text and tables without loading model-supplied images or HTML', () => {
@@ -64,7 +61,7 @@ it('renders text and tables without loading model-supplied images or HTML', () =
 
 it('waits for all files and keeps a failed upload visible until the user dismisses it', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: true, search: false, history_days: 14, drafts: [],
   })
   const file = { id: 7, name: '报告.docx', size: 128, pages: 2, truncated: false }
@@ -131,7 +128,7 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
 
 it('uses the last turn settings only when switching chats and never selects an unavailable model', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['default', 'second'],
+    configured: true, enabled: true, usage: null, models: ['default', 'second'].map(id => ({ id, name: id, efforts: ['low', 'high'] })),
     documents: true, search: false, history_days: 14, drafts: [],
   })
   const prior = { id: 3, title: '试验报告', updated_at: '' }
@@ -163,7 +160,7 @@ it('uses the last turn settings only when switching chats and never selects an u
 
 it('reloads a stale transcript without resending and restarts history pagination after deletion', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: true, search: false, history_days: 14, drafts: [],
   })
   const current = { id: 9, title: '当前', updated_at: '' }
@@ -192,7 +189,7 @@ it('reloads a stale transcript without resending and restarts history pagination
 
 it('refreshes drafts from other tabs without replacing the composer when opening history', async () => {
   const initial = {
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: true, search: false, history_days: 14, drafts: [],
   }
   const local = { id: 1, name: '甲.txt', size: 1, pages: 0, truncated: false }
@@ -223,7 +220,7 @@ it('matches closing fences and keeps short inner examples in code', () => {
 
 it('reads the canonical answer after a lost final frame and recovers files without overwriting edits', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: true, search: false, history_days: 14, drafts: [],
   })
   const file = { id: 44, name: '试件.docx', pages: 2, size: 600, truncated: false }
@@ -263,7 +260,7 @@ it('reads the canonical answer after a lost final frame and recovers files witho
 
 it('keeps the turn locked after Stop until the server settles it', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: true, search: false, history_days: 14, drafts: [],
   })
   let signal!: AbortSignal
@@ -318,7 +315,7 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
 
 it('copies the answer with its Markdown on a plain HTTP page, which has no clipboard API', async () => {
   vi.spyOn(assistant, 'overview').mockResolvedValue({
-    configured: true, enabled: true, monthly_requests: 0, usage: null, models: ['test'],
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: ['low', 'high'] }],
     documents: false, search: false, history_days: 14, drafts: [],
   })
   vi.spyOn(assistant, 'send').mockImplementation(async (_draft, _signal, receive) => {

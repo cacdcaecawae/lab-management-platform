@@ -21,7 +21,7 @@ def active(user):
 def prepare(grant):
     snapshot = magpie.request()
     row = magpie.confirmed_caller(grant, snapshot)
-    if row is None or not ai_service.current().allowed_models(grant.group_id):
+    if row is None:
         raise magpie.Unavailable()
     accounts = magpie.pool(snapshot)
     # Persist an uncertain write before changing anything on the gateway.
@@ -40,10 +40,8 @@ def provision(grant, row, accounts):
         if current.identity != grant.identity or current.pending_amount != 0:
             raise Conflict("授权已变化，请刷新后核对")
         service = ai_service.current()
-        valid = (current.changed_at == grant.changed_at and service.unified
-                 and service.codex_url == target.codex_url and service.pool == target.pool
-                 and service.allowed_models(grant.group_id) == target.allowed_models(grant.group_id)
-                 and str(grant.group_id) in service.codex_groups)
+        valid = (current.changed_at == grant.changed_at and service.url == target.url
+                 and service.pool == target.pool and str(grant.group_id) in service.groups)
         if valid:
             current.sealed_key = magpie.key_cipher(current).encrypt(secret.encode()).decode()
         current.pending_amount = None

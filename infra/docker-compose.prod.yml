@@ -53,11 +53,6 @@ services:
       MAX_UPLOAD_SIZE: ${MAX_UPLOAD_SIZE:-2147483648}
       SITE_URL: ${SITE_URL:-}
       PHASE_AI_MODE: ${PHASE_AI_MODE:-off}
-      PHASE_AI_GROUPS: ${PHASE_AI_GROUPS:-}
-      PHASE_AI_BASE_URL: ${PHASE_AI_BASE_URL:-}
-      PHASE_AI_API_KEY: ${PHASE_AI_API_KEY:-}
-      PHASE_AI_MODELS: ${PHASE_AI_MODELS:-}
-      PHASE_AI_SEARCH: ${PHASE_AI_SEARCH:-0}
       PHASE_AI_HISTORY_DAYS: ${PHASE_AI_HISTORY_DAYS:-14}
       PHASE_AI_PARALLEL: ${PHASE_AI_PARALLEL:-4}
       # Mail (SMTP) is set by the ops account in the web UI, 系统管理 → 邮件, and stored in the database.

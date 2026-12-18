@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { ChatDotRound, Monitor, Refresh, Setting, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import { Monitor, Refresh, Setting, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
@@ -14,12 +14,7 @@ const props = defineProps<{ panel: AIService }>()
 const emit = defineEmits<{ saved: [data: AIService]; reload: [] }>()
 const options = props.panel.options
 const canProbe = props.panel.has_web_key && options.models.length > 0
-const services = options.unified ? [
-  { label: '可用模型', key: 'shared', icon: Monitor, groups: options.web_groups, models: options.models, configured: props.panel.has_admin_key },
-] : [
-  { label: '网页 AI', key: 'ai', icon: ChatDotRound, groups: options.web_groups, models: options.models, configured: props.panel.has_web_key },
-  { label: '本地 Codex', key: 'codex', icon: Monitor, groups: options.codex_groups, models: options.codex_models, configured: props.panel.has_admin_key },
-]
+const enabled = !props.panel.enabled || props.panel.enabled.some(k => k === 'ai' || k === 'codex')
 const card = ref<InstanceType<typeof AIHealthCard>>()
 const conflict = ref(false)
 const busy = ref(false)
@@ -70,19 +65,15 @@ async function run(stop = false) {
       :disabled="busy || conflict" @click="open(false)" />
     <IconButton v-if="options.interval" label="停止检测" :icon="VideoPause" :disabled="busy || conflict" @click="run(true)" />
   </AIHealthCard>
-  <section class="access" aria-label="服务配置" :class="{ shared: options.unified }">
-    <div v-for="s in services" :key="s.key">
-      <div class="line">
-        <h3><el-icon><component :is="s.icon" /></el-icon>{{ s.label }}</h3>
-        <el-tag class="status-tag" type="info">
-          {{ !s.configured || !s.models.length ? '待配置' : panel.enabled && !panel.enabled.some(k => k === s.key || s.key === 'shared' && ['ai', 'codex'].includes(k)) ? '全站关闭'
-            : !s.groups.length ? '未开放' : s.groups.length + ' 个课题组' }}
-        </el-tag>
-      </div>
-      <p v-if="s.models.length">{{ s.models.join('、') }}</p>
-      <p v-if="s.key !== 'codex'" class="hint">联网搜索{{ options.search ? '已启用' : '未启用' }} · 文档预览{{ panel.documents ? '已配置' : '未配置' }}</p>
-      <p v-if="s.key !== 'ai'" class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 手机接续{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
+  <section class="access" aria-label="服务配置">
+    <div class="line">
+      <h3><el-icon><Monitor /></el-icon>网页与本地 Codex</h3>
+      <el-tag class="status-tag" type="info">
+        {{ !panel.has_admin_key ? '待配置' : !enabled ? '全站关闭' : !options.groups.length ? '未开放' : options.groups.length + ' 个课题组' }}
+      </el-tag>
     </div>
+    <p class="hint">联网搜索{{ options.search ? '已启用' : '未启用' }} · 文档预览{{ panel.documents ? '已配置' : '未配置' }}</p>
+    <p class="hint">{{ options.pool ? '已指定账号组' : '未限制账号组' }} · 手机接续{{ (!panel.enabled || panel.enabled.includes('handoff')) && options.handoff_groups.length ? '已配置' : '未开放' }}</p>
   </section>
   <div class="line info">
     <span class="hint">{{ options.url }}</span>
@@ -102,7 +93,7 @@ async function run(stop = false) {
         <el-radio-button v-for="n in panel.intervals" :key="n" :value="n">{{ n }}</el-radio-button>
       </el-radio-group>
     </el-form-item>
-    <p>{{ manual ? '发送 1 次试问' : '预计每天发送 ' + 1440 / interval + ' 次试问' }}，消耗{{ options.unified ? '检测' : '网页调用' }}密钥的额度。</p>
+    <p>{{ manual ? '发送 1 次试问' : '预计每天发送 ' + 1440 / interval + ' 次试问' }}，消耗检测密钥的额度。</p>
   </FormDialog>
 </template>
 
@@ -113,10 +104,6 @@ h3 { margin: 0; font-size: var(--el-font-size-medium); font-weight: 600; }
 h3 .el-icon { color: var(--el-color-primary); font-size: var(--el-font-size-large); }
 p { margin: 12px 0 0; line-height: 1.5; overflow-wrap: anywhere; }
 .hint { color: var(--lab-text-2); font-size: var(--el-font-size-small); overflow-wrap: anywhere; }
-.access { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; padding: 24px 0; }
-.access.shared { grid-template-columns: 1fr; }
+.access { padding: 24px 0; }
 .info { border-top: 1px solid var(--lab-border); padding-top: 16px; justify-content: space-between; }
-@media (max-width: 720px) {
-  .access { grid-template-columns: minmax(0, 1fr); }
-}
 </style>

@@ -1,8 +1,4 @@
 """Site-wide module selection, further restricted by each group's AI configuration."""
-import re
-
-from django.conf import settings
-
 from . import ai_service
 
 
@@ -45,31 +41,18 @@ def model_key(model):
     return APP_KEYS.get(app, app)
 
 
-def web_configured():
-    service = ai_service.current()
-    if service.unified:
-        return codex_configured()
-    return bool(service.url and service.web_key and service.models)
-
-
 def codex_configured():
     service = ai_service.current()
-    return bool(service.codex_url and service.admin_key and service.codex_models
-                and all(re.fullmatch(r"[\w.-]+/[\w.-]+", m) for m in service.codex_models)
-                and not service.pool.startswith(("!", "@")))
+    return bool(service.url and service.admin_key and not service.pool.startswith(("!", "@")))
 
 
 def defaults():
-    # The old deployment modes changed navigation only. Do not close existing APIs on upgrade.
     selected = BUSINESS.copy()
     service = ai_service.current()
-    web = bool(service.web_groups) if service.managed else settings.PHASE_AI_MODE in {"ai", "ai-reports", "full"}
-    if web:
-        selected.add("ai")
-    if service.codex_groups:
-        selected.add("codex")
-        if service.handoff_groups:
-            selected.add("handoff")
+    if service.groups:
+        selected.update({"ai", "codex"})
+    if service.handoff_groups:
+        selected.add("handoff")
     return selected
 
 
@@ -95,10 +78,8 @@ def for_group(group_id, selected):
     group = str(group_id)
     keys = defaults() if selected is None else set(selected)
     service = ai_service.current()
-    if (service.managed or service.web_groups) and group not in service.web_groups:
-        keys.discard("ai")
-    if group not in service.codex_groups:
-        keys.discard("codex")
+    if group not in service.groups:
+        keys.difference_update({"ai", "codex"})
     if "codex" not in keys or group not in service.handoff_groups:
         keys.discard("handoff")
     return keys

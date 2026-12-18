@@ -1,21 +1,25 @@
+from collections import Counter
+
 from rest_framework.exceptions import NotFound, ValidationError
 
-from core import ai_service
 from core.params import plain_int
 
 from . import magpie, shared
-from .ledger import number, period_of, read, timestamp, tokens
+from .ledger import model_id, number, period_of, read, timestamp, tokens
 
 PAGE_SIZE = 20
 
 
-def record(row, caller, models):
+def record(row, caller, selected):
     if (not isinstance(row, dict) or row.get("callerKeyId") != caller
             or row.get("rejected") or row.get("source") not in (None, "", "through")):
         raise magpie.Unavailable()
-    name = f'{row.get("provider")}/{row.get("model")}'
-    if name not in models:
-        name = row.get("req") if row.get("req") in models else "历史模型"
+    provider, model = row.get("provider"), row.get("model")
+    name = f"{provider}/{model}" if isinstance(provider, str) and isinstance(model, str) else ""
+    if not model_id(name):
+        name = "历史模型"
+    if selected and name.lower() != selected.lower():
+        raise magpie.Unavailable()
     # Magpie splits cached tokens out of input. A provider which withholds cache data is not a cache miss.
     unknown = row.get("cache_unknown")
     return {
@@ -35,9 +39,8 @@ def personal(user, params):
         raise NotFound()
     period = period_of(params)
     page = plain_int(params.get("page", "1"), digits=8)
-    models = ai_service.current().allowed_models(user.group_id)
     model = params.get("model")
-    if not page or (model and model not in models):
+    if not page or (model and not model_id(model)):
         raise ValidationError("请核对页码和模型")
     grant = shared.active(user).first()
     if not grant or not grant.caller or not grant.quota_period:
@@ -67,11 +70,20 @@ def personal(user, params):
     summary = matches[0] if matches else None
     if summary and "calls" in data and number(summary, "calls") != number(data, "calls"):
         raise magpie.Unavailable()
-    items = [record(row, grant.caller, models) for row in rows]
+    items = [record(row, grant.caller, model) for row in rows]
+    seen = Counter(r["model"] for r in items)
+    models = [m for m in seen if model_id(m)]
+    # The modelAt breakdown retains the caller filter across pages. Ignore inconsistent facets.
+    parts = by.get("modelAt")
+    if not model and summary and 0 < len(items) < total and isinstance(parts, list):
+        counts = {p["id"]: p["calls"] for p in parts if isinstance(p, dict) and model_id(p.get("id"))
+                  and type(p.get("calls")) is int and p["calls"] > 0}
+        if len(counts) == len(parts) and sum(counts.values()) == summary.get("calls") == total and seen <= Counter(counts):
+            models = list(counts)
     if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
         raise NotFound()
     return {
-        "quota": magpie.quota(grant, entry, magpie.usage(entry, unified=True)), "models": models,
+        "quota": magpie.quota(grant, entry, magpie.usage(entry)), "models": sorted(models),
         "count": total, "results": items,
         "tokens": tokens(summary) if summary else 0,
         "cost": magpie.cost(summary) if summary else 0,
