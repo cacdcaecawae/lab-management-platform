@@ -14,6 +14,9 @@ const accent = computed(() => ({ '--ratio': levels.value.length > 1 ? levels.val
 const panel = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 
+// On a phone the panel is wider than the room right of the button: keep it 12px off the screen edge.
+const edge = { modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }
+
 const focusChosen = () => panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
 function escape(hide: () => void) {
   hide()
@@ -23,7 +26,7 @@ function escape(hide: () => void) {
 
 <template>
   <el-popover trigger="click" role="dialog" placement="top-start" width="min(340px, calc(100vw - 24px))"
-              :disabled="disabled" :show-arrow="false" :persistent="false" :trigger-keys="[]"
+              :disabled="disabled" :show-arrow="false" :persistent="false" :trigger-keys="[]" :popper-options="edge"
               :popper-style="{ borderRadius: '20px', boxShadow: 'var(--lab-composer-shadow)' }"
               @after-enter="focusChosen">
     <template #reference>
