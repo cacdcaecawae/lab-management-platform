@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch, watchPostEffect } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router'
 import { ArrowDown, Close, Menu } from '@element-plus/icons-vue'
 import { useNotificationPolling } from '@/composables/useNotificationPolling'
+import { confirmClosingTabs } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import RoutePage from './RoutePage.vue'
 import SideNav from './SideNav.vue'
@@ -26,6 +27,8 @@ const tabs = computed(() => openedTabs().filter(t => {
   return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name), String(r.name))
 }))
 const onTab = computed(() => tabs.value.some((t) => t.path === route.path))
+const keepChat = computed(() => route.name === 'ai' || tabs.value.some(t => t.path === '/ai'))
+onBeforeRouteLeave(() => confirmClosingTabs())
 const homeTab = computed(() => auth.user?.group && auth.home !== 'workbench' ? router.resolve({ name: auth.home }) : null)
 const dot = (t: OpenedTab) => {
   const r = router.resolve(t.full)
@@ -33,10 +36,12 @@ const dot = (t: OpenedTab) => {
 }
 // Closing the page on screen leaves it first; if "有未保存的修改" keeps you there, its tab stays too.
 async function close(t: OpenedTab) {
+  if (!await confirmClosingTabs([t.path])) return
   if (t.path === route.path && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: auth.home }))) return
   closeTab(t.path)
 }
 async function closeAll() {
+  if (!await confirmClosingTabs(tabs.value.filter(t => t.path !== homeTab.value?.path).map(t => t.path))) return
   if (homeTab.value) {
     if (route.name !== auth.home && (await router.push({ name: auth.home }))) return
     closeOtherTabs(route.path)
@@ -46,8 +51,10 @@ async function closeAll() {
   closeAllTabs()
 }
 // The ▾ menu at the right end: every open tab (handy once they no longer fit), then close others / close all.
-function onMenu(command: string) {
-  if (command === 'others') closeOtherTabs(route.path)
+async function onMenu(command: string) {
+  if (command === 'others') {
+    if (await confirmClosingTabs(tabs.value.filter(t => t.path !== route.path).map(t => t.path))) closeOtherTabs(route.path)
+  }
   else if (command === 'all') void closeAll()
   else router.push(command)
 }
@@ -144,7 +151,7 @@ watch(
         <div id="phone-actions" class="phone-actions" />
       </header>
       <main class="main" :class="{ 'chat-page': route.name === 'ai' }">
-        <RoutePage :closed="closed" />
+        <RoutePage v-if="auth.user" :key="`${auth.user.id}/${auth.user.group?.id}`" :closed="closed" :keep-chat="keepChat" />
       </main>
     </div>
     <PhoneTabBar v-if="tabBar" @menu="drawer = true" />

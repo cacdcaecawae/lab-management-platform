@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
-import { ArrowDown, ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, MagicStick, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
+import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Setting } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
@@ -9,6 +9,7 @@ import { useAuthStore } from '@/stores/auth'
 import { phone } from '@/layouts/phone'
 import AnswerText from '../AnswerText.vue'
 import AttachmentCard from '../AttachmentCard.vue'
+import ModelPicker from '../ModelPicker.vue'
 import PreviewPane from '../PreviewPane.vue'
 import { showActionError } from '@/utils/errors'
 import { assistant } from '../api'
@@ -24,18 +25,19 @@ const narrow = ref(query?.matches ?? false)
 const resize = () => { narrow.value = query.matches }
 query?.addEventListener('change', resize)
 onBeforeUnmount(() => query?.removeEventListener('change', resize))
-const depths: Record<string, string> = { '': '默认', low: '轻量', medium: '标准', high: '深入' }
 const {
-  overview, loadError, refresh, ready, busy, locked, generating, sendingFiles, failed, canSend,
+  overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, sendingFiles, failed, canSend,
   historyOpen, history, chats, current, more, open, remove, turns, prompt, model, effort,
   upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
 } = useChat(scroll)
 const types = computed(() => '.png,.jpg,.jpeg,.md,.txt,.csv' + (overview.value?.documents ? ',.pdf,.doc,.docx' : ''))
-const suggestions = [
-  { label: '读一篇论文', prompt: '请梳理这篇论文的研究问题、方法和主要证据，并指出还需要验证的地方。' },
+const suggestions = computed(() => [
+  overview.value?.documents
+    ? { label: '读一篇论文', prompt: '请梳理这篇论文的研究问题、方法和主要证据，并指出还需要验证的地方。' }
+    : { label: '梳理研究思路', prompt: '请把下面的研究思路整理为研究问题、假设和验证步骤。' },
   { label: '核对实验数据', prompt: '请核对数据中的单位、异常值和可能的记录错误，列出检查依据。' },
   { label: '润色英文摘要', prompt: '请在保留原意和所有数值的前提下润色这段英文摘要，并说明关键修改。' },
-]
+])
 
 function scroll(force = false) {
   const el = body.value
@@ -90,7 +92,7 @@ function suggest(text: string) {
 </script>
 
 <template>
-  <Teleport v-if="auth.focused && !phone && overview && chats.length" defer to="#ai-recent">
+  <Teleport v-if="showing && auth.focused && !phone && overview && chats.length" defer to="#ai-recent">
     <nav class="recent" aria-label="最近对话">
       <h3>最近对话</h3>
       <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
@@ -99,27 +101,16 @@ function suggest(text: string) {
     </nav>
   </Teleport>
   <el-result v-if="loadError" icon="warning" title="暂时无法打开 Phase AI">
-    <template #extra><el-button @click="refresh">重试</el-button></template>
+    <template #extra><el-button @click="reloadModels">重试</el-button></template>
   </el-result>
   <section v-else class="chat-card" v-loading="!overview" :class="{ split: preview && !narrow }">
     <div class="chat" :class="{ empty: !turns.length, dragging }"
          @dragover.prevent="dragging = ready && !locked" @dragleave.self="dragging = false" @drop.prevent="drop">
       <div class="chat-tools">
-        <el-dropdown v-if="overview?.models.length" trigger="click" :disabled="locked" @command="value => model = value">
-          <button class="choice model" type="button" aria-label="选择模型">
-            <strong>{{ model }}</strong><el-icon><ArrowDown /></el-icon>
-          </button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item v-for="item in overview.models" :key="item.id" :command="item.id">{{ item.name }}</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <span v-else-if="ready">Magpie 暂无可用模型</span>
         <span class="grow" />
         <IconButton v-if="!phone && auth.showModule('codex') && $router.hasRoute('codex')" :icon="Monitor"
-                    label="本地 Codex" :disabled="locked" @click="$router.push({ name: 'codex' })" />
-        <IconButton v-if="ready" :icon="DataAnalysis" label="我的用量" :disabled="locked"
+                    label="本地 Codex" @click="$router.push({ name: 'codex' })" />
+        <IconButton v-if="ready" :icon="DataAnalysis" label="我的用量"
                     @click="$router.push({ name: 'my-usage' })" />
         <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
         <el-button :icon="Plus" :disabled="locked" @click="open()">新对话</el-button>
@@ -131,7 +122,7 @@ function suggest(text: string) {
           <template v-if="!ready">
             <p>{{ !overview.configured ? '模型服务尚未配置' : '管理员或导师开通后即可使用网页对话' }}</p>
             <el-button v-if="auth.isSupervisor" :icon="Setting" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员权限</el-button>
-            <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+            <IconButton :icon="Refresh" label="刷新" :disabled="busy" @click="reloadModels" />
           </template>
         </div>
         <div v-else class="messages" role="log" aria-label="对话内容">
@@ -140,7 +131,7 @@ function suggest(text: string) {
               <AttachmentCard v-for="file in turn.files" :key="file.id" :file="file" @open="preview = file" />
             </div>
             <div class="question">{{ turn.question }}</div>
-            <div class="who"><img :src="phase" alt="" />{{ turn.model }}</div>
+            <div class="who"><img :src="phase" alt="" />{{ overview?.models.find(m => m.id === turn.model)?.name ?? turn.model }}</div>
             <AnswerText v-if="turn.answer" :text="turn.answer" />
             <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
               <span v-if="turn.state === 'stopping'">正在停止…</span>
@@ -170,7 +161,7 @@ function suggest(text: string) {
       </div>
       <div v-if="turns.length && overview && !ready" class="editor-wrap" role="status">
         {{ overview.configured ? '使用权限已暂停，未发送的内容仍保留在本页。' : '模型服务尚未配置。' }}
-        <el-button :icon="Refresh" @click="refresh">刷新</el-button>
+        <IconButton :icon="Refresh" label="刷新" :disabled="busy" @click="reloadModels" />
       </div>
       <div v-if="ready" class="editor-wrap">
         <div class="editor" @paste="paste">
@@ -181,26 +172,21 @@ function suggest(text: string) {
           <div v-if="failed.length" class="warning" role="alert">
             未上传 {{ failed.join('、') }} <IconButton :icon="Close" label="忽略失败的附件" @click="failed = []" />
           </div>
-          <div v-if="files.length" class="muted">发送后，模型将收到附件文字或图片。请确认可以分享这些内容。</div>
           <textarea ref="input" v-model="prompt" aria-label="问题" rows="2"
-                    :placeholder="phone ? '输入问题，或添加附件…' : overview?.documents ? '输入问题，或添加 Word、含文字的 PDF、图片…' : '输入问题，或拖入文件…'"
+                    :placeholder="overview?.documents ? '输入问题，或添加 Word、PDF、图片…' : '输入问题，或添加图片、文本、CSV…'"
                     maxlength="12000" :readonly="generating || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />
             <IconButton :icon="Paperclip" label="添加附件" :disabled="locked || files.length >= 3" @click="picker?.click()" />
-            <el-dropdown trigger="click" :disabled="locked" @command="value => effort = value">
-              <button type="button" class="choice depth" aria-label="思考深度">
-                <el-icon><MagicStick /></el-icon>{{ effort ? depths[effort] : '思考深度' }}<el-icon><ArrowDown /></el-icon>
-              </button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item v-for="(label, value) in depths" :key="value" :command="value">{{ label }}</el-dropdown-item>
-                </el-dropdown-menu>
-              </template>
-            </el-dropdown>
+            <ModelPicker v-if="showing && overview?.models.length" :models="overview.models" :model="model"
+                         v-model:effort="effort" :disabled="locked" @select="select" @reload="reloadModels" />
+            <div v-else-if="showing" class="unavailable" role="status">
+              {{ overview?.catalogError ? '未能读取模型' : '暂无可用模型' }}
+              <IconButton :icon="Refresh" label="刷新模型" :disabled="locked" @click="reloadModels" />
+            </div>
             <span class="grow" />
             <el-button v-if="generating" :disabled="!runningId" :loading="stopping" @click="stop">停止</el-button>
-            <el-button v-else type="primary" :disabled="!canSend" @click="send">发送<el-icon class="send-icon"><ArrowUp /></el-icon></el-button>
+            <el-button v-else circle type="primary" :icon="ArrowUp" aria-label="发送" title="发送" :disabled="!canSend" @click="send" />
           </div>
         </div>
         <div v-if="!turns.length && !prompt && !files.length" class="suggestions">
@@ -255,14 +241,15 @@ function suggest(text: string) {
 .split { grid-template-columns: minmax(0, 1fr) 46%; }
 .split .chat { border-right: 1px solid var(--lab-border); }
 .chat { position: relative; display: flex; flex-direction: column; min-width: 0; }
-.chat-tools, .compose-tools, .who, .choice, .turn-tools, .suggestions, .note, .history-row, .attachments, .sources {
+.chat-tools, .compose-tools, .who, .turn-tools, .suggestions, .note, .history-row, .attachments, .sources {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .chat-tools { padding: 16px 20px; }
 .grow { flex: 1; }
-.send-icon { margin-left: 4px; }
+.unavailable { display: flex; align-items: center; font-size: var(--lab-caption); }
+.compose-tools > .el-button.is-circle { width: 36px; height: 36px; font-size: var(--lab-heading); }
 .recent { margin: 24px 12px 0; contain: inline-size; }
 .recent h3 { font-weight: 500; padding-left: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
 .recent button {
@@ -281,7 +268,7 @@ function suggest(text: string) {
   cursor: pointer;
 }
 .recent button[aria-current="true"], .recent button:hover { background: var(--lab-bg-hover); }
-.choice, .suggestions button, .history-row button {
+.suggestions button, .history-row button {
   background: transparent;
   color: var(--lab-text-2);
   padding: 8px 12px;
@@ -290,13 +277,19 @@ function suggest(text: string) {
   cursor: pointer;
   font: inherit;
 }
-.choice:hover, .suggestions button:hover, .history-row:hover { background: var(--lab-bg); }
-.chat-tools .el-dropdown, .model { min-width: 0; }
-.model strong { max-width: min(32vw, 320px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--lab-heading); }
+.suggestions button:hover, .history-row:hover { background: var(--lab-bg); }
 .transcript { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
 .empty .transcript { flex: none; overflow: visible; }
 .empty { overflow: auto; }
 .empty .intro { margin: 0 auto; text-align: center; padding: 24px 16px 28px; }
+.empty:has(.model-button[aria-expanded="true"][data-list="true"]) .intro { visibility: hidden; }
+.editor:has(.model-button[aria-expanded="true"]) textarea::placeholder { color: transparent; }
+@media (min-height: 680px) {
+  .empty:has(.model-button[aria-expanded="true"]) .intro { transform: translateY(-48px); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intro { transition: transform 0.16s ease; }
+}
 .intro img { width: 68px; height: 68px; }
 .intro h2 { font-size: var(--lab-display); margin: 16px 0 0; font-weight: 600; letter-spacing: -0.02em; }
 .intro p { color: var(--lab-text-3); margin: 12px 0 20px; }
@@ -352,8 +345,7 @@ function suggest(text: string) {
 .suggestions, .note, .attachments, .sources { flex-wrap: wrap; }
 .suggestions, .note { margin: 20px auto 0; justify-content: center; }
 .note { font-size: var(--lab-caption); margin-top: 12px; gap: 4px 16px; }
-.suggestions button, .depth { font-size: var(--lab-caption); }
-.suggestions button { background: var(--lab-bg-subtle); padding: 8px 16px; }
+.suggestions button { font-size: var(--lab-caption); background: var(--lab-bg-subtle); padding: 8px 16px; }
 .muted { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .attachments { margin: 0 0 8px; }
 .attachments.end { justify-content: flex-end; }
@@ -378,7 +370,6 @@ function suggest(text: string) {
 @media (max-width: 768px) {
   .chat-card { height: calc(100dvh - 128px - env(safe-area-inset-bottom)); min-height: 280px; }
   .chat-tools { padding: 8px; gap: 4px; }
-  .model { padding: 8px; }
   .messages, .editor-wrap { padding: 8px 12px; }
   .editor { padding: 8px 12px; border-radius: var(--lab-radius-lg); }
   .editor .attachments { max-height: clamp(92px, 18dvh, 168px); }
@@ -390,10 +381,6 @@ function suggest(text: string) {
   .note { margin-top: 8px; }
   .empty .intro { padding-bottom: 12px; }
   .intro img { width: 52px; height: 52px; }
-  .depth { padding: 8px 4px; gap: 4px; white-space: nowrap; }
-}
-@media (max-width: 360px) {
-  .depth .el-icon:first-child { display: none; }
 }
 </style>
 <style>

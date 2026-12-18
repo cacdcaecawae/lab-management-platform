@@ -5,7 +5,7 @@ import { consumeSavedEditorReplacement } from '@/router/saved-editor'
 import { moduleClosed } from '@/composables/useUnsavedGuard'
 
 // Only the business page is paused. Account dialogs in the sidebar remain available.
-const props = defineProps<{ closed?: boolean }>()
+const props = defineProps<{ closed?: boolean; keepChat?: boolean }>()
 provide(moduleClosed, toRef(() => !!props.closed))
 const router = useRouter()
 const instance = ref(0)
@@ -17,7 +17,9 @@ watch(router.currentRoute, (to, from) => {
 </script>
 
 <template>
-  <RouterView v-slot="{ Component }">
-    <component :is="Component" :key="instance" />
+  <RouterView v-slot="{ Component, route }">
+    <KeepAlive :include="keepChat ? 'ChatView' : []">
+      <component :is="Component" :key="route.name === 'ai' ? 'ai' : instance" />
+    </KeepAlive>
   </RouterView>
 </template>

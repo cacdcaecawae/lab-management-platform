@@ -42,6 +42,9 @@
   --lab-heading: 16px;
   --lab-display: clamp(24px, 3vw, 32px);
   --lab-composer-shadow: 0 4px 24px rgba(26, 42, 80, 0.08), 0 1px 4px rgba(26, 42, 80, 0.05);
+  --lab-reasoning: #7536d5;
+  --lab-reasoning-track: linear-gradient(108deg, #1354ed, #687afa 28%, #a678ff 64%, #8232fa);
+  --lab-reasoning-dots: radial-gradient(circle, rgb(255 255 255 / 65%) 0.8px, transparent 1px);
 
   --el-font-family: var(--lab-font);
   --el-font-size-base: 14px;
