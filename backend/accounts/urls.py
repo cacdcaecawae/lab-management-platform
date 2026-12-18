@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import password_reset, views
 
 urlpatterns = [
     path("csrf/", views.CsrfView.as_view()),
@@ -10,6 +10,8 @@ urlpatterns = [
     path("member-options/", views.MemberOptions.as_view()),
     path("me/avatar/", views.AvatarView.as_view()),
     path("password/", views.PasswordChangeView.as_view()),
+    path("password/forgot/", password_reset.ForgotPasswordView.as_view()),
+    path("password/reset/", password_reset.ResetPasswordView.as_view()),
     path("register/", views.RegisterView.as_view()),
     path("register/email-code/", views.RegisterEmailCodeView.as_view()),
 ]
