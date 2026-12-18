@@ -61,6 +61,7 @@ const dashboard: Dashboard = {
 
 it('changes metrics and comparison without sending another request, preserving dollar totals', async () => {
   const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'test/a', name: 'Test A', efforts: [] }])
   const { wrapper } = await page(['ai'], '/')
   try {
     expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
@@ -74,7 +75,7 @@ it('changes metrics and comparison without sending another request, preserving d
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 $0.000045')
     await wrapper.get('input[value="tokens"]').setValue()
     expect(wrapper.get('.rank button').text()).toContain('学生乙')
-    expect(wrapper.get('.models .entry').text()).toContain('test/a')
+    expect(wrapper.findAll('.models .entry').map(e => e.text().replace(/\d.*/, ''))).toEqual(['Test A', 'b']) // the chat's names
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
     expect(wrapper.get('.stats').text()).toContain('$2.000045')
     await wrapper.get('[aria-label="隐藏学生乙"]').trigger('click')

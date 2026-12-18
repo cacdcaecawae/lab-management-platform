@@ -4,7 +4,8 @@ import { errorMessage } from '@/utils/errors'
 import { formatUSD } from '@/utils/format'
 import type { UsageMetric, UsagePeriod } from '@/api/types'
 import UsagePlot from '@/components/UsagePlot.vue'
-import { assistant, type Dashboard } from './api'
+import { useAuthStore } from '@/stores/auth'
+import { assistant, modelLabel, modelNames, type Dashboard } from './api'
 import AccountPool from './AccountPool.vue'
 
 const props = defineProps<{ reload: number }>()
@@ -18,6 +19,8 @@ const unit = computed(() => metric.value === 'cost' ? '费用' : ' Token ')
 const count = (n: number) => n.toLocaleString('zh-CN')
 const value = (n: number) => metric.value === 'cost' ? formatUSD(n) : count(n)
 const color = (i: number) => 'var(--lab-chart-' + (i + 1) + ')'
+const names = ref(new Map<string, string>())
+if (useAuthStore().showModule('ai')) void modelNames().then(map => { names.value = map })
 
 watch([period, () => props.reload], async (_, __, cleanup) => {
   const controller = new AbortController()
@@ -110,7 +113,7 @@ function select(id: number) {
             <div class="models">
               <div v-for="(m, i) in shares" :key="m.model" class="entry">
                 <i :style="{background:color(i)}" />
-                <span>{{ m.model }}<small>{{ +m.pct.toFixed(1) }}%</small></span>
+                <span :title="m.model">{{ modelLabel(m.model, names, shares.map(s => s.model)) }}<small>{{ +m.pct.toFixed(1) }}%</small></span>
                 <b>{{ value(m[metric]) }}</b>
               </div>
             </div>

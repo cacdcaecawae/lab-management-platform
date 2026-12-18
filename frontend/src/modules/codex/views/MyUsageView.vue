@@ -12,6 +12,7 @@ import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { formatTime, formatUSD } from '@/utils/format'
+import { modelLabel as label, modelNames } from '@/modules/assistant/api'
 import { codex, type MyUsage } from '../api'
 
 const auth = useAuthStore()
@@ -33,10 +34,9 @@ const lines = computed(() => [{
 const entries = ref<HTMLElement>()
 const local = (n: number | null) => n == null ? '—' : n.toLocaleString('zh-CN')
 const duration = (n: number | null) => n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
-function modelLabel(model: string) {
-  const name = model.slice(model.indexOf('/') + 1)
-  return data.value?.models.some(m => m !== model && m.endsWith('/' + name)) ? model : name
-}
+const names = ref(new Map<string, string>())
+if (auth.showModule('ai')) void modelNames().then(map => { names.value = map })
+const modelLabel = (model: string) => label(model, names.value, data.value?.models ?? [])
 function inputTotal(row: MyUsage['results'][number], includeOutput = false) {
   return row.cache_read == null || row.cache_write == null ? null : row.input + row.cache_read + row.cache_write + (includeOutput ? row.output : 0)
 }

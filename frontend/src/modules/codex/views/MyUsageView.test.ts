@@ -3,6 +3,9 @@ import ElementPlus, { ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { expect, it, vi } from 'vitest'
+import type { Me } from '@/api/types'
+import { assistant } from '@/modules/assistant/api'
+import { useAuthStore } from '@/stores/auth'
 import { codex, type MyUsage } from '../api'
 import MyUsageView from './MyUsageView.vue'
 
@@ -108,5 +111,27 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
   } finally {
     wrapper.unmount()
     read.mockRestore()
+  }
+})
+
+it('names models as the chat does, from the reader catalog', async () => {
+  const read = vi.spyOn(codex, 'usage').mockResolvedValue({ ...usage, models: ['test/model', 'other/model', 'test/gpt'],
+    results: ['test/model', 'other/model', 'test/gpt'].map(model => ({ ...usage.results[0]!, model })) })
+  const catalog = vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'test/gpt', name: 'GPT-5.4', efforts: [] }])
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { id: 1, ai_mode: 'full' } as Me
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: MyUsageView }] })
+  await router.push('/')
+  const wrapper = mount(MyUsageView, { global: { plugins: [ElementPlus, pinia, router] } })
+  try {
+    await flushPromises()
+    expect(wrapper.findAll('b.model').map(b => b.text())).toEqual(['test/model', 'other/model', 'GPT-5.4'])
+    await wrapper.get('[aria-label="刷新用量"]').trigger('click')
+    await flushPromises()
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(catalog).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+    vi.restoreAllMocks()
   }
 })
