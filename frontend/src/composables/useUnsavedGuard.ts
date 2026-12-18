@@ -3,10 +3,21 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { isSavedEditorReplacement } from '@/router/saved-editor'
 
-type Page = { ask: () => true | Promise<boolean>; leave: () => void }
+type Page = { tab?: string; dirty: () => boolean; ask: () => true | Promise<boolean>; leave: () => void }
 const onScreen = new Set<Page>()
 export const moduleClosed: InjectionKey<Readonly<Ref<boolean>>> = Symbol('moduleClosed')
 const parentDirty: InjectionKey<() => boolean> = Symbol('parentDirty')
+
+// A cached page survives navigation, but closing its tab still discards its draft.
+export function hasTabDraft(path: string) {
+  return Array.from(onScreen).some(page => page.tab === path && page.dirty())
+}
+export async function confirmClosingTabs(paths?: string[]) {
+  for (const page of onScreen) {
+    if (page.tab && (!paths || paths.includes(page.tab)) && !await page.ask()) return false
+  }
+  return true
+}
 
 // Only a forced move out of a disabled module needs a fallback for dialogs without their own draft checks.
 export function useDialogGuard(editing: () => boolean) {
@@ -32,8 +43,9 @@ export async function leavePage(then: () => Promise<unknown>) {
 // The form counts as changed when it no longer matches the snapshot taken by markSaved() (call it after filling the
 // form from a load or a save), or when unsaved() says something on screen is not in the form yet (a parameter value
 // without a name). Only while editable() is true: a read-only record has nothing to lose.
-export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?: () => boolean) {
+export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?: () => boolean, keep?: 'tab') {
   const router = useRouter()
+  const closed = inject(moduleClosed, null)
   let saved = JSON.stringify(form)
   let left = false
   const dirty = () => !left && editable() && (JSON.stringify(form) !== saved || !!unsaved?.())
@@ -53,10 +65,10 @@ export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?:
       () => false,
     )
   // A new record's first save only rewrites the address (/new -> /<id>); the page stays, uploads included.
-  onBeforeRouteLeave((to, from) => isSavedEditorReplacement(router, from, to) || ask())
+  onBeforeRouteLeave((to, from) => (keep && !closed?.value) || isSavedEditorReplacement(router, from, to) || ask())
   onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || ask())
   const onUnload = (e: BeforeUnloadEvent) => dirty() && e.preventDefault()
-  const page: Page = { ask, leave: () => (left = true) }
+  const page: Page = { tab: keep && router.currentRoute.value.path, dirty, ask, leave: () => (left = true) }
   onMounted(() => {
     window.addEventListener('beforeunload', onUnload)
     onScreen.add(page)

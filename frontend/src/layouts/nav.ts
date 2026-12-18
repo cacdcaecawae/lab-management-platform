@@ -5,6 +5,7 @@ import {
   Wallet, MagicStick, DataAnalysis, Operation, List,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { hasTabDraft } from '@/composables/useUnsavedGuard'
 
 // DESIGN.md: the sidebar lists the modules; one with several pages is a group that opens and closes.
 // color: the module has its own colour (--lab-mod-<key> in theme.css) on its sidebar icon and on its pages' tabs.
@@ -112,7 +113,7 @@ export function trackTab(uid: number | undefined, r: RouteLocationNormalizedLoad
   if (tab) tab.full = r.fullPath
   else {
     opened.tabs.push({ path: r.path, full: r.fullPath, title: String(r.meta.title ?? '') })
-    if (opened.tabs.length > MAX_OPEN) opened.tabs.shift()
+    if (opened.tabs.length > MAX_OPEN) opened.tabs.splice(opened.tabs.findIndex(t => !hasTabDraft(t.path)), 1)
   }
 }
 

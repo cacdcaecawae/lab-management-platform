@@ -18,6 +18,7 @@ export interface Overview {
   enabled: boolean
   usage: Usage | null
   models: GatewayModel[]
+  catalogError?: boolean
   documents: boolean
   search: boolean
   history_days: number
@@ -81,10 +82,15 @@ export const assistant = {
     api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
-  async overview(): Promise<Overview> {
+  async overview(cached?: GatewayModel[]): Promise<Overview> {
     const info = await api.get<Omit<Overview, 'models'>>(base + 'overview/')
-    const models = info.enabled && info.configured ? await assistant.catalog() : []
-    return { ...info, models }
+    if (!info.enabled || !info.configured) return { ...info, models: [] }
+    try {
+      return { ...info, models: cached ?? await assistant.catalog() }
+    } catch {
+      // Reading conversations and drafts does not depend on the gateway.
+      return { ...info, models: [], catalogError: true }
+    }
   },
   history: (page: number) => api.get<Page<Chat>>(base + 'conversations/', { page }),
   open: (id: number) => api.get<Chat & { turns: Turn[] }>(base + 'conversations/' + id + '/'),
