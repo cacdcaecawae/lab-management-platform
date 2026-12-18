@@ -609,7 +609,7 @@
 |---|---|---|
 | GET | `/api/codex/usage/` | 统一预算下，网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（本组开放的完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、results。每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
 | GET | `/api/codex/overview/` | `{unified, available, windows, handoff, models, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、legacy、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at、setup_pending（尚有未过期且未激活的配置包）。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。仅旧版返回 monthly_tokens 和 usage 的 tokens。重建后仅统计 reset_at 之后的用量 |
-| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{unified, revision, quota: {period, amount}, recover?}`，或 `{unified, revision, enabled:false}` 暂停并撤销密钥和激活码。revision 原样回传，新授权为 null，冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
+| PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{unified, revision, quota: {period, amount}, recover?}`，或 `{unified, revision, enabled:false}` 暂停并撤销密钥和激活码。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
 | POST | `/api/codex/key/` | 本人领取，替换已有密钥时须提交 `{replace:true}`。若另有未激活的配置包，还须传 `replace_setup:true`，未确认返回 409。201 返回 `{key, model}`，后续 GET 不再返回完整密钥。刷新不会新建用量身份。503 `rotation_unconfirmed` 时旧密钥及配置包已作废，核对完成前不能重领。503 `codex_gateway_unavailable` 表示网关不可读、指定账号组不存在或未覆盖全部已配置提供商。这次请求不会作废旧密钥和配置包，排除原因后可以重试。旧密钥能不能用仍按当前配置判断，站点改过模型或账号组设置后它本来就要刷新 |
 | DELETE | `/api/codex/key/` | 本人撤销，立即在本站作废密钥和配置包。统一模式不影响网页和预算。返回 `{synced}`。false 表示网关未确认停用，可能需要运维先核对，期间重新领取返回 409，不可继续使用旧密钥 |
 | POST | `/api/codex/setup/` | 有 Windows 助手时下载 ZIP，替换确认同上。包含助手和仅能激活一次的 setup.json，5 分钟内有效。助手文件缺失、为空或超过 4 MiB 时返回 404 |
@@ -726,6 +726,12 @@
 - `disk.kind` 为 `local` 或 `non_local`；本地且取值成功时 `disk.filesystem` 含总量、已用、可用字节，其他场景为 `null`。文件系统统计不等于平台文件合计。
 - `projection` 可空；最近 3 个完整月份均有已知大小的文件时包含 `basis_months` 和 `annual_retained_known_bytes`，是对当前仍有记录的文件的同口径粗估，不是磁盘净增长或寿命。
 - `GET /api/storage-usage/` 本组管理员与导师。仅原始数据，返回 `{by_member, by_project}`，每行 `id, label, known_bytes, unknown_files`。不能归属本组身份的记录不返回外组标识。
+
+### 操作日志
+
+`GET /api/system/events/` 仅运维。按操作时间倒序，标准分页，最近 730 天。可选参数 `actor`、`target`（姓名包含，或精确的内部编号，可带 #）、`group`（课题组编号）、`action`、`outcome` 和 `from`、`to`（北京时间 YYYY-MM-DD，含首尾日）。返回分页数据和字典 `actions, outcomes` 及课题组列表 `groups`。结果为 applied、pending、conflict 或 failed。
+
+每行含 `id, at, actor_id, actor, group_id, group, target_id, target, action, outcome, changes, batch`。changes 按字段给出 `field, old, new`，凭证或地址仅标明发生变动。站级操作无课题组，无目标成员时 target_id 为空。批次在分页前折叠，返回符合筛选的最近一项和整批的 `totals`。额度批次附 `batch_label`，按已生效和待同步记录区分批量启用、停用或调整额度。混合操作或全部失败时保留通用标签。单传 `batch` 可分页查整批。只记录操作时的结果，后续重试另计。
 
 ### 登录记录
 

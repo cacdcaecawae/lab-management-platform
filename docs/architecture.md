@@ -119,6 +119,10 @@ Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router。
 - 菜单按开发手册 §5，只显示已上线的模块；`meta.supervisor`、`meta.manager`、`meta.finance`（管理员或终审人）只控制界面显示，权限以后端为准。
 - 模块目录 `src/modules/<模块>/`（所有业务页面）：`api.ts` 对外，`views/`、`components/` 属于模块内部，`index.ts` 导出路由。前端的依赖按页面承担的职责定，不套用后端分层表：任何模块都可以引用别的模块的 `api`（例如设备详情页列出这台设备的知识库文档），但不能引用别的模块的页面和组件；公共部分（`api/client.ts`、`api/types.ts`、`components/`、`composables/`、`utils/`、`stores/`、`layouts/` 和 `views/` 的外壳页）不能引用 `src/modules/`，只有 `router/index.ts` 引用各模块的 `index.ts`。由同一个脚本检查。
 
+### 管理操作
+
+[操作日志](../.agents/notes/implemented/feature/2026-12-17-management-audit.md)由 `core.AdminEvent` 保存操作时的身份、课题组和各入口明确选出的字段。业务模块在写入事务内记录，`system` 向运维提供只读筛选与分批展开。预算先随待确认状态写入，同步成功后再更新该条结果。冲突和失败在预算写入回滚后单独记录。与登录、邮件和科研记录各自的历史分开。
+
 ### 登录记录
 
 最小化的登录审计记录由 `accounts` 持有，`system` 只向运维提供 180 天窗口。失败表单里的原样标识、密码和 UA 不入库。应用限流仅保留全站发生分钟，不记录每次请求。按受信任反向代理配置解析来源 IP。

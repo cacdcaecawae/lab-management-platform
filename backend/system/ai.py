@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models import ResearchGroup
-from core import ai_gateway, ai_service, modules
+from core import ai_gateway, ai_service, audit, modules
 from core.ai_service import LOCAL, Service
 from core.exceptions import Conflict
 from core.permissions import IsActiveMember, IsSupervisor, IsSuperuser
@@ -117,7 +117,34 @@ def panel(row):
     })
 
 
+def site_policy(service):
+    def groups(ids):
+        return "、".join(f"#{pk}" for pk in ids) or "无"
+
+    fields = {
+        "配置来源": "站点" if service.managed else "部署", "统一额度": audit.flag(service.unified),
+        "模型": "、".join(service.models), "开放课题组": groups(service.web_groups),
+        "手机接续": groups(service.handoff_groups), "联网搜索": audit.flag(service.search),
+        "检测模型": service.monitor_model, "检测间隔": f"{service.interval} 分钟" if service.interval else "关闭",
+    }
+    if not service.unified:
+        fields.update({"本地模型": "、".join(service.codex_models), "本地课题组": groups(service.codex_groups)})
+    return fields
+
+
+def group_policy(service, group):
+    return {"范围": "自选模型" if group in service.group_models else "跟随站点",
+            "可用模型": "、".join(service.allowed_models(group))}
+
+
 def save(row, service, user):
+    old = Service.load(row.ai)
+    modified = [label for key, label in (("url", "网关地址"), ("pool", "账号组"),
+                                        ("admin_key", "管理凭证"), ("web_key", "调用凭证"))
+                if getattr(service, key) != getattr(old, key)]
+    before, after = site_policy(old), site_policy(service)
+    if modified or before != after:
+        audit.record(user, "ai", before=before, after=after, modified=modified)
     row.ai = service.encrypted()
     row.revision += 1
     row.changed_by = user
@@ -213,6 +240,8 @@ class GroupModels(GroupAI):
             row.ai["group_models"] = updated.group_models
             row.revision += 1
             row.save(update_fields=["ai", "revision", "changed_at"])
+            audit.record(request.user, "models", group=request.user.group, before=group_policy(service, group),
+                         after=group_policy(updated, group))
             ai_service.site(lock=True)
         return self.get(request)
 

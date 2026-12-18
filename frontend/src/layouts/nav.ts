@@ -2,7 +2,7 @@ import { computed, reactive, ref, watch, type Component } from 'vue'
 import { useRoute, useRouter, type RouteLocationNormalizedLoaded } from 'vue-router'
 import {
   Bell, Box, ChatDotRound, Collection, House, Key, Memo, Message, Monitor, Notebook, OfficeBuilding, Promotion, Setting, User,
-  Wallet, MagicStick, DataAnalysis, Operation,
+  Wallet, MagicStick, DataAnalysis, Operation, List,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -72,6 +72,7 @@ const MODULES: Module[] = [
       { name: 'system-mail', label: '邮件', icon: Message },
       { name: 'system-version', label: '版本', icon: Promotion },
       { name: 'system-logins', label: '登录记录', icon: Key },
+      { name: 'system-events', label: '操作日志', icon: List },
     ],
   },
 ]

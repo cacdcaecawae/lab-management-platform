@@ -9,6 +9,7 @@ import QuotaMeter from '@/components/QuotaMeter.vue'
 import { codex, type Budget, type Grant } from '@/modules/codex/api'
 import { errorMessage, showActionError, useFieldErrors } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
+import { requestId } from '@/utils/requestId'
 
 const props = defineProps<{ rows: Grant[]; unified: boolean }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -51,11 +52,12 @@ function start(action: Action, targets: Grant[]) {
 async function applyBatch(rows: Grant[], budget: Budget | null) {
   busy.value = true
   const failed: Record<number, string> = {}
+  const batchId = requestId()
   // Keep each revision check and gateway sync independent, with one write in flight.
   for (const row of rows) {
     if (closed) return
     try {
-      const result = await codex.change(row, budget, false, props.unified)
+      const result = await codex.change(row, budget, false, props.unified, batchId)
       if (!result.synced) failed[row.id] = '本站已暂停访问，网关待核对'
     } catch (e) {
       failed[row.id] = errorMessage(e)

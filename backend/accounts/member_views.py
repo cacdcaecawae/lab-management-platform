@@ -1,4 +1,5 @@
 import secrets
+import uuid
 from hashlib import sha256
 
 from django.db import transaction
@@ -13,6 +14,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
+from core import audit
 from core.exceptions import Conflict
 from core.export import xlsx_bytes
 from core.filters import Ordering
@@ -20,7 +22,7 @@ from core.params import plain_int
 from core.permissions import IsApprover, IsManager, is_supervisor, scope_group
 
 from .member_serializers import STATUSES, IdsSerializer, MemberCreateSerializer, MemberSerializer, PendingMemberSerializer
-from .mixins import ResetPasswordMixin
+from .mixins import ManagedAccountMixin
 from .models import ResearchGroup, User
 
 SIGNUP_ACTIONS = ("pending", "approve", "reject", "signup")
@@ -37,7 +39,7 @@ def signup_version(group):
 
 
 class MemberViewSet(
-    ResetPasswordMixin,
+    ManagedAccountMixin,
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
     mixins.CreateModelMixin,
@@ -81,6 +83,8 @@ class MemberViewSet(
             members = members.filter(plain | Q(pk=self.request.user.pk), is_superuser=False, is_staff=False)
         if self.action == "manager":
             members = members.filter(is_superuser=False, is_staff=False)  # any member's 管理员 tag, never ops
+        if self.action in ("update", "partial_update", "manager", "reset_password"):
+            return members.select_for_update()
         if self.action not in ("list", "export"):  # list filters must not turn detail URLs into 404s
             return members
         params = self.request.query_params
@@ -103,12 +107,16 @@ class MemberViewSet(
         return members
 
     @action(detail=True, methods=["post"])
+    @transaction.atomic
     def manager(self, request, pk=None):
         """The 终审人 gives the 管理员 tag to an account of the group, or takes it back."""
         on = serializers.BooleanField().run_validation(request.data.get("is_manager"))
         member = self.get_object()
-        member.is_manager = on
-        member.save(update_fields=["is_manager"])
+        if member.is_manager != on:
+            member.is_manager = on
+            member.save(update_fields=["is_manager"])
+            audit.record(request.user, "account", target=member, before={"管理员": audit.flag(not on)},
+                         after={"管理员": audit.flag(on)})
         return Response(MemberSerializer(member, context=self.get_serializer_context()).data)
 
     @action(detail=False)
@@ -141,18 +149,28 @@ class MemberViewSet(
         ids.is_valid(raise_exception=True)
         return self.get_queryset().filter(pk__in=ids.validated_data["ids"])  # IDs outside the group's applicants: ignored
 
+    @transaction.atomic
+    def review(self, request, approve):
+        # A concurrent decision either lands first (the row no longer matches) or waits.
+        members = list(self.chosen(request).select_for_update())
+        batch = uuid.uuid4() if len(members) > 1 else None
+        for member in members:
+            audit.record(request.user, "approve" if approve else "reject", target=member, batch=batch,
+                         before={"状态": "待审核"}, after={"状态": "在籍" if approve else "已拒绝"})
+        selected = User.objects.filter(pk__in=[m.pk for m in members])
+        if approve:
+            selected.update(is_active=True, pending=False)
+        else:
+            selected.delete()
+        return Response({"count": len(members)})
+
     @action(detail=False, methods=["post"])
     def approve(self, request):
-        return Response({"count": self.chosen(request).update(is_active=True, pending=False)})
+        return self.review(request, True)
 
     @action(detail=False, methods=["post"])
     def reject(self, request):
-        with transaction.atomic():
-            # Locked before deleting: an approval by another manager lands first (the row no longer matches) or waits.
-            ids = list(self.chosen(request).select_for_update().values_list("pk", flat=True))
-            # Never activated, so there is nothing of theirs to keep; the student number is free to apply again.
-            User.objects.filter(pk__in=ids).delete()
-        return Response({"count": len(ids)})
+        return self.review(request, False)
 
     @action(detail=False, methods=["get", "post"])
     def signup(self, request):
@@ -163,8 +181,12 @@ class MemberViewSet(
                 group = ResearchGroup.objects.select_for_update().get(pk=request.user.group_id)
                 if "version_seen" in request.data and request.data["version_seen"] != signup_version(group):
                     raise Conflict("注册链接已变更，请核对最新状态后再操作", code="signup_link_changed")
+                was_open = bool(group.signup_code)
                 group.signup_code = secrets.token_urlsafe(9) if enabled else ""
                 group.save(update_fields=["signup_code"])
+                if was_open != enabled or enabled:
+                    audit.record(request.user, "signup", group=group, before={"开放": audit.flag(was_open)},
+                                 after={"开放": audit.flag(enabled)}, modified=["链接"] if was_open and enabled else [])
         else:
             group = request.user.group
         return Response({"code": group.signup_code, "version": signup_version(group)})

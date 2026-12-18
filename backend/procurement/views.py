@@ -14,8 +14,8 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from accounts.models import User
-from core import mail
+from accounts.models import ResearchGroup, User
+from core import audit, mail
 from core.exceptions import Conflict, MailFailed
 from core.export import xlsx_bytes
 from core.files import delete_on_commit, download
@@ -695,7 +695,12 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
         """The group's finance mailbox: managers know who the finance contact is better than ops does."""
         group = request.user.group
         if request.method == "PATCH":
-            serializer = FinanceEmailSerializer(group, data=request.data)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
+            with transaction.atomic():
+                group = ResearchGroup.objects.select_for_update().get(pk=group.pk)
+                serializer = FinanceEmailSerializer(group, data=request.data)
+                serializer.is_valid(raise_exception=True)
+                previous = group.finance_email
+                serializer.save()
+                if previous != group.finance_email:
+                    audit.record(request.user, "group", group=group, modified=["财务邮箱"])
         return Response(FinanceEmailSerializer(group).data)

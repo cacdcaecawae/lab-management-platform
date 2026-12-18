@@ -84,6 +84,10 @@
 - 采购、组会和报销在选文件时固定这一批的上传回调和类型。报销单另外绑定单号，处理附件期间不能关窗换单或交财务。
 - [决策与慢网验证](../.agents/notes/implemented/bug-fix/2026-12-14-attachment-batch-target.md)记录能防住的情形和已发出请求的边界。
 
+## 管理操作日志
+
+运维从系统管理回查近期账号、权限、AI 额度和设置变动，可按人筛选和展开整批提交。详见[保留期限和清理](../README.md#操作日志保留)和[处理规则](../.agents/notes/implemented/feature/2026-12-17-management-audit.md)。
+
 ## 系统管理（完成，2026-11-17）
 
 方案见 [系统管理页](../.agents/notes/implemented/feature/2026-11-17-system-settings.md)。

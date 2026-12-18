@@ -55,7 +55,20 @@ type ProbeRequest = { revision: number; model: string; confirm: boolean }
 const ai = '/api/system/ai/'
 const probes = ai + 'probes/'
 
+export type EventResult = 'applied' | 'pending' | 'conflict' | 'failed'
+export type AdminEvent = {
+  id: number; at: string; actor: string; actor_id: number; target: string; target_id: number | null
+  group: string; group_id: number | null; action: string; outcome: EventResult; batch: string
+  changes: { field: string; old: string | number | null; new: string | number | null }[]
+  totals?: Partial<Record<EventResult, number>>
+  batch_label?: string
+}
+export type EventPage = Page<AdminEvent> & {
+  groups: { id: number; name: string }[]; actions: Record<string, string>; outcomes: Record<EventResult, string>
+}
+
 export const systemApi = {
+  events: (q: ListQuery) => api.get<EventPage>('/api/system/events/', q),
   ai: () => api.get<AIService>(ai),
   checkAI: (body: GatewayWrite) => api.post<GatewayChecks>(ai + 'check/', body),
   saveAI: (body: GatewayWrite) => api.put<AIService>(ai, body),

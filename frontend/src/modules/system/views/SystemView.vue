@@ -8,6 +8,7 @@ import SystemMail from '@/modules/system/components/SystemMail.vue'
 import SystemModules from '@/modules/system/components/SystemModules.vue'
 import SystemStorage from '@/modules/system/components/SystemStorage.vue'
 import SystemVersion from '@/modules/system/components/SystemVersion.vue'
+import SystemEvents from '../components/SystemEvents.vue'
 import SystemLoginEvents from '@/components/SystemLoginEvents.vue'
 import { useOpsStore } from '@/stores/ops'
 
@@ -30,5 +31,6 @@ watch(page, () => ops.load(), { immediate: true })
     <SystemMail v-else-if="page === 'system-mail'" />
     <SystemVersion v-else-if="page === 'system-version'" v-model:info="ops.version" />
     <SystemLoginEvents v-else-if="page === 'system-logins'" />
+    <SystemEvents v-else-if="page === 'system-events'" />
   </el-card>
 </template>

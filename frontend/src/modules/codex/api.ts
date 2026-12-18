@@ -46,9 +46,9 @@ export const codex = {
   usage: (period: UsagePeriod, model: string, page: number, signal: AbortSignal) =>
     api.get<MyUsage>(base + 'usage/', { period, model, page }, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
-  change: (member: Grant, budget: Budget | null, recover: boolean, unified: boolean) =>
+  change: (member: Grant, budget: Budget | null, recover: boolean, unified: boolean, batch?: string) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
-      revision: member.revision, unified, ...(budget ? { quota: budget, recover } : { enabled: false }),
+      revision: member.revision, unified, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
     }),
   issue: (replace: boolean, replace_setup: boolean) => api.post<{ key: string }>(base + 'key/', { replace, replace_setup }),
   setup: (replace: boolean, replace_setup: boolean) =>
