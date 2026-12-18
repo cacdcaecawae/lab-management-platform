@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
+import type { Component } from 'vue'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -16,6 +18,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
+
+// useChat follows the address (/ai/<id>), so it runs as the page of that route.
+async function onRoute(page: Component, attachTo?: HTMLElement) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/ai/:id(\\d+)?', name: 'ai', component: page }] })
+  await router.push('/ai')
+  return mount(RouterView, { attachTo, global: { plugins: [ElementPlus, createPinia(), router] } })
+}
+const useChatPage = (set: (chat: ReturnType<typeof useChat>) => void) => onRoute({ setup() { set(useChat(vi.fn())); return () => null } })
 
 const question: Question = {
   question: '试件', request_id: crypto.randomUUID(), files: [], model: 'test', effort: '',
@@ -71,9 +81,7 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const send = vi.spyOn(assistant, 'send').mockRejectedValue(new Error('额度已用完'))
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({
-    setup() { chat = useChat(vi.fn()); return () => null },
-  }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   await flushPromises()
   chat.prompt.value = '问题'
   const uploading = chat.upload([new File([], '损坏.docx'), new File([], file.name)])
@@ -104,7 +112,7 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [
     { id: 3, question: '旧问题', answer: '新回答', state: 'done', files: [], effort: '', sources: [], model: 'test' },
   ] })
-  await chat.open(current)
+  await chat.open(current.id)
   expect(chat.turns.value[0]?.answer).toBe('新回答')
   expect(chat.files.value).toEqual([file])
   expect(chat.preview.value).toEqual(file)
@@ -139,18 +147,18 @@ it('uses the last turn settings only when switching chats and never selects an u
   ] })
   const warn = vi.spyOn(ElMessage, 'warning')
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   try {
     await flushPromises()
-    await chat.open(prior)
+    await chat.open(prior.id)
     expect([chat.model.value, chat.effort.value]).toEqual(['second', 'high'])
     chat.model.value = 'default'
     chat.effort.value = 'low'
-    await chat.open(prior)
+    await chat.open(prior.id)
     expect([chat.model.value, chat.effort.value]).toEqual(['default', 'low'])
     expect(warn).not.toHaveBeenCalled()
     open.mockResolvedValue({ ...other, turns: [{ ...turn, model: 'retired' }] })
-    await chat.open(other)
+    await chat.open(other.id)
     expect(chat.model.value).toBe('default')
     expect(warn).toHaveBeenCalledOnce()
   } finally {
@@ -168,7 +176,7 @@ it('reloads a stale transcript without resending and restarts history pagination
   vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [prior, { ...prior, id: 13 }] })
   const send = vi.spyOn(assistant, 'send').mockRejectedValue(new ApiError(409, { code: 'stale_conversation', message: '有新内容' }))
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   await flushPromises()
   chat.current.value = current
   chat.turns.value = [prior]
@@ -183,7 +191,7 @@ it('reloads a stale transcript without resending and restarts history pagination
   vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
   await chat.history()
   await chat.remove(current)
-  expect(history.mock.calls).toEqual([[1], [1]])
+  expect(history.mock.calls).toEqual([[1, ''], [1, '']])
   wrapper.unmount()
 })
 
@@ -197,7 +205,7 @@ it('refreshes drafts from other tabs without replacing the composer when opening
   vi.spyOn(assistant, 'overview').mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, drafts: [other, local] })
   vi.spyOn(assistant, 'history').mockResolvedValue({ results: [], count: 0, next: null, previous: null })
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   await flushPromises()
   chat.prompt.value = '未发问题'
   chat.files.value = [local]
@@ -205,6 +213,26 @@ it('refreshes drafts from other tabs without replacing the composer when opening
   expect(chat.overview.value?.drafts).toEqual([other, local])
   expect(chat.files.value).toEqual([local])
   expect(chat.prompt.value).toBe('未发问题')
+  wrapper.unmount()
+})
+
+it('fills the list from the newest search only', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, usage: null, models: [], documents: true, search: false, history_days: 14, drafts: [],
+  })
+  const old = { id: 1, title: '温', updated_at: '' }
+  const found = { id: 2, title: '温度', updated_at: '' }
+  let late!: () => void
+  vi.spyOn(assistant, 'history')
+    .mockImplementationOnce(() => new Promise(resolve => { late = () => resolve({ results: [old], count: 1, next: null, previous: null }) }))
+    .mockResolvedValueOnce({ results: [found], count: 1, next: '2', previous: null })
+  let chat!: ReturnType<typeof useChat>
+  const wrapper = await useChatPage(c => (chat = c))
+  const first = chat.find('温')
+  await chat.find('温度')
+  late()
+  await first
+  expect([chat.chats.value, chat.more.value, chat.listing.value]).toEqual([[found], true, 0])
   wrapper.unmount()
 })
 
@@ -235,7 +263,7 @@ it('reads the canonical answer after a lost final frame and recovers files witho
     ...conversation, turns: [{ ...turn, answer: '全部回答', state: 'done' }],
   })
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({ setup() { chat = useChat(vi.fn()); return () => null } }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   await flushPromises()
   chat.prompt.value = '问题'
   await chat.send()
@@ -278,9 +306,7 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
   }))
   const stop = vi.spyOn(assistant, 'stop').mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ stopped: true })
   let chat!: ReturnType<typeof useChat>
-  const wrapper = mount({
-    setup() { chat = useChat(vi.fn()); return () => null },
-  }, { global: { plugins: [createPinia()] } })
+  const wrapper = await useChatPage(c => (chat = c))
   await flushPromises()
   chat.prompt.value = '问题'
   const sent = chat.send()
@@ -332,7 +358,7 @@ it('copies the answer with its Markdown on a plain HTTP page, which has no clipb
     copied = Array.from(document.querySelectorAll('textarea')).at(-1)!.value
     return true
   })
-  const wrapper = mount(ChatView, { attachTo: document.body, global: { plugins: [ElementPlus, createPinia()] } })
+  const wrapper = await onRoute(ChatView, document.body)
   await flushPromises()
   expect(wrapper.get('input[type=file]').attributes('accept')).not.toContain('.pdf')
   expect(wrapper.text()).not.toContain('读一篇论文')

@@ -18,6 +18,7 @@ from codex_access import magpie, shared
 from core import ai_service
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
+from core.filters import Search
 from core.modules import codex_configured
 from core.permissions import IsActiveMember, IsSupervisor
 
@@ -99,6 +100,8 @@ class GroupUsage(PrivateView):
 
 class History(PrivateView, ListAPIView):
     serializer_class = ConversationInfo
+    filter_backends = [Search]
+    search_fields = ["title", "turns__question"]  # titles keep only the first 48 characters of the first question
 
     def get_queryset(self):
         return conversations(self.request.user)

@@ -43,7 +43,8 @@ export async function leavePage(then: () => Promise<unknown>) {
 // The form counts as changed when it no longer matches the snapshot taken by markSaved() (call it after filling the
 // form from a load or a save), or when unsaved() says something on screen is not in the form yet (a parameter value
 // without a name). Only while editable() is true: a read-only record has nothing to lose.
-export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?: () => boolean, keep?: 'tab') {
+// keep: the tab of a page kept in memory (the chat), which asks only when that tab is closed and switches its own records.
+export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?: () => boolean, keep?: string) {
   const router = useRouter()
   const closed = inject(moduleClosed, null)
   let saved = JSON.stringify(form)
@@ -66,9 +67,9 @@ export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?:
     )
   // A new record's first save only rewrites the address (/new -> /<id>); the page stays, uploads included.
   onBeforeRouteLeave((to, from) => (keep && !closed?.value) || isSavedEditorReplacement(router, from, to) || ask())
-  onBeforeRouteUpdate((to, from) => to.params.id === from.params.id || ask())
+  onBeforeRouteUpdate((to, from) => !!keep || to.params.id === from.params.id || ask())
   const onUnload = (e: BeforeUnloadEvent) => dirty() && e.preventDefault()
-  const page: Page = { tab: keep && router.currentRoute.value.path, dirty, ask, leave: () => (left = true) }
+  const page: Page = { tab: keep, dirty, ask, leave: () => (left = true) }
   onMounted(() => {
     window.addEventListener('beforeunload', onUnload)
     onScreen.add(page)

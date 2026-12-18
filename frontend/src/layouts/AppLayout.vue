@@ -9,7 +9,7 @@ import RoutePage from './RoutePage.vue'
 import SideNav from './SideNav.vue'
 import PhoneTabBar from './PhoneTabBar.vue'
 import { labelTableCells, pageHeaders, phone } from './phone'
-import { closeAllTabs, closeOtherTabs, closeTab, neighborTab, openedTabs, pageColor, sidebarFolded, trackTab, type OpenedTab } from './nav'
+import { closeAllTabs, closeOtherTabs, closeTab, neighborTab, openedTabs, pageColor, sidebarFolded, tabPath, trackTab, type OpenedTab } from './nav'
 
 const route = useRoute()
 const router = useRouter()
@@ -26,7 +26,8 @@ const tabs = computed(() => openedTabs().filter(t => {
   const r = router.resolve(t.full)
   return r.meta.superuser ? auth.isSuperuser : auth.showModule(String(r.meta.menu ?? r.name), String(r.name))
 }))
-const onTab = computed(() => tabs.value.some((t) => t.path === route.path))
+const here = computed(() => tabPath(route))
+const onTab = computed(() => tabs.value.some((t) => t.path === here.value))
 // Disabling a module hides its tabs. Only closing a tab should discard its draft.
 const keepChat = computed(() => route.name === 'ai' || openedTabs().some(t => router.resolve(t.full).name === 'ai'))
 onBeforeRouteLeave(() => confirmClosingTabs())
@@ -38,14 +39,14 @@ const dot = (t: OpenedTab) => {
 // Closing the page on screen leaves it first; if "有未保存的修改" keeps you there, its tab stays too.
 async function close(t: OpenedTab) {
   if (!await confirmClosingTabs([t.path])) return
-  if (t.path === route.path && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: auth.home }))) return
+  if (t.path === here.value && (await router.push(neighborTab(t.path, tabs.value)?.full ?? { name: auth.home }))) return
   closeTab(t.path)
 }
 async function closeAll() {
   if (!await confirmClosingTabs(openedTabs().filter(t => t.path !== homeTab.value?.path).map(t => t.path))) return
   if (homeTab.value) {
     if (route.name !== auth.home && (await router.push({ name: auth.home }))) return
-    closeOtherTabs(route.path)
+    closeOtherTabs(here.value)
     return
   }
   if (onTab.value && (await router.push({ name: 'workbench' }))) return
@@ -54,7 +55,7 @@ async function closeAll() {
 // The ▾ menu at the right end: every open tab (handy once they no longer fit), then close others / close all.
 async function onMenu(command: string) {
   if (command === 'others') {
-    if (await confirmClosingTabs(openedTabs().filter(t => t.path !== route.path).map(t => t.path))) closeOtherTabs(route.path)
+    if (await confirmClosingTabs(openedTabs().filter(t => t.path !== here.value).map(t => t.path))) closeOtherTabs(here.value)
   }
   else if (command === 'all') void closeAll()
   else router.push(command)
@@ -126,9 +127,9 @@ watch(
         <!-- with tabs, the page name is for screen readers only: its tab (or the card header) shows it; phones have no tabs -->
         <h1 v-if="title" :class="tabs.length && !phone ? 'sr-only' : 'title'">{{ title }}</h1>
         <nav v-if="tabs.length" ref="tabsNav" class="tabs" aria-label="打开的页面">
-          <span v-for="t in tabs" :key="t.path" class="tab" :class="{ on: t.path === route.path }">
+          <span v-for="t in tabs" :key="t.path" class="tab" :class="{ on: t.path === here }">
             <span class="dot" :style="{ background: dot(t) }" aria-hidden="true" />
-            <RouterLink :to="t.full" class="tab-link" :title="t.title" :aria-current="t.path === route.path ? 'page' : undefined">{{
+            <RouterLink :to="t.full" class="tab-link" :title="t.title" :aria-current="t.path === here ? 'page' : undefined">{{
               t.title
             }}</RouterLink>
             <button v-if="t.path !== homeTab?.path" type="button" class="tab-close" :aria-label="`关闭 ${t.title}`" @click="close(t)">
@@ -140,7 +141,7 @@ watch(
           <button type="button" class="tabs-menu-btn" aria-label="全部标签"><el-icon><ArrowDown /></el-icon></button>
           <template #dropdown>
             <el-dropdown-menu class="tabs-menu-list">
-              <el-dropdown-item v-for="t in tabs" :key="t.path" :command="t.full" :class="{ current: t.path === route.path }">
+              <el-dropdown-item v-for="t in tabs" :key="t.path" :command="t.full" :class="{ current: t.path === here }">
                 <span class="dot" :style="{ background: dot(t) }" aria-hidden="true" />{{ t.title }}
               </el-dropdown-item>
               <el-dropdown-item v-if="!homeTab" command="others" divided :disabled="!onTab || tabs.length < 2">关闭其他标签</el-dropdown-item>

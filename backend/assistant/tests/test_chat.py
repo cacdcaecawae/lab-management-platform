@@ -342,6 +342,30 @@ def test_chat_and_attachment_privacy(api, grant, student_a, student_b, manager, 
     assert any(m["id"] is None and m["usage"]["requests"] == 1 for m in api(advisor).get(BASE + "usage/").data["members"])
 
 
+def test_history_search_covers_own_titles_and_questions(api, grant, student_a, student_b, advisor):
+    def chat(access, title, *questions):
+        row = Conversation.objects.create(access=access, title=title)
+        for question in questions:
+            usage = Usage.objects.create(access=access, request_id=uuid.uuid4(), model=MODEL, state="done")
+            row.turns.create(usage=usage, question=question, effort="")
+        return row
+
+    titled = chat(grant, "超声衰减怎么算", "超声衰减怎么算")
+    asked = chat(grant, "试件编号", "先看试件", "再比超声探头", "超声的耦合剂")
+    chat(grant, "温度", "温度")
+    chat(enable(student_b, advisor), "超声", "超声")
+    stale = chat(grant, "超声旧对话", "超声")
+    Conversation.objects.filter(pk=stale.pk).update(updated_at=timezone.now() - timedelta(days=15))
+    client = api(student_a)
+    found = client.get(BASE + "conversations/", {"search": "超声"}).data
+    assert [row["id"] for row in found["results"]] == [asked.pk, titled.pk]  # once each, newest first
+    assert found["count"] == 2
+    paged = client.get(BASE + "conversations/", {"search": "超声", "page_size": 1, "page": 2}).data
+    assert [row["id"] for row in paged["results"]] == [titled.pk] and paged["next"] is None
+    assert client.get(BASE + "conversations/").data["count"] == 3
+    assert client.get(BASE + "conversations/", {"search": "\x00"}).status_code == 400
+
+
 @pytest.mark.django_db(transaction=True)
 def test_limits_and_disconnected_stream(api, grant, student_a, provider):
     client = api(student_a)
