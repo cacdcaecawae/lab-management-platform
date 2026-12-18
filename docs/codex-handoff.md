@@ -2,7 +2,7 @@
 
 ## 第一次连接
 
-1. 在 Windows 电脑上安装支持 Codex 的 ChatGPT 桌面版，从 Phase 的「本地 Codex」下载[配置助手](../clients/phase-codex/README.md)。核对程序来源和签名。只想本地使用时，保留远程关闭即可。
+1. 在 Windows 电脑上安装支持 Codex 的 ChatGPT 桌面版，从 Phase 的「本地 Codex」下载[配置助手](../clients/phase-codex/README.md)。按说明核对来源和 SHA-256。只想本地使用时，保留远程关闭即可。
 2. 双击助手，打开「远程连接」，核对 Phase 站点，选择自己要工作的目录，勾选「允许远程连接」。助手使用桌面版自带的运行环境。
 3. 在自动打开的浏览器登录本人的 Phase 账号，给电脑起名，点「授权连接」。回到助手，核对姓名、设备名和完整工作目录，再确认。失效后重新从助手开始。
 4. 保持电脑开机联网。助手可以收起到托盘。「登录 Windows 时自动连接」默认关闭，授权后可单独开启。
@@ -30,5 +30,5 @@ Mac 可[手动添加 Phase 提供商](codex-mac.md)并用浏览器操作已授�
 
 1. 使用可信 HTTPS 证书。在「系统管理 → AI 服务」选择开放组，在「账号组、联网搜索与远程连接」选择开放远程的子集。在「功能管理」核对「本地 Codex」和「远程连接」。可独立关闭远程。关闭后受影响的绑定失效。
 2. 标准后端镜像自动启动一个 `relay_devices` 进程，Nginx 转发 `/ws/codex/`。自建外层代理也要支持 WebSocket 升级，并保留站点 Host 和 HTTPS 协议。不要公开中继端口或电脑端口。助手和浏览器均主动连接同一个站点。站点只用单个中继，重启后客户端重连。开发环境可单独运行 `python manage.py relay_devices --host localhost`。
-3. 按[构建与分发说明](../clients/phase-codex/README.md)部署审核过的助手。要求 Windows 桌面包内有 Codex 和 Node.js 24 以上。电脑和浏览器应自动校时。升级到 `codex_access.0007` 会删除旧的临时配对。恢复备份会清除快照内的设备授权。
+3. 助手随正式后端镜像提供，无需另行部署。要求 Windows 桌面包内有 Codex 和 Node.js 24 以上。电脑和浏览器应自动校时。升级到 `codex_access.0007` 会删除旧的临时配对。恢复备份会清除快照内的设备授权。
 4. 公司网络拦截 WebSocket、主机休眠、客户端没有[共享控制接口](https://github.com/openai/codex/blob/main/codex-rs/app-server-daemon/README.md)均会影响接续。先看助手状态，再看浏览器显示的任务来源。不要把本机 App Server 直接暴露到公网。

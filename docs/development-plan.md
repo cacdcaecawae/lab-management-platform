@@ -126,7 +126,11 @@
 
 ## Windows 上配置本地 Codex（2026-12-16）
 
-- [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。当前助手直接使用本人领取的密钥，可重复打开，并可选[远程连接](codex-handoff.md)。构建产物单独审核、签名和部署。见[决策记录](../.agents/notes/implemented/feature/2026-12-16-codex-windows.md)。
+- [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。当前助手直接使用本人领取的密钥，可重复打开，并可选[远程连接](codex-handoff.md)。见[决策记录](../.agents/notes/implemented/feature/2026-12-18-codex-windows-provider.md)。
+
+## Windows 助手随站点更新（2026-12-18）
+
+正式发布从同一标签编译、测试[助手并打入后端镜像](../.agents/notes/implemented/process/2026-12-18-windows-assistant-release.md)。本机验证了带旧文件的挂载、缺失及大小异常的构建失败、源码试用构建、桌面和窄屏下载、外组拒绝及密钥状态。未推送镜像，未在真实站点升级，未做代码签名。
 
 ## 本机试用与学校邮箱（2026-11-17）
 
