@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/cacdcaecawae/lab-management-platfor
 ```
 
 - 支持 Linux。Windows 在 WSL 里运行（Docker Desktop 打开 WSL 集成）。暂不支持 Mac：装好以后的更新和每日备份脚本在 Mac 上还不能运行。
-- 要能访问 `api.github.com`（查最新发布的版本）和拉取镜像；在仓库里运行 `bash scripts/install.sh` 时也一样。
+- 需要访问 `api.github.com` 并拉取发布镜像。安装会自动启动[文档预览](#文档预览)，无需另装 Office。即使暂未开放 AI，也请为转换镜像多留约 1 GiB 磁盘。
 - 脚本依次：下载仓库并切到最新发布的版本 → 生成 `.env`（随机密钥和密码，只有本人能读，按 HTTP 配好）→ 拉取这个版本的镜像 → 在安装目录旁边建备份仓库 → 启动，核对运行的镜像和监听地址 → 新建运维账号 `ops`，打印一次性密码，第一次登录必须改。
 - 端口、版本、数据库用户名等都以生成的 `.env` 和 Compose 文件里的默认值为准，终端里导出的同名变量（例如 `HTTP_PORT`、`APP_VERSION`、`POSTGRES_USER`）不起作用。
 - 默认装在当前目录的 `lab-management-platform/`，只有这台电脑能打开 <http://localhost:8090>。参数加在 `bash -s --` 后面：
@@ -27,7 +27,8 @@ curl -fsSL https://raw.githubusercontent.com/cacdcaecawae/lab-management-platfor
   `--host` 让别的电脑用这个 IP 或域名访问，`--port` 改端口，`--dir` 改安装目录。已经 clone 了仓库的，在仓库里运行 `bash scripts/install.sh`，就装在这份仓库里；国内打不开 `raw.githubusercontent.com` 时也这样装。
 - 装好后是 HTTP，只在内网或 VPN 里用；放到公网前，先按下文"正式域名 HTTPS"配好证书。
 - 备份和网站在同一块硬盘上：换到第二块硬盘或 NAS 见下文"备份与恢复"。安装时已把每天备份和更新助手写进当前用户的 crontab（`crontab -l` 查看）。
-- 更新：在"系统管理 → 版本"点"立即更新"，或者 `cd lab-management-platform && bash scripts/update.sh <新版本号>`，见下文"服务器部署"。国内拉不动 ghcr.io 时，安装前先 `export IMAGE_PREFIX=<镜像仓库地址>`，以后更新也会用它；postgres、restic 来自 Docker Hub，拉不到时给 Docker 配置镜像加速。
+- 更新可在「系统管理 → 版本」点「立即更新」，或进入安装目录运行 `bash scripts/update.sh <新版本号>`。第一次升级到自带预览的版本，先看[服务器部署](#服务器部署单机)。使用自己的镜像仓库时，请同步后端、文档预览、前端的发布标签，安装前执行 `export IMAGE_PREFIX=<镜像仓库前缀>`，脚本会写入 `.env` 供更新使用。PostgreSQL 和 restic 从 Docker Hub 拉取。
+- 若提示安装器与最新正式版本不匹配，请按提示进入已下载的正式版目录，运行 `bash scripts/install.sh` 并沿用原端口和主机名。
 - Docker 上已经有 Compose 项目 `infra` 的数据卷或容器（同名的数据卷带不带标签都算，也可能属于别的应用，脚本不会动它们）、查不出有没有、目录已经装过、备份目录已存在、这台电脑的 Docker 上另一个安装正在进行（不论在哪个目录）时，脚本直接停下，不覆盖任何东西。安装被强行中断后，如果提示有另一个安装正在进行，确认没有在运行，再 `docker network rm lab-platform-install`。
 
 ## 本机试用（和服务器上同一套）
@@ -94,22 +95,36 @@ cd frontend && npm test && npm run build
 ```bash
 git clone https://github.com/cacdcaecawae/lab-management-platform.git /srv/lab-management-platform
 cd /srv/lab-management-platform
-git checkout v0.1.0                     # 要安装的版本
+read -r -p "要安装的正式版本（含 v） " version
+git checkout "refs/tags/$version"
 cp infra/server.env.example .env        # 逐项填写；APP_VERSION 写上一行的版本
-docker compose -f infra/docker-compose.prod.yml --env-file .env up -d          # 拉取该版本的镜像并启动
+docker compose -f infra/docker-compose.prod.yml --env-file .env pull
+docker compose -f infra/docker-compose.prod.yml --env-file .env up -d --no-build
 docker compose -f infra/docker-compose.prod.yml --env-file .env exec backend python manage.py createsuperuser
 ```
+
+**首次升级到自带预览的版本前**，请确认目标版本已在 GitHub Releases 发布。旧更新脚本只会预拉取前端和后端，请在停站前进入安装目录，先下载同版本的预览镜像。若拉取失败，先检查仓库和磁盘，保持原站运行。
+
+```bash
+read -r -p "目标正式版本（含 v） " target
+prefix=$(sed -n 's/^IMAGE_PREFIX=//p' .env | tail -n 1)
+docker pull "${prefix:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:preview-$target"
+```
+
+仅当原站手动追加过 `infra/docker-compose.ai.yml` 时，先在维护窗口从 `COMPOSE_FILE` 移除这一项，保留原项目名、生产文件、HTTPS、NAS 等其余配置和原版本。在旧版目录运行 `docker compose --env-file .env up -d --no-deps --no-build --force-recreate backend`，再运行 `docker compose --env-file .env restart web`，确认能登录。此举会短暂停站，让更新脚本从后端容器读到新的文件列表。升级完成前文档预览暂时关闭。
 
 更新：运维账号在"系统管理 → 版本"看到新版本后，点"立即更新"，页面会显示进度，完成后自动刷新。也可以在服务器上运行：
 
 ```bash
-cd /srv/lab-management-platform && bash scripts/update.sh v0.2.0   # 不写版本号就更新到最新版本
+cd /srv/lab-management-platform &&
+  read -r -p "目标正式版本（含 v） " target &&
+  bash scripts/update.sh "${target:?请指定已发布的版本}"
 ```
 
 - "立即更新"由服务器上的更新助手 `scripts/update-agent.sh` 执行：当前用户的 crontab 每分钟启动它一次，它每 2 秒看一次网页上有没有更新请求，有就运行上面的 `update.sh`，用正在运行的网站的同一套 Compose 文件和项目名。容器不拿 Docker 的控制权。一键安装已经装好了它；v0.1.3 及更早装的站点，先用命令更新到带它的版本，再在安装目录运行一次 `bash scripts/update-agent.sh --install`（同时补上每天备份）。日志在安装目录的 `run/update/update.log`。助手没在运行时，页面显示命令。
 
 - 通过 SSH 运行时请在 `tmux` 或 `screen` 里运行：新版本开始启动后断线，脚本会被中断，网站可能停着。启动之前断线，脚本会恢复原版本。
-- 更新前先核对版本是有 Git 祖先关系的较新正式标签并检查 Compose、备份仓库和迁移记录，再拉取镜像、停站备份。不支持用更新命令直接降级。备份命令成功并返回快照编号后，脚本才切换部署文件。新版本启动前遇到错误或按 Ctrl-C，脚本会尝试恢复原版本。更新和回退都要等网站能访问（最多 3 分钟），并核对 backend、web 实际运行的镜像版本。
+- 更新前先核对版本是有 Git 祖先关系的较新正式标签并检查 Compose、备份仓库和迁移记录，再拉取镜像、停站备份。不支持用更新命令直接降级。备份命令成功并返回快照编号后，脚本才切换部署文件。新版本启动前遇到错误或按 Ctrl-C，脚本会尝试恢复原版本。更新和回退都要等网站能访问（最多 3 分钟），并核对 backend、web 和 ai-preview 实际运行的镜像版本。
 - 新版启动后，验收期间可能已有用户写入。验收失败会先停止网站。只有数据库迁移名单与更新前完全相同时，脚本才自动切回旧版。迁移已变或暂时无法核对时，数据库、上传文件以及新版部署保留在现场，日志给出原版本、新版与更新前快照。
 - 手动恢复前，回到原部署目录，使用与上线时相同的 Compose 项目名、配置文件和 `.env`。以下以同时启用 HTTPS 和 NAS 为例；只保留实际使用的覆盖文件。项目名可从现有 db 容器的 `com.docker.compose.project` 标签核对。
 
@@ -145,11 +160,12 @@ cd /srv/lab-management-platform && bash scripts/update.sh v0.2.0   # 不写版�
   git clone --branch v0.1.1 https://github.com/cacdcaecawae/lab-management-platform.git
   cd lab-management-platform
   cp /保存的/.env .env && chmod 600 .env    # 备份盘挂到 .env 里 BACKUP_REPO 的同一路径，或者改这一项
-  docker compose -f infra/docker-compose.prod.yml --env-file .env up -d --wait
+  docker compose -f infra/docker-compose.prod.yml --env-file .env pull
+  docker compose -f infra/docker-compose.prod.yml --env-file .env up -d --no-build --wait
   bash scripts/restore.sh latest
   ```
 
-  恢复完用原来的账号和密码登录，核对几条记录和文件，再按上面加回每日备份的定时任务。
+  恢复完成后，用原账号登录，核对记录、原件和已存预览。在已开放 AI 的站点按[文档预览](#文档预览)另传一份测试文件。转换容器只在临时目录工作，无须单独还原。最后按上面加回每日备份定时任务。
 - 开发手册要求每月在测试机上还原一次，抽查几条记录和文件。没有还原验证过的备份不算可靠。
 - 结果在网页上看：运维账号打开"系统管理 → 存储与备份"，显示最近一次成功的备份（时间、快照编号）、最近一次失败、最近一次恢复演练。超过 26 小时没有成功的备份，或超过 35 天没有通过的演练，标为"逾期"，侧栏"存储与备份"后面出现红色"需处理"。同一页还有附件所在磁盘的用量和各课题组、各模块的文件大小。备份通过一次性 backend 容器写结果；演练只通过本安装目录识别到的后端容器写结果；写不进去只打印一行提示，不改变备份或演练本身的结果，这时页面会显示逾期。刚装好、还没加定时任务时显示"尚无成功备份"。
 - 每天的备份里，数据库导出和文件是先后读取的，网站一直在运行：两步之间被删除的附件，恢复后会缺这一个文件。更新前的那次备份是停了网站做的，没有这个问题。
@@ -162,11 +178,11 @@ cd /srv/lab-management-platform && bash scripts/update.sh v0.2.0   # 不写版�
   ```
 
 
-发版（维护者）：在 `main` 上打标签并推送，例如 `git tag v0.2.0 && git push origin v0.2.0`。GitHub Actions 先在这条提交上跑完整检查，再构建 backend、web 两个镜像推到 `ghcr.io/cacdcaecawae/lab-management-platform/`，并生成发布说明。第一次发版后，到 GitHub 的 Packages 页确认两个镜像是 Public，否则服务器拉取前要先 `docker login ghcr.io`。
+**维护者发版**时，在 `main` 打正式标签 `vX.Y.Z` 并推送。GitHub Actions 先检查同一条提交，通过后依次发布 `backend:preview-vX.Y.Z`、`backend:vX.Y.Z` 和 `web:vX.Y.Z`，再生成发布说明。镜像前缀是 `ghcr.io/cacdcaecawae/lab-management-platform`。首次发布后确认 backend 和 web 两个包均可公开拉取，预览镜像使用 backend 包的独立标签。
 
 其他：
 
-- 不设 `APP_VERSION` 时镜像名是 `local`，`up -d --build` 从当前代码构建，本机试用（`scripts/trial.ps1`）就是这样。
+- 不设 `APP_VERSION` 时，`up -d --build` 从源码构建。后端和前端用 `local`，预览用 `preview-local`。本机试用的 `scripts/trial.ps1 up` 会一同构建、启动。
 - 数据：数据库在卷 `pgdata`，上传文件在卷 `labdata`，`scripts/backup.sh` 备份这两个。
 - 默认只启用 HTTP。没有 HTTPS 时必须设 `DJANGO_SECURE_COOKIES=0` 才能登录，且只能在校内网 / VPN 内使用；不要把这套默认配置直接开放到公网。正式 HTTPS 见下文。
 - 上传上限 2GB（`MAX_UPLOAD_SIZE` 与 Nginx `client_max_body_size` 需同时调整）。
@@ -328,7 +344,7 @@ CRON_TZ=Asia/Shanghai
 
 网页试用默认关闭。先在测试站配置获准的独立 Responses 网关和测试组。保持站点原有 HTTPS、存储与备份配置。用范围受限、设有预算的服务凭证，确认数据和联网搜索的使用条件。不要把模型密钥放入前端或提交到仓库。
 
-网关地址、密钥、联网搜索和课题组范围在[「AI 服务」](docs/ai-service.md)设置。旧站测试时需重新保存连接。环境变量只负责菜单样式、保留时间、并发与文档预览。
+网关地址、密钥、联网搜索和课题组范围在[「AI 服务」](docs/ai-service.md)设置。旧站测试时需重新保存连接。环境变量只负责菜单样式、保留时间与并发。
 
 | 后端环境变量 | 作用 |
 |---|---|
@@ -337,7 +353,12 @@ CRON_TZ=Asia/Shanghai
 
 成员获得预算即可从网页发问，不用先领设备密钥。费用在「AI 管理 → 总览」查看。正式费用以服务商账单为准。管理员和导师都看不到其他人的对话或文件。发送只包含当前问题、所选附件和最近至多 8 轮完整问答。过长的上文会省略。模型连接失败时先查看最近对话，避免重复消费。
 
-**文档预览**可以单独启用。默认支持 UTF-8 文本、Markdown、CSV、PNG 和 JPEG。需要 Word 和 PDF 时，在现有 Compose 文件列表末尾追加 `-f infra/docker-compose.ai.yml`，保留原来的项目名和所有覆盖文件。首次或升级预览程序时先 `build ai-preview`，再 `up -d ai-preview backend`，随后 `restart web` 让 Nginx 重新解析后端地址。检查站点和登录页，确认通过网站请求 `/api/auth/csrf/` 返回 204，再用测试文档验证预览。预览镜像从仓库构建。独立容器只连接内部网络，未发布端口，使用只读根文件系统和临时目录。开发环境也可由后端 `PHASE_AI_PREVIEW_URL` 指向受保护的转换服务。
+### 文档预览
+
+生产 Compose 和本机试用自带 DOC、DOCX 和 PDF 转换。普通文本、Markdown、CSV、PNG 和 JPEG 由后端处理。预览容器只连接后端所在的专用内网，根文件系统只读，无公开端口、共享卷和模型密钥。开发环境单独运行 Django 时，可通过 `PHASE_AI_PREVIEW_URL` 指向受保护的隔离服务，未设置时网页只提供文本和图片。
+
+- 正常安装、更新和恢复使用整套服务。手动只启动部分服务时，在同一项目和相同 Compose 配置下执行 `docker compose --env-file .env up -d --no-build db ai-preview backend web`。已有站点重建后端后执行 `docker compose --env-file .env restart web`，让 Nginx 重新解析后端地址。
+- 用 `docker compose --env-file .env ps ai-preview` 核对运行状态和镜像版本。在 Phase AI 上传一份含文字的双页 Word 或 PDF，检查首页和翻页，验证后删除附件。预览不可用时先移除失败附件，仍可发送文字。
 
 一次最多 3 份，每份至多 8 MiB。静态 PNG、JPEG 至多 1600 万像素。DOC、DOCX、PDF 最多展示前 12 页。正文从整份文档提取，每份最多送出 48000 字，单次合计最多 80000 字。预览不调用模型。字体差异可能改变分页，内嵌图表不做图像识别，纯扫描件可改传图片。
 
@@ -391,7 +412,7 @@ docker compose --env-file .env exec -T backend python manage.py purge_login_even
 15 3 * * * cd /srv/lab-management-platform && COMPOSE_PROJECT_NAME=实际项目名 COMPOSE_FILE=infra/docker-compose.prod.yml docker compose --env-file .env exec -T backend python manage.py purge_login_events >> /var/log/lab-login-events-purge.log 2>&1
 ```
 
-确认一次计划任务成功且失败告警可见后，在同一个环境文件设 `LOGIN_AUDIT_ENABLED=1`，再用同一套已验证的 Compose 配置执行 `docker compose --env-file .env up -d backend`，使新环境变量生效。清理任务未运行或失败时，接口仍隐藏过期记录，但数据库仍可能保有过期行；关闭采集并不删除旧记录，需继续清理。备份、代理访问日志和数据库日志由部署单独管理。本改动不启用生产采集或任务。
+确认一次计划任务成功且失败告警可见后，在同一个环境文件设 `LOGIN_AUDIT_ENABLED=1`，再用同一套已验证的 Compose 配置执行 `docker compose --env-file .env up -d ai-preview backend`，随后 `docker compose --env-file .env restart web`。清理任务未运行或失败时，接口仍隐藏过期记录，但数据库仍可能保有过期行；关闭采集并不删除旧记录，需继续清理。备份、代理访问日志和数据库日志由部署单独管理。本改动不启用生产采集或任务。
 
 ### 耗材批次的升级顺序
 

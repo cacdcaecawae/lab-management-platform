@@ -47,7 +47,7 @@ main() {
 
   echo "== 拉取 $target 的镜像（失败时什么都没改）"
   progress running 1
-  APP_VERSION=$target dc pull backend web
+  APP_VERSION=$target dc pull backend web ai-preview
   previous=$(git symbolic-ref -q --short HEAD || git rev-parse HEAD)
   migrations=$(applied_migrations) || die "停站前无法核对数据库迁移"
   log=$(mktemp)
@@ -101,13 +101,9 @@ applied_migrations() {
 }
 
 start_version() {
-  local service image
   # web kept running while backend restarted: Nginx resolved backend's address at its start.
   dc up -d && dc restart web && healthy || return 1
-  for service in backend web; do
-    image=$(dc ps --format '{{.Image}}' "$service") || return 1
-    [[ "$image" != *$'\n'* && "$image" == *"/$service:$APP_VERSION" ]] || return 1
-  done
+  check_release_images "$APP_VERSION"
 }
 
 resume_before_start() {

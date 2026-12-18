@@ -106,11 +106,13 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 - 上传文件：`DATA_ROOT`（生产环境挂载数据盘）。
 - 配置：环境变量（`.env`，不入库）。
 - 备份：`scripts/backup.sh` 把 `pg_dump` 的导出和上传文件写进同一个 restic 快照（restic 跑在 Compose 的 `restic` 服务里，profile `ops`），每天一份留 30 天、每月一份留 12 个月；`scripts/restore.sh` 恢复。
-- 发版与更新：推送 `vX.Y.Z` 标签后，GitHub Actions 检查通过再把 backend、web 镜像推到 ghcr.io；服务器 `.env` 的 `APP_VERSION` 选用镜像，`scripts/update.sh` 拉取、备份、切换、检查，失败后仅在迁移记录未变时自动退回；有变化或无法核对时停站保留数据。"系统管理 → 版本"只提示，不在网页里更新。方案见[发版、更新与备份](../.agents/notes/implemented/process/2026-11-18-release-update-backup.md)。
+- 推送 `vX.Y.Z` 标签后，GitHub Actions 检查同一提交并发布独立的文档预览、后端与前端镜像。预览使用 `backend:preview-vX.Y.Z`。运维从「系统管理 → 版本」请求更新，由宿主机上的助手运行 `scripts/update.sh`。脚本先拉取镜像，停站备份后切换 `.env` 的 `APP_VERSION`，检查站点和三项服务的运行版本。失败后仅在迁移记录未变时自动退回，有变化或无法核对时停站保留数据。见[发版与备份](../.agents/notes/implemented/process/2026-11-18-release-update-backup.md)及[网页更新](../.agents/notes/implemented/process/2026-11-21-one-click-update.md)。
 
 ## [网页对话](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)
 
-浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。Word / PDF 预览交给可选的隔离容器，它没有模型凭证、共享文件卷或外网。
+浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。
+
+生产 Compose 为 Word 和 PDF [内置文档转换](../.agents/notes/implemented/process/2026-12-18-preview-image.md)。`ai-preview` 和后端通过独立内部网络通信。转换容器无模型凭证、共享文件卷、外网或公开端口。后端一次只提交一份转换任务，保存原件、提取文字和预览，其他请求无需等待转换服务。
 
 ## 前端
 

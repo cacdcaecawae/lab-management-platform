@@ -51,7 +51,7 @@ if args[:2] == ['volume', 'ls']:
     if volumes.exists():
         print(volumes.read_text(), end='')
 if args[0] == 'compose' and 'config' in args and '--images' in args:
-    print('postgres:17-alpine\nghcr.io/x/backend:v\nghcr.io/x/web:v\nrestic/restic:0.19.1')
+    print('postgres:17-alpine\nghcr.io/x/backend:v\nghcr.io/x/backend:preview-v\nghcr.io/x/web:v\nrestic/restic:0.19.1')
 elif args[-1:] == ['config']:
     print('name: infra\nservices:\n  backend:\n    volumes:\n      - source: labdata\n'
           'volumes:\n  labdata:\n    name: infra_labdata\n  pgdata:\n    name: infra_pgdata\n  static:\n    name: infra_static')
@@ -95,7 +95,10 @@ if 'up' in args:
 if 'ps' in args and '--format' in args:
     service = args[-1]
     version = 'v0.0.1' if mode == 'old-image' and service == 'web' else env_file('APP_VERSION')
-    print(f'ghcr.io/x/{service}:{version}')
+    if service == 'ai-preview':
+        print('ghcr.io/x/backend:preview-' + ('v0.0.1' if mode == 'old-preview' else version))
+    else:
+        print(f'ghcr.io/x/{service}:{version}')
 if 'port' in args:
     bind = env_file('HTTP_PORT')
     p = bind.rsplit(':', 1)[-1]
@@ -219,8 +222,18 @@ class Install(unittest.TestCase):
             'COMPOSE_FILE': 'infra/docker-compose.prod.yml', 'ENV_FILE': '.env'})
         self.assertEqual(self.settings()['HTTP_PORT'], '127.0.0.1:8090')
 
+    def test_main_installer_rejects_missing_tag_script_before_start(self):
+        script = self.root / 'fixture/scripts/server-env.sh'
+        script.write_text(script.read_text().replace('check_release_images()', 'missing()'))
+        r = self.install()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('安装器与已发布的', r.stderr)
+        self.assertFalse((self.dir / '.env').exists())
+        self.assertFalse((self.root / 'volumes').exists())
+        self.assertFalse(any('"pull"' in call or '"up"' in call for call in self.calls()))
+
     def test_success_needs_the_release_images_and_the_expected_address(self):
-        for mode in ('old-image', 'exposed'):
+        for mode in ('old-image', 'old-preview', 'exposed'):
             with self.subTest(mode=mode):
                 for leftover in (self.dir, self.root / 'site' / 'lab-backup'):
                     shutil.rmtree(leftover, ignore_errors=True)
@@ -228,7 +241,7 @@ class Install(unittest.TestCase):
                     (self.root / leftover).unlink(missing_ok=True)
                 r = self.install(mode=mode)
                 self.assertNotEqual(r.returncode, 0)
-                self.assertIn('不是' if mode == 'old-image' else '地址不对', r.stderr)
+                self.assertIn('地址不对' if mode == 'exposed' else '镜像版本不匹配', r.stderr)
                 self.assertNotIn('安装完成', r.stdout)
                 self.assertFalse((self.root / 'shell_input').exists())  # no ops account on a wrong site
 
