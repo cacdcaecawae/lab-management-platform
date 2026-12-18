@@ -137,7 +137,7 @@ export function useChat(scroll: (force?: boolean) => void) {
       failed.value = []
       scroll(true)
     } catch (e) {
-      if (chat && e instanceof ApiError && e.status === 404) forget(chat)
+      if (chat && e instanceof ApiError && e.status === 404 && e.body.code !== 'module_disabled') forget(chat)
       showError(e)
     } finally {
       await checking
@@ -309,9 +309,9 @@ export function useChat(scroll: (force?: boolean) => void) {
       runningId.value = undefined
       stopping.value = false
       controller = undefined
-      if (active) await refresh(false)
+      if (active && showing.value) await refresh(false)
       generating.value = false
-      if (active && stale && current.value) await open(current.value)
+      if (active && showing.value && stale && current.value) await open(current.value)
       await nextTick()
       scroll()
     }

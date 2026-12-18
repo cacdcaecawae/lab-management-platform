@@ -101,8 +101,39 @@ it('keeps the draft and files across records and asks before closing even an ina
   }
 })
 
+it.each(['others', 'all'])('keeps a temporarily hidden chat and guards closing %s including that tab', async command => {
+  const { wrapper, go, auth } = await setup()
+  const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
+  const close = async () => {
+    wrapper.getComponent({ name: 'ElDropdown' }).vm.$emit('command', command)
+    await flushPromises()
+  }
+  try {
+    await wrapper.get('textarea').setValue('草稿')
+    await go('/codex')
+    auth.user!.modules = ['workbench', 'codex']
+    await flushPromises()
+    expect(wrapper.find('[aria-label="关闭 Phase AI"]').exists()).toBe(false)
+    await close()
+    expect(confirm).toHaveBeenCalledOnce()
+    auth.user!.modules.push('ai')
+    await go('/ai')
+    expect(wrapper.get('textarea').element.value).toBe('草稿')
+    await go('/codex')
+    auth.user!.modules = ['workbench', 'codex']
+    await flushPromises()
+    await close()
+    expect(confirm).toHaveBeenCalledTimes(2)
+    auth.user!.modules.push('ai')
+    await go('/ai')
+    expect(wrapper.get('textarea').element.value).toBe('')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('continues one stream offscreen, then revalidates the same chat and forgets an expired transcript', async () => {
-  const { wrapper, go, catalog, open } = await setup()
+  const { wrapper, go, catalog, open, auth } = await setup()
   let finish!: () => void
   const send = vi.spyOn(assistant, 'send').mockImplementation((_body, signal, receive) => new Promise(resolve => {
     receive({ conversation, turn: { ...turn, answer: '', state: 'running' } })
@@ -121,13 +152,22 @@ it('continues one stream offscreen, then revalidates the same chat and forgets a
     expect(open).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('正在生成')
     await go('/reports/3')
+    auth.user!.modules = ['workbench', 'reports']
+    await flushPromises()
+    vi.mocked(api.get).mockClear()
     finish()
     await flushPromises()
     expect(catalog).toHaveBeenCalledOnce()
+    expect(api.get).not.toHaveBeenCalled()
+    auth.user!.modules.push('ai')
     await go('/ai')
     expect(open).toHaveBeenCalledWith(17)
     expect(wrapper.text()).toContain(turn.answer)
     expect(send).toHaveBeenCalledOnce()
+    await go('/codex')
+    open.mockRejectedValueOnce(new ApiError(404, { code: 'module_disabled', message: '功能已停用' }))
+    await go('/ai')
+    expect(wrapper.text()).toContain(turn.answer)
     await go('/codex')
     open.mockRejectedValueOnce(new ApiError(404, { code: 'not_found', message: '已过期' }))
     await go('/ai')
