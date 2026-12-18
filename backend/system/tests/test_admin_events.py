@@ -191,3 +191,15 @@ def test_module_write_and_event_commit_together(api, ops, monkeypatch):
         api(ops).put("/api/system/modules/", {"revision": 0, "enabled": ["ai"]}, format="json")
     settings.refresh_from_db()
     assert settings.enabled is None and not AdminEvent.objects.exists()
+
+
+def test_switching_to_one_budget_keeps_local_access_in_the_log():
+    from dataclasses import replace
+
+    from core.ai_service import LOCAL, Service
+    from system.ai import site_policy
+
+    legacy = Service(url=LOCAL, models=["p/m"], web_groups=["1"], search=False, codex_models=["p/m"],
+                     codex_groups=["1"], handoff_groups=[], pool="", web_key="w", admin_key="a")
+    before, after = site_policy(legacy), site_policy(replace(legacy, unified=True))
+    assert {k for k in before.keys() | after.keys() if before.get(k) != after.get(k)} == {"统一额度"}
