@@ -1,6 +1,4 @@
-# Pushing a tag vX.Y.Z releases that commit: the full check runs on it first, then the backend and web images are
-# built from the same commit and pushed to ghcr.io/<owner>/<repo>/{backend,web}:vX.Y.Z, and a GitHub release with
-# generated notes is created (系统管理 → 版本 compares against it; scripts/update.sh installs it).
+# Publish all three images from the checked tag before announcing it to 系统管理 → 版本.
 name: Release
 
 on:
@@ -29,6 +27,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A separate image in the existing public package, with its own build context.
+      - uses: docker/build-push-action@v7
+        with:
+          context: infra/ai-preview
+          push: true
+          tags: ${{ env.IMAGE }}/backend:preview-${{ github.ref_name }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - uses: docker/build-push-action@v7
         with:
           context: .

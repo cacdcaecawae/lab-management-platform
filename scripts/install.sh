@@ -77,7 +77,7 @@ main() {
   git diff --quiet HEAD || die "$dir 里有未提交的改动（git status 查看），处理后再安装"
 
   # The newest published release, not the newest tag: the tag exists before its images are built, and stays if
-  # the release workflow fails. The release is created only after both images are pushed.
+  # the release workflow fails. The release is created only after all images are pushed.
   local version
   version=$(curl -fsSL "${LAB_RELEASE_API:-https://api.github.com/repos/cacdcaecawae/lab-management-platform/releases/latest}" |
     sed -nE 's/.*"tag_name":[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' | head -n 1) || true
@@ -128,6 +128,9 @@ main() {
   export ENV_FILE=.env COMPOSE_FILE=infra/docker-compose.prod.yml
   # shellcheck source=server-env.sh
   LAB_INSTALL=yes source scripts/server-env.sh
+  # A curl installer from main may run against an older, already published tag.
+  declare -F check_release_images >/dev/null ||
+    die "安装器与已发布的 $version 不匹配。请在 $(sq "$dir") 运行 bash scripts/install.sh 并沿用原安装参数"
   # Nothing of Compose project "infra" may exist yet: any volume this stack would use, by its real name (Compose
   # reuses one created by hand or moved back without labels), and any volume or container labelled with the
   # project ("infra" is a common directory name: another application's containers would be replaced).
@@ -147,7 +150,7 @@ main() {
 
   echo "== 下载 $version 的镜像"
   dc --profile ops pull ||
-    die "拉不到 $version 的镜像。平台的两个镜像：确认 GitHub 的 Packages 页里是 Public，国内可以先 export IMAGE_PREFIX=<镜像仓库地址> 再安装；postgres、restic 来自 Docker Hub，拉不到时给 Docker 配置镜像加速"
+    die "拉不到 $version 的镜像。请确认平台的后端、预览和前端镜像可公开访问。自有仓库请设置 IMAGE_PREFIX。postgres 和 restic 需要能访问 Docker Hub"
 
   echo "== 初始化备份仓库 $backup"
   mkdir "$backup"
@@ -163,11 +166,8 @@ main() {
   started=1
   dc up -d --no-build # the pulled release images, never a build from this checkout
   healthy || die "网站没有正常启动"
-  local service image allowed actual
-  for service in backend web; do
-    image=$(dc ps --format '{{.Image}}' "$service") || image=''
-    [[ $image != *$'\n'* && $image == *"/$service:$version" ]] || die "$service 运行的不是 $version 的镜像：${image:-没有运行}"
-  done
+  check_release_images "$version"
+  local allowed actual
   allowed="127.0.0.1:$port"
   [ -z "$host" ] || allowed="0.0.0.0:$port"$'\n'"[::]:$port"
   actual=$(dc port web 80) || actual=''

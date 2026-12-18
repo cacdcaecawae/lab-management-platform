@@ -10,6 +10,20 @@ die() { echo "$*" >&2; exit 1; }
 dc() { docker compose --env-file "$ENV_FILE" "$@"; }
 envget() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1 | tr -d '\r'; }
 
+# A working web endpoint alone cannot prove all services switched to this release.
+check_release_images() {
+  local service image expected
+  for service in backend web ai-preview; do
+    expected="$service:$1"
+    if [[ $service == ai-preview ]]; then expected="backend:preview-$1"; fi
+    image=$(dc ps --format '{{.Image}}' "$service") || image=''
+    if [[ "$image" == *$'\n'* || "$image" != *"/$expected" ]]; then
+      echo "$service 镜像版本不匹配，需要 $expected，实际为 ${image:-未运行}" >&2
+      return 1
+    fi
+  done
+}
+
 # The Compose files and project this checkout's site was started with, from its backend container's labels. A cron
 # line or a fresh shell names no HTTPS or NAS overlay, and fewer files back up the old local volume or restart the site
 # without them. backend, not web: both overlays change backend, so switching one on recreated (and relabelled) it,

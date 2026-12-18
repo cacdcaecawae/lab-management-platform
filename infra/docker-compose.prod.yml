@@ -1,4 +1,4 @@
-# Production stack: PostgreSQL + Django/Gunicorn + Nginx (serves the Vue build). See README "服务器部署".
+# Production stack: PostgreSQL, Django/Gunicorn, Nginx and isolated document conversion. See README "服务器部署".
 # Server: APP_VERSION in .env picks the release images (ghcr.io), `up -d` pulls them; scripts/update.sh changes it.
 # Without APP_VERSION the images are "local" and `up -d --build` builds them from this checkout (scripts/trial.ps1).
 # .env template: infra/server.env.example.
@@ -28,7 +28,7 @@ services:
     logging: *logging
 
   backend:
-    networks: [default, ai_gateway]
+    networks: [default, ai_gateway, rendering]
     image: ${IMAGE_PREFIX:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:${APP_VERSION:-local}
     build:
       context: ..
@@ -55,6 +55,7 @@ services:
       PHASE_AI_MODE: ${PHASE_AI_MODE:-off}
       PHASE_AI_HISTORY_DAYS: ${PHASE_AI_HISTORY_DAYS:-14}
       PHASE_AI_PARALLEL: ${PHASE_AI_PARALLEL:-4}
+      PHASE_AI_PREVIEW_URL: http://ai-preview:8090
       # Mail (SMTP) is set by the ops account in the web UI, 系统管理 → 邮件, and stored in the database.
     volumes:
       - labdata:/data           # uploaded research files — back this up
@@ -66,6 +67,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+  # Only backend can reach the renderer. No credentials, data volumes, host ports or external network.
+  ai-preview:
+    image: ${IMAGE_PREFIX:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:preview-${APP_VERSION:-local}
+    build:
+      context: ./ai-preview
+    networks: [rendering]
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    mem_limit: 900m
+    cpus: 1.0
+    pids_limit: 96
     restart: unless-stopped
     logging: *logging
 
@@ -104,6 +123,8 @@ services:
 
 networks:
   ai_gateway:
+    internal: true
+  rendering:
     internal: true
 
 volumes:

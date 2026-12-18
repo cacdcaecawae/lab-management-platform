@@ -22,6 +22,8 @@ with (root / 'calls').open('a') as f:
     f.write(json.dumps(args) + '\n')
 command = ' '.join(args)
 mode = os.environ.get('MODE', '')
+if 'pull' in args and 'ai-preview' in args and mode == 'missing-preview':
+    sys.exit(1)
 # server-env.sh looking up this checkout's backend. SITE_FILES: its Compose files, project lab; sites separated by ;,
 # each may end in |<project>. SITE_NAS: its /data mount. OTHER_DIRS: other directories using the project name.
 sites = [s if '|' in s else s + '|lab' for s in os.environ.get('SITE_FILES', '').split(';') if s]
@@ -106,7 +108,8 @@ elif 'pg_restore' in command:
         sys.exit(1)
 elif 'ps' in args and '--format' in args:
     for service in args[args.index('--format') + 2:]:
-        print(f"ghcr.io/x/{service}:{(root / service).read_text()}")
+        image = 'backend:preview-' if service == 'ai-preview' else service + ':'
+        print(f"ghcr.io/x/{image}{(root / service).read_text()}")
 elif 'FROM django_migrations' in command:
     if mode == 'unknown-migrations' and (root / 'up_count').exists():
         sys.exit(1)
@@ -122,6 +125,7 @@ elif args[-2:] == ['up', '-d'] or args[-4:] == ['up', '-d', 'backend', 'web']:
         line.split('=', 1)[1] for line in (root / '.env').read_text().splitlines() if line.startswith('APP_VERSION=')][-1]
     (root / 'backend').write_text(version)
     (root / 'web').write_text('v0.9.9' if mode == 'wrong-web' or (mode == 'stale-web' and n == 1) else version)
+    (root / 'ai-preview').write_text('v0.9.9' if mode == 'wrong-preview' or (mode == 'stale-preview' and n == 1) else version)
 elif 'nc' in args or 'curl' in args:
     tls = 'curl' in args
     request = args[-1] if tls else ''
@@ -406,6 +410,25 @@ class ServerScripts(unittest.TestCase):
         r = self.run_script('update.sh', 'v0.2.0')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.root / 'web').read_text(), 'v0.2.0')
+        self.assertEqual((self.root / 'ai-preview').read_text(), 'v0.2.0')
+
+    def test_missing_preview_release_cannot_stop_the_site(self):
+        r = self.run_script('update.sh', 'v0.2.0', mode='missing-preview')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse(any(set(c) & {'stop', 'up', 'backup.sh'} for c in self.calls()))
+
+    def test_stale_preview_fails_update_and_is_checked_on_rollback(self):
+        r = self.run_script('update.sh', 'v0.2.0', mode='stale-preview')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('已退回 v0.1.0', r.stderr)
+        self.assertEqual((self.root / 'ai-preview').read_text(), 'v0.1.0')
+
+    def test_wrong_preview_cannot_confirm_rollback(self):
+        r = self.run_script('update.sh', 'v0.2.0', mode='wrong-preview')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('ai-preview 镜像版本不匹配', r.stderr)
+        self.assertNotIn('已退回', r.stderr)
+        self.assertEqual((self.root / 'up_count').read_text(), '2')
 
     def test_env_write_failure_restores_checkout_and_old_version(self):
         (self.root / 'bin/git').unlink()
