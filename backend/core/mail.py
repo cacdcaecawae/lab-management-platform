@@ -42,8 +42,9 @@ PAGE = f"""<!DOCTYPE html>
 </table>
 </td></tr></table>
 </body></html>"""
+HEADING = f'<div style="padding-bottom:16px;{FONT}font-size:20px;line-height:28px;font-weight:600;color:#1d1d1f;">%s</div>'
 CODE = (
-    '<div style="margin:10px 0 16px;padding:14px 0;background:#f2f3f5;border-radius:10px;text-align:center;'
+    '<div style="margin:16px 0;padding:14px 0;background:#f2f3f5;border-radius:10px;text-align:center;'
     f'{FONT}font-size:30px;line-height:1.2;font-weight:600;letter-spacing:8px;color:#1d1d1f;">%s</div>'
 )
 
@@ -89,16 +90,20 @@ def _logo():
     return (Path(__file__).parent / "mail_logo.png").read_bytes()
 
 
-def html(body, highlight="", url=""):
+def html(body, highlight="", url="", heading=""):
     """The message in the site's dress: the mark above, `body` as written (escaped, its line breaks and its runs of
-    spaces kept), a line of small print below. `highlight`: a code in the body the reader has to type in, set large on
-    a line of its own. `url`: the page to act on, as a button under the text."""
+    spaces kept, a name in 【】 set bold in the site's blue), a line of small print below. `highlight`: a code in the
+    body the reader has to type in, set large on a line of its own. `url`: the page to act on, as a button under the
+    text. `heading`: a title above the text."""
     text = escape(body).replace("  ", " &nbsp;").replace("\n", "<br>")
+    text = re.sub(r"【[^【】<>]{1,60}】", r'<b style="color:#0071e3;">\g<0></b>', text)
     if highlight:
         text = text.replace(escape(highlight), CODE % escape(highlight), 1)
-        text = re.sub(r"(</div>)(?:<br>)+", r"\1", text)  # the block ends its line and keeps its own distance
+        text = re.sub(r"(?:<br>)*(<div[^>]*>[^<]*</div>)(?:<br>)*", r"\1", text)  # the block keeps its own distance
     if url:
         text += BUTTON % escape(url)
+    if heading:
+        text = HEADING % escape(heading) + text
     return PAGE.replace("<!--body-->", text)
 
 
@@ -161,12 +166,12 @@ def hint(exc):
     return ""
 
 
-def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link=""):
+def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link="", heading=""):
     """Send one message; False (nothing sent) while mail is off or there is no recipient. A test mail is sent even
     while mail is off, so the account can be tried before switching it on. SMTP errors are recorded as the last
-    failure (shown in 系统管理) and raised. bcc: the recipients do not see each other's addresses. highlight: see
-    html(). link: the path of the page the reader acts on ("/purchases/reviews"); with SITE_URL set the message ends
-    with its address, and shows it as a button."""
+    failure (shown in 系统管理) and raised. bcc: the recipients do not see each other's addresses. highlight, heading:
+    see html(); the plain text starts with the heading too. link: the path of the page the reader acts on
+    ("/purchases/reviews"); with SITE_URL set the message ends with its address, and shows it as a button."""
     config = _config()
     recipients = list(recipients)
     if not recipients or config is None or not (config.mail_enabled or test):
@@ -182,12 +187,13 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link
     )
     try:
         url = _page_url(link)
+        text = f"{heading}\n\n{body}" if heading else body
         message = django_mail.EmailMultiAlternatives(
             # Django encodes the address itself (a sender on a non-ASCII domain); SITE needs no quoting
-            subject, f"{body}\n\n{url}" if url else body, f"{SITE} <{config.sender}>", [] if bcc else recipients,
+            subject, f"{text}\n\n{url}" if url else text, f"{SITE} <{config.sender}>", [] if bcc else recipients,
             bcc=recipients if bcc else None, connection=connection,
         )
-        message.attach_alternative(html(body, highlight, url), "text/html")
+        message.attach_alternative(html(body, highlight, url, heading), "text/html")
         message.mixed_subtype = "related"  # the mark is part of the HTML, not a file attached to the message
         logo = MIMEImage(_logo(), "png")
         logo.add_header("Content-ID", "<phase-logo>")
@@ -203,11 +209,11 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link
     return bool(sent)
 
 
-def send_quietly(subject, body, recipients, what, *, bcc=False, highlight="", link=""):
+def send_quietly(subject, body, recipients, what, *, bcc=False, highlight="", link="", heading=""):
     """For notifications after a commit: a failure is logged and recorded, never raised, so it cannot undo the
     change that triggered it."""
     try:
-        return send(subject, body, recipients, bcc=bcc, highlight=highlight, link=link)
+        return send(subject, body, recipients, bcc=bcc, highlight=highlight, link=link, heading=heading)
     except Exception:  # SMTP, DNS, timeouts: any of them must not turn a saved change into a 500
         logger.exception("%s邮件发送失败：%s", what, subject)
         return False

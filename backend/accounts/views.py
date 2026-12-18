@@ -147,10 +147,10 @@ class RegisterEmailCodeView(APIView):
             raise Throttled(detail=f"刚给这个邮箱发过验证码，请 {left} 秒后再试")
         mailed = email_codes.fresh()
         body = (
-            f"验证码：{mailed}\n\n"
-            f"{email_codes.TTL // 60} 分钟内有效，用于在 Phase 申请加入{group.name}。\n不是你本人操作的话，不用理会这封邮件。"
+            f"你好，\n\n你正在 Phase 申请加入【{group.name}】，本次验证码：\n\n{mailed}\n\n"
+            f"验证码 {email_codes.TTL // 60} 分钟内有效，请勿告诉他人。\n如果不是你本人操作，请忽略这封邮件。"
         )
-        if not mail.send_quietly("[Phase] 注册验证码", body, [email], "注册验证码", highlight=mailed):
+        if not mail.send_quietly("[Phase] 注册验证码", body, [email], "注册验证码", highlight=mailed, heading="验证你的邮箱"):
             # Nothing arrived: the address may ask again at once, and a code it already has stays good.
             raise MailFailed("验证码邮件没有发出去，请稍后再试，或联系课题组管理员")
         email_codes.keep(email, mailed)

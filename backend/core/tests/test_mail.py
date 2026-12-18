@@ -57,3 +57,15 @@ def test_a_message_without_a_code_is_dressed_the_same_way(mailoutbox):
     page = mailoutbox[0].alternatives[0][0]
     assert "第一行<br><br>第二行" in page and "此邮件由 Phase 自动发送。" in page
     assert mailoutbox[0].message()["From"] == "Phase <lab@xn--fsqu00a.cn>"
+
+
+def test_a_heading_tops_the_message_and_a_name_in_brackets_stands_out(mailoutbox):
+    enable_mail()
+    body = "你正在申请加入【超声<1>】，验证码：\n\n482915\n\n10 分钟内有效"
+    mail.send("[Phase] 注册验证码", body, ["new@example.edu"], highlight="482915", heading="验证你的邮箱")
+    [message] = mailoutbox
+    assert message.body == f"验证你的邮箱\n\n{body}"  # the plain text starts with it too
+    page = message.alternatives[0][0]
+    assert ">验证你的邮箱</div>你正在" in page
+    assert '<b style="color:#0071e3;">【超声&lt;1&gt;】</b>' in page  # still escaped
+    assert "验证码：<div" in page and ">482915</div>10 分钟" in page  # the code's block, not blank lines, keeps the distance
