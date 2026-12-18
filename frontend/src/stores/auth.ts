@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import { authApi } from '@/api/auth'
-import { ApiError } from '@/api/client'
+import { ApiError, authRequired, csrfCookie } from '@/api/client'
 import type { Me } from '@/api/types'
 
 // Detail pages already point to a menu item. A few menu items share one site switch.
@@ -45,6 +45,14 @@ export const useAuthStore = defineStore('auth', () => {
   const searchable = computed(() => !focused.value && startPages.some(name =>
     !['workbench', 'ai', 'codex', 'notifications'].includes(name) && showModule(name)))
 
+  let verifiedToken: string | undefined
+  // Django rotates this cookie on login. A sibling tab may have signed in as someone else.
+  function verifySession(token = csrfCookie()) {
+    if (!user.value || verifiedToken === undefined || token === verifiedToken) return
+    void refreshModules()
+    throw new ApiError(409, { code: 'session_changed', message: '正在核对登录状态，请稍后重试' })
+  }
+
   let refreshing: Promise<boolean> | undefined
   function refreshModules() {
     return refreshing ??= readModules().finally(() => { refreshing = undefined })
@@ -52,18 +60,30 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function readModules() {
     const current = user.value
-    if (!current?.group || !current.modules) return false
+    if (!current?.modules) return false
+    const token = csrfCookie()
+    const stillCurrent = () => user.value === current && token === csrfCookie()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
       const next = await authApi.me(controller.signal)
-      if (user.value !== current || next.id !== current.id || next.group?.id !== current.group.id || !next.modules) return false
+      if (!stillCurrent() || !Number.isSafeInteger(next?.id) || !Array.isArray(next.modules)
+        || (next.group !== null && !Number.isSafeInteger(next.group?.id))) return false
+      if (next.id !== current.id || next.group?.id !== current.group?.id) {
+        user.value = null
+        authRequired.handler?.('session_changed')
+        return false
+      }
+      verifiedToken = token
       if (current.modules.join() !== next.modules.join() || current.ai_mode !== next.ai_mode) {
         Object.assign(current, { modules: next.modules, ai_mode: next.ai_mode, codex_enabled: next.codex_enabled })
       }
       return true
-    } catch {
-      // Keep any work in progress. Permissions are always checked by the server.
+    } catch (e) {
+      // A proxy error or a timeout must not discard a draft.
+      if (e instanceof ApiError && e.status === 403 && e.body.code === 'not_authenticated' && stillCurrent()) {
+        authRequired.handler?.(e.body.code)
+      }
       return false
     } finally {
       clearTimeout(timer)
@@ -72,11 +92,13 @@ export const useAuthStore = defineStore('auth', () => {
 
   // Only the API's signed-out response answers the session question for a guest.
   async function refreshSession() {
+    const token = csrfCookie()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
       const current = await authApi.me(controller.signal)
       if (!current?.id) throw new Error('Invalid session response')
+      verifiedToken = token
       user.value = current
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 403 && e.body.code === 'not_authenticated')) throw e
@@ -100,6 +122,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(username: string, password: string) {
     await authApi.csrf()
     user.value = await authApi.login(username, password)
+    verifiedToken = csrfCookie()
     loaded.value = true
   }
 
@@ -117,6 +140,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
-    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules,
+    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
   }
 })

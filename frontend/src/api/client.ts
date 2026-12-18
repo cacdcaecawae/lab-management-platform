@@ -26,12 +26,22 @@ export interface Page<T> {
 
 export type Query = Record<string, string | number | boolean | undefined | null>
 
-// Set by the router: called when the session expired or the initial password must be changed.
-export const authRequired: { handler?: (code: string) => void; modulesChanged?: () => void } = {}
+// Set by the router for session and permission changes.
+export const authRequired: {
+  handler?: (code: string) => void
+  modulesChanged?: () => void
+  verifySession?: (token?: string) => void
+} = {}
 
-// Exported for XMLHttpRequest uploads (fetch cannot report upload progress).
-export function csrfToken(): string {
+export function csrfCookie(): string {
   return document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)?.[1] ?? ''
+}
+
+// Also used by streaming requests and XMLHttpRequest uploads.
+export function csrfToken(): string {
+  const token = csrfCookie()
+  authRequired.verifySession?.(token)
+  return token
 }
 
 export function withQuery(path: string, query?: Query): string {
@@ -59,6 +69,7 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
 }
 
 export async function checkedFetch(path: string, init: RequestInit, query?: Query) {
+  if (path !== '/api/auth/me/' && (!init.method || init.method === 'GET')) authRequired.verifySession?.()
   const res = await fetch(withQuery(path, query), init)
   if (!res.ok) {
     const data = await res.json().catch(() => null)
