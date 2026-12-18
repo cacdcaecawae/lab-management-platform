@@ -105,7 +105,7 @@ def site_policy(service):
         return "、".join(f"#{pk}" for pk in ids) or "无"
 
     fields = {
-        "开放课题组": groups(service.groups), "手机接续": groups(service.handoff_groups),
+        "开放课题组": groups(service.groups), "远程连接": groups(service.handoff_groups),
         "联网搜索": audit.flag(service.search), "检测模型": service.monitor_model,
         "检测间隔": f"{service.interval} 分钟" if service.interval else "关闭",
     }
@@ -151,7 +151,7 @@ class AIServiceView(OpsAI):
         if service.groups and not service.admin_key:
             raise ValidationError("请填写网关管理密钥")
         if not set(service.handoff_groups) <= set(service.groups):
-            raise ValidationError("手机接续只能选择已开放的课题组")
+            raise ValidationError("远程连接只能选择已开放的课题组")
         if service.admin_key and not service.models:
             # Never wait on Magpie while holding the settings lock.
             catalog = ai_checks.catalog(service, admin=True)

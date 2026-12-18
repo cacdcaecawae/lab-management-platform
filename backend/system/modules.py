@@ -19,7 +19,7 @@ class Selection(serializers.Serializer):
         if len(set(value)) != len(value):
             raise serializers.ValidationError("功能不能重复选择")
         if "handoff" in value and "codex" not in value:
-            raise serializers.ValidationError("手机接续需要同时开放本地 Codex")
+            raise serializers.ValidationError("远程连接需要同时开放本地 Codex")
         return sorted(value)
 
 

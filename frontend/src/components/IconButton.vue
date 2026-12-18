@@ -10,13 +10,17 @@ defineProps<{ icon: Component; label: string }>()
 
 <template>
   <!-- trigger-keys: by default the tooltip takes Enter and Space (preventDefault), and the keyboard cannot press the button -->
-  <el-tooltip :content="label" placement="bottom" :show-after="300" :trigger-keys="[]">
+  <el-tooltip popper-class="lab-icon-hint" :enterable="false" :content="label" placement="bottom" :show-after="300" :trigger-keys="[]">
     <!-- the span takes the hover, so a disabled button still says what it does -->
     <span class="icon-button"><el-button v-bind="$attrs" class="icon-only" :icon="icon" :aria-label="label" text circle /></span>
   </el-tooltip>
 </template>
 
 <style scoped>
+/* A background action can change under the pointer while a confirmation opens. */
+:global(body:has(.el-overlay-message-box) .lab-icon-hint) {
+  visibility: hidden;
+}
 .icon-button {
   display: inline-flex;
 }

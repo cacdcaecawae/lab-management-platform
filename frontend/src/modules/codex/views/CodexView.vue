@@ -12,7 +12,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import { showActionError, showError } from '@/utils/errors'
 import { codex, type Overview } from '../api'
-import PhoneLink from '../PhoneLink.vue'
+import MyDevices from '../MyDevices.vue'
 
 const auth = useAuthStore()
 const overview = ref<Overview>()
@@ -128,7 +128,7 @@ async function changeKey(action: 'issue' | 'revoke') {
 <template>
   <div v-loading="pending" class="local">
     <el-card v-if="heldDraft" shadow="never">
-      <p role="status">手机接续已断开，草稿只保留在本页。</p>
+      <p role="status">设备已断开，草稿只保留在本页。</p>
       <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="heldDraft" :autosize="{ minRows: 2, maxRows: 6 }" />
       <el-button type="primary" text @click="copy(heldDraft)">复制草稿</el-button>
       <el-button type="danger" text @click="discardDraft">清除草稿</el-button>
@@ -194,6 +194,7 @@ async function changeKey(action: 'issue' | 'revoke') {
             <IconButton label="下载 Windows 配置助手" :icon="Download" :loading="downloading" @click="downloadAssistant" />
           </div>
           <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。换密钥时再打开同一个助手。</span>
+          <span v-if="overview.handoff">需要远程操作时，在助手里开启「远程连接」并选择工作目录。</span>
         </div>
         <el-collapse v-if="own.enabled">
           <el-collapse-item name="setup">
@@ -231,7 +232,7 @@ async function changeKey(action: 'issue' | 'revoke') {
           </el-collapse-item>
         </el-collapse>
       </el-card>
-      <PhoneLink v-if="!heldDraft && auth.showModule('handoff') && overview.handoff && own.issued && own.enabled && !own.sync_pending && !own.needs_refresh"
+      <MyDevices :key="auth.user?.id" v-if="!heldDraft && auth.showModule('handoff') && overview.handoff"
         @draft="heldDraft = $event" />
     </template>
   </div>

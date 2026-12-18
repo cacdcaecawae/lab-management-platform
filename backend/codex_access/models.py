@@ -1,6 +1,6 @@
 import uuid
 
-from django.db import models
+from django.db import models, transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from django.utils import timezone
@@ -38,29 +38,40 @@ class CodexGrant(models.Model):
 
 
 class Handoff(models.Model):
-    """One foreground connection. Only the two clients have the key for its packets."""
+    """A personal device. Never store conversation state or actions here."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    grant = models.ForeignKey(CodexGrant, on_delete=models.CASCADE)
-    key_issued_at = models.DateTimeField()
+    member = models.ForeignKey("accounts.User", on_delete=models.CASCADE)
+    group = models.ForeignKey("accounts.ResearchGroup", on_delete=models.CASCADE)
     label = models.CharField(max_length=32)
-    credential = models.CharField(max_length=64, editable=False)
-    expires_at = models.DateTimeField(db_index=True)
+    requested_at = models.DateTimeField(default=timezone.now)
+    challenge = models.CharField(max_length=64, unique=True, editable=False)
+    credential = models.CharField(max_length=64, unique=True, null=True, editable=False)
+    sealed_key = models.TextField(blank=True, editable=False)
     seen_at = models.DateTimeField(null=True)
-    snapshot = models.TextField(blank=True)
-    pending = models.TextField(blank=True)
-    pending_until = models.DateTimeField(null=True)
+    online = models.BooleanField(default=False)
+
+
+class DeviceTicket(models.Model):
+    device = models.ForeignKey(Handoff, on_delete=models.CASCADE)
+    digest = models.CharField(max_length=64, primary_key=True, editable=False)
+    expires_at = models.DateTimeField(db_index=True)
+
+
+@transaction.atomic
+def revoke_devices(devices):
+    # Wait for any ticket issuance before Django collects dependent rows for deletion.
+    ids = list(devices.order_by("pk").select_for_update().values_list("pk", flat=True))
+    Handoff.objects.filter(pk__in=ids).delete()
+    return bool(ids)
 
 
 @receiver(ai_service.service_changed)
 def end_old_connections(sender, previous, service, **kwargs):
-    connections = Handoff.objects.all()
-    if previous.managed and (previous.url, previous.pool) == (service.url, service.pool):
-        connections = connections.exclude(grant__group_id__in=service.handoff_groups)
-    else:
+    revoke_devices(Handoff.objects.exclude(group_id__in=service.handoff_groups))
+    if not previous.managed or (previous.url, previous.pool) != (service.url, service.pool):
         grants = CodexGrant.objects.all()
         grants.update(digest=None, suffix="", changed_at=timezone.now())
         grants.exclude(sealed_key=None).update(sealed_key="")
-    connections.delete()
 
 
 @receiver(post_save, sender="core.ModuleSettings")
@@ -69,7 +80,7 @@ def end_sharing(sender, instance, raw, created, **kwargs):
         return
     selected = modules.defaults() if instance.enabled is None else instance.enabled
     if "handoff" not in selected:
-        Handoff.objects.all().delete()
+        revoke_devices(Handoff.objects.all())
 
 
 @receiver(post_save, sender="accounts.User")
@@ -77,6 +88,9 @@ def invalidate_credentials(sender, instance, created, raw, update_fields, **kwar
     if created or raw or (update_fields and not {"is_active", "group", "group_id", "must_change_password"} & update_fields):
         return
     grants = CodexGrant.objects.filter(member_id=instance.pk)
+    devices = Handoff.objects.filter(member_id=instance.pk)
     if instance.is_active and not instance.must_change_password:
         grants = grants.exclude(group_id=instance.group_id)
+        devices = devices.exclude(group_id=instance.group_id)
     grants.update(digest=None, suffix="", changed_at=timezone.now())
+    revoke_devices(devices)

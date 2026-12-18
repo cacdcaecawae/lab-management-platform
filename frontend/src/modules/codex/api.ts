@@ -34,11 +34,7 @@ export type MyUsage = {
     input: number; output: number; cache_read: number | null; cache_write: number | null; cost: number | null
   }[]
 }
-export type Device = {
-  id: string; label: string; paired: boolean; online: boolean; expires_at: string; snapshot: string; version: string
-}
 const base = '/api/codex/'
-export const handoffs = base + 'handoffs/'
 
 export const codex = {
   usage: (period: UsagePeriod, model: string, page: number, signal: AbortSignal) =>
@@ -51,8 +47,14 @@ export const codex = {
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
   assistant: () => downloadAttachment(base + 'assistant/', 'PhaseCodex.exe'),
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
-  devices: (device: string, since: string, signal: AbortSignal) => api.get<Device[]>(handoffs, { device, since }, signal),
-  pair: (label: string) => api.post<{ id: string; ticket: string; expires_at: string }>(handoffs, { label }),
-  send: (id: string, command: string, signal: AbortSignal) => api.post(handoffs + id + '/', { command }, signal),
-  disconnect: (id: string) => api.delete(handoffs + id + '/'),
+}
+
+export type Device = { id: string; label: string; seen_at: string | null; online: boolean }
+const handoffs = base + 'handoffs/'
+export const devices = {
+  list: (signal: AbortSignal) => api.get<Device[]>(handoffs, {}, signal),
+  authorize: (challenge: string, label: string, owner: number) => api.post<{ id: string }>(handoffs, { challenge, label, owner }),
+  rename: (id: string, label: string) => api.patch<Device>(handoffs + id + '/', { label }),
+  revoke: (id: string) => api.delete(handoffs + id + '/'),
+  connect: (id: string, signal: AbortSignal) => api.post<{ ticket: string; key: string }>(handoffs + id + '/connect/', {}, signal),
 }

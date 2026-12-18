@@ -162,14 +162,14 @@ async function submit(action: 'check' | 'save') {
     </component>
     <el-alert v-if="needKey" type="warning" :closable="false" title="地址已变更，请重新输入或清除已有密钥。" />
     <details :open="!!draft.pool || draft.handoff_groups.length > 0">
-      <summary>账号组、联网搜索与手机接续</summary>
+      <summary>账号组、联网搜索与远程连接</summary>
       <div class="form-grid">
         <el-form-item label="账号组">
           <el-select v-model="draft.pool" filterable allow-create default-first-option clearable value-on-clear="" placeholder="不限制账号组">
             <el-option v-for="p in checks?.admin.pools" :key="p.id" :value="p.id" :label="p.name" />
           </el-select>
         </el-form-item>
-        <el-form-item label="手机接续">
+        <el-form-item label="远程连接">
           <el-select v-model="draft.handoff_groups" multiple filterable :disabled="!groups.length"
             :placeholder="!groups.length ? '先选择课题组' : '暂不开放'">
             <el-option v-for="g in groups" :key="g.id" :value="g.id" :label="g.name" />
