@@ -93,12 +93,22 @@ it('shows recent chats only on the active AI page in the expanded desktop sideba
 it('loads the first page on first expansion and reuses it until the clock requests all chats', async () => {
   sidebarFolded.value = true
   const chats = Array.from({ length: 9 }, (_, id) => ({ ...conversation, id, title: '实验 ' + id }))
-  const { wrapper, history } = await setup(false, chats)
+  const { wrapper, history, open } = await setup(false, chats)
   try {
     expect(history).not.toHaveBeenCalled()
     await wrapper.get('[aria-label="展开侧栏"]').trigger('click')
     await flushPromises()
     expect(wrapper.findAll('.recent button[title]')).toHaveLength(8)
+    const more = wrapper.get('.recent button:last-child')
+    let finish!: () => void
+    open.mockImplementationOnce(() => new Promise(resolve => {
+      finish = () => resolve({ ...chats[0], turns: [turn] })
+    }))
+    await wrapper.get('.recent button[title]').trigger('click')
+    expect(more.attributes('disabled')).toBeDefined()
+    finish()
+    await flushPromises()
+    expect(more.attributes('disabled')).toBeUndefined()
     await wrapper.get('[aria-label="收起侧栏"]').trigger('click')
     expect(wrapper.find('.recent').exists()).toBe(false)
     await wrapper.get('[aria-label="展开侧栏"]').trigger('click')

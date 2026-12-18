@@ -103,7 +103,7 @@ function suggest(text: string) {
       <h3>最近对话</h3>
       <button v-for="chat in chats.slice(0, 8)" :key="chat.id" type="button" :disabled="locked"
               :title="chat.title" :aria-current="current?.id === chat.id" @click="open(chat)">{{ chat.title }}</button>
-      <button v-if="chats.length > 8 || more" type="button" @click="history()">查看更多</button>
+      <button v-if="chats.length > 8 || more" type="button" :disabled="locked" @click="history()">查看更多</button>
     </nav>
   </Teleport>
   <el-result v-if="loadError" icon="warning" title="暂时无法打开 Phase AI">
