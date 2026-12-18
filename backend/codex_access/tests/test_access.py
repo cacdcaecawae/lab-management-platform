@@ -35,6 +35,9 @@ def gateway(group, settings, monkeypatch):
 
     def fake(action="", **fields):
         secret = ""
+        providers = {m.partition("/")[0] for m in ai_service.current().models}
+        if action == "models":
+            return {"accounts": [{"provider": name} for name in providers]}
         assert action != "models-key"
         if action == "add-key":
             assert fields["readOnly"] is True
@@ -55,7 +58,8 @@ def gateway(group, settings, monkeypatch):
                 if action == "accounts-key":
                     fields["accounts"] = [kept(a) for a in fields["accounts"]]
                 row.update(fields)
-        return {"keys": keys, "secret": secret, "accountNames": {"private": "hidden"}, "accountGroups": GROUPS}
+        return {"keys": keys, "secret": secret, "accountNames": {p + "/one": "hidden" for p in providers},
+                "accountGroups": GROUPS}
 
     monkeypatch.setattr(magpie, "request", fake)
     return keys
@@ -283,7 +287,8 @@ def test_pool_must_cover_all_providers_before_issuing_and_on_each_request(
     assert check(api(), key) == 204
     CodexGrant.objects.update(issued_at=timezone.now() - timedelta(minutes=1))
     before = deepcopy(gateway)
-    for invalid in ([], ["test/one"], ["test/one", "second/"], ["second/!two", "test/one"], None):
+    for invalid in ([], ["test/one"], ["test/one", "second/"], ["second/!two", "test/one"],
+                    ["test/one", "second/nested/user"], None):
         monkeypatch.setitem(GROUPS[0], "accounts", invalid)
         assert check(api(), key) == 403
         assert issue(student, True).status_code == 503
@@ -296,6 +301,31 @@ def test_pool_must_cover_all_providers_before_issuing_and_on_each_request(
     gateway[0]["accounts"] = ["@k3v9qa"]
     gateway[0]["models"] = ["extra/model"]
     assert check(api(), key) == 204
+
+
+def test_new_provider_blocks_both_channels_until_covered(api, advisor, student_a, student_b, gateway, monkeypatch):
+    student = api(student_a)
+    set_limit(api(advisor), student_a, 500)
+    key = issue(student).data["key"]
+    original = magpie.request
+    current = [{"provider": "test"}]
+
+    def updated(action="", **fields):
+        if action == "models":
+            return {"accounts": current}
+        return {**original(action, **fields), "accountNames": {"test/one": "hidden", "new/two": "hidden"}}
+
+    monkeypatch.setattr(magpie, "request", updated)
+    assert check(api(), key) == 204  # the second provider is disabled
+    current.append({"provider": "new"})
+    assert check(api(), key) == 403
+    set_limit(api(advisor), student_b, 500)
+    assert issue(api(student_b)).status_code == 503
+    monkeypatch.setattr(magpie, "catalog", lambda _: [])
+    assert student.post("/api/ai/catalog/", {}, format="json").status_code == 503
+    monkeypatch.setitem(GROUPS[0], "accounts", ["test/one", "new/two"])
+    assert check(api(), key) == 204
+    assert student.post("/api/ai/catalog/", {}, format="json").status_code == 200
 
 
 def test_pool_removed_during_rotation_keeps_the_new_key_on_hold(api, advisor, student_a, gateway, monkeypatch):

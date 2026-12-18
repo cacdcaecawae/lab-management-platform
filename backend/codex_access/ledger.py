@@ -39,6 +39,10 @@ def number(data, key):
     return value
 
 
+def model_id(value):
+    return isinstance(value, str) and len(value) <= 128 and ai_gateway.MODEL_ID.fullmatch(value) is not None
+
+
 def tokens(data):
     return sum(number(data, key) for key in ("input", "output", "cache_read", "cache_write"))
 

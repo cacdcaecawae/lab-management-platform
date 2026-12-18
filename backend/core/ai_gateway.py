@@ -151,15 +151,7 @@ def account_group(groups, ref):
     if len(found) != 1 or not isinstance(found[0].get("accounts"), list):
         raise Unavailable()
     # Magpie permits every account of a provider absent from a nonempty group.
-    providers = {a.partition("/")[0].lower() for a in found[0]["accounts"]
-                 if isinstance(a, str) and re.fullmatch(r"[\w.-]+/[^!\s].*", a)}
+    # Remote entries are remote/provider/id. Only the last slash separates the account.
+    providers = {a.rpartition("/")[0].lower() for a in found[0]["accounts"]
+                 if isinstance(a, str) and re.fullmatch(r"[\w.-]+(?:/[\w.-]+)?/[^!/\s][^/\s]*", a)}
     return found[0]["id"], providers
-
-
-def pool(snapshot, service):
-    if not service.pool:
-        return []
-    group, providers = account_group(snapshot.get("accountGroups"), service.pool)
-    if any(m.partition("/")[0].lower() not in providers for m in service.models):
-        raise Unavailable()
-    return ["@" + group]

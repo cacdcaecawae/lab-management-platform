@@ -72,18 +72,18 @@ def points(series, caller, summary):
     return result
 
 
-def distribution(models, data, members, summaries, query):
+def distribution(data, members, summaries, query):
     if not summaries:
         return []
     # A site's model totals include other groups. Intersect the two dimensions at the gateway.
     categories = data["by"].get("modelAt")
     if not isinstance(categories, list):
         return None
-    available = [m for m in models if any(isinstance(c, dict) and c.get("id") == m for c in categories)]
+    available = {c["id"] for c in categories if isinstance(c, dict) and ledger.model_id(c.get("id"))}
     if len(available) > 8:
         return None
     result = []
-    for model in available:
+    for model in sorted(available):
         provider, _, name = model.partition("/")
         rows = totals(query(provider=provider, model=name), members)
         if rows:
@@ -95,7 +95,7 @@ def distribution(models, data, members, summaries, query):
     return result
 
 
-def trends(period, members, models):
+def trends(period, members):
     deadline = monotonic() + 5
 
     def query(**params):
@@ -135,7 +135,7 @@ def trends(period, members, models):
         rows.append({"id": members[caller].member_id, "name": members[caller].member.display_name, **stats,
                      "points": series_for_member[:end] if series_for_member is not None else None})
     try:
-        shares = distribution(models, data, members, summaries, query)
+        shares = distribution(data, members, summaries, query)
     except magpie.Unavailable:
         shares = None
     return {"labels": labels, "members": rows, "models": shares}
@@ -176,7 +176,7 @@ def overview(user, params):
     except magpie.Unavailable:
         pass
     try:
-        result["trend"] = trends(period, members, models) if members else {"members": [], "labels": [], "models": []}
+        result["trend"] = trends(period, members) if members else {"members": [], "labels": [], "models": []}
     except magpie.Unavailable:
         pass
     if result["accounts"] is not None and result["trend"] is not None:

@@ -45,14 +45,18 @@ def request(action="", **body):
     service = ai_service.current()
     try:
         url = service.url + ai_gateway.ADMIN_PATH + ("/" + action if action else "")
-        data = json.dumps(body).encode() if action else None
+        data = json.dumps(body).encode() if body else None
         with ai_gateway.exchange(url, data, "application/json", service.admin_key, service.managed, 4) as response:
             if response.status != 200:
                 raise Unavailable()
             result = json.loads(response.read(4 * 1024**2))
     except (OSError, HTTPException, ValueError, RecursionError, ai_gateway.Unavailable):
         raise Unavailable() from None
-    if not isinstance(result, dict) or not isinstance(result.get("keys"), list):
+    if not isinstance(result, dict):
+        raise Unavailable()
+    if action == "models":
+        return result
+    if not isinstance(result.get("keys"), list):
         raise Unavailable()
     if not all(isinstance(k, dict) and isinstance(k.get("id"), str) and k["id"] for k in result["keys"]):
         raise Unavailable()
@@ -168,10 +172,25 @@ def confirmed_caller(grant, snapshot):
 
 
 def pool(snapshot):
+    ref = ai_service.current().pool
+    if not ref:
+        return []
     try:
-        return ai_gateway.pool(snapshot, ai_service.current())
+        group, providers = ai_gateway.account_group(snapshot.get("accountGroups"), ref)
     except ai_gateway.Unavailable:
         raise Unavailable() from None
+    # accountNames covers current keys and subscriptions, including disabled providers.
+    # A provider may have appeared since the site was configured. Never rely on the saved model list.
+    names = snapshot.get("accountNames")
+    if not providers or not isinstance(names, dict) or not names:
+        raise Unavailable()
+    if any(pin.rpartition("/")[0].lower() not in providers for pin in names):
+        accounts = request("models").get("accounts")
+        if (not isinstance(accounts, list) or not accounts or any(
+                not isinstance(a, dict) or not isinstance(a.get("provider"), str)
+                or a["provider"].lower() not in providers for a in accounts)):
+            raise Unavailable()
+    return ["@" + group]
 
 
 def matches_access(row, accounts):
