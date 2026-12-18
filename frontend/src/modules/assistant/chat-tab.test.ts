@@ -7,7 +7,8 @@ import { api, ApiError } from '@/api/client'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import AppLayout from '@/layouts/AppLayout.vue'
-import { closeAllTabs } from '@/layouts/nav'
+import { closeAllTabs, sidebarFolded } from '@/layouts/nav'
+import { phone } from '@/layouts/phone'
 import { assistant } from './api'
 import ChatView from './views/ChatView.vue'
 
@@ -16,6 +17,8 @@ vi.mock('@/utils/errors', () => ({ showActionError: vi.fn(), showError: vi.fn() 
 
 afterEach(() => {
   closeAllTabs()
+  sidebarFolded.value = false
+  phone.value = false
   vi.restoreAllMocks()
   Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
 })
@@ -27,9 +30,10 @@ const models = [
 const conversation = { id: 17, title: '温度', updated_at: '' }
 const turn = { id: 8, question: '温度', answer: '温度 20', model: models[0]!.id, effort: 'max', files: [], sources: [], state: 'done' as const }
 
-async function setup(unavailable = false) {
+async function setup(unavailable = false, chats: typeof conversation[] = []) {
   HTMLElement.prototype.scrollIntoView = vi.fn()
   vi.spyOn(api, 'get').mockResolvedValue({ configured: true, enabled: true, history_days: 14, documents: true, drafts: [] })
+  const history = vi.spyOn(assistant, 'history').mockResolvedValue({ count: chats.length, results: chats, previous: null, next: null })
   const catalog = vi.spyOn(assistant, 'catalog').mockResolvedValue(models)
   if (unavailable) catalog.mockRejectedValueOnce(new Error('offline'))
   const open = vi.spyOn(assistant, 'open').mockResolvedValue({ ...conversation, turns: [turn] })
@@ -37,6 +41,7 @@ async function setup(unavailable = false) {
   const auth = useAuthStore(pinia)
   auth.user = { id: 1, group: { id: 3 }, ai_mode: 'full', codex_enabled: true } as Me
   const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/login', name: 'login', component: { template: '<p />' } },
     { path: '/', component: AppLayout, children: [
       { path: '', name: 'workbench', component: { template: '<p />' } },
       { path: 'ai', name: 'ai', component: ChatView, meta: { title: 'Phase AI' } },
@@ -46,11 +51,83 @@ async function setup(unavailable = false) {
   ] })
   await router.push('/ai')
   const wrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [pinia, router, ElementPlus],
-    stubs: { SideNav: true, PhoneTabBar: true } } })
+    stubs: { SiteSearch: true, AppMenu: true, ProfileDialog: true, PhoneTabBar: true } } })
   const go = async (path: string) => { await router.push(path); await flushPromises() }
   await flushPromises()
-  return { wrapper, auth, catalog, open, go }
+  return { wrapper, auth, catalog, open, go, history }
 }
+
+it('shows recent chats only on the active AI page in the expanded desktop sidebar, including full mode', async () => {
+  const { wrapper, auth, go, open, history } = await setup(false, [conversation])
+  const recent = '.side-nav nav[aria-label="最近对话"]'
+  try {
+    expect(auth.focused).toBe(false)
+    expect(wrapper.get(recent).text()).toContain(conversation.title)
+    await wrapper.get(recent + ' button').trigger('click')
+    await flushPromises()
+    expect(open).toHaveBeenCalledWith(conversation.id)
+    expect(wrapper.get(recent + ' button').attributes('aria-current')).toBe('true')
+    await go('/reports/3')
+    expect(wrapper.find(recent).exists()).toBe(false)
+    auth.user!.ai_mode = 'ai-reports'
+    await go('/ai')
+    expect(wrapper.get(recent).text()).toContain(conversation.title)
+    phone.value = true
+    await flushPromises()
+    expect(wrapper.find(recent).exists()).toBe(false)
+    expect(wrapper.get('button[aria-label="最近对话"]').isVisible()).toBe(true)
+    phone.value = false
+    await flushPromises()
+    expect(wrapper.get(recent).text()).toContain(conversation.title)
+    expect(history).toHaveBeenCalledOnce()
+    history.mockResolvedValue({ count: 0, results: [], previous: null, next: null })
+    auth.user = { ...auth.user!, id: 2 }
+    await flushPromises()
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(wrapper.find(recent).exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('loads the first page on first expansion and reuses it until the clock requests all chats', async () => {
+  sidebarFolded.value = true
+  const chats = Array.from({ length: 9 }, (_, id) => ({ ...conversation, id, title: '实验 ' + id }))
+  const { wrapper, history } = await setup(false, chats)
+  try {
+    expect(history).not.toHaveBeenCalled()
+    await wrapper.get('[aria-label="展开侧栏"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.recent button[title]')).toHaveLength(8)
+    await wrapper.get('[aria-label="收起侧栏"]').trigger('click')
+    expect(wrapper.find('.recent').exists()).toBe(false)
+    await wrapper.get('[aria-label="展开侧栏"]').trigger('click')
+    await flushPromises()
+    expect(history).toHaveBeenCalledOnce()
+    await wrapper.get('button[aria-label="最近对话"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.history-row')).toHaveLength(9)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
+it('keeps an open phone history drawer when resizing to desktop, without fetching twice', async () => {
+  phone.value = true
+  const { wrapper, history } = await setup(false, [conversation])
+  try {
+    expect(history).not.toHaveBeenCalled()
+    await wrapper.get('button[aria-label="最近对话"]').trigger('click')
+    await flushPromises()
+    phone.value = false
+    await flushPromises()
+    expect(wrapper.get('.history-row').isVisible()).toBe(true)
+    expect(wrapper.get('.recent').text()).toContain(conversation.title)
+    expect(history).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
+})
 
 it('keeps the draft and files across records and asks before closing even an inactive chat tab', async () => {
   const { wrapper, go, auth, catalog } = await setup()
@@ -105,7 +182,7 @@ it.each(['others', 'all'])('keeps a temporarily hidden chat and guards closing %
   const { wrapper, go, auth } = await setup()
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
   const close = async () => {
-    wrapper.getComponent({ name: 'ElDropdown' }).vm.$emit('command', command)
+    wrapper.get('header').getComponent({ name: 'ElDropdown' }).vm.$emit('command', command)
     await flushPromises()
   }
   try {
@@ -151,6 +228,7 @@ it('continues one stream offscreen, then revalidates the same chat and forgets a
     await go('/ai')
     expect(open).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('正在生成')
+    expect(wrapper.get('.recent').text()).toContain(conversation.title)
     await go('/reports/3')
     auth.user!.modules = ['workbench', 'reports']
     await flushPromises()
@@ -172,6 +250,7 @@ it('continues one stream offscreen, then revalidates the same chat and forgets a
     open.mockRejectedValueOnce(new ApiError(404, { code: 'not_found', message: '已过期' }))
     await go('/ai')
     expect(wrapper.text()).not.toContain(turn.answer)
+    expect(wrapper.find('.recent').exists()).toBe(false)
     expect(wrapper.get('textarea').element.value).toBe('')
   } finally {
     wrapper.unmount()
@@ -179,11 +258,10 @@ it('continues one stream offscreen, then revalidates the same chat and forgets a
 })
 
 it('can open history through a failed catalog request and recovers the last available effort on retry', async () => {
-  vi.spyOn(assistant, 'history').mockResolvedValue({ count: 1, results: [conversation], previous: null, next: null })
-  const { wrapper, catalog } = await setup(true)
+  const { wrapper, catalog } = await setup(true, [conversation])
   try {
     expect(wrapper.text()).toContain('未能读取模型')
-    await wrapper.get('[aria-label="最近对话"]').trigger('click')
+    await wrapper.get('button[aria-label="最近对话"]').trigger('click')
     await flushPromises()
     await wrapper.get('.history-row button').trigger('click')
     await flushPromises()
