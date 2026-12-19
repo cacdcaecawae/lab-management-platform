@@ -176,16 +176,19 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link
     recipients = list(recipients)
     if not recipients or config is None or not (config.mail_enabled or test):
         return False
-    connection = django_mail.get_connection(
-        host=config.mail_host,
-        port=config.mail_port,
-        username=config.mail_username,
-        password=config.mail_password,
-        use_ssl=config.mail_security == SiteSettings.Security.SSL,
-        use_tls=config.mail_security == SiteSettings.Security.STARTTLS,
-        timeout=TIMEOUT,
-    )
+    password = config.mail_password
     try:
+        if password is None or (config.mail_enabled and config.mail_username and not password):
+            raise ValueError("无法读取邮件授权码，请核对原站点密钥或重新填写授权码")
+        connection = django_mail.get_connection(
+            host=config.mail_host,
+            port=config.mail_port,
+            username=config.mail_username,
+            password=password,
+            use_ssl=config.mail_security == SiteSettings.Security.SSL,
+            use_tls=config.mail_security == SiteSettings.Security.STARTTLS,
+            timeout=TIMEOUT,
+        )
         url = _page_url(link)
         text = f"{heading}\n\n{body}" if heading else body
         message = django_mail.EmailMultiAlternatives(
@@ -202,7 +205,13 @@ def send(subject, body, recipients, *, test=False, bcc=False, highlight="", link
         sent = message.send()
     except Exception as exc:
         # update(), not save(): a failure is not a settings change and must not show in the settings history
-        SiteSettings.objects.filter(pk=config.pk).update(last_mail_error=describe(exc), last_mail_error_at=timezone.now())
+        reason = describe(exc)
+        echoed = password and (password in reason or password in str(exc))
+        if echoed:
+            reason = "邮件服务器返回了敏感信息，请检查邮件设置"
+        SiteSettings.objects.filter(pk=config.pk).update(last_mail_error=reason, last_mail_error_at=timezone.now())
+        if echoed:
+            raise ValueError(reason) from None
         raise
     if sent and config.last_mail_error:
         SiteSettings.objects.filter(pk=config.pk).update(last_mail_error="", last_mail_error_at=None)

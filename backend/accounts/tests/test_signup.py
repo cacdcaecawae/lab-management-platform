@@ -4,6 +4,7 @@ import re
 import threading
 
 import pytest
+from django.core.cache import cache
 from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import Collector
 from rest_framework.test import APIClient
@@ -20,6 +21,14 @@ pytestmark = pytest.mark.django_db
 SIGNUP = "/api/members/signup/"
 PASSWORD = "Signup-2026-pass!"
 ADDRESS = {"HTTP_X_FORWARDED_FOR": "10.0.0.9"}
+
+
+def test_busy_login_cache_keeps_unexpired_email_codes():
+    for kind in ("signup", "reset"):
+        email_codes.keep("new@example.edu", "123456", kind)
+    cache.set_many({f"throttle_test_{i}": [1] for i in range(320)})
+    for kind in ("signup", "reset"):
+        assert email_codes.matches("new@example.edu", "123456", kind)
 
 
 def open_link(api, manager):

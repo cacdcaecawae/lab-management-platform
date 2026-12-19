@@ -51,17 +51,64 @@ def test_mail_password_is_never_returned(api, ops):
     assert r.status_code == 200 and r.data["password_set"] is True
     assert "mail_password" not in r.data and b"secret-code" not in r.content
     assert b"secret-code" not in api(ops).get("/api/system/mail/").content
+    row = SiteSettings.objects.values().get()
+    assert MAIL["mail_password"] not in str(row)
+    sealed = row["sealed_mail_password"]
+    assert sealed and sealed.encode() not in r.content
 
     # blank keeps the stored code
     assert api(ops).put("/api/system/mail/", {**MAIL, "mail_password": "", "mail_host": "smtp2.example.edu"}, format="json").status_code == 200
     assert SiteSettings.load().mail_password == "secret-code"
+    assert SiteSettings.load().sealed_mail_password == sealed
 
     history = api(ops).get("/api/system/mail/history/")
-    assert b"secret-code" not in history.content
+    assert b"secret-code" not in history.content and sealed.encode() not in history.content
     newest = history.data[0]
     assert newest["user"]["name"] == "运维"
     assert {"field": "mail_host", "old": "smtp.example.edu", "new": "smtp2.example.edu"} in newest["changes"]
     assert history.data[1]["reason"] == "修改了授权码"
+
+
+@pytest.mark.parametrize("failure", ["wrong_key", "corrupt"])
+def test_unreadable_mail_password_stops_before_smtp_and_can_be_replaced(api, ops, settings, monkeypatch, failure):
+    user = api(ops)
+    assert user.put(URLS[0], MAIL, format="json").status_code == 200
+    if failure == "wrong_key":
+        settings.SECRET_KEY += "-different"
+        user = api(ops)  # Changing the site key also invalidates existing login sessions.
+    else:
+        SiteSettings.objects.update(sealed_mail_password="damaged")
+    stored = SiteSettings.load().sealed_mail_password
+    data = user.get(URLS[0]).data
+    assert not data["password_set"]
+    with monkeypatch.context() as patch:
+        patch.setattr("django.core.mail.get_connection", lambda **kw: pytest.fail("must not try SMTP"))
+        result = user.post("/api/system/mail/test/", {"to": "ops@example.edu"}, format="json")
+        assert result.status_code == 502 and "授权码" in result.data["message"]
+        for body in (result.content, user.get(URLS[0]).content):
+            assert stored.encode() not in body and MAIL["mail_password"].encode() not in body
+    assert user.put(URLS[0], {"mail_from": "ops@example.edu"}, format="json").status_code == 200
+    assert SiteSettings.load().sealed_mail_password == stored
+    assert user.put(URLS[0], {**MAIL, "mail_password": "new-code"}, format="json").data["password_set"]
+    assert SiteSettings.load().mail_password == "new-code"
+    assert user.post("/api/system/mail/test/", {"to": "ops@example.edu"}, format="json").status_code == 200
+
+
+def test_mail_errors_cannot_echo_the_authorization_code(api, ops, monkeypatch):
+    user = api(ops)
+    assert user.put(URLS[0], MAIL, format="json").status_code == 200
+    received = []
+
+    def refuse(**kwargs):
+        received.append(kwargs["password"])
+        raise smtplib.SMTPAuthenticationError(535, kwargs["password"].encode())
+
+    monkeypatch.setattr("django.core.mail.get_connection", refuse)
+    result = user.post("/api/system/mail/test/", {"to": "ops@example.edu"}, format="json")
+    assert received == [MAIL["mail_password"]]
+    assert result.status_code == 502 and MAIL["mail_password"].encode() not in result.content
+    error = SiteSettings.load().last_mail_error
+    assert error and MAIL["mail_password"] not in error
 
 
 def test_enabling_mail_needs_a_server_a_sender_and_a_code(api, ops):
@@ -69,6 +116,10 @@ def test_enabling_mail_needs_a_server_a_sender_and_a_code(api, ops):
     assert put({"mail_host": ""}).data["errors"] == {"mail_host": ["启用邮件时必须填写 SMTP 服务器"]}
     assert "mail_from" in put({"mail_username": "lab"}).data["errors"]
     assert "mail_password" in put({"mail_password": ""}).data["errors"]
+    too_long = "x" * 201
+    rejected = put({"mail_password": too_long})
+    assert rejected.status_code == 400 and "200" in str(rejected.data["errors"]["mail_password"])
+    assert too_long.encode() not in rejected.content
     assert put({"mail_username": "lab", "mail_from": "lab@example.edu"}).status_code == 200
     assert SiteSettings.load().mail_enabled
     # a test mail is sent before mail is switched on, so the sender must make sense then too

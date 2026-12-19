@@ -1,6 +1,9 @@
+from cryptography.fernet import InvalidToken
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from simple_history.models import HistoricalRecords
+
+from .credentials import smtp_cipher_v1
 
 
 class SiteSettings(models.Model):
@@ -16,12 +19,11 @@ class SiteSettings(models.Model):
     mail_port = models.PositiveIntegerField("端口", default=465, validators=[MinValueValidator(1), MaxValueValidator(65535)])
     mail_security = models.CharField("加密方式", max_length=10, choices=Security.choices, default=Security.SSL)
     mail_username = models.CharField("账号", max_length=200, blank=True)
-    # Stored as is: school mail gives a client authorization code that can be revoked and reissued.
-    mail_password = models.CharField("授权码", max_length=200, blank=True)
+    sealed_mail_password = models.TextField("授权码", blank=True, editable=False)
     mail_from = models.EmailField("发件人地址", blank=True, help_text="留空时用账号作发件人")
     last_mail_error = models.TextField("最近一次发送失败的原因", blank=True)
     last_mail_error_at = models.DateTimeField("最近一次发送失败的时间", null=True, blank=True)
-    history = HistoricalRecords(excluded_fields=["mail_password", "last_mail_error", "last_mail_error_at"])
+    history = HistoricalRecords(excluded_fields=["sealed_mail_password", "last_mail_error", "last_mail_error_at"])
 
     class Meta:
         verbose_name = verbose_name_plural = "系统设置"
@@ -29,6 +31,19 @@ class SiteSettings(models.Model):
     @classmethod
     def load(cls):
         return cls.objects.get_or_create(pk=1)[0]
+
+    @property
+    def mail_password(self):
+        if not self.sealed_mail_password:
+            return ""
+        try:
+            return smtp_cipher_v1().decrypt(self.sealed_mail_password.encode()).decode()
+        except (InvalidToken, UnicodeDecodeError):
+            return None  # Unreadable. Never send anonymously, but let ops replace it.
+
+    @mail_password.setter
+    def mail_password(self, password):
+        self.sealed_mail_password = smtp_cipher_v1().encrypt(password.encode()).decode() if password else ""
 
     @property
     def sender(self):

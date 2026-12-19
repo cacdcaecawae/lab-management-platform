@@ -104,8 +104,14 @@ DATABASES = {
     }
 }
 
-# Shared by all Gunicorn workers (login throttle counts). The table is created by core/migrations/0001.
-CACHES = {"default": {"BACKEND": "django.core.cache.backends.db.DatabaseCache", "LOCATION": "django_cache"}}
+# Login throttles and unexpired email codes share this table across all Gunicorn workers.
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+        "OPTIONS": {"MAX_ENTRIES": 10_000},
+    }
+}
 
 # Enable only after the independent retention job is installed; see README.
 LOGIN_AUDIT_ENABLED = os.environ.get("LOGIN_AUDIT_ENABLED", "0") == "1"

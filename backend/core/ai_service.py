@@ -1,12 +1,11 @@
 """One immutable gateway snapshot per request, including the credential used by a streaming response."""
-from base64 import urlsafe_b64encode
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import InvalidToken
 from django.dispatch import Signal
-from django.utils.crypto import salted_hmac
 
+from .credentials import site_cipher
 from .models import ModuleSettings
 
 LOCAL = "http://magpie:3425/v1"
@@ -50,8 +49,7 @@ def current():
 
 
 def cipher(url, purpose):
-    key = salted_hmac("phase.ai.v1", f"{purpose}:{url}", algorithm="sha256").digest()
-    return Fernet(urlsafe_b64encode(key))
+    return site_cipher("phase.ai.v1", f"{purpose}:{url}")
 
 
 @dataclass(frozen=True)
