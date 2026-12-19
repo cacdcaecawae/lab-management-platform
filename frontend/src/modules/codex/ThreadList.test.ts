@@ -26,8 +26,20 @@ it('names the computer with a green online tag, puts live conversations first an
   expect(list.get('.online').text()).toBe('在线')
   expect(list.get('.el-tag--success').text()).toBe('在线')
   expect(list.findAll('.section').map(h => h.text())).toEqual(['进行中', '最近'])
-  expect(list.findAll('.entry').map(e => e.text())).toEqual(['跑着运行中', '等我待确认', '刚才刚刚', '上午3 小时前', '前天2 天前', '上月11/9'])
+  expect(list.findAll('.entry').map(e => e.text())).toEqual(['跑着', '等我', '刚才刚刚', '上午3 小时前', '前天2 天前', '上月11/9'])
+  expect(list.findAll('.live').map(s => s.attributes('aria-label'))).toEqual(['运行中', '待确认'])
   expect(list.text()).not.toContain('paper')
+})
+
+it('groups by folder with the chats under it, and folds a folder', async () => {
+  const list = mountList()
+  await list.get('[aria-label="按文件夹分组"]').trigger('click')
+  const folder = list.get('.dir .folder')
+  expect(folder.text()).toBe('paper')
+  expect(list.findAll('.dir .entry.nested')).toHaveLength(6)
+  await folder.trigger('click')
+  expect(folder.attributes('aria-expanded')).toBe('false')
+  expect(list.findAll('.entry')).toHaveLength(0)
 })
 
 it('tells several computers apart by name only when more than one is listed', () => {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowDown, ArrowRight, Close, EditPen, FolderOpened, List, Monitor, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Close, EditPen, Folder, FolderOpened, List, Monitor, Refresh, Search } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
@@ -92,25 +92,26 @@ function toggle(name: string) {
       <div v-if="!showing.length" class="empty">暂无在线电脑</div>
       <div v-else-if="!rows.length && loading" class="empty" role="status">正在读取对话…</div>
       <div v-else-if="!rows.length && enabled" class="empty">{{ query ? '没有符合条件的对话' : '暂无历史对话' }}</div>
-      <template v-for="[name, entries] in groups" :key="name">
+      <div v-for="[name, entries] in groups" :key="name" :class="{ dir: grouped }">
         <button v-if="grouped" type="button" class="folder bar row" :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
-          <el-icon><ArrowRight v-if="collapsed.has(name)" /><ArrowDown v-else /></el-icon>
-          <el-icon><FolderOpened /></el-icon>
-          <span class="grow title">{{ name }}</span><small>{{ entries.length }}</small>
+          <el-icon><Folder v-if="collapsed.has(name)" /><FolderOpened v-else /></el-icon>
+          <span class="grow title">{{ name }}</span>
         </button>
         <h3 v-else class="section">{{ name }}</h3>
         <template v-if="!grouped || !collapsed.has(name)">
-          <button v-for="{ row, pc } in entries" :key="pc.id + '/' + row.id" type="button" class="entry bar row" :disabled="busy"
+          <button v-for="{ row, pc } in entries" :key="pc.id + '/' + row.id" type="button" class="entry bar row"
+            :class="{ nested: grouped }" :disabled="busy"
             :aria-pressed="active?.pc === pc.id && active.thread === row.id" :title="row.title" @click="emit('choose', pc.id, row)">
             <span class="grow">
               <span class="title">{{ row.title }}</span>
               <small v-if="computers.length > 1">{{ pc.label }}</small>
             </span>
-            <span v-if="row.state !== 'idle'" class="live" :class="row.state">{{ row.state === 'attention' ? '待确认' : '运行中' }}</span>
+            <span v-if="row.state !== 'idle'" class="live" :class="row.state" role="img"
+              :aria-label="row.state === 'attention' ? '待确认' : '运行中'" :title="row.state === 'attention' ? '待确认' : '运行中'" />
             <time v-else>{{ when(row.updated) }}</time>
           </button>
         </template>
-      </template>
+      </div>
       <template v-for="pc in showing" :key="'more-' + pc.id">
         <el-button v-if="links.get(pc.id)?.state.more" text class="more" :loading="links.get(pc.id)?.state.loading"
           @click="links.get(pc.id)?.list(query.trim(), true)">
@@ -137,7 +138,7 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .grow small { margin-top: 2px; }
 .row { width: 100%; background: transparent; border: 0; border-radius: 10px; color: var(--lab-text);
   font: inherit; font-size: 14px; text-align: left; padding: 8px 10px; cursor: pointer; min-height: 38px; }
-.row:hover:not(:disabled) { background: var(--lab-bg-hover); }
+.row:hover:not(:disabled) { background: var(--lab-bg); }
 .row:disabled { cursor: default; }
 .new { font-weight: 500; }
 .new .el-icon { font-size: 16px; }
@@ -145,13 +146,26 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: var(--lab-bg-hover); padding: 2px 10px; }
 .search :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px var(--el-color-primary); background: var(--lab-bg-card); }
 .scroll { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.scroll .row + .row { margin-top: 2px; }
 .section { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--lab-text-3); }
-.entry[aria-pressed=true] { background: var(--lab-selected-bg); }
-.entry[aria-pressed=true] .title { color: var(--lab-selected-fg); font-weight: 600; }
-.live { flex: none; font-size: 12px; color: var(--el-color-success); }
-.live.attention { color: var(--el-color-warning); }
-.live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%;
-  background: currentColor; vertical-align: middle; }
+/* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
+.dir { position: relative; }
+.dir + .dir { margin-top: 6px; }
+.folder { font-weight: 600; }
+.folder.row:hover { background: none; }
+.folder .el-icon { font-size: 18px; color: var(--lab-text-2); }
+.folder[aria-expanded=true]::after { content: ''; position: absolute; left: 19px; top: 40px; bottom: 4px; width: 1px;
+  background: var(--lab-border); }
+.nested { margin-left: 26px; width: calc(100% - 26px); }
+/* Selected in grey, not blue (claude-multi, ChatGPT). */
+.entry[aria-pressed=true], .entry[aria-pressed=true]:hover { background: var(--lab-bg-hover); }
+.entry[aria-pressed=true] .title { font-weight: 600; }
+/* Running: an orange ring that turns; waiting on you: an orange dot. */
+.live { flex: none; width: 12px; height: 12px; margin-right: 2px; border-radius: 50%; border: 2px solid var(--el-color-warning);
+  border-right-color: transparent; animation: spin .8s linear infinite; box-sizing: border-box; }
+.live.attention { width: 8px; height: 8px; border: 0; background: var(--el-color-warning); animation: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .live { animation: none; } }
 .issue, .empty { padding: 12px 10px; line-height: 1.6; overflow-wrap: anywhere; font-size: 13px; color: var(--lab-text-3); }
 .more { margin: 0; width: 100%; }
 .more :deep(span) { overflow: hidden; text-overflow: ellipsis; }

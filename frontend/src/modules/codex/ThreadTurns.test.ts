@@ -11,19 +11,20 @@ it('keeps message order, groups adjacent operations and updates a live answer in
   const first = turn('first',
     { role: 'user', text: '整理周报' },
     { role: 'step', text: '执行命令' },
-    { role: 'step', text: '文件变更' },
+    { role: 'step', text: '文件变更 · 周报.md' },
+    { role: 'step', text: '执行命令' },
     { role: 'assistant', text: '整理中' },
     { role: 'step', text: '联网搜索' },
   )
   const page = mount(ThreadTurns, { props: { turns: [first] } })
-  expect(page.findAll('summary').map(s => s.text())).toEqual(['查看过程 · 2 项操作', '查看过程 · 1 项操作'])
+  expect(page.findAll('summary').map(s => s.text())).toEqual(['过程：3 个操作（执行命令 2、文件变更 1）', '过程：1 个操作（联网搜索 1）'])
   const detail = page.get<HTMLDetailsElement>('details')
   expect(detail.element.open).toBe(false)
   detail.get('summary').element.click()
   const update = turn('next', { role: 'user', text: '继续' }, { role: 'assistant', text: '已整理' })
   await page.setProps({ turns: [first, update] })
   expect(detail.element.open).toBe(true)
-  expect(page.findAll('li').map(li => li.text())).toEqual(['执行命令', '文件变更', '联网搜索'])
+  expect(page.findAll('li').map(li => li.text())).toEqual(['执行命令', '文件变更 · 周报.md', '执行命令', '联网搜索'])
   expect(page.findAll('p').map(p => p.text())).toEqual(['整理周报', '整理中', '继续', '已整理'])
   expect(page.text().match(/2026-12-19 14:32/g)).toHaveLength(1)
   expect(page.findAll('img')).toHaveLength(2)
