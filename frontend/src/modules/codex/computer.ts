@@ -1,7 +1,8 @@
 import { shallowReactive } from 'vue'
+import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { devices } from './api'
-import { command, reader, type Operation, type Packet, type Thread } from './handoff'
+import { command, reader, type Manage, type Operation, type Packet, type Thread } from './handoff'
 
 type Socket = { ws: WebSocket; key: string; viewer: string }
 export type Computer = ReturnType<typeof connectComputer>
@@ -9,8 +10,10 @@ export type Computer = ReturnType<typeof connectComputer>
 export function connectComputer(id: string, receive: (packet: Packet) => void, offline: (reason: string) => void) {
   let stopped = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
+  const managing = new Set<string>()
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
+    manage: false,
   })
 
   function close() {
@@ -23,7 +26,9 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
     state.rows = []
     state.recent = []
     state.more = false
+    state.manage = false
     state.loading = false
+    managing.clear()
   }
 
   function lost(invalid = false) {
@@ -59,8 +64,21 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
     })
   }
 
+  // Shown at once; the computer's next list (or its refusal and a fresh list) settles it.
+  async function manage(kind: Manage, thread: string) {
+    const id = crypto.randomUUID()
+    managing.add(id)
+    await send({ id, kind, thread }).catch(err => { managing.delete(id); throw err })
+    const apply = (rows: Thread[]) => kind === 'pin' || kind === 'unpin'
+      ? rows.map(row => row.id === thread ? { ...row, pinned: kind === 'pin' } : row)
+      : rows.filter(row => row.id !== thread)
+    state.rows = apply(state.rows)
+    state.recent = apply(state.recent)
+  }
+
   function incoming(packet: Packet) {
     if (packet.kind === 'catalog') {
+      state.manage = packet.manage === true
       if (!packet.query && packet.mode === 'replace') state.recent = packet.rows
       if (packet.query !== state.query) return
       if (packet.mode !== 'update') {
@@ -77,6 +95,9 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
       clearTimeout(listTimer)
       state.loading = false
       state.problem = packet.note
+    } else if (packet.kind === 'error' && managing.delete(packet.request)) {
+      ElMessage.warning(packet.note)
+      list()
     } else receive(packet)
   }
 
@@ -125,5 +146,5 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
     }
   }
   void connect()
-  return { state, send, list, connect, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
+  return { state, send, list, manage, connect, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
 }

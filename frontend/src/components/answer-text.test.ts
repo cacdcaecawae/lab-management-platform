@@ -46,3 +46,50 @@ it('hides markers the model has not closed yet only while the answer is arriving
   expect(render('|B|2').text()).toBe('|B|2')
   live.unmount()
 })
+
+it('links only http(s) addresses, named or bare, in a new tab and without trailing punctuation', () => {
+  const wrapper = render('[查看预报](https://www.weather.com.cn/a.shtml)，另见 https://example.org/p?q=1。\n' +
+    '[坏链接](javascript:alert(1)) `https://in.code` **https://bold.example**')
+  const links = wrapper.findAll('a')
+  expect(links.map(a => [a.text(), a.attributes('href')])).toEqual([
+    ['查看预报', 'https://www.weather.com.cn/a.shtml'], ['https://example.org/p?q=1', 'https://example.org/p?q=1'],
+  ])
+  expect(links.every(a => a.attributes('target') === '_blank' && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
+  expect(wrapper.find('a[href^="javascript"]').exists()).toBe(false)
+  expect(wrapper.findAll('.file-ref').map(f => [f.text(), f.attributes('title')])).toEqual([['坏链接', 'javascript:alert(1)']])
+  expect(wrapper.get('code').text()).toBe('https://in.code')
+  expect(wrapper.get('strong').text()).toBe('https://bold.example')
+  wrapper.unmount()
+})
+
+it('keeps parentheses that belong to an address and leaves the ones around it', () => {
+  const wrapper = render('[应力](https://en.wikipedia.org/wiki/Stress_(mechanics)) 见 https://en.wikipedia.org/wiki/Strain_(mechanics)，' +
+    '原文（https://example.org/paper）和 (https://example.org/note).')
+  expect(wrapper.findAll('a').map(a => a.attributes('href'))).toEqual([
+    'https://en.wikipedia.org/wiki/Stress_(mechanics)', 'https://en.wikipedia.org/wiki/Strain_(mechanics)',
+    'https://example.org/paper', 'https://example.org/note',
+  ])
+  expect(wrapper.text()).toContain('(https://example.org/note).')
+  wrapper.unmount()
+})
+
+it('shows a file Codex cites on the computer by its name only', () => {
+  const wrapper = render('改了 [DeviceTask.vue](F:\work\DeviceTask.vue:12) 和 [说明.md](<E:\my docs\说明.md>)。')
+  expect(wrapper.find('a').exists()).toBe(false)
+  expect(wrapper.findAll('.file-ref').map(f => [f.text(), f.attributes('title')])).toEqual([
+    ['DeviceTask.vue', 'F:\work\DeviceTask.vue:12'], ['说明.md', 'E:\my docs\说明.md'],
+  ])
+  expect(wrapper.text()).toBe('改了 DeviceTask.vue 和 说明.md。')
+  wrapper.unmount()
+})
+
+it('turns consecutive bullet or numbered lines into one list each', () => {
+  const wrapper = render('天气：\n- **天气**：晴\n- 风力：3～4级\n\n步骤：\n2. 先保存\n3. 再重启\n* 另一组')
+  expect(wrapper.findAll('ul').map(u => u.findAll('li').map(li => li.text()))).toEqual([['天气：晴', '风力：3～4级'], ['另一组']])
+  const ol = wrapper.get('ol')
+  expect(ol.attributes('start')).toBe('2')
+  expect(ol.findAll('li').map(li => li.text())).toEqual(['先保存', '再重启'])
+  expect(wrapper.get('li strong').text()).toBe('天气')
+  expect(wrapper.text()).not.toContain('•')
+  wrapper.unmount()
+})

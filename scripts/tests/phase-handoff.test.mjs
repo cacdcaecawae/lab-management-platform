@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { channel, checkDevice, desktopRequest, packets, sharedServer, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { channel, checkDevice, desktopFiles, desktopRequest, memoryFiles, packets, sharedServer, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
@@ -605,4 +606,94 @@ test('file approval needs the full matching patch, with all changes inside the a
     assert.equal(c.view.approvals, 0)
   }
   assert.equal(c.calls.length, 1)
+})
+
+test('lists chats under ChatGPT\'s projects, pins on this computer, and archives or deletes only an idle chat', async () => {
+  const paper = join(cwd, 'paper')
+  const threads = new Map([
+    ['a', { id: 'a', cwd: join(paper, 'ch1'), preview: '第一章', status: { type: 'idle' } }],
+    ['b', { id: 'b', cwd: join(cwd, 'Codex', 'new-chat'), preview: '新聊天', status: { type: 'idle' } }],
+    ['c', { id: 'c', cwd: paper, preview: '跑着', status: { type: 'active' } }],
+    ['old', { id: 'old', cwd, preview: '很早', status: { type: 'idle' } }],
+  ])
+  const changes = []
+  const files = memoryFiles([{ name: '论文', roots: [paper] }, { name: '章节', roots: [join(paper, 'ch1')] }])
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'thread/list') {
+      if (params.includedThreadIds) return { data: params.includedThreadIds.map(id => threads.get(id)).filter(Boolean) }
+      return { data: [...threads.values()].filter(t => t.id !== 'old') }
+    }
+    changes.push([method, params.threadId])
+    threads.delete(params.threadId)
+    return {}
+  }, () => {}, files)
+  const a = viewer(work)
+  const first = await a.call('list')
+  assert.equal(first.manage, true)
+  // the innermost project folder wins; a chat begun from 新聊天 has no project
+  assert.deepEqual(first.rows.map(r => [r.id, r.group, r.pinned]), [['a', '章节', false], ['b', '', false], ['c', '论文', false]])
+  // a pinned chat older than the first page still leads it
+  const pinned = await a.call('pin', { thread: 'old' })
+  assert.deepEqual(pinned.rows.map(r => [r.id, r.pinned]), [['old', true], ['a', false], ['b', false], ['c', false]])
+  assert.deepEqual(files.pins(), ['old'])
+  for (const kind of ['archive', 'delete']) {
+    assert.equal((await a.call(kind, { thread: 'c' })).kind, 'error')
+  }
+  assert.equal((await a.call('archive', { thread: 'old' })).kind, 'catalog')
+  assert.deepEqual(files.pins(), [])
+  assert.deepEqual((await a.call('delete', { thread: 'b' })).rows.map(r => r.id), ['a', 'c'])
+  assert.deepEqual(changes, [['thread/archive', 'old'], ['thread/delete', 'b']])
+  assert.match((await a.call('pin', { thread: 'gone' })).note, /无法置顶/)
+})
+
+test('archive and delete never act after the account changes, and stale pins never block pinning', async () => {
+  const threads = new Map([['a', { id: 'a', cwd, preview: '空闲', status: { type: 'idle' } }]])
+  const calls = []
+  let switching = false
+  const files = memoryFiles()
+  const work = workspace(cwd, async (method, params) => {
+    calls.push(method)
+    if (method !== 'thread/list') return {}
+    if (switching) work.observe({ method: 'account/updated' }) // while the chat is looked up
+    const ids = params.includedThreadIds
+    return { data: ids ? ids.map(id => threads.get(id)).filter(Boolean) : [...threads.values()] }
+  }, () => {}, files)
+  const a = viewer(work)
+  await a.call('list')
+  // fifty chats pinned once, then archived or deleted in ChatGPT: never listed, they must not block a new pin
+  files.savePins(Array.from({ length: 50 }, (_, i) => 'gone' + i))
+  assert.deepEqual((await a.call('pin', { thread: 'a' })).rows.map(r => [r.id, r.pinned]), [['a', true]])
+  assert.deepEqual(files.pins(), ['a'])
+  files.savePins(['a', 'gone'])
+  await a.call('unpin', { thread: 'gone' }) // its chat is gone, the pin still comes off
+  assert.deepEqual(files.pins(), ['a'])
+  switching = true
+  calls.length = 0
+  await a.call('delete', { thread: 'a' })
+  assert.deepEqual(calls, ['thread/list'])
+  assert.ok(threads.has('a'))
+})
+
+test('reads ChatGPT\'s project list read-only in its order, and keeps pins in the helper\'s folder', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'phase-pins-'))
+  try {
+    const db = new DatabaseSync(join(dir, '.codex-global-state.sqlite'))
+    db.exec('create table settings (scope text, key text, value text)')
+    const put = db.prepare('insert into settings values (?, ?, ?)')
+    put.run('global', 'local-projects', JSON.stringify({
+      w: { name: '周报', rootPaths: [join(dir, 'w')] }, p: { name: ' 论文 ', rootPaths: [join(dir, 'p'), 'relative'] }, z: { rootPaths: [] },
+    }))
+    put.run('global', 'project-order', JSON.stringify(['p', 'gone']))
+    db.close()
+    const files = desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })
+    const projects = [{ name: '论文', roots: [join(dir, 'p')] }, { name: '周报', roots: [join(dir, 'w')] }]
+    assert.deepEqual(await files.projects(), projects)
+    files.savePins(['a', 'a', '../x', 'b'])
+    assert.deepEqual(desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir }).pins(), ['a', 'b'])
+    rmSync(join(dir, '.codex-global-state.sqlite'))
+    assert.deepEqual(await files.projects(), projects) // unreadable now: the last list read
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

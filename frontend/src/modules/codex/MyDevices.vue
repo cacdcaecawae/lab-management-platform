@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Delete, EditPen, Monitor, Refresh, Setting } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
@@ -19,6 +19,9 @@ const owner = auth.user!
 const rows = ref<Device[]>([])
 const online = computed(() => rows.value.filter(row => row.online))
 const showing = ref(false)
+// Once opened, the remote view stays loaded (connection, list, read conversations) until this page closes.
+const opened = ref(false)
+const prefer = ref('')
 const manage = ref(false)
 const guide = ref(false)
 const panel = ref<InstanceType<typeof DeviceTask>>()
@@ -35,8 +38,14 @@ let timer: number | undefined
 let controller: AbortController | undefined
 
 function reset() {
-  if (showing.value && panel.value?.draft.trim() && auth.user?.id === owner.id) emit('draft', panel.value.draft)
-  showing.value = false
+  if (opened.value && panel.value?.draft.trim() && auth.user?.id === owner.id) emit('draft', panel.value.draft)
+  showing.value = opened.value = false
+}
+
+function openDevice(id = online.value[0]?.id ?? '') {
+  prefer.value = online.value.length > 1 ? id : ''
+  opened.value = showing.value = true
+  void nextTick(() => panel.value?.resume())
 }
 
 async function refresh() {
@@ -50,11 +59,11 @@ async function refresh() {
     const data = await devices.list(req.signal)
     if (controller !== req || !active) return
     if (!Array.isArray(data) || req.signal.aborted) throw new Error()
-    if (showing.value && !rows.value.some(row => data.some(d => d.id === row.id))) reset()
+    if (opened.value && !rows.value.some(row => data.some(d => d.id === row.id))) reset()
     rows.value = data
     if (requested && !open.value) {
       requested = false
-      if (online.value.length) showing.value = true
+      if (online.value.length) openDevice()
       else ElMessage.info('暂无在线电脑，请在助手中开启远程连接')
     }
     error.value = false
@@ -82,16 +91,11 @@ async function refresh() {
   }
 }
 
-async function closeHistory() {
+// Hiding keeps drafts and the list; the open conversation is released so the desktop app can continue it.
+function closeHistory() {
   if (panel.value?.busy) return
-  const draft = panel.value?.draft
-  if (draft?.trim() && !await ElMessageBox.confirm(h('div', [
-    h('p', '关闭后将清除以下草稿，可先复制。'),
-    h(ElInput, { type: 'textarea', readonly: true, modelValue: draft, rows: 4, 'aria-label': '未发送的草稿' }),
-  ]), '关闭远程视图', {
-    confirmButtonText: '清除', cancelButtonText: '留下',
-  }).then(() => true, () => false)) return
-  if (!panel.value?.busy) showing.value = false
+  panel.value?.pause()
+  showing.value = false
 }
 
 function openHistory() {
@@ -180,16 +184,19 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <el-alert v-if="error" type="warning" :closable="false" title="无法更新设备列表，请刷新重试" />
-    <button v-if="online.length" type="button" class="pick bar" aria-label="全部 Codex 对话" @click="showing = true">
+    <button v-for="pc in online" :key="pc.id" type="button" class="pick bar" :aria-label="'打开' + pc.label + '的 Codex 对话'"
+      @click="openDevice(pc.id)">
       <img src="@/assets/phase-codex.svg" alt="" width="36" height="36" />
-      <span class="grow"><strong>全部 Codex 对话</strong><small>{{ online.map(d => d.label).join('、') }} · 在线</small></span>
+      <strong class="grow">{{ pc.label }}</strong>
+      <el-tag type="success" round effect="light">在线</el-tag>
       <el-icon><ArrowRight /></el-icon>
     </button>
     <template v-if="manage || rows.some(row => !row.online)">
       <div v-for="row in rows.filter(row => manage || !row.online)" :key="row.id" class="bar device">
         <span class="grow">{{ row.label }}
-          <small>{{ row.online ? '在线' : row.seen_at ? '离线 · ' + formatTime(row.seen_at) : '离线' }}</small>
+          <small v-if="!row.online && row.seen_at">最后在线 {{ formatTime(row.seen_at) }}</small>
         </span>
+        <el-tag :type="row.online ? 'success' : 'info'" round effect="light">{{ row.online ? '在线' : '离线' }}</el-tag>
         <IconButton :icon="EditPen" :label="'重命名' + row.label" :disabled="saving" @click="edit(row)" />
         <IconButton :icon="Delete" :label="'撤销' + row.label + '的授权'" :disabled="saving" @click="revoke(row)" />
       </div>
@@ -205,13 +212,13 @@ onBeforeUnmount(() => {
       <li>在 Windows 配置助手中打开「允许远程连接」。</li>
       <li>在网页上登录并授权，回到助手确认账号和设备。</li>
       <li>要继续桌面上打开的对话，先保存工作，在助手中点「连接桌面版」并确认重启 ChatGPT。</li>
-      <li>打开「我的设备 → 全部 Codex 对话」。</li>
+      <li>在「我的设备」点开这台电脑。</li>
     </ol>
   </el-card>
 
-  <el-dialog v-if="showing" :model-value="true" fullscreen class="codex-history" title="全部 Codex 对话" :show-close="false"
+  <el-dialog v-if="opened" :model-value="showing" fullscreen class="codex-history" title="远程对话" :show-close="false"
     :close-on-click-modal="false" :before-close="closeHistory">
-    <DeviceTask ref="panel" :devices="rows" @refresh="refresh" @close="closeHistory" />
+    <DeviceTask ref="panel" :devices="rows" :prefer="prefer" @refresh="refresh" @close="closeHistory" />
   </el-dialog>
 
   <FormDialog v-model="open" :title="rename ? '重命名设备' : '授权电脑远程连接'" size="sm"

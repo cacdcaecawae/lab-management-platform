@@ -97,7 +97,7 @@ async function visit(rows: Device[] = [first]) {
 }
 
 async function select() {
-  await byIcon('全部 Codex 对话').trigger('click')
+  await byIcon('打开实验室的 Codex 对话').trigger('click')
   await flushPromises()
   const peer = Peer.all.at(-1)!
   expect(peer.url).toMatch(/\/ws\/codex\/first\/$/)
@@ -181,8 +181,12 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   await peer.show({ state: 'failed', receipt: next.id, ok: false })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   expect(input().element.value).toBe('补充图例')
-  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  // Closing only hides the view: the draft stays, and the conversation reopens with it.
   await byIcon('关闭远程视图').trigger('click')
+  await flushPromises()
+  expect(page.findComponent({ name: 'ElDialog' }).props('modelValue')).toBe(false)
+  expect(ElMessageBox.confirm).not.toHaveBeenCalledWith(expect.anything(), '关闭远程视图', expect.anything())
+  await byIcon('打开实验室的 Codex 对话').trigger('click')
   await flushPromises()
   expect(input().element.value).toBe('补充图例')
 })
@@ -216,8 +220,11 @@ it('shows the original history before continuing, pages back and never creates o
 
 it('combines two PCs with identical thread IDs, keeps drafts apart and ignores superseded selections', async () => {
   await visit([first, { ...second, online: true }])
-  await byIcon('全部 Codex 对话').trigger('click')
+  expect(page.findAll('.pick').map(b => b.text())).toEqual(['实验室在线', '宿舍在线'])
+  await byIcon('打开实验室的 Codex 对话').trigger('click')
   await flushPromises()
+  // A device card opens that computer; 全部电脑 shows both.
+  await page.get('select[aria-label="筛选电脑"]').setValue('')
   const [a, b] = Peer.all as [Peer, Peer]
   await a.ready()
   await b.ready()
@@ -267,7 +274,7 @@ it('opens history directly from the helper, searches, groups, and starts a new t
   await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(3))
   await byIcon('按项目分组').trigger('click')
   expect(page.findAll('.folder')).toHaveLength(1)
-  await page.get('input[aria-label="搜索历史对话"]').setValue('旧问题')
+  await page.get('input[aria-label="搜索对话"]').setValue('旧问题')
   expect((await peer.waitFor('list', 2)).text).toBe('旧问题')
   await peer.list(['t3'], '旧问题')
   await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(1))
@@ -283,7 +290,7 @@ it('finds loaded folders and device names alongside matching messages without du
   const peer = await select()
   await peer.show({ state: 'done' })
   await peer.list(['t1', 't2'])
-  const search = page.get('input[aria-label="搜索历史对话"]')
+  const search = page.get('input[aria-label="搜索对话"]')
   await byIcon('按项目分组').trigger('click')
   await page.get('.folder').trigger('click')
   expect(page.findAll('.entry')).toHaveLength(0)
@@ -307,7 +314,7 @@ it('retries a list error on the same connection, preserving the active task when
   document.dispatchEvent(new Event('visibilitychange'))
   await flushPromises()
   expect(input().element.value).toBe('原文')
-  await page.get('input[aria-label="搜索历史对话"]').setValue('其他问题')
+  await page.get('input[aria-label="搜索对话"]').setValue('其他问题')
   const op = await peer.waitFor('list', 2)
   await peer.publish({ kind: 'error', request: op.id, note: '读取失败' })
   await vi.waitFor(() => expect(page.text()).toContain('读取失败'))
@@ -363,7 +370,8 @@ it('shows the exact request as text, binds a single decision and never resends a
   await next.list()
   await next.waitFor('open')
   expect(devices.connect).toHaveBeenCalledTimes(2)
-  expect((await next.actions()).map(op => op.kind)).toEqual(['list', 'open'])
+  // Only the list and the reopening, never the approval again (the two are encrypted concurrently: either may go first).
+  expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
 })
 
 it('drops an approval replaced during confirmation, and leaves incomplete file changes to the computer', async () => {
@@ -427,4 +435,29 @@ it('ignores late packets from an old connection and hides actions if a snapshot 
   await vi.waitFor(() => expect(page.text()).toContain('连接无效'))
   expect(page.find('textarea').exists()).toBe(false)
   expect(next.sent).toHaveLength(3)
+})
+
+it('pins, archives and deletes through the computer, leaving the open chat first and asking before deleting', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await peer.publish({ kind: 'catalog', query: '', mode: 'replace', more: false, manage: true, rows: ['t1', 't2'].map((id, i) => ({
+    id, title: 'first-' + id, project: '工作目录', updated: 100 - i, state: 'idle',
+  })) })
+  const menus = () => page.findAllComponents({ name: 'ElDropdown' })
+  await vi.waitFor(() => expect(menus()).toHaveLength(2))
+  menus()[1]!.vm.$emit('command', 'pin')
+  expect((await peer.waitFor('pin')).thread).toBe('t2')
+  await vi.waitFor(() => expect(page.findAll('.section').map(s => s.text())).toEqual(['置顶', '最近']))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t2', 'first-t1'])
+  menus()[1]!.vm.$emit('command', 'delete')
+  const removed = await peer.waitFor('delete')
+  expect(removed.thread).toBe('t1')
+  expect(ElMessageBox.confirm).toHaveBeenLastCalledWith(expect.stringContaining('无法恢复'), '删除「first-t1」', expect.anything())
+  const ops = await peer.actions()
+  expect(ops.findIndex(op => op.kind === 'leave')).toBeLessThan(ops.findIndex(op => op.kind === 'delete'))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t2'])
+  // the computer refuses: the page says why and asks for the list again
+  await peer.publish({ kind: 'error', request: removed.id, note: '对话正在运行，请先停止再删除' })
+  await peer.waitFor('list', 2)
 })

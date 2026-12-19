@@ -1,0 +1,67 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import ThreadList from './ThreadList.vue'
+import type { Computer } from './computer'
+import type { Thread } from './handoff'
+
+afterEach(() => vi.useRealTimers())
+
+const pc = { id: 'pc', label: '实验室电脑', online: true, seen_at: null }
+const now = new Date('2026-12-19T12:00:00Z').getTime() / 1000
+const row = (id: string, ago: number, state: 'idle' | 'running' | 'attention' = 'idle', extra: Partial<Thread> = {}) =>
+  ({ pc, row: { id, title: id, project: 'paper', updated: now - ago, state, ...extra } })
+const sample = [row('跑着', 30, 'running'), row('等我', 90, 'attention'), row('刚才', 20), row('上午', 3 * 3600),
+  row('前天', 2 * 86400 + 60), row('上月', 40 * 86400)]
+const mountList = (computers = [pc], rows = sample, manage = false) => mount(ThreadList, {
+  props: {
+    computers, filter: '', busy: false, query: '', rows,
+    links: new Map(computers.map(c => [c.id, { state: { ready: true, problem: '', loading: false, more: false, manage } } as unknown as Computer])),
+  },
+  global: { plugins: [ElementPlus] },
+})
+
+it('names the computer with a green online tag, puts live conversations first and dates the rest relatively', () => {
+  vi.useFakeTimers({ now: now * 1000 })
+  const list = mountList()
+  expect(list.get('.name').text()).toBe('实验室电脑')
+  expect(list.get('.online').text()).toBe('在线')
+  expect(list.get('.el-tag--success').text()).toBe('在线')
+  expect(list.findAll('.section').map(h => h.text())).toEqual(['进行中', '最近'])
+  expect(list.findAll('.entry').map(e => e.text())).toEqual(['跑着', '等我', '刚才刚刚', '上午3 小时前', '前天2 天前', '上月11/9'])
+  expect(list.findAll('.live').map(s => s.attributes('aria-label'))).toEqual(['运行中', '待确认'])
+  expect(list.text()).not.toContain('paper')
+})
+
+it('groups by folder with an older helper, the chats under it, and folds a folder', async () => {
+  const list = mountList()
+  expect(list.find('.aside').exists()).toBe(false) // an older helper takes no pin, archive or delete
+  await list.get('[aria-label="按项目分组"]').trigger('click')
+  const folder = list.get('.dir .folder')
+  expect(folder.text()).toBe('paper')
+  expect(list.findAll('.dir .item.nested .entry')).toHaveLength(6)
+  await folder.trigger('click')
+  expect(folder.attributes('aria-expanded')).toBe('false')
+  expect(list.findAll('.entry')).toHaveLength(0)
+})
+
+it('tells several computers apart by name only when more than one is listed', () => {
+  vi.useFakeTimers({ now: now * 1000 })
+  const list = mountList([pc, { ...pc, id: 'two', label: '宿舍' }])
+  expect(list.get('.online').text()).toBe('2 台在线')
+  expect(list.findAll('.entry small').every(s => s.text() === '实验室电脑')).toBe(true)
+})
+
+it('keeps pinned chats on top, groups by ChatGPT project with loose chats last, and offers the menu', async () => {
+  const list = mountList([pc], [row('新聊天', 10, 'idle', { group: '' }), row('第一章', 20, 'idle', { group: '论文' }),
+    row('老的', 50 * 86400, 'idle', { group: '论文', pinned: true }), row('跑着', 30, 'running', { group: '周报' })], true)
+  expect(list.findAll('.section').map(h => h.text())).toEqual(['置顶', '进行中', '最近'])
+  expect(list.get('.entry').text()).toContain('老的')
+  await list.get('[aria-label="按项目分组"]').trigger('click')
+  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '论文', '周报', '对话'])
+  expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['老的', '第一章', '跑着', '新聊天'])
+  const menus = list.findAllComponents({ name: 'ElDropdown' })
+  expect(menus).toHaveLength(4)
+  menus[0]!.vm.$emit('command', 'unpin')
+  expect(list.emitted('manage')).toEqual([['pc', expect.objectContaining({ id: '老的' }), 'unpin']])
+})

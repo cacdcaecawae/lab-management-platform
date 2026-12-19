@@ -25,6 +25,13 @@ function csvRows(text: string) {
   if (rows.length && rows.length <= 200 && rows.every(row => row.length <= 20)) return rows
 }
 
+// As claude-multi: 过程：3 个操作（执行命令 2、文件变更 1）. A step reads "kind" or "kind · file".
+function stepsLabel(steps: string[]) {
+  const kinds = new Map<string, number>()
+  for (const kind of steps.map(step => step.split(' · ')[0]!)) kinds.set(kind, (kinds.get(kind) ?? 0) + 1)
+  return `过程：${steps.length} 个操作（${[...kinds].map(([kind, n]) => kind + ' ' + n).join('、')}）`
+}
+
 const timeline = computed(() => props.turns.map(turn => {
   const blocks: Block[] = []
   for (const item of turn.items) {
@@ -52,10 +59,10 @@ const timeline = computed(() => props.turns.map(turn => {
       <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
       <template v-else>
         <strong v-if="i === 0 || turn.blocks[i - 1].role === 'user'" class="author">
-          <img src="@/assets/phase-codex.svg" alt="" width="24" height="24" />Codex
+          <img src="@/assets/phase-codex.svg" alt="" width="16" height="16" />Codex
         </strong>
         <details v-if="block.steps" class="steps">
-          <summary><ArrowRight aria-hidden="true" />查看过程 · {{ block.steps.length }} 项操作</summary>
+          <summary><ArrowRight aria-hidden="true" />{{ stepsLabel(block.steps) }}</summary>
           <ol><li v-for="(step, j) in block.steps" :key="j">{{ step }}</li></ol>
         </details>
         <details v-else-if="block.file" class="report" @toggle="toggle(block.file, $event)">
@@ -93,21 +100,21 @@ const timeline = computed(() => props.turns.map(turn => {
 .date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
-.question {
-  justify-self: end; max-width: 88%; padding: 12px 16px;
-  border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 4px var(--lab-radius-lg);
-  background: var(--lab-selected-bg);
-}
+/* claude-multi's look: a grey bubble for you, a small labelled rule over the answer, the steps as a grey pill. */
+.question { justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
 .question:not(:first-child), .question + .author { margin-top: 12px; }
 .author, summary { display: flex; align-items: center; gap: 8px; }
-.author { font-weight: 600; }
+.author { gap: 6px; font-size: var(--lab-caption); font-weight: 600; color: var(--lab-text-2); padding-bottom: 7px;
+  border-bottom: 1px solid var(--lab-border); }
 summary { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
 details[open] > summary > svg { transform: rotate(90deg); }
-.steps { margin-block: -8px; }
-.steps summary { width: fit-content; min-height: 32px; }
-.steps ol { margin: 4px 0; padding-left: 20px; color: var(--lab-text-2); }
+.steps summary { width: fit-content; gap: 2px; padding: 3px 10px 3px 4px; border-radius: 6px; background: var(--lab-bg);
+  color: var(--lab-text-2); font-size: var(--lab-caption); line-height: 1.5; }
+.steps summary:hover { color: var(--lab-text); }
+.steps ol { margin: 6px 0 4px 7px; padding-left: 11px; border-left: 2px solid var(--lab-border); list-style: none;
+  color: var(--lab-text-2); }
 .report { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); }
 .report:not([open]) { width: min(380px, 100%); }
 .report summary { gap: 12px; padding: 12px; }

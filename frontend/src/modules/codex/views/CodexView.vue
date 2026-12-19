@@ -325,7 +325,8 @@ p, .stats { margin: 4px 0 0; font-size: var(--lab-caption); color: var(--lab-tex
 .status { flex-wrap: wrap; }
 .value { min-width: 0; }
 .icon-button, .suffix { flex: none; }
-.revoke { color: var(--el-color-danger); }
+/* The menu is teleported and its items take no scope id. */
+:global(.el-dropdown-menu__item.revoke) { color: var(--el-color-danger); }
 code, pre { color: var(--lab-text); font-family: var(--lab-mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
 .link {
   width: 100%; border: none; border-top: 1px solid var(--lab-border); padding: 16px 0 0; margin-top: 20px;
