@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-初版按目录授权。当前[历史对话和接续方案](../../implemented/feature/2026-12-19-codex-history.md)已经取消目录选择、推断活动任务和仅分享最近一轮的做法。下文记录初版选择。
+初版按目录授权。当前[历史对话和接续方案](../../implemented/feature/2026-12-19-codex-history.md)已经取消目录选择、推断活动任务和仅分享最近一轮的做法。下文记录初版选择。本机服务的启动、释放与重连已经由[桌面共享方案](../../implemented/bug-fix/2026-12-19-codex-shared-desktop.md)替代。
 
 助手使用桌面包内的运行时和 [Codex App Server](https://learn.chatgpt.com/docs/app-server)。本人确认站点账号、电脑和本地目录后才连接。设备授权与模型提供商分离。助手只处理明确选定目录里的受支持任务，始终由本地程序指定对话、轮次和请求编号。对仍在使用的对话只连接持有它的服务进程。
 

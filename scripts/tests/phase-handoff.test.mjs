@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as wait } from 'node:timers/promises'
 
-import { channel, checkDevice, packets, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { channel, checkDevice, desktopRequest, packets, sharedServer, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
@@ -41,7 +43,7 @@ test('only the matching device, key and direction can read each packet', async (
   assert.throws(() => link.decode(other))
 })
 
-function mock({ shared = true, folder = cwd } = {}) {
+function mock({ existing = true, folder = cwd } = {}) {
   const calls = []
   const views = []
   const thread = { id: 'local', cwd: folder, modelProvider: 'personal', status: { type: 'active' } }
@@ -75,7 +77,7 @@ function mock({ shared = true, folder = cwd } = {}) {
     calls.push({ method, params })
     if (method === 'thread/start') return { thread, cwd, sandbox: { type: 'readOnly' } }
   }
-  const client = task(folder, rpc, reply => calls.push(reply), shared, shared ? 'local' : '')
+  const client = task(folder, rpc, reply => calls.push(reply), existing ? 'local' : '')
   const send = (kind, revision = client.view.revision, overrides = {}) => client.apply({
     id: randomUUID(), kind, revision, text: '补充', threadId: 'other', turnId: 'other', cwd: 'other',
     approval: client.view.approval?.id, ts: Date.now(), ...overrides,
@@ -190,7 +192,7 @@ test('only the selected original thread can be resumed, and a busy writer never 
   assert.equal((await browser.call('earlier', { selection: other.selection })).history[0].id, 'past')
   const result = await phone.call('start', op)
   assert.equal(result.task.ok, false)
-  assert.match(result.task.note, /占用/)
+  assert.match(result.task.note, /占用.*连接桌面版/)
   assert.deepEqual(calls, [['thread/resume', 'original']])
   phone.leave()
   browser.leave()
@@ -207,7 +209,7 @@ test('desktop turns between refreshes replace the partial answer and include int
     if (method === 'thread/resume') return { thread, cwd }
     assert.equal(method, 'thread/turns/list')
     return { data: data.slice(0, p.limit), nextCursor: 'older' }
-  }, assert.fail, true)
+  }, assert.fail)
   const phone = viewer(work)
   await phone.call('open', { thread: thread.id })
   data.splice(0, 1, turn('c'), turn('b'), turn('a'))
@@ -252,20 +254,90 @@ test('long UTF-8 pages survive authenticated fragmentation, never crossing windo
   await assert.rejects(reader(device.key, device.id, randomBytes(16).toString('base64url'))(pages[0]))
 })
 
+test('only the desktop with this launch URL can upgrade on the loopback listener', () => {
+  const host = '127.0.0.1:32123', url = '/' + secret()
+  const headers = { host, upgrade: 'websocket', 'sec-websocket-version': '13',
+    'sec-websocket-key': Buffer.alloc(16).toString('base64') }
+  const req = { method: 'GET', url, headers }
+  assert.ok(desktopRequest(req, host, url))
+  for (const change of [{ method: 'POST' }, { url: '/' }, { url: url + '?' }, { url: '/' + secret() }]) {
+    assert.equal(desktopRequest({ ...req, ...change }, host, url), false)
+  }
+  for (const change of [{ host: 'example.invalid' }, { origin: 'null' }, { origin: 'https://example.invalid' },
+    { 'sec-fetch-site': 'same-origin' }, { 'sec-websocket-key': '' }, { 'sec-websocket-version': '8' }]) {
+    assert.equal(desktopRequest({ ...req, headers: { ...headers, ...change } }, host, url), false)
+  }
+})
+
+test('one authenticated server survives remote revocation and desktop reload, then exits', { timeout: 12000 }, async t => {
+  const stop = new AbortController()
+  const states = []
+  let address
+  t.after(() => stop.abort())
+  const endpoint = await sharedServer(process.execPath, join(import.meta.dirname, 'fixtures', 'codex'), stop.signal,
+    (state, url) => { states.push(state); if (url) address = url })
+  assert.deepEqual(states, ['ready'])
+  assert.match(address, /^ws:\/\/127\.0\.0\.1:\d+\/[\w-]{43}$/)
+  assert.ok(!address.includes(endpoint.headers.Authorization.slice(7)))
+  await once(new WebSocket(address, { headers: { Origin: 'https://example.invalid' } }), 'error')
+  await once(new WebSocket(address + 'x'), 'error')
+
+  async function connect(url, headers) {
+    const ws = new WebSocket(url, { headers })
+    t.after(() => ws.close())
+    await once(ws, 'open')
+    ws.send(JSON.stringify({ method: 'initialize', id: 1 }))
+    const [response] = await once(ws, 'message')
+    const { id, result } = JSON.parse(response.data)
+    assert.equal(id, 1)
+    return { pid: result.pid, close: async () => {
+      const closed = once(ws, 'close')
+      ws.close()
+      await closed
+    } }
+  }
+  const remote = await connect(endpoint.url, endpoint.headers)
+  const desktop = await connect(address)
+  assert.equal(desktop.pid, remote.pid)
+  assert.deepEqual(states, ['ready', 'connected'])
+  await remote.close()
+  stop.abort()
+  await desktop.close()
+  const reloaded = await connect(address)
+  assert.equal(reloaded.pid, desktop.pid)
+  await reloaded.close()
+  await wait(2000)
+  await once(new WebSocket(address), 'error')
+  assert.deepEqual(states, ['ready', 'connected'])
+})
+
+test('resume failure identifies a timeout without exposing local errors or reporting a busy writer', async () => {
+  for (const [error, expected] of [['timeout', /超时/], ['secret path', /账号与工作目录/]]) {
+    const client = task(cwd, async method => {
+      assert.equal(method, 'thread/resume')
+      throw Error(error)
+    }, assert.fail, 'original')
+    await client.apply({ kind: 'start', id: randomUUID(), revision: client.view.revision, ts: Date.now(), text: '继续' })
+    assert.match(client.view.note, expected)
+    assert.doesNotMatch(client.view.note, /占用|secret/)
+    assert.equal(client.view.ok, false)
+  }
+})
+
 test('disconnect while preparing a new thread never sends the actual turn', async () => {
   const link = new AbortController()
   const c = task(cwd, async method => {
     assert.equal(method, 'thread/start')
     link.abort()
     return { cwd, thread: { id: 'local', cwd }, sandbox: { type: 'readOnly' } }
-  }, assert.fail, false)
+  }, assert.fail)
   await c.apply({ kind: 'start', id: randomUUID(), revision: c.view.revision, ts: Date.now(), text: 'hello' }, link.signal)
   assert.equal(c.view.ok, false)
   assert.equal(c.view.source, 'waiting')
 })
 
 test('phone-initiated task takes no provider, workspace or approval overrides from the browser', async () => {
-  const c = mock({ shared: false })
+  const c = mock({ existing: false })
   await c.refresh()
   assert.equal(c.view.state, 'waiting')
   assert.equal(c.view.source, 'waiting')

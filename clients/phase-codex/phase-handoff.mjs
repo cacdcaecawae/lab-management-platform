@@ -3,12 +3,12 @@ import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { lstatSync, realpathSync, statSync } from 'node:fs'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
 import { createInterface } from 'node:readline'
-import { Duplex } from 'node:stream'
 import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 
 const nonce = () => randomBytes(16).toString('base64url')
 const clip = text => text.length > 64000 ? text.slice(0, 64000) + '…' : text
@@ -155,7 +155,7 @@ function turns(rpc, threadId, cursor, limit, itemsView = 'full') {
 const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
 const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
 
-export function task(cwd, rpc, reply, shared, target = '') {
+export function task(cwd, rpc, reply, target = '') {
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   const requests = new Map()
@@ -254,7 +254,7 @@ export function task(cwd, rpc, reply, shared, target = '') {
     const thread = await check()
     const live = thread.status?.type === 'active'
     // Reading unloaded history must never acquire the desktop client's writer lock.
-    if (live && shared && !attached) await attach()
+    if (live && !attached) await attach()
     pollAfter = live ? 0 : Date.now() + 4000
     if (turnId && idle(view.state) && !live) {
       const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
@@ -290,7 +290,7 @@ export function task(cwd, rpc, reply, shared, target = '') {
   }
 
   async function release() {
-    if (attached && shared && !invalid) await rpc('thread/unsubscribe', { threadId })
+    if (attached && !invalid) await rpc('thread/unsubscribe', { threadId })
   }
   async function apply(action, connection) {
     if (!action || typeof action.id !== 'string' || !/^[\w-]{16,50}$/.test(action.id)) return
@@ -323,8 +323,11 @@ export function task(cwd, rpc, reply, shared, target = '') {
         const before = view.revision
         try {
           await attach()
-        } catch {
-          view.note = '无法接续，原对话可能正被其他 Codex 进程占用。请在电脑上核对后重试'
+        } catch (error) {
+          view.note = error.message === 'active writer'
+            ? '对话仍被其他进程占用。请在电脑助手的「远程连接」中点「连接桌面版」，或退出占用对话的客户端后重试。'
+            : error.message === 'timeout' ? '连接电脑上的 Codex 超时，请刷新后重试'
+              : '无法接续这条对话，请在电脑上核对账号与工作目录'
           return
         }
         // A desktop turn could have started while the writer was being acquired.
@@ -367,7 +370,7 @@ export function task(cwd, rpc, reply, shared, target = '') {
     } else return
     view.ok = true
   }
-  return { view, observe, refresh, apply, history, release, invalidate, get attached() { return attached } }
+  return { view, observe, refresh, apply, history, release, invalidate }
 }
 
 function validAction(action, connection) {
@@ -397,10 +400,10 @@ export function packets(payload) {
 
 // One local App Server client. Browsers have independent page cursors and selections,
 // but observing the same thread shares its live approval and single-use revision.
-export function workspace(cwd, rpc, reply, shared, releaseWriters) {
+export function workspace(cwd, rpc, reply) {
   const peers = new Map()
   const tasks = new Set()
-  let listDue = 0, changedAccount = false, released = false
+  let listDue = 0, changedAccount = false
   function observe(packet) {
     if (packet.method === 'account/updated' && (peers.size || tasks.size)) changedAccount = true
     if (packet.method === 'thread/archived') {
@@ -487,7 +490,7 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
         if (signal?.aborted || changedAccount) return
         let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
         if (!work) {
-          work = task(original?.cwd ?? cwd, rpc, reply, shared, fresh ? '' : original.id)
+          work = task(original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id)
           tasks.add(work)
         }
         const page = fresh ? { history: [] } : await work.history()
@@ -521,7 +524,6 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
     }
   }
   async function release(work) {
-    released ||= work.attached
     tasks.delete(work)
     await work.release().catch(() => {})
   }
@@ -537,95 +539,63 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
     }
     for (const work of tasks) {
       const viewers = [...peers.values()].filter(peer => peer.work === work)
-      if (!viewers.length && (!work.attached || shared || idle(work.view.state))) {
+      if (!viewers.length) {
         await release(work)
         continue
       }
       try {
         await work.refresh(true)
         for (const peer of viewers) await publish(peer)
-        work.retrying = false
       } catch {
         for (const peer of viewers) {
           peer.work = undefined
           peer.send({ kind: 'unavailable', selection: peer.selection, note: '无法读取原对话，请刷新后重试' })
         }
-        // A transient read failure must not kill a private task owning its writer.
-        if (!shared && work.attached && !idle(work.view.state) && !work.retrying) work.retrying = true
-        else await release(work)
+        await release(work)
       }
     }
-    // Unsubscribing does not release a private writer. Recycle our stdio child only
-    // after all its writers have finished, preserving read-only windows and cursors.
-    if (released && !shared && peers.size && ![...tasks].some(work => work.attached)) {
-      await releaseWriters?.()
-      released = false
-    }
   }
-  return { observe, dispatch, refresh, leave, disconnect: () => peers.clear(),
+  return { observe, dispatch, refresh, leave,
     get changedAccount() { return changedAccount },
     get idle() { return !peers.size && !tasks.size } }
 }
 
-// Codex's proxy passes raw WebSocket bytes over stdin/stdout. The dispatcher's
-// stream is the CLI pipe for the whole handshake. No local TCP port is opened.
-function controlSocket({ stdin, stdout }) {
-  const stream = Duplex.from({ readable: stdout, writable: stdin })
-  stream.on('error', () => {}) // The child and WebSocket close handlers end the connection.
-  return new WebSocket('ws://localhost/', { dispatcher: {
-    dispatch({ headers }, handler) {
-      const req = request({
-        host: 'localhost', headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket' },
-        createConnection: () => stream,
-      })
-      req.once('upgrade', (res, socket, head) => {
-        if (head.length) socket.unshift(head)
-        handler.onUpgrade(res.statusCode, res.rawHeaders, socket)
-      })
-      let failed = false
-      req.on('error', e => {
-        if (!failed) handler.onError(e)
-        failed = true
-      })
-      req.end()
-    },
-  } })
-}
-
-async function runtime(codex, cwd, shared, signal, observe) {
-  const child = spawn(codex, ['app-server', shared ? 'proxy' : '--stdio'], {
-    cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
-  })
+// Each client has its own subscription and approval stream on the same App Server.
+async function runtime(endpoint, signal, observe) {
+  signal.throwIfAborted()
+  const ws = new WebSocket(endpoint.url, { headers: endpoint.headers })
   const ended = new AbortController()
   const pending = new Map()
   function close() {
     if (ended.signal.aborted) return
     ended.abort()
     signal.removeEventListener('abort', close)
-    child.kill() // Only our proxy or private stdio child. Never terminate a shared daemon.
+    ws.close()
     for (const receive of pending.values()) receive({})
   }
-  child.once('error', close).once('exit', close)
-  child.stdin.on('error', close)
   signal.addEventListener('abort', close, { once: true })
-  let ws
   function reply(packet) {
-    if (ended.signal.aborted || signal.aborted || (ws && ws.readyState !== WebSocket.OPEN)) throw Error('本机已断开')
-    const line = JSON.stringify(packet)
-    if (ws) ws.send(line)
-    else child.stdin.write(line + '\n')
+    if (ended.signal.aborted || signal.aborted || ws.readyState !== WebSocket.OPEN) throw Error('本机已断开')
+    ws.send(JSON.stringify(packet))
   }
   function rpc(method, params) {
+    if (ended.signal.aborted) return Promise.reject(Error('本机已断开'))
     const id = nonce()
     return new Promise((ok, fail) => {
-      const timer = setTimeout(() => pending.get(id)?.({}), 12000)
+      const timer = setTimeout(() => pending.get(id)?.(), 12000)
       pending.set(id, packet => {
         pending.delete(id)
         clearTimeout(timer)
-        if (packet.result == null) fail(Error('本机未接受操作'))
+        if (!packet) {
+          // A late start/resume could leave a subscription that the browser never saw.
+          close()
+          fail(Error('timeout'))
+        } else if (method === 'thread/resume' && /already has an active writer/i.test(packet.error?.message)) fail(Error('active writer'))
+        else if (packet.result == null) fail(Error('本机未接受操作'))
         else ok(packet.result)
       })
-      reply({ method, params, id })
+      try { reply({ method, params, id }) }
+      catch { close() }
     })
   }
   function receive(line) {
@@ -637,13 +607,9 @@ async function runtime(codex, cwd, shared, signal, observe) {
     } catch { close() }
   }
   try {
-    signal.throwIfAborted()
-    if (shared) {
-      ws = controlSocket(child)
-      ws.onmessage = e => receive(e.data)
-      ws.onclose = ws.onerror = close
-      await once(ws, 'open', { signal: AbortSignal.any([ended.signal, AbortSignal.timeout(5000)]) })
-    } else createInterface({ input: child.stdout }).on('line', receive)
+    ws.onmessage = e => receive(e.data)
+    ws.onclose = ws.onerror = close
+    await once(ws, 'open', { signal: AbortSignal.any([ended.signal, AbortSignal.timeout(5000)]) })
     await rpc('initialize', {
       clientInfo: { name: 'phase_handoff', title: 'Phase', version: '1.0' },
       capabilities: { experimentalApi: true }, // Include additional permission scopes on approvals.
@@ -656,16 +622,133 @@ async function runtime(codex, cwd, shared, signal, observe) {
   }
 }
 
-export async function local(codex, cwd, shared, signal) {
+async function local(cwd, endpoint, signal) {
   let client
-  async function reopen() {
-    client?.close()
-    client = await runtime(codex, cwd, shared, signal, work.observe)
+  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg))
+  client = await runtime(endpoint, signal, work.observe)
+  return Object.assign(work, { close: client.close, closed: client.closed })
+}
+
+// Only a helper-launched desktop receives this per-session URL. It is never sent
+// to the website. Browsers set Origin, even for a cross-site loopback WebSocket.
+export function desktopRequest(req, host, path) {
+  return req.method === 'GET' && req.url === path && req.headers.host === host &&
+    req.headers.origin === undefined && req.headers['sec-fetch-site'] === undefined &&
+    req.headers.upgrade?.toLowerCase() === 'websocket' && req.headers['sec-websocket-version'] === '13' &&
+    /^[a-zA-Z0-9+/]{22}==$/.test(req.headers['sec-websocket-key'])
+}
+
+// ChatGPT takes a URL, Codex requires an Authorization header. Forward only
+// the WebSocket handshake fields, never the private path or browser headers.
+function forwardDesktop(endpoint, client, key, first, connected) {
+  const req = request(endpoint.url.replace('ws:', 'http:'), {
+    agent: false,
+    headers: { ...endpoint.headers, Connection: 'Upgrade', Upgrade: 'websocket',
+      'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13' },
+  })
+  const end = () => client.destroy()
+  req.on('error', end).once('response', end)
+  client.once('end', end)
+  client.once('close', () => req.destroy())
+  client.setTimeout(5000, end)
+  req.once('upgrade', (response, upstream, head) => {
+    const accept = response.headers['sec-websocket-accept']
+    upstream.on('error', end).once('close', end)
+    if (client.destroyed || response.statusCode !== 101 || !accept) return upstream.destroy()
+    client.once('close', () => upstream.destroy())
+    client.setTimeout(0)
+    client.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+      'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+    if (head.length) client.write(head)
+    if (first.length) upstream.write(first)
+    upstream.pipe(client).pipe(upstream)
+    connected()
+  })
+  req.end()
+}
+
+export async function sharedServer(codex, cwd, signal, notify) {
+  signal.throwIfAborted()
+  // Only the digest is visible to process listings. Codex chooses its own port.
+  const secret = randomBytes(32).toString('base64url')
+  // Release idle writers once the last subscriber leaves. Active turns stay loaded.
+  const app = spawn(codex, ['app-server', '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token',
+    '--ws-token-sha256', createHash('sha256').update(secret).digest('hex'), '-c', 'thread_unload_delay_secs=0'], {
+    cwd, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+  })
+  const endpoint = { headers: { Authorization: 'Bearer ' + secret } }
+  const path = '/' + randomBytes(32).toString('base64url')
+  const listener = createServer({ headersTimeout: 5000, requestTimeout: 5000 }, (_, res) => res.destroy())
+  const desktops = new Set()
+  let closing = false, ready = false, host, reload
+  function close() {
+    if (closing) return
+    closing = true
+    clearTimeout(reload)
+    signal.removeEventListener('abort', disconnect)
+    listener.close()
+    listener.closeAllConnections()
+    for (const client of desktops) client.destroy()
+    app.kill()
   }
-  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), shared, reopen)
-  await reopen()
-  return Object.defineProperty(Object.assign(work, { close: () => client.close(), shared }), 'closed',
-    { get: () => client.closed })
+  function disconnect() {
+    // Revoking remote access must not end a local desktop task.
+    if (!desktops.size && !reload) close()
+  }
+  function failed() {
+    if (closing) return
+    close()
+    if (ready && !signal.aborted) notify('error')
+  }
+  signal.addEventListener('abort', disconnect, { once: true })
+  app.once('error', failed)
+  app.once('exit', failed)
+  listener.on('error', failed)
+  listener.on('clientError', (_, client) => client.destroy())
+  listener.on('upgrade', (req, client, head) => {
+    client.on('error', () => client.destroy())
+    if (!ready || closing || !desktopRequest(req, host, path)) return client.destroy()
+    client.once('close', () => {
+      if (!desktops.delete(client) || desktops.size || closing) return
+      // ChatGPT briefly reconnects during setup, even if remote access was just revoked.
+      reload = setTimeout(() => {
+        reload = undefined
+        if (signal.aborted) close()
+      }, 1500)
+      if (!signal.aborted) notify('disconnected')
+    })
+    forwardDesktop(endpoint, client, req.headers['sec-websocket-key'], head, () => {
+      if (closing) return client.destroy()
+      clearTimeout(reload)
+      reload = undefined
+      desktops.add(client)
+      if (desktops.size === 1 && !signal.aborted) notify('connected')
+    })
+  })
+  try {
+    const lines = createInterface({ input: app.stderr, signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) })
+    for await (const line of lines) {
+      const match = stripVTControlCharacters(line).match(/^\s*listening on: (ws:\/\/127\.0\.0\.1:\d+)$/)
+      if (match) {
+        endpoint.url = match[1]
+        break
+      }
+    }
+    app.stderr.resume()
+    if (closing || !endpoint.url) throw Error('共享服务无法启动')
+    const check = await runtime(endpoint, signal, () => {})
+    check.close()
+    if (closing) throw Error('共享服务已退出')
+    listener.listen(0, '127.0.0.1')
+    await once(listener, 'listening', { signal })
+    host = '127.0.0.1:' + listener.address().port
+    ready = true
+    notify('ready', 'ws://' + host + path)
+    return endpoint
+  } catch (e) {
+    close()
+    throw e
+  }
 }
 
 export function checkDevice(device, site, cwd) {
@@ -708,9 +791,10 @@ async function bind(site, cwd, read, signal) {
   }
 }
 
-async function run(device, codex, signal) {
+async function run(device, codex, stop) {
+  const { signal } = stop
   const { site, cwd, id, token } = device
-  let work, retry = 1000, localErrors = 0
+  let endpoint, retry = 1000, localErrors = 0
   while (!signal.aborted) {
     status('connecting')
     const ws = new WebSocket('wss://' + site.slice(8) + '/ws/codex/' + id + '/')
@@ -718,7 +802,7 @@ async function run(device, codex, signal) {
     const active = AbortSignal.any([gone.signal, signal])
     const commands = []
     const peers = new Map()
-    let revoked = false
+    let work, revoked = false
     const close = () => { gone.abort(); ws.close() }
     signal.addEventListener('abort', close, { once: true })
     ws.onopen = () => {
@@ -753,27 +837,35 @@ async function run(device, codex, signal) {
           commands.push([viewer, link.decode(command), send, watch])
         } catch { close() }
       }
-      status('online')
-      retry = 1000
+      if (!endpoint) {
+        try {
+          endpoint = await sharedServer(codex, cwd, signal, (state, url) => {
+            output({ type: 'desktop', state, url })
+            if (state === 'error') stop.abort()
+          })
+        } catch {
+          if (!signal.aborted) output({ type: 'desktop', state: 'error' })
+          return
+        }
+      }
+      if (!active.aborted) {
+        status('online')
+        retry = 1000
+      }
       while (!active.aborted && ws.readyState === WebSocket.OPEN) {
         try {
-          if (work?.closed.aborted || work?.changedAccount) {
-            work.close()
-            work = undefined
-            throw Error('本机连接已变化')
-          }
-          if (!work && commands.length) {
-            work = await local(codex, cwd, true, signal).catch(() => local(codex, cwd, false, signal))
-          }
+          if (work?.closed.aborted || work?.changedAccount) throw Error('本机连接已变化')
+          // A lost site connection must drop its own subscriptions, even if the site stays offline.
+          if (!work && commands.length) work = await local(cwd, endpoint, active)
           if (commands.length) await work.dispatch(...commands.shift())
           if (!commands.length) {
             await work?.refresh()
-            // Exiting our private process releases its writer locks. The daemon lives on.
+            // Disconnect only the remote client. The desktop may still own active turns.
             if (work?.idle) { work.close(); work = undefined }
           }
           localErrors = 0
         } catch {
-          localErrors++
+          if (!active.aborted) localErrors++
           break
         }
         if (!commands.length) await wait(700, null, { signal: active })
@@ -783,10 +875,9 @@ async function run(device, codex, signal) {
     } finally {
       signal.removeEventListener('abort', close)
       close()
-      work?.disconnect()
     }
-    if (revoked) { work?.close(); return status('revoked') }
-    if (localErrors >= 3) { work?.close(); throw Error('请检查本机 Codex') }
+    if (revoked) return status('revoked')
+    if (localErrors >= 3) throw Error('请检查本机 Codex')
     if (!signal.aborted) status('offline')
     await wait(retry, null, { signal })
     retry = Math.min(30000, retry * 2)
@@ -797,6 +888,7 @@ async function main() {
   const input = createInterface({ input: process.stdin })
   const stop = new AbortController()
   input.once('close', () => stop.abort())
+  process.stdout.once('error', () => stop.abort())
   const lines = input[Symbol.asyncIterator]()
   const read = async () => JSON.parse((await lines.next()).value)
   try {
@@ -806,13 +898,14 @@ async function main() {
     const cwd = realpathSync.native(folder)
     if (!statSync(cwd).isDirectory() || Buffer.byteLength(cwd) > 2048) throw Error('目录无效')
     const device = saved ? checkDevice(saved, site, cwd) : await bind(site, cwd, read, stop.signal)
-    await run(device, codex, stop.signal)
+    await run(device, codex, stop)
   } catch {
     if (!stop.signal.aborted) status('error', '无法连接，请核对站点、工作目录和 ChatGPT 版本后重试')
   } finally {
     stop.abort()
     input.close()
     process.stdin.unref?.()
+    process.stdout.end()
   }
 }
 

@@ -195,18 +195,22 @@ namespace PhaseCodex
 
         static void CheckDialog(string root)
         {
-            foreach (var accept in new[] { false, true })
+            foreach (var mode in new[] { "cancel", "local", "shared", "button" })
             {
-                int saved = 0, restarted = 0;
+                bool accept = mode != "cancel", sharing = mode == "shared" || mode == "button";
+                int saved = 0, restarted = 0, configured = 0;
+                bool shared = false;
                 var sample = SampleKey();
                 var initial = accept ? Site + "/codex/v1" : "";
                 var dialog = Program.Dialog(initial, (site, key) => {
                     if (key == "") throw new InvalidDataException("请填写个人密钥");
                     Check(Install.Origin(site) == Site && key == sample, "wrong inputs");
                     saved++;
-                }, () => { restarted++; return false; });
+                }, enabled => { restarted++; shared = enabled; return Task.FromResult(false); }, () => configured++);
                 using (var remote = new RemoteTab(dialog,
-                    new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial))
+                    new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial,
+                    (site, cwd, device) => { throw new Exception("unexpected new bridge"); },
+                    (url, ready) => { throw new Exception("unexpected launch"); }))
                 {
                     dialog.ShowInTaskbar = false;
                     dialog.Opacity = 0;
@@ -243,7 +247,9 @@ namespace PhaseCodex
                             other.IsChecked = true;
                             Check(!save.IsVisible && plain.Text == "" && ((TextBox)dialog.FindName("Origin")).Text == Site,
                                 "switched tabs with cleartext or wrong site");
-                            Check(((CheckBox)dialog.FindName("Connect")).IsChecked == false &&
+                            var connect = (CheckBox)dialog.FindName("Connect");
+                            var share = (Button)dialog.FindName("ShareDesktop");
+                            Check(connect.IsChecked == false && !share.IsVisible &&
                                 ((CheckBox)dialog.FindName("Login")).IsChecked == false &&
                                 !((Button)dialog.FindName("OpenSite")).IsVisible, "remote enabled by default");
                             var scope = (TextBlock)dialog.FindName("Scope");
@@ -253,23 +259,46 @@ namespace PhaseCodex
                             Check(masked.IsVisible && masked.Password == sample && !plain.IsVisible, "lost masking");
                             Click(save);
                             await WaitFor(() => save.IsEnabled);
-                            Check(saved == 1 && restarted == 0 && masked.Password == "" && save.IsDefault &&
+                            Check(saved == 1 && configured == 1 && restarted == 0 && masked.Password == "" && save.IsDefault &&
                                 (string)save.Content == "设置远程连接" && (string)cancel.Content == "完成", "remote is the next step");
                             if (accept)
                             {
                                 Click(save);
                                 Check(other.IsChecked == true && dialog.IsVisible && restarted == 0, "next step is remote");
-                                Click((Button)dialog.FindName("Done"));
+                                // Change the switch without firing Click. No real connection or desktop is used.
+                                connect.IsChecked = sharing;
+                                if (sharing) Check(!await remote.Restart(true), "unbound device could launch ChatGPT");
+                                if (mode == "button")
+                                {
+                                    ((FrameworkElement)dialog.FindName("DesktopRow")).Visibility = Visibility.Visible;
+                                    share.Visibility = Visibility.Visible;
+                                    share.IsEnabled = true;
+                                    Click(share);
+                                }
+                                else Click((Button)dialog.FindName("Done"));
                             }
                             else Click(cancel);
                             // Leaving the second step, or finishing without it, offers the restart instead of closing.
                             Check(dialog.IsVisible && local.IsChecked == true && restarted == 0 && cancel.IsDefault &&
-                                (string)save.Content == "重启 ChatGPT" && !save.IsDefault, "restart must be explicit and last");
+                                (string)save.Content == (sharing ? "重启并连接" : "重启 ChatGPT") && !save.IsDefault,
+                                "restart must be explicit and last");
+                            if (mode == "shared")
+                            {
+                                connect.IsChecked = false;
+                                Click(save);
+                                Check(restarted == 0 && (string)save.Content == "重启 ChatGPT", "stale shared restart");
+                                connect.IsChecked = true;
+                                Click(save);
+                                Check(restarted == 0 && (string)save.Content == "重启并连接", "stale local restart");
+                            }
                             if (accept)
                             {
                                 Click(save);
                                 await WaitFor(() => cancel.IsEnabled && !save.IsVisible);
-                                Check(restarted == 1 && (string)cancel.Content == "关闭", "manual exit prompt missing");
+                                Check(restarted == 1 && shared == sharing && (string)cancel.Content == "关闭",
+                                    "wrong restart or fallback");
+                                Check(((TextBlock)dialog.FindName("RestartHint")).Text.Contains("连接桌面版") == sharing,
+                                    "shared failure should not suggest a normal restart");
                             }
                             Click(cancel);
                             Check(restarted == (accept ? 1 : 0), "cancel restarted client");
@@ -286,11 +315,159 @@ namespace PhaseCodex
             Check(Desktop.Stop(new Process[0], 100), "nothing to stop");
             using (var tray = Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+            {
+                Check(Desktop.SameUser(tray), "cannot identify the current user's client");
+                Check(!Desktop.Stop(new[] { tray }, 100, () => false) && !tray.HasExited,
+                    "forced a quit after the shared service became unavailable");
                 Check(Desktop.Stop(new[] { tray }, 100) && tray.HasExited, "left a running client");
+            }
+        }
+
+        sealed class TestBridge : IBridge
+        {
+            readonly System.Collections.Concurrent.BlockingCollection<string> lines =
+                new System.Collections.Concurrent.BlockingCollection<string>();
+            public DesktopLink DesktopLink { get; private set; }
+            public bool HasExited { get; private set; }
+            public TestBridge() { DesktopLink = new DesktopLink(); }
+            public void Emit(string type, string state, string url = null)
+            {
+                lines.Add(BridgeMessage.Json.Serialize(new { type, state, url }));
+            }
+            public Task<string> ReadLineAsync() { return Task.Run(() => lines.GetConsumingEnumerable().FirstOrDefault()); }
+            public void Send(object message) { throw new Exception("unexpected new authorization"); }
+            public void Stop() { if (!HasExited) lines.CompleteAdding(); HasExited = true; }
+            public void Dispose() { Stop(); lines.Dispose(); }
+        }
+
+        static void CheckSharing(string root)
+        {
+            var store = new DeviceStore(Path.Combine(root, "shared"), enabled => { });
+            var device = new Device { history = true, site = Site, cwd = root, label = "测试电脑", member = "本人" };
+            store.Save(device, true);
+            var dialog = Program.Dialog(Site, (site, key) => { }, shared => Task.FromResult(false), () => { });
+            dialog.ShowInTaskbar = false;
+            dialog.Opacity = 0;
+            Exception failure = null;
+            int launches = 0, starts = 0;
+            TestBridge bridge = null;
+            string launched = null;
+            using (var remote = new RemoteTab(dialog, store, Site, (site, cwd, bound) => {
+                Check(site == Site && cwd == root && bound == device, "renewed a different device");
+                bridge = new TestBridge();
+                bridge.Emit("desktop", "ready", "ws://127.0.0.1:53219/" + new string((char)('a' + starts++), 43));
+                bridge.Emit("status", "online");
+                return bridge;
+            }, (url, ready) => {
+                if (!ready()) return false;
+                launches++;
+                launched = url;
+                bridge.Emit("desktop", "connected");
+                return true;
+            }))
+            {
+                dialog.ContentRendered += async (sender, args) => {
+                    try
+                    {
+                        var share = (Button)dialog.FindName("ShareDesktop");
+                        var open = (Button)dialog.FindName("OpenSite");
+                        var desktop = (TextBlock)dialog.FindName("DesktopStatus");
+                        var first = remote.Connect(true);
+                        await WaitFor(() => open.IsVisible && share.IsVisible && share.IsEnabled);
+                        Check(launches == 0 && starts == 1 && desktop.Text == "ChatGPT 未连接", "login restarted the desktop");
+                        Check(!await remote.Restart(false) && launches == 0, "regular restart bypassed remote sharing");
+                        bridge.Emit("desktop", "connected");
+                        await WaitFor(() => desktop.Text == "ChatGPT 已连接");
+                        bridge.Emit("status", "offline");
+                        await WaitFor(() => !open.IsVisible);
+                        Check(!share.IsVisible && desktop.Text == "ChatGPT 已连接", "offline site lost local sharing");
+                        bridge.Emit("desktop", "disconnected");
+                        await WaitFor(() => share.IsVisible);
+                        Check(!share.IsEnabled && !await remote.Restart(true) && launches == 0, "offline site allowed sharing");
+                        bridge.Emit("status", "online");
+                        await WaitFor(() => share.IsEnabled);
+                        Check(launches == 0 && starts == 1, "reconnect restarted the desktop");
+                        var old = bridge;
+                        remote.ConfigurationChanged();
+                        Check(!old.HasExited && launches == 0, "saving a key interrupted the current session");
+                        Check(await remote.Restart(true), "confirmed shared restart failed");
+                        await first;
+                        Check(starts == 2 && old.HasExited && store.Login && launches == 1 &&
+                            launched == bridge.DesktopLink.Address && launched != old.DesktopLink.Address &&
+                            desktop.Text == "ChatGPT 已连接", "key refresh reused a stale bridge");
+                        remote.Disconnect(keepLogin: true);
+                        Check(bridge.HasExited && store.Login && store.Bound == device, "tray exit lost login or kept the bridge");
+                        var again = remote.Connect(true);
+                        await WaitFor(() => open.IsVisible);
+                        remote.Disconnect();
+                        await again;
+                        Check(bridge.HasExited && !store.Login && store.Bound == device, "remote off kept automatic login");
+                        store.Save(device, true);
+                        var last = remote.Connect(true);
+                        await WaitFor(() => open.IsVisible);
+                        bridge.Emit("desktop", "error");
+                        await WaitFor(() => bridge.DesktopLink.Failed);
+                        Check(!share.IsEnabled && !await remote.Restart(true) && launches == 1, "failed bridge restarted desktop");
+                        bridge.Emit("status", "revoked");
+                        await WaitFor(() => store.Bound == null);
+                        await last;
+                        Check(!store.Login && !share.IsVisible && !open.IsVisible, "revocation left a launch option");
+                    }
+                    catch (Exception error) { failure = error; }
+                    finally { dialog.Close(); }
+                };
+                dialog.ShowDialog();
+                if (failure != null) throw failure;
+            }
+        }
+
+        static void CheckDesktop(string root)
+        {
+            const string prefix = "ws://127.0.0.1:53219/";
+            var token = new string('a', 41) + "_-";
+            var url = prefix + token;
+            var key = SampleKey();
+            var regular = Desktop.StartInfo(root, null, null);
+            Check(!regular.EnvironmentVariables.ContainsKey(Desktop.ServerVariable) &&
+                !regular.EnvironmentVariables.ContainsKey(Install.KeyName), "inherited another client's endpoint or key");
+            var start = Desktop.StartInfo(root, url, key);
+            Check(!start.UseShellExecute && start.Arguments == "" && start.FileName == Path.Combine(root, "ChatGPT.exe") &&
+                start.EnvironmentVariables[Desktop.ServerVariable] == url && start.EnvironmentVariables[Install.KeyName] == key,
+                "desktop launch must use a private child environment");
+            Check(Environment.GetEnvironmentVariable(Desktop.ServerVariable) != url, "changed the assistant environment");
+            foreach (var bad in new[] {
+                "", prefix, url + "0", url.TrimEnd('-'), url + "\n", url + "#a", url + "?x", url + "/",
+                url.Replace("ws:", "wss:"), url.Replace("127.0.0.1", "localhost"), url.Replace("127.0.0.1", "127.0.0.1@other"),
+                url.Replace("53219", "05321"), url.Replace("53219", "1023"), url.Replace("53219", "65536"),
+                url.Replace("_", "%"), url.Replace("_", "/")
+            }) Refused(() => Desktop.StartInfo(root, bad, key));
+
+            var ready = new BridgeMessage { type = "desktop", state = "ready", url = url };
+            var connected = new BridgeMessage { type = "desktop", state = "connected" };
+            var link = new DesktopLink();
+            link.Update(ready);
+            Check(!link.Connected && link.Address == url, "listener alone reported a shared desktop");
+            link.Update(connected);
+            link.Update(connected);
+            Check(link.Connected && link.Connections == 1, "duplicate desktop handshake");
+            link.Update(new BridgeMessage { type = "desktop", state = "disconnected" });
+            Check(!link.Connected && link.Address == url, "desktop exit lost the listener");
+            link.Update(connected);
+            Check(link.Connections == 2, "new desktop handshake missing");
+            link.Update(new BridgeMessage { type = "desktop", state = "error" });
+            Check(link.Failed && !link.Connected && link.Address == null, "failed listener retained an endpoint");
+            link = new DesktopLink();
+            link.Update(connected);
+            Check(link.Failed && !link.Connected, "desktop connected without a listener");
+            link = new DesktopLink();
+            link.Update(ready);
+            link.Update(new BridgeMessage { type = "desktop", state = "connected", url = url });
+            Check(link.Failed && link.Address == null, "unexpected address was trusted");
         }
 
         static void CheckRemote(string root)
         {
+            CheckDesktop(root);
             var folder = Path.Combine(root, "remote");
             bool registered = false;
             Action<bool> startup = enabled => registered = enabled;
@@ -349,7 +526,11 @@ namespace PhaseCodex
             if (app == null || !File.Exists(Path.Combine(app, @"resources\cua_node\bin\node.exe"))) return;
             using (var bridge = new Bridge(app, "invalid", root, null, null))
             {
-                var line = bridge.Child.StandardOutput.ReadLineAsync();
+                var inherited = bridge.Child.StartInfo.EnvironmentVariables;
+                Check(!inherited.ContainsKey(Desktop.ServerVariable) && !inherited.ContainsKey(Install.KeyName) &&
+                    !inherited.ContainsKey("NODE_OPTIONS") && !inherited.ContainsKey("NODE_USE_ENV_PROXY"),
+                    "the bridge inherited a launcher endpoint, key or proxy settings");
+                var line = bridge.ReadLineAsync();
                 Check(line.Wait(6000) && line.Result != null, "embedded script did not start");
                 var result = BridgeMessage.Json.Deserialize<BridgeMessage>(line.Result);
                 Check(result.type == "status" && result.state == "error", "invalid origin was accepted");
@@ -376,6 +557,7 @@ namespace PhaseCodex
             {
                 Run(root, Path.Combine(dir, "PhaseCodex.exe"));
                 CheckDialog(root);
+                CheckSharing(root);
                 CheckRemote(root);
             }
             catch (Exception error)

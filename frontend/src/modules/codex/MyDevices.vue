@@ -204,6 +204,7 @@ onBeforeUnmount(() => {
     <ol v-if="guide">
       <li>在 Windows 配置助手中打开「允许远程连接」。</li>
       <li>在网页上登录并授权，回到助手确认账号和设备。</li>
+      <li>要继续桌面上打开的对话，先保存工作，在助手中点「连接桌面版」并确认重启 ChatGPT。</li>
       <li>打开「我的设备 → 全部 Codex 对话」。</li>
     </ol>
   </el-card>

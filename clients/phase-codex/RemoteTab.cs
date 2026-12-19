@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Principal;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,14 +20,21 @@ namespace PhaseCodex
         readonly TextBox site;
         readonly Button done;
         readonly Button open;
+        readonly Button share;
+        readonly TextBlock desktopStatus;
         readonly CheckBox connect;
         readonly CheckBox login;
         readonly TextBlock status;
-        Bridge current;
-        bool quitting;
+        readonly Func<string, string, Device, IBridge> startBridge;
+        readonly Func<string, Func<bool>, bool> restartDesktop;
+        IBridge current;
+        bool siteOnline, quitting;
 
-        public RemoteTab(Window form, DeviceStore store, string initialUrl)
+        public RemoteTab(Window form, DeviceStore store, string initialUrl,
+            Func<string, string, Device, IBridge> startBridge = null, Func<string, Func<bool>, bool> restartDesktop = null)
         {
+            this.startBridge = startBridge ?? StartBridge;
+            this.restartDesktop = restartDesktop ?? Desktop.Restart;
             this.form = form;
             this.store = store;
             page = (RadioButton)form.FindName("Remote");
@@ -36,6 +44,8 @@ namespace PhaseCodex
             status = (TextBlock)form.FindName("Status");
             done = (Button)form.FindName("Done");
             open = (Button)form.FindName("OpenSite");
+            share = (Button)form.FindName("ShareDesktop");
+            desktopStatus = (TextBlock)form.FindName("DesktopStatus");
 
             var device = store.Bound;
             site.TextChanged += (sender, args) => ((TextBlock)form.FindName("OriginHint")).Visibility =
@@ -46,16 +56,37 @@ namespace PhaseCodex
             open.Click += (sender, args) => Program.OpenSite(form, site.Text, history: true);
             connect.Click += async (sender, args) => {
                 if (connect.IsChecked == true) await Connect(false);
-                else if (ConfirmStop()) Stop();
+                else if (ConfirmStop()) Disconnect();
                 else connect.IsChecked = true;
             };
             login.Click += (sender, args) => UpdateLogin(login.IsChecked == true);
+            share.Click += async (sender, args) => {
+                var active = current;
+                if (args.Handled || !share.IsEnabled || active == null || !siteOnline) return;
+                if (MessageBox.Show(form, "启动或重启 ChatGPT 后，手机和电脑就能继续同一条 Codex 对话。" +
+                    "重启可能中断当前任务，请先保存工作。继续吗？", "连接桌面版", MessageBoxButton.YesNo,
+                    MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes ||
+                    current != active || !share.IsVisible || !share.IsEnabled || !siteOnline) return;
+                form.IsEnabled = false;
+                desktopStatus.Text = "正在连接 ChatGPT…";
+                bool connected;
+                try { connected = await Restart(true); }
+                catch { connected = false; }
+                form.IsEnabled = true;
+                RefreshDesktop();
+                if (!connected && current != null && !current.DesktopLink.Connected && !current.DesktopLink.Failed)
+                    desktopStatus.Text = "未能连接桌面版，请核对 ChatGPT 后重试。";
+            };
 
             var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("打开助手", null, (sender, args) => Show());
-            menu.Items.Add("关闭远程", null, (sender, args) => { if (ConfirmStop()) Stop(); Show(); });
+            menu.Items.Add("关闭远程", null, (sender, args) => { if (form.IsEnabled && ConfirmStop()) Disconnect(); Show(); });
             menu.Items.Add("退出助手", null, (sender, args) => {
-                if (form.IsEnabled && ConfirmStop(true)) { quitting = true; form.Close(); }
+                if (!form.IsEnabled || !ConfirmStop(true)) return;
+                // Closing the window may still offer a restart. Honor the explicit disconnect immediately.
+                Disconnect(keepLogin: true);
+                quitting = true;
+                form.Close();
             });
             tray = new Forms.NotifyIcon {
                 Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath), ContextMenuStrip = menu
@@ -68,7 +99,8 @@ namespace PhaseCodex
             };
             tray.DoubleClick += (sender, args) => Show();
             form.Closing += (sender, args) => {
-                if (args.Cancel || quitting || current == null) return;
+                if (args.Cancel) { quitting = false; return; }
+                if (quitting || current == null) return;
                 args.Cancel = true;
                 form.Hide();
             };
@@ -95,7 +127,7 @@ namespace PhaseCodex
         void Status(string text, bool online = false)
         {
             bool running = current != null;
-            tray.Text = online ? "Phase · 远程已连接" : "Phase · 远程连接";
+            siteOnline = online;
             tray.Visible = running;
             connect.IsChecked = running;
             site.IsReadOnly = running;
@@ -106,10 +138,78 @@ namespace PhaseCodex
             open.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
 
             RefreshLogin();
+            RefreshDesktop();
             var device = MatchesBinding() ? store.Bound : null;
             ((TextBlock)form.FindName("DeviceName")).Text = device == null ? "这台电脑" : device.label;
             status.Text = device == null ? text : device.member + " · 已授权" + (text == "" ? "" : "\n" + text);
             done.Content = running ? "收起到托盘" : "关闭";
+        }
+
+        void RefreshDesktop()
+        {
+            var link = current != null && MatchesBinding() ? current.DesktopLink : null;
+            tray.Text = !siteOnline ? "Phase · 远程连接" :
+                link != null && link.Connected ? "Phase · ChatGPT 已连接" : "Phase · 站点在线";
+            ((FrameworkElement)form.FindName("DesktopRow")).Visibility =
+                link == null ? Visibility.Collapsed : Visibility.Visible;
+            share.Visibility = link != null && (!link.Connected || link.RefreshRequired) ?
+                Visibility.Visible : Visibility.Collapsed;
+            share.IsEnabled = siteOnline && link != null && link.Address != null;
+            if (link == null) return;
+            if (link.Failed) desktopStatus.Text = "无法连接桌面版，请关闭远程连接后重新打开。";
+            else if (link.Address == null) desktopStatus.Text = "正在准备连接…";
+            else if (link.RefreshRequired) desktopStatus.Text = "重新连接后新密钥生效";
+            else desktopStatus.Text = link.Connected ? "ChatGPT 已连接" : "ChatGPT 未连接";
+        }
+
+        public void ConfigurationChanged()
+        {
+            if (current == null) return;
+            current.DesktopLink.RefreshRequired = true;
+            RefreshDesktop();
+        }
+
+        async Task<bool> WaitForDesktop(IBridge bridge, int? after = null)
+        {
+            var timer = Stopwatch.StartNew();
+            var link = bridge.DesktopLink;
+            while (!quitting && current == bridge && MatchesBinding() && !link.Failed &&
+                !bridge.HasExited && timer.ElapsedMilliseconds < 20000)
+            {
+                if (after == null ? siteOnline && link.Address != null : link.Connected && link.Connections > after.Value)
+                    return true;
+                await Task.Delay(100);
+            }
+            return false;
+        }
+
+        // Called only after an explicit launch/restart confirmation, never at login or on reconnect.
+        public async Task<bool> Restart(bool shared)
+        {
+            if (quitting || shared != (connect.IsChecked == true)) return false;
+            if (!shared) return current == null && await Task.Run(() => restartDesktop(null, () => true));
+            var bridge = current;
+            if (bridge == null || !MatchesBinding() || (!siteOnline && bridge.DesktopLink.Address != null))
+                return false;
+            if (!await WaitForDesktop(bridge)) return false;
+            if (bridge.DesktopLink.RefreshRequired)
+            {
+                // The old bridge has the previous key in its environment. End its remote session,
+                // keeping the desktop alive until a new listener is ready under the same authorization.
+                current = null;
+                bridge.Stop();
+                var connection = Connect(false, true);
+                bridge = current;
+                if (bridge == null) { await connection; return false; }
+                if (!await WaitForDesktop(bridge)) return false;
+            }
+            var link = bridge.DesktopLink;
+            var address = link.Address;
+            int previous = link.Connections;
+            Func<bool> ready = () => form.Dispatcher.Invoke(() =>
+                !quitting && current == bridge && MatchesBinding() && siteOnline &&
+                !bridge.HasExited && link.Address == address);
+            return await Task.Run(() => restartDesktop(address, ready)) && await WaitForDesktop(bridge, previous);
         }
 
         bool MatchesBinding()
@@ -141,28 +241,41 @@ namespace PhaseCodex
                 MessageBoxResult.No) == MessageBoxResult.Yes;
         }
 
-        void Stop()
+        internal void Disconnect(bool keepLogin = false)
         {
             var active = current;
             current = null;
             if (active != null) active.Stop();
-            if (store.Login) UpdateLogin(false);
+            if (!keepLogin && store.Login) UpdateLogin(false);
             Status("远程连接已关闭。");
         }
 
-        public async Task Connect(bool automatic)
+        static IBridge StartBridge(string origin, string cwd, Device device)
         {
-            page.IsChecked = true;
+            using (var user = WindowsIdentity.GetCurrent())
+                if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new InvalidDataException("请用普通权限打开助手和 ChatGPT。");
+            var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+            if (!Program.UsesDefaultHome(Environment.GetEnvironmentVariable("CODEX_HOME"), home))
+                throw new InvalidDataException("检测到自定义 CODEX_HOME，请在默认的 Codex 环境打开助手。");
+            return new Bridge(Desktop.AppFolder(), origin, cwd, device,
+                Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User));
+        }
+
+        public async Task Connect(bool automatic, bool renewing = false)
+        {
+            if (!renewing) page.IsChecked = true;
             var error = "连接已停止。请检查站点和 ChatGPT 桌面版。";
-            Bridge bridge = null;
+            IBridge bridge = null;
             try
             {
                 string origin = Install.Origin(site.Text);
                 site.Text = origin;
                 var device = store.Bound;
+                if (renewing && device == null) return;
                 if (device != null && (!MatchesBinding() || !Directory.Exists(device.cwd)))
                 {
-                    if (automatic) return;
+                    if (automatic || renewing) return;
                     var reason = MatchesBinding() ? "原默认目录已不可用。" : "站点已更改。";
                     if (MessageBox.Show(form, reason + "继续授权将替换此电脑上的绑定，原设备可在网页移除。",
                         "重新授权", MessageBoxButton.OKCancel, MessageBoxImage.Information,
@@ -176,13 +289,13 @@ namespace PhaseCodex
                 var cwd = device == null ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : device.cwd;
                 if (device == null && !Directory.Exists(cwd)) cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 if (!Directory.Exists(cwd)) { error = "未能找到本机用户目录，请核对 Windows 账号。"; return; }
-                bridge = new Bridge(Desktop.AppFolder(), origin, cwd, device,
-                    Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User));
+                try { bridge = startBridge(origin, cwd, device); }
+                catch (InvalidDataException e) { error = e.Message; return; }
                 current = bridge;
                 Status("正在连接…");
                 BridgeMessage approved = null;
                 string line;
-                while ((line = await bridge.Child.StandardOutput.ReadLineAsync()) != null && current == bridge)
+                while ((line = await bridge.ReadLineAsync()) != null && current == bridge)
                 {
                     var message = BridgeMessage.Json.Deserialize<BridgeMessage>(line);
                     if (device == null && message.type == "authorize")
@@ -209,6 +322,12 @@ namespace PhaseCodex
                         device = message.device;
                         store.Save(device, false);
                         bridge.Send(new { saved = true });
+                    }
+                    else if (device != null && message.type == "desktop")
+                    {
+                        bridge.DesktopLink.Update(message);
+                        if (bridge.DesktopLink.Failed) error = "桌面连接已停止，请重新打开远程连接。";
+                        RefreshDesktop();
                     }
                     else if (message.type == "status")
                     {

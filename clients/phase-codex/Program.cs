@@ -55,6 +55,7 @@ namespace PhaseCodex
             try { if (native) url = Install.ConfiguredUrl(home); }
             catch (Exception) { }
             var app = new Application();
+            RemoteTab remote = null;
             var dialog = Dialog(url, (site, key) => {
                 if (!native)
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。请按网页说明在该目录手动配置。");
@@ -65,8 +66,8 @@ namespace PhaseCodex
                 Install.Apply(home, site, key,
                     () => Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User),
                     value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User));
-            }, Desktop.Restart);
-            using (var remote = new RemoteTab(dialog, store, url))
+            }, shared => remote.Restart(shared), () => remote.ConfigurationChanged());
+            using (remote = new RemoteTab(dialog, store, url))
             {
                 var wake = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
                 wake.Tick += (sender, args) => { if (signal.WaitOne(0)) remote.Show(true); };
@@ -107,7 +108,7 @@ namespace PhaseCodex
             catch (Exception) { MessageBox.Show(dialog, "未能打开浏览器，请从网站进入「本地 Codex」。", "Phase"); }
         }
 
-        internal static Window Dialog(string url, Action<string, string> apply, Func<bool> restart)
+        internal static Window Dialog(string url, Action<string, string> apply, Func<bool, Task<bool>> restart, Action configured)
         {
             Window form;
             using (var input = typeof(Program).Assembly.GetManifestResourceStream("Assistant.xaml"))
@@ -155,17 +156,25 @@ namespace PhaseCodex
             };
             // Two steps: the local provider, then the optional remote connection. The restart is offered once the
             // member leaves the second step (Done, the tray button, closing the window) or finishes without it.
-            bool pending = false;
+            var connect = (CheckBox)form.FindName("Connect");
+            bool pending = false, share = false;
             Action offerRestart = () => {
                 pending = false;
+                share = connect.IsChecked == true;
                 local.IsChecked = true;
                 ((TextBlock)form.FindName("Result")).Text = "设置完成";
-                hint.Text = "重启后新密钥生效。重启可能中断当前任务，请先保存工作。";
+                hint.Text = (share ? "ChatGPT 将与远程连接共用本机的 Codex 服务。\n" : "重启后新密钥生效。") +
+                    "重启可能中断当前任务，请先保存工作。";
                 cancel.Content = "稍后重启";
-                confirm.Content = "重启 ChatGPT";
+                confirm.Content = share ? "重启并连接" : "重启 ChatGPT";
                 confirm.IsDefault = false;
                 cancel.IsDefault = true;
                 cancel.Focus();
+            };
+            ((Button)form.FindName("ShareDesktop")).Click += (sender, args) => {
+                if (!pending) return;
+                args.Handled = true;
+                offerRestart();
             };
             form.Closing += (sender, args) => {
                 if (!form.IsEnabled) args.Cancel = true;
@@ -225,17 +234,20 @@ namespace PhaseCodex
                 form.IsEnabled = false;
                 if (saved.Visibility == Visibility.Visible)
                 {
+                    // A disconnect or a changed switch makes the previous confirmation stale.
+                    if (share != (connect.IsChecked == true)) { form.IsEnabled = true; offerRestart(); return; }
                     confirm.Content = "正在重启…";
                     bool opened;
-                    try { opened = await Task.Run(restart); }
+                    try { opened = await restart(share); }
                     catch { opened = false; }
                     form.IsEnabled = true;
                     if (opened) { form.Close(); return; }
                     cancel.Focus();
                     confirm.Visibility = Visibility.Collapsed;
                     cancel.Content = "关闭";
-                    hint.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
-                    ((TextBlock)form.FindName("Result")).Text = "请手动重启 ChatGPT";
+                    hint.Text = share ? "配置已保存。请到「远程连接」核对站点和授权，待站点在线后点「连接桌面版」。" :
+                        "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
+                    ((TextBlock)form.FindName("Result")).Text = share ? "未能连接桌面版" : "请手动重启 ChatGPT";
                     return;
                 }
                 var location = site.Text.Trim();
@@ -244,6 +256,7 @@ namespace PhaseCodex
                 try
                 {
                     await Task.Run(() => apply(location, value));
+                    configured();
                     key.Clear();
                     site.Text = Install.Origin(location) + "/codex/v1";
                     fields.Visibility = Visibility.Collapsed;
