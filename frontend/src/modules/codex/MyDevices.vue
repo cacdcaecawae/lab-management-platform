@@ -12,6 +12,7 @@ import DeviceTask from './DeviceTask.vue'
 import { devices, type Device } from './api'
 import { takeHandoff } from './handoff'
 
+defineProps<{ windows?: boolean }>()
 const emit = defineEmits<{ draft: [text: string] }>()
 const auth = useAuthStore()
 const owner = auth.user!
