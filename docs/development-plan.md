@@ -6,6 +6,12 @@
 
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
+## 本地 Codex 配置页（2026-12-19）
+
+Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在领取时显示全文，刷新或撤销前需确认。用量卡直达个人明细。见[配置页决策](../.agents/notes/implemented/feature/2026-12-19-codex-setup-page.md)。
+
+前端测试与构建通过。Chrome 使用模拟接口验证下载、领钥、换钥、撤销和 Mac 演示，在 320 至 1920 像素宽度检查布局。未验证 Mac 真机和生产服务。
+
 ## 首页登录框防误关（2026-12-18）
 
 在登录框外点按或松开拖选时保留输入，点 × 或按 Esc 关闭。组件测试覆盖背景点击、从输入框拖出、主动关闭和登录跳转。原生 Esc 和触屏交互按[登录验收清单](../.claude/skills/verify-lab/features/login.md)核对。见[决策记录](../.agents/notes/implemented/bug-fix/2026-12-18-login-dialog-dismiss.md)。
