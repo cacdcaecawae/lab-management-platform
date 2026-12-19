@@ -62,6 +62,7 @@ export type Packet =
   | { kind: 'unavailable'; selection: string; note: string }
   | { kind: 'error'; selection?: string; request: string; note: string }
 type Part = { kind: 'part'; stream: string; index: number; last: boolean; data: string }
+type Reconnect = { kind: 'reconnect'; retry: boolean }
 const utf8 = new TextEncoder()
 
 function decode(data: string) {
@@ -81,12 +82,12 @@ export function reader(key: string, id: string, viewer: string) {
   const secret = importKey(key)
   const additionalData = utf8.encode(id + '/' + viewer + '/snapshot')
   let stream = '', index = 0, partial = ''
-  return async (encrypted: string): Promise<Packet | undefined> => {
+  return async (encrypted: string): Promise<Packet | Reconnect | undefined> => {
     const bytes = decode(encrypted)
     const clear = await crypto.subtle.decrypt({
       name: 'AES-GCM', iv: bytes.slice(0, 12), additionalData,
     }, await secret, bytes.slice(12))
-    let data: Packet | Part = JSON.parse(new TextDecoder().decode(clear))
+    let data: Packet | Reconnect | Part = JSON.parse(new TextDecoder().decode(clear))
     if (data.kind === 'part') {
       if (data.index !== index++ || (stream && data.stream !== stream) || typeof data.data !== 'string' ||
         data.data.length > 64000 || (!data.last && data.data.length !== 64000) || index > 88) throw new Error('消息分段无效')
@@ -97,7 +98,7 @@ export function reader(key: string, id: string, viewer: string) {
       index = 0
       partial = stream = ''
     }
-    if (index || !['catalog', 'view', 'earlier', 'error', 'unavailable'].includes(data.kind)) throw new Error('消息无效')
+    if (index || !['catalog', 'view', 'earlier', 'error', 'unavailable', 'reconnect'].includes(data.kind)) throw new Error('消息无效')
     if (data.kind === 'view') {
       const task = data.task
       if (!Object.hasOwn(states, task.state) || !task.revision || typeof task.revision !== 'string' ||

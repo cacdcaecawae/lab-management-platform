@@ -521,6 +521,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         }
         if (stale()) return
         await rpc(op.kind === 'archive' ? 'thread/archive' : 'thread/delete', { threadId: target.id })
+        if (stale()) return
       }
       files.savePins(pins)
     }
@@ -730,7 +731,10 @@ async function runtime(endpoint, signal, observe) {
 async function local(cwd, endpoint, signal) {
   let client
   const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles())
-  client = await runtime(endpoint, signal, work.observe)
+  client = await runtime(endpoint, signal, packet => {
+    work.observe(packet)
+    if (work.changedAccount) client?.close()
+  })
   return Object.assign(work, { close: client.close, closed: client.closed })
 }
 
@@ -896,18 +900,66 @@ async function bind(site, cwd, read, signal) {
   }
 }
 
+// A change of local account invalidates browser subscriptions, not the device's site connection.
+export function viewerSession(device, active, send, connect) {
+  const commands = [], peers = new Map()
+  let work
+  function receive({ left, viewer, command }) {
+    if (left) {
+      peers.get(left)?.abort()
+      peers.delete(left)
+      work?.leave(left)
+      return
+    }
+    if (peers.get(viewer)?.signal.aborted) return
+    if (commands.length >= 32) throw Error('待处理指令过多')
+    const link = channel(device, viewer)
+    if (!peers.has(viewer)) peers.set(viewer, new AbortController())
+    const watch = AbortSignal.any([active, peers.get(viewer).signal])
+    const publish = message => {
+      if (watch.aborted) return
+      for (const part of packets(message)) send({ viewer, snapshot: link.encode(part) })
+    }
+    commands.push([viewer, link.decode(command), publish, watch])
+  }
+  async function poll() {
+    try {
+      if (work?.closed.aborted || work?.changedAccount) throw Error('本机连接已变化')
+      if (!work && commands.length) work = await connect()
+      if (commands.length) await work.dispatch(...commands.shift())
+      if (!commands.length) {
+        await work?.refresh()
+        if (work?.idle) { work.close(); work = undefined }
+      }
+      return commands.length > 0
+    } catch {
+      if (active.aborted) return
+      // Back off on local startup/read failures. Login changes can resubscribe immediately.
+      const retry = !work?.changedAccount
+      work?.close()
+      work = undefined
+      commands.length = 0
+      // Keep old viewer IDs blocked until the relay confirms they left. Never replay in-flight commands.
+      for (const [viewer, peer] of peers) {
+        if (peer.signal.aborted) continue
+        peer.abort()
+        send({ viewer, snapshot: channel(device, viewer).encode({ kind: 'reconnect', retry }) })
+      }
+    }
+  }
+  return { receive, poll }
+}
+
 async function run(device, codex, stop) {
   const { signal } = stop
   const { site, cwd, id, token } = device
-  let endpoint, retry = 1000, localErrors = 0
+  let endpoint, retry = 1000
   while (!signal.aborted) {
     status('connecting')
     const ws = new WebSocket('wss://' + site.slice(8) + '/ws/codex/' + id + '/')
     const gone = new AbortController()
     const active = AbortSignal.any([gone.signal, signal])
-    const commands = []
-    const peers = new Map()
-    let work, revoked = false
+    let revoked = false
     const close = () => { gone.abort(); ws.close() }
     signal.addEventListener('abort', close, { once: true })
     ws.onopen = () => {
@@ -921,25 +973,13 @@ async function run(device, codex, stop) {
     try {
       const [event] = await once(ws, 'message', { signal: AbortSignal.any([active, AbortSignal.timeout(10000)]) })
       if (event.data.length > 128 || JSON.parse(event.data).ready !== true) throw Error('未授权')
+      const viewers = viewerSession(device, active, frame => {
+        if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
+      }, () => local(cwd, endpoint, active))
       ws.onmessage = e => {
         try {
           if (e.data.length > 13312) return close()
-          const { left, viewer, command } = JSON.parse(e.data)
-          if (left) {
-            peers.get(left)?.abort()
-            peers.delete(left)
-            work?.leave(left)
-            return
-          }
-          if (commands.length >= 32) return close()
-          const link = channel(device, viewer)
-          if (!peers.has(viewer)) peers.set(viewer, new AbortController())
-          const watch = AbortSignal.any([active, peers.get(viewer).signal])
-          const send = message => {
-            if (watch.aborted || ws.readyState !== WebSocket.OPEN) return
-            for (const part of packets(message)) ws.send(JSON.stringify({ viewer, snapshot: link.encode(part) }))
-          }
-          commands.push([viewer, link.decode(command), send, watch])
+          viewers.receive(JSON.parse(e.data))
         } catch { close() }
       }
       if (!endpoint) {
@@ -958,22 +998,7 @@ async function run(device, codex, stop) {
         retry = 1000
       }
       while (!active.aborted && ws.readyState === WebSocket.OPEN) {
-        try {
-          if (work?.closed.aborted || work?.changedAccount) throw Error('本机连接已变化')
-          // A lost site connection must drop its own subscriptions, even if the site stays offline.
-          if (!work && commands.length) work = await local(cwd, endpoint, active)
-          if (commands.length) await work.dispatch(...commands.shift())
-          if (!commands.length) {
-            await work?.refresh()
-            // Disconnect only the remote client. The desktop may still own active turns.
-            if (work?.idle) { work.close(); work = undefined }
-          }
-          localErrors = 0
-        } catch {
-          if (!active.aborted) localErrors++
-          break
-        }
-        if (!commands.length) await wait(700, null, { signal: active })
+        if (!await viewers.poll()) await wait(700, null, { signal: active })
       }
     } catch {
       // Disconnects only trigger a fresh selection. Never queue a command for the next connection.
@@ -982,7 +1007,6 @@ async function run(device, codex, stop) {
       close()
     }
     if (revoked) return status('revoked')
-    if (localErrors >= 3) throw Error('请检查本机 Codex')
     if (!signal.aborted) status('offline')
     await wait(retry, null, { signal })
     retry = Math.min(30000, retry * 2)

@@ -7,7 +7,7 @@ import { command, reader, type Manage, type Operation, type Packet, type Thread 
 type Socket = { ws: WebSocket; key: string; viewer: string }
 export type Computer = ReturnType<typeof connectComputer>
 
-export function connectComputer(id: string, receive: (packet: Packet) => void, offline: (reason: string) => void) {
+export function connectComputer(id: string, receive: (packet: Packet) => void, disconnect: (reason: string) => void) {
   let stopped = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
   const managing = new Set<string>()
@@ -31,10 +31,10 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
     managing.clear()
   }
 
-  function lost(invalid = false) {
+  function lost(invalid = false, reason = '连接中断，正在重连…') {
     close()
-    state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : '连接中断，正在重连…'
-    offline(state.problem)
+    state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : reason
+    disconnect(state.problem)
     if (!invalid && !stopped) timer = window.setTimeout(connect, 4000)
   }
 
@@ -138,7 +138,13 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
           }
           if (typeof data.snapshot !== 'string') throw new Error()
           const packet = await decode(data.snapshot)
-          if (packet && !current.signal.aborted) incoming(packet)
+          if (!packet || current.signal.aborted) return
+          if (packet.kind === 'reconnect') {
+            if (packet.retry) return lost(false, '正在重新连接电脑上的 Codex…')
+            disconnect('')
+            return connect()
+          }
+          incoming(packet)
         }).catch(() => { if (!current.signal.aborted) lost(true) })
       }
     } catch (err) {
@@ -146,5 +152,6 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, o
     }
   }
   void connect()
-  return { state, send, list, manage, connect, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
+  return { state, send, list, manage, connect, get viewer() { return socket?.viewer },
+    retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
 }

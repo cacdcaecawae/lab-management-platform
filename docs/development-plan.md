@@ -6,6 +6,12 @@
 
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
+## 切换模型提供商时保持电脑在线（2026-12-19）
+
+更新站点和 Windows 助手后，[设备连接独立于本机对话订阅](../.agents/notes/implemented/bug-fix/2026-12-19-codex-provider-reconnect.md)。切换登录方式时仅重连浏览器窗口。切到后台不再误报设备离线。
+
+隔离站点用真实 Codex 进程、两个浏览器窗口和模拟模型验证切换、草稿、续聊、停用模拟中转站和撤销。未使用真实订阅、实体手机或日常桌面资料。
+
 ## 本地 Codex 配置页（2026-12-19）
 
 Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在领取时显示全文，刷新或撤销前需确认。用量卡直达个人明细。见[配置页决策](../.agents/notes/implemented/feature/2026-12-19-codex-setup-page.md)。
