@@ -3,7 +3,10 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
+using Microsoft.Win32.SafeHandles;
 
 namespace PhaseCodex
 {
@@ -17,6 +20,21 @@ namespace PhaseCodex
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         static extern int GetPackagePathByFullName(string name, ref int length, StringBuilder path);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool OpenProcessToken(IntPtr process, uint rights, out SafeAccessTokenHandle token);
+
+        // "Run as another user" can put a different user's ChatGPT in the same Windows session.
+        internal static bool SameUser(Process process)
+        {
+            SafeAccessTokenHandle token;
+            const uint TokenQuery = 8;
+            if (!OpenProcessToken(process.Handle, TokenQuery, out token)) return false;
+            using (token)
+            using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
+            using (var self = WindowsIdentity.GetCurrent())
+                return owner.User == self.User;
+        }
 
         // Only trust the registered package for this user, never an executable found via PATH.
         internal static string AppFolder()
@@ -45,35 +63,60 @@ namespace PhaseCodex
             finally { Marshal.FreeHGlobal(buffer); }
         }
 
-        public static bool Restart()
+        internal const string ServerVariable = "CODEX_APP_SERVER_WS_URL";
+
+        internal static bool LocalEndpoint(string address)
+        {
+            var match = Regex.Match(address ?? "", @"\Aws://127\.0\.0\.1:([1-9][0-9]{3,4})/[A-Za-z0-9_-]{43}\z");
+            int port;
+            return match.Success && Int32.TryParse(match.Groups[1].Value, out port) && port >= 1024 && port <= 65535;
+        }
+
+        internal static ProcessStartInfo StartInfo(string app, string address, string key)
+        {
+            if (address != null && !LocalEndpoint(address)) throw new InvalidDataException();
+            var start = new ProcessStartInfo(Path.Combine(app, "ChatGPT.exe")) {
+                UseShellExecute = false, WorkingDirectory = app
+            };
+            // Never inherit another launcher's endpoint, even on a regular restart.
+            start.EnvironmentVariables.Remove(ServerVariable);
+            if (address != null) start.EnvironmentVariables[ServerVariable] = address;
+            start.EnvironmentVariables.Remove(Install.KeyName);
+            if (key != null) start.EnvironmentVariables[Install.KeyName] = key;
+            return start;
+        }
+
+        public static bool Restart(string address, Func<bool> ready)
         {
             var app = AppFolder();
             if (app == null) return false;
-            var exe = Path.Combine(app, "ChatGPT.exe");
+            var start = StartInfo(app, address, Environment.GetEnvironmentVariable(Install.KeyName,
+                EnvironmentVariableTarget.User));
+            var exe = start.FileName;
             var processes = Process.GetProcessesByName("ChatGPT");
             try
             {
                 int session;
                 using (var self = Process.GetCurrentProcess()) session = self.SessionId;
                 var running = processes.Where(p => p.SessionId == session && !p.HasExited &&
-                    String.Equals(p.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (!Stop(running, 15000)) return false;
+                    String.Equals(p.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase) && SameUser(p)).ToArray();
+                if (!ready() || !Stop(running, 15000, ready)) return false;
             }
             finally { foreach (var process in processes) process.Dispose(); }
-            var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = app };
-            start.EnvironmentVariables[Install.KeyName] = Environment.GetEnvironmentVariable(Install.KeyName,
-                EnvironmentVariableTarget.User);
+            // The bridge can disappear while the previous desktop is quitting.
+            if (!ready()) return false;
             using (var client = Process.Start(start)) return client != null;
         }
 
         // The user has confirmed the restart. Closing the window may only hide ChatGPT in the tray, and quitting can
         // take a while, so ask first and then end whatever is still running.
-        internal static bool Stop(Process[] running, int patience)
+        internal static bool Stop(Process[] running, int patience, Func<bool> ready = null)
         {
             bool asked = false;
             foreach (var process in running.Where(p => p.MainWindowHandle != IntPtr.Zero))
                 asked |= process.CloseMainWindow();
             if (asked && Exited(running, patience)) return true;
+            if (ready != null && !ready()) return false;
             foreach (var process in running)
             {
                 try { process.Kill(); }
