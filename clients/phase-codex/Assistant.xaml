@@ -228,7 +228,7 @@
           <TextBlock Name="Result" Text="配置已保存" Style="{StaticResource Heading}"
                      Margin="0,16,0,12" TextAlignment="Center" />
           <TextBlock Style="{StaticResource DetailText}" TextAlignment="Center" FontSize="14" LineHeight="24"
-                     Text="在 ChatGPT「设置 → 模型提供商」中选择 Phase，然后新建对话。&#10;使用个人订阅时可随时切回 OpenAI。" />
+                     Text="重启 ChatGPT 后，新对话默认使用 Phase，之前的对话仍用原来的账号。&#10;使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI。" />
           <TextBlock Name="RestartHint" TextAlignment="Center" Style="{StaticResource DetailText}" Margin="0,16,0,0" />
         </StackPanel>
       </StackPanel>

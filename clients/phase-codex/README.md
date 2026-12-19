@@ -6,8 +6,8 @@
 
 1. 登录 Phase，打开「本地 Codex」。领取个人密钥，下载 Windows 配置助手。程序目前未做 Windows 代码签名。在下载目录用 PowerShell 执行 `Get-FileHash .\PhaseCodex.exe -Algorithm SHA256`，与站点对应版本的 [GitHub 发布说明](https://github.com/cacdcaecawae/lab-management-platform/releases)核对。结果不一致时请勿运行。
 2. 双击蓝色双环图标的「Phase 配置助手」，在「本地 Codex」粘贴接口地址和个人密钥。输入地址后，可以点「前往网页领取」回到该站点。点击眼睛仅显示刚输入的密钥，切换到远程页面或其他窗口会恢复遮盖。核对地址后点「保存配置」。助手把密钥存入当前用户的环境变量 `PHASE_CODEX_KEY`。登录该 Windows 账号的程序可以读取它，请只在本人可信的电脑使用。
-3. 新密钥在重启客户端后生效。先完成任务，再选「重启 ChatGPT」。选「稍后重启」可继续当前工作。如果应用仍在托盘，请从托盘正常退出后重新打开。
-4. 在「设置 → 模型提供商」切换到 Phase，新建对话，选择客户端提供的模型。用个人订阅时切回 OpenAI。操作方法见[官方网关说明](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway?gateway-auth=api-key)。
+3. 助手同时把 Phase 设为默认提供商，新密钥和新的默认值在重启客户端后生效。先完成任务，再选「重启 ChatGPT」：助手先请应用正常关闭，15 秒后仍在运行（例如留在托盘）就结束它，再重新打开。选「稍后重启」可继续当前工作。
+4. 重启后新建的对话使用 Phase。之前的对话仍用创建时的提供商。用个人订阅时在「设置 → 模型提供商」切回 OpenAI。操作方法见[官方网关说明](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway?gateway-auth=api-key)。
 5. 在网站刷新密钥后，旧密钥在所有设备上失效。在各台使用 Phase 的 Windows 电脑重新双击同一个助手，核对锁定的接口地址，粘贴新密钥并点「更新密钥」。请勿把密钥发给他人或写进命令行。
 
 ## 远程连接
@@ -25,8 +25,8 @@
 - 正式版在 GitHub Actions 上从同一标签构建、测试并打包。升级站点就能更新可下载的助手。个人电脑上的副本不会自行更新，换密钥可以继续使用原文件。站点只分发镜像内的 `/app/PhaseCodex.exe`，忽略 `run/codex/` 中的旧程序。程序不含站点地址、预置密钥或激活码。
 - 在带 .NET Framework 4.8 的 Windows 上运行 `clients\phase-codex\build.ps1`。脚本调用系统编译器并运行隔离目录测试，输出在 `backend/var/codex-build/`。WPF 界面和多尺寸图标一并编入程序，[矢量原图](../../frontend/src/assets/phase-codex.svg)供维护使用。构建和测试不连接 Phase。首次构建会下载 [Tomlyn 0.20.0](https://www.nuget.org/packages/Tomlyn/0.20.0) 与其许可，校验 SHA-256 后嵌入程序。离线构建可以预先把两份相同文件放入输出目录的 `deps/`，点「关于助手」可查看许可条款。
 - 本地调试 Django 时，可将构建出的程序复制到 `backend/PhaseCodex.exe`。默认的本机 Compose 构建不打包助手。要复测正式镜像，将程序放在仓库根目录的 `var/PhaseCodex.exe`，运行 `docker build --target release -f infra/backend.Dockerfile .`。空文件或超过 4 MiB 会使正式构建失败。
-- 程序检查系统配置、用户命名配置和 `%USERPROFILE%\.codex\config.toml`。只向原文件追加 `[model_providers.phase]`，通过 `env_key` 引用变量。原有默认模型、当前提供商、个人登录和其他配置保留。再次保存同一地址时只更新变量。遇到同名冲突、组织策略限制、不可写文件或 EFS 加密文件，请核对后手动配置。
-- 重启时助手按当前 Windows 用户的应用包定位 ChatGPT。若应用未能正常退出，助手停止重启并提示手动操作。
+- 程序检查系统配置、用户命名配置和 `%USERPROFILE%\.codex\config.toml`。向原文件追加 `[model_providers.phase]`，通过 `env_key` 引用变量，并把根级 `model_provider` 设为 `phase`（有这一行就改写，没有就加在文件开头）。原有默认模型、个人登录和其他配置保留。再次保存同一地址时只更新变量，并在默认提供商被改回时重新设为 Phase。遇到同名冲突、组织策略限制、不可写文件或 EFS 加密文件，请核对后手动配置。
+- 重启时助手按当前 Windows 用户的应用包定位 ChatGPT，先请求窗口正常关闭，15 秒后结束仍在运行的进程。仍结束不了或找不到应用时提示手动操作。
 
 - 远程仅从当前用户注册的官方桌面包启动随包的 Node 和 Codex。需要含 Node.js 24 或更新版本的桌面包和已开放远程连接的站点。连接脚本随助手嵌入，临时脚本在进程结束后删除。工作目录和设备凭证通过管道传递。设备凭证使用 Windows DPAPI 按当前登录用户加密，保存在 `%LOCALAPPDATA%\Phase\Remote\device.dat`。启用自动连接时在当前用户的 `Run` 项写入 `PhaseCodexRemote`，仅含带引号的助手路径和 `--remote`。
 

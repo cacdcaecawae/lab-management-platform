@@ -171,7 +171,7 @@ async function changeKey(action: 'issue' | 'revoke') {
             <template v-if="isWindows && overview.windows">
               <div class="grow">
                 <h3>Windows 配置助手</h3>
-                <p v-if="own.enabled">{{ own.issued ? '换密钥时，双击原来的助手即可。' : '打开助手，填入接口地址和个人密钥。' }}</p>
+                <p v-if="own.enabled">{{ own.issued ? '换密钥时，双击原来的助手即可。' : '打开助手，填入接口地址和个人密钥。重启 ChatGPT 后，新对话默认使用 Phase。' }}</p>
               </div>
               <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
                 :loading="downloading" @click="downloadAssistant">下载助手</el-button>
@@ -250,7 +250,7 @@ async function changeKey(action: 'issue' | 'revoke') {
               </li>
               <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
               <li>名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填变量名 <code>{{ variable }}</code>。</li>
-              <li>保存后在「模型提供商」里切换到 Phase，新建对话。使用个人订阅时切回 OpenAI，再新建对话。</li>
+              <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
             </ol>
           </details>
         </el-card>

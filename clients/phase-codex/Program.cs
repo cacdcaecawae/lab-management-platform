@@ -211,7 +211,7 @@ namespace PhaseCodex
                     cancel.Focus();
                     confirm.Visibility = Visibility.Collapsed;
                     cancel.Content = "关闭";
-                    hint.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开。";
+                    hint.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
                     ((TextBlock)form.FindName("Result")).Text = "请手动重启 ChatGPT";
                     return;
                 }
