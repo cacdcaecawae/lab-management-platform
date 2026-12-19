@@ -684,7 +684,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 只有运维账号（Django 超级用户，通常不属于任何课题组）可用；未改初始密码时 403 `password_change_required`，其他账号 403。
 
 `MailSettings = {mail_enabled, mail_host, mail_port, mail_security, mail_username, mail_from, password_set, last_mail_error, last_mail_error_at}`
-`mail_security`: `ssl` | `starttls` | `none`。授权码 `mail_password` 只写：任何响应里都没有它，只有 `password_set`。
+`mail_security`: `ssl` | `starttls` | `none`。授权码 `mail_password` 只写，最多 200 个字符。响应只返回 `password_set`，授权码未设置或无法解密时为 `false`。解密失败时测试邮件返回 502 `mail_failed`，不连接 SMTP。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|

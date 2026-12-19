@@ -10,7 +10,7 @@ from core.models import SiteSettings
 
 class MailSettingsSerializer(serializers.ModelSerializer):
     # Write-only: no response ever carries it. Blank keeps the stored one.
-    mail_password = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    mail_password = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=200)
     password_set = serializers.SerializerMethodField()
 
     class Meta:

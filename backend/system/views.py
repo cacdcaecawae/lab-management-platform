@@ -46,8 +46,11 @@ class MailSettingsView(APIView):
         settings = SiteSettings.objects.select_for_update().get_or_create(pk=1)[0]
         serializer = MailSettingsSerializer(settings, data=request.data)
         serializer.is_valid(raise_exception=True)
-        changed = [settings._meta.get_field(k).verbose_name for k, v in serializer.validated_data.items()
-                   if v != getattr(settings, k) and (k != "mail_password" or v)]
+        changed = [
+            "授权码" if k == "mail_password" else settings._meta.get_field(k).verbose_name
+            for k, v in serializer.validated_data.items()
+            if (k != "mail_password" or v) and v != getattr(settings, k)
+        ]
         serializer.save()
         if changed:
             audit.record(request.user, "mail", modified=changed)

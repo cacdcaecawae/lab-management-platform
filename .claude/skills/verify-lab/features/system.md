@@ -71,7 +71,7 @@
 - **备份状态。** 刚启动的实例：menuitem 是"存储与备份 需处理"，`wait_for` "尚无成功备份"。在后端目录运行 `manage.py record_ops_run backup ok --snapshot abcdef12 --detail "标签 daily"`，点 "重新检查"，`wait_for` "快照 abcdef12"，菜单项后面的"需处理"随即消失。再记 `backup failed --detail "导出数据库失败（标签 daily，退出码 1）"`，重新检查，失败那一行是红色，菜单又标"需处理"。再记 `drill ok --snapshot abcdef12 --detail "附件校验：3 项"`，演练一行显示"通过"。每一步截图，用 query.sh 读回 `system.models.OpsRun`。"逾期"要等真实时间过去，只有自动化测试覆盖；真实的 `backup.sh` 和恢复演练由脚本测试和整套环境验收覆盖。
 - **其他人进不来。** 以 `mgr` 登录，打开 `/system` 和 `/system/accounts`，都回到 `/`；`evaluate_script` 读菜单文字和 `fetch('/api/system/mail/')`、`fetch('/api/system/accounts/')` 的状态码：菜单没有"系统管理"，两个都是 403。
 - **财务邮箱。** `mgr` 打开"报销与统计"，点 tab "统计"，点 "发送财务提醒"，`wait_for` "请先点“财务邮箱”填写"。点 "财务邮箱"，填 `finance`，点 "保存"，`wait_for` "请输入有效的邮箱地址"；改填 `finance@example.edu` 保存，`wait_for` "财务邮箱已设为 finance@example.edu"。再点 "发送财务提醒"，提示"没有已交财务、尚未到账的报销，没有发送"。
-- **第二视角。** 用 query.sh 读 `core.models.SiteSettings`（启用、服务器、端口、加密方式、`last_mail_error` 为空）、它的历史表字段里没有 `mail_password`、各课题组的财务邮箱，以及 `t_new` 的角色、课题组、`is_active=False`、`must_change_password=True`。
+- **第二视角。** 用 query.sh 读 `core.models.SiteSettings`（启用、服务器、端口、加密方式、`last_mail_error` 为空）。填写了测试授权码时，确认 `sealed_mail_password` 非空且与原值不同，解密后与测试输入一致。只输出判断结果。历史表应同时排除 `mail_password` 和 `sealed_mail_password`。另核对各课题组的财务邮箱，以及 `t_new` 的角色、课题组、`is_active=False`、`must_change_password=True`。
 
 ## Gotchas
 
