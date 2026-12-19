@@ -146,15 +146,16 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: var(--lab-bg-hover); padding: 2px 10px; }
 .search :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px var(--el-color-primary); background: var(--lab-bg-card); }
 .scroll { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.scroll .row + .row { margin-top: 2px; }
+.scroll .row + .row { margin-top: 1px; }
 .section { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--lab-text-3); }
 /* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
 .dir { position: relative; }
-.dir + .dir { margin-top: 6px; }
-.folder { font-weight: 600; }
+.dir + .dir { margin-top: 2px; }
+.scroll .row { min-height: 34px; padding-block: 6px; }
+.scroll .folder { min-height: 32px; padding-block: 4px; font-weight: 600; }
 .folder.row:hover { background: none; }
-.folder .el-icon { font-size: 18px; color: var(--lab-text-2); }
-.folder[aria-expanded=true]::after { content: ''; position: absolute; left: 19px; top: 40px; bottom: 4px; width: 1px;
+.folder .el-icon { font-size: 16px; color: var(--lab-text-2); }
+.folder[aria-expanded=true]::after { content: ''; position: absolute; left: 18px; top: 34px; bottom: 4px; width: 1px;
   background: var(--lab-border); }
 .nested { margin-left: 26px; width: calc(100% - 26px); }
 /* Selected in grey, not blue (claude-multi, ChatGPT). */
@@ -171,6 +172,7 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .more :deep(span) { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) {
   .thread-list { padding: 12px 12px max(12px, env(safe-area-inset-bottom)); }
-  .row { min-height: 44px; font-size: 15px; }
+  .row, .scroll .row, .scroll .folder { min-height: 44px; font-size: 15px; }
+  .folder[aria-expanded=true]::after { top: 46px; }
 }
 </style>
