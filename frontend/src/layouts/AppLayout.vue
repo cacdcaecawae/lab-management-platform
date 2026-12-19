@@ -75,7 +75,8 @@ const title = computed(() => (route.name === 'workbench' ? '' : String(route.met
 // and the top bar only on list pages: the page name and the list's buttons (#phone-actions). Detail pages carry their
 // own back + title in the card.
 const tabBar = computed(() => phone.value && !!auth.user?.group)
-const phoneBarHidden = computed(() => phone.value && tabBar.value && (!title.value || pageHeaders.value > 0))
+const phoneBarHidden = computed(() => phone.value && tabBar.value &&
+  (!title.value || pageHeaders.value > 0 || route.name === 'ai')) // Phase AI carries its name in its own bar
 // Tables become cards on a phone; the cards need each cell's column name. Dialogs live under <body>, so watch it all
 // while on a phone (stopped on desktop so normal mutations do not trigger it).
 let observer: MutationObserver | undefined
@@ -408,6 +409,10 @@ watch(
   /* room for the tab bar (56px) and the phone's home indicator */
   .with-tab-bar .main {
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
+  }
+  /* Phase AI fills the screen above the tab bar (it sizes itself) */
+  .with-tab-bar .main.chat-page {
+    padding: 0;
   }
 }
 </style>

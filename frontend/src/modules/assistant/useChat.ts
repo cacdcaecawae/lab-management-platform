@@ -16,6 +16,9 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
   const loadError = ref(false)
   const busy = ref(false)
   const generating = ref(false)
+  // The input still holds the question being sent until the server takes it (then it is cleared): hold it till then.
+  // After that the next question can be typed while the answer streams.
+  const holding = ref(false)
   const runningId = ref<number>()
   const stopping = ref(false)
   const sendingFiles = ref('')
@@ -311,7 +314,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
 
   async function send() {
     if (!canSend.value) return
-    generating.value = true
+    generating.value = holding.value = true
     controller = new AbortController()
     let received: Turn | undefined
     let stale = false
@@ -335,6 +338,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
           if (overview.value) overview.value.drafts = overview.value.drafts.filter(f => !files.value.some(used => used.id === f.id))
           files.value = []
           prompt.value = ''
+          holding.value = false
           scroll(true)
         } else if (received && 'delta' in event) {
           received.answer += event.delta
@@ -356,6 +360,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
       } else if (active && e instanceof ApiError && e.body.code === 'missing_image') ElMessage.error(e.message)
       else if (active && !controller.signal.aborted) showActionError(e)
     } finally {
+      holding.value = false
       runningId.value = undefined
       stopping.value = false
       controller = undefined
@@ -392,7 +397,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
   })
   onBeforeUnmount(() => { active = false; controller?.abort(); stopSync() })
   return {
-    overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, sendingFiles, failed, canSend,
+    overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, holding, sendingFiles, failed, canSend,
     historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
     upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
   }
