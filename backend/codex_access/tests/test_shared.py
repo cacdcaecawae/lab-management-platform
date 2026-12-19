@@ -83,11 +83,79 @@ def route(api, key, *, internal=False):
     return api().get(url, HTTP_AUTHORIZATION="Bearer " + key, HTTP_X_PHASE_ROUTING="1", HTTP_X_PHASE_EXCHANGE="1")
 
 
+@pytest.mark.parametrize("first", ["web", "device", "file", "catalog"])
+def test_initial_monthly_budget_is_shared_on_first_use(first, site, api, manager, student_a, gateway, requests, monkeypatch):
+    student, admin = api(student_a), api(manager)
+    assert student.get("/api/ai/overview/").data["enabled"]
+    overview = admin.get(BASE + "overview/", secure=True)
+    row = next(r for r in overview.data["members"] if r["id"] == student_a.pk)
+    assert row["enabled"] and row["revision"] is None and not row["issued"]
+    assert row["quota"] == {"amount": 10, "period": "month", "used": 0, "reset": None}
+    lookup = {"existing_only": True}
+    assert student.post("/api/ai/catalog/", lookup, format="json").data == []
+    assert admin.post("/api/ai/catalog/", lookup, format="json").data == []
+    assert not CodexGrant.objects.exists() and not gateway
+    monkeypatch.setattr(magpie, "catalog", lambda key: [{"id": MODEL}])
+    if first == "web":
+        assert send(student) == 200
+    if first == "file":
+        assert student.post("/api/ai/files/", {"file": SimpleUploadedFile("note.txt", b"ok")}).status_code == 201
+    if first == "catalog":
+        assert student.post("/api/ai/catalog/").data == [{"id": MODEL}]
+    key = issue(student).data["key"]
+    assert student.post("/api/ai/catalog/", lookup, format="json").data == [{"id": MODEL}]
+    assert send(student) == 200
+    assert route(api, key, internal=True)["X-Phase-Authorization"] == "Bearer " + requests[-1]
+    assert len(gateway) == 1 and gateway[0]["limit"] == {"period": "month", "cost": 10}
+    assert CodexGrant.objects.get().quota_amount == 1000
+    assert admin.patch(BASE + f"members/{student_a.pk}/", {"revision": None, "quota": BUDGET},
+                       secure=True, format="json").status_code == 409
+    assert save_quota(admin, student_a, BUDGET).data["synced"]
+    assert send(student) == 200
+    assert len(gateway) == 1 and gateway[0]["limit"] == {"period": "week", "cost": 8}
+
+
+def test_default_follows_approval_and_respects_pause_before_first_use(
+    site, api, manager, student_a, student_b, gateway, requests,
+):
+    from core.models import AdminEvent
+
+    admin = api(manager)
+    for member in (student_a, student_b):
+        member.is_active = False
+        member.pending = True
+        member.save()
+
+    def approved():
+        rows = admin.get(BASE + "overview/", secure=True).data["members"]
+        return {r["id"] for r in rows if r["enabled"]}
+
+    assert not {student_a.pk, student_b.pk} & approved()
+    assert issue(api(student_a)).status_code == 403
+    assert admin.post("/api/members/approve/", {"ids": [student_a.pk]}, format="json").data == {"count": 1}
+    student_a.refresh_from_db()
+    assert student_a.pk in approved() and student_b.pk not in approved()
+    assert not gateway and not CodexGrant.objects.exists()
+    assert send(api(student_a)) == 200
+    assert admin.post("/api/members/approve/", {"ids": [student_b.pk]}, format="json").data == {"count": 1}
+    student_b.refresh_from_db()
+    assert student_b.pk in approved()
+    assert save_quota(admin, student_b, None).data["synced"]
+    event = AdminEvent.objects.get(action="budget", target_id=student_b.pk)
+    assert {"field": "授权", "old": "启用", "new": "停用"} in event.changes
+    assert student_b.pk not in approved()
+    paused = api(student_b).get(BASE + "overview/", secure=True).data["members"][0]
+    assert not paused["enabled"] and paused["quota"]["amount"] == 0
+    assert send(api(student_b)) == 403 and issue(api(student_b)).status_code == 403
+    assert len(gateway) == 1
+
+
 @pytest.mark.parametrize("first", ["web", "device"])
 def test_shared_caller_and_device_lifecycle(first, site, api, manager, student_a, group, gateway, requests):
     admin, student = api(manager), api(student_a)
     assert "ai_unified" not in student.get("/api/auth/me/").data
     Access.objects.create(group=group, member=student_a, changed_by=manager, enabled=False, monthly_requests=1)
+    assert save_quota(admin, student_a, None).data["synced"]
     assert send(student) == 403
     assert admin.patch(BASE + f"members/{student_a.pk}/", {"monthly_tokens": 123}, secure=True, format="json").status_code == 400
     assert save_quota(admin, student_a, BUDGET).data["synced"]
@@ -188,9 +256,10 @@ def test_cannot_reuse_another_members_gateway_key(site, api, manager, student_a,
     assert len(requests) == 2
 
 
-def test_web_grant_without_money_never_allows_ai(site, api, group, manager, student_a, gateway):
+def test_legacy_web_grant_never_overrides_a_paused_budget(site, api, group, manager, student_a, gateway):
     student = api(student_a)
     Access.objects.create(group=group, member=student_a, changed_by=manager, enabled=True, monthly_requests=12)
+    assert save_quota(api(manager), student_a, None).data["synced"]
     assert not student.get("/api/ai/overview/").data["enabled"]
     assert send(student) == 403 and issue(student).status_code == 403
     assert not gateway

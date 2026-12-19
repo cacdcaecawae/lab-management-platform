@@ -134,6 +134,7 @@ it('names models as the chat does, from the reader catalog', async () => {
     await flushPromises()
     expect(read).toHaveBeenCalledTimes(2)
     expect(catalog).toHaveBeenCalledOnce()
+    expect(catalog).toHaveBeenCalledWith({ existing_only: true })
   } finally {
     wrapper.unmount()
     vi.restoreAllMocks()

@@ -31,17 +31,6 @@ from .dashboard import overview as group_usage
 MAX_HELPER = 4 * 1024 * 1024
 
 
-def restore_pending():
-    # The host retains the pre-restore database when it has unmatched caller identities.
-    try:
-        (settings.PHASE_CODEX_DIR / "reconcile").stat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
 def windows_available():
     path = settings.PHASE_CODEX_HELPER
     try:
@@ -170,7 +159,7 @@ class BudgetView(PerGroup):
 
 class MyUsage(BudgetView):
     def get(self, request):
-        if restore_pending():
+        if shared.restore_pending():
             raise NotFound()
         return Response(usage.personal(request.user, request.query_params))
 
@@ -193,9 +182,12 @@ class Overview(BudgetView):
             except magpie.Unavailable:
                 available = False
         rows = []
-        restored = restore_pending()
+        restored = shared.restore_pending()
+        defaults = not restored and magpie.configured()
         for member in people:
             grant = by_member.get(member.pk)
+            if not grant and defaults and member.is_active:
+                grant = shared.initial(member)
             entry = keys.get(grant.caller) if grant else None
             if entry and entry.get("name") != grant.label:
                 entry = None
@@ -205,7 +197,7 @@ class Overview(BudgetView):
             row = {
                 "id": member.pk, "name": member.display_name, "active": member.is_active,
                 "enabled": approved, "issued": issued, "quota": magpie.quota(grant, entry, usage),
-                "revision": grant.changed_at.isoformat() if grant else None,
+                "revision": grant.changed_at.isoformat() if grant and grant.pk else None,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
                 "sync_pending": bool(grant and grant.sync_pending),
                 "operator_required": restored or bool(grant and grant.pending_amount == 0),
@@ -321,33 +313,21 @@ class SetLimit(BudgetView):
                 event.save(update_fields=["outcome"])
             return Response({"synced": synced})
         if grant.sync_pending:
-            with transaction.atomic():
-                current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
-                if (current.identity != grant.identity or current.pending_amount != grant.quota_amount
-                        or current.quota_period != grant.quota_period):
-                    raise Conflict("授权已变化，请刷新后核对")
-                if not current.quota_amount:
-                    # Paused before the request left Phase.
-                    current.pending_amount = None
-                elif magpie.write_limit(current):
-                    current.sync_pending = False
-                    current.pending_amount = None
-                current.save()
-                synced = current.pending_amount is None and bool(current.quota_amount)
-                if synced:
-                    event.outcome = "applied"
-                    event.save(update_fields=["outcome"])
-                return Response({"synced": synced})
+            return Response({"synced": shared.sync_limit(grant, event)})
         return Response({"synced": True})
 
     def update_limit(self, request, member):
         amount, period = parse_quota(request.data)
         if amount and not member.is_active:
             raise ValidationError("只能为在籍成员开通 AI 额度")
-        if amount and restore_pending():
+        restored = shared.restore_pending()
+        if amount and restored:
             raise Conflict("恢复后的用量归属待核对，请联系运维后再设置额度。")
+        defaults = {"changed_by": request.user}
+        if member.is_active and not restored and magpie.configured():
+            defaults.update(shared.INITIAL_BUDGET)
         grant, created = CodexGrant.objects.select_for_update().get_or_create(
-            group=member.group, member=member, defaults={"changed_by": request.user}
+            group=member.group, member=member, defaults=defaults,
         )
         before = budget(grant)
         revision = None if created else grant.changed_at.isoformat()
@@ -415,6 +395,8 @@ def issue(request):
             raise Throttled(detail="密钥刚刚刷新，请稍后再试")
         return grant
 
+    if not isinstance(request.data, dict) or request.data.get("replace") is not True:
+        shared.start_default(request.user)
     with transaction.atomic(durable=True):
         grant = read()
         if not grant.sealed_key:

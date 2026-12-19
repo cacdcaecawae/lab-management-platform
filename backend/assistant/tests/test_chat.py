@@ -96,8 +96,8 @@ def provider(monkeypatch, settings):
 
 def test_approval_group_and_config(api, student_a, advisor, other_advisor, manager, ops, settings):
     client = api(student_a)
-    assert client.get(BASE + "overview/").data["enabled"] is False
-    assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
+    assert client.get(BASE + "overview/").data["enabled"]
+    assert not CodexGrant.objects.exists()
     assert api(ops).get(BASE + "overview/").status_code == 403
     assert api().get(BASE + "overview/").status_code == 403
     url = f"{BASE}members/{student_a.id}/"
@@ -108,6 +108,7 @@ def test_approval_group_and_config(api, student_a, advisor, other_advisor, manag
     enable(student_a, advisor)
     assert client.get(BASE + "overview/").data["enabled"]
     CodexGrant.objects.update(quota_amount=0)
+    assert not client.get(BASE + "overview/").data["enabled"]
     assert client.post(BASE + "send/", prompt(), format="json").status_code == 403
     update_ai(groups=[str(other_advisor.group_id)])
     assert client.get(BASE + "overview/").status_code == 404

@@ -256,6 +256,9 @@ def quota(grant, entry, spend):
         return None
     period = grant.quota_period
     result = {"period": period, "amount": grant.quota_amount / 100, "used": None, "reset": None}
+    if grant.pk is None:
+        result["used"] = 0
+        return result
     if not grant.quota_amount or not entry or not matches_limit(entry, grant, grant.quota_amount):
         return result
     # Spend has no week. Magpie's used window also respects any explicit reset of this key.

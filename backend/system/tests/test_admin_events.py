@@ -30,6 +30,7 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
     assert save_quota(actor, other_manager, BUDGET).status_code == 404
     assert not AdminEvent.objects.filter(action="budget").exists()
     assert save_quota(actor, student_a, BUDGET).status_code == 200
+    assert save_quota(actor, manager, None).data["synced"]
     batch = {"batch": str(uuid.uuid4())}
     updated = {"amount": 12.34, "period": "month"}
     assert save_quota(actor, student_a, updated, **batch).data["synced"]
@@ -59,13 +60,14 @@ def test_budget_batch_across_outcomes_and_roles(api, site, manager, advisor, stu
     assert save_quota(api(manager), student_a, None, **batch).data["synced"]
     assert AdminEvent.objects.first().batch != group["batch"]
     assert viewer.get(URL).data["results"][0]["batch_label"] == "批量停用 AI"
-    assert viewer.get(URL, {"action": "budget"}).data["count"] == 3
+    assert viewer.get(URL, {"action": "budget"}).data["count"] == 4
     assert viewer.get(URL, {"group": other_manager.group_id}).data["count"] == 0
     assert save_quota(actor, student_a, BUDGET, batch="bad").status_code == 400
 
 
 def test_batch_label_uses_the_whole_batch_when_filtered_by_conflict(api, site, advisor, student_a, student_b, ops):
     actor, viewer = api(advisor), api(ops)
+    assert save_quota(actor, student_a, None).data["synced"]
     batch = {"batch": str(uuid.uuid4())}
     assert save_quota(actor, student_a, BUDGET, **batch).data["synced"]
     assert save_quota(actor, student_b, BUDGET, revision="stale", **batch).status_code == 409

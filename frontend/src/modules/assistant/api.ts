@@ -79,7 +79,7 @@ export const effortNames: Record<string, string> = {
   none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max',
   persistent: 'Persistent',
 }
-export const modelNames = () => assistant.catalog().then(
+export const modelNames = () => assistant.catalog({ existing_only: true }).then(
   list => new Map(list.map(m => [m.id, m.name])), () => new Map<string, string>())
 export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
   const label = (m: string) => names.get(m) ?? m.slice(m.indexOf('/') + 1)
@@ -88,7 +88,7 @@ export function modelLabel(id: string, names: Map<string, string>, shown: string
 
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
-  catalog: () => api.post<GatewayModel[]>(base + 'catalog/', {}),
+  catalog: (options: { existing_only?: true } = {}) => api.post<GatewayModel[]>(base + 'catalog/', options),
   dashboard: (period: UsagePeriod, signal: AbortSignal) =>
     api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),

@@ -71,9 +71,10 @@ def test_group_and_personal_permissions_remain_in_force(api, ops, student_a, oth
     assert other.get("/api/projects/").status_code == 200  # out of the deployment pilot
     assert save(api(ops), ["ai", "reports"]).status_code == 200
     assert student.get("/api/experiments/").status_code == 403
-    assert student.get("/api/ai/overview/").data["enabled"] is False
+    assert student.get("/api/ai/overview/").data["enabled"] is True
     assert student.get("/api/ai/usage/").status_code == 403
-    assert student.get("/api/codex/overview/", secure=True).status_code == 200
+    own = student.get("/api/codex/overview/", secure=True).data["members"]
+    assert len(own) == 1 and own[0]["quota"]["amount"] == 10 and not own[0]["issued"]
     assert student.post("/api/codex/key/", secure=True).status_code == 404
     assert other.get("/api/auth/me/").data["modules"] == ["reports"]
     assert other.get("/api/ai/overview/").status_code == 404

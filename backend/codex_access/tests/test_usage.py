@@ -57,8 +57,11 @@ def test_own_records_only(api, ledger, gateway, student_a, student_b, manager, o
     assert row["effort"] == "xhigh" and row["web"] and b"phase-web" not in result.content
     assert b"private" not in result.content and gateway[0]["id"].encode() not in result.content
     assert calls == [{"callerKey": gateway[0]["id"], "period": "7d", "via": "through", "offset": 0, "limit": 20}]
-    for person in (student_b, manager, other_advisor):
-        assert api(person).get(URL, secure=True).status_code == 404
+    for person in (student_b, manager):
+        unused = api(person).get(URL, secure=True).data
+        assert unused["count"] == 0 and unused["results"] == [] and unused["cost"] == 0
+        assert unused["quota"] == {"period": "month", "amount": 10, "used": 0, "reset": None}
+    assert api(other_advisor).get(URL, secure=True).status_code == 404
     assert api(ops).get(URL, secure=True).status_code == 403
     for key in ("member", "callerKey", "group", "offset"):
         assert client.get(URL, {key: student_b.pk}, secure=True).status_code == 404
@@ -196,7 +199,8 @@ def test_fail_closed(api, ledger, student_a, gateway, monkeypatch):
     assert client.get(URL, secure=True).status_code == 404
 
 
-def test_inactive_member_has_no_usage(api, gateway, student_a):
+def test_paused_member_has_no_usage(api, gateway, student_a, manager):
+    assert save_quota(api(manager), student_a, None).data["synced"]
     assert api(student_a).get(URL, secure=True).status_code == 404
 
 

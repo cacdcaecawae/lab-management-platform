@@ -85,7 +85,7 @@
 |---|---|---|
 | GET | `overview/` | `{enabled, configured, search, documents, history_days, usage, drafts}`。授权来自共同预算。未发送附件保留 24 小时 |
 | GET | `usage/?month=YYYY-MM` | 本组管理员或导师按月查看网页请求统计，包括 `month, daily, members`，已转组成员不返回身份 |
-| POST | `catalog/` | 已开通的成员获取该成员的实时模型列表 `[{id,name,efforts}]`，可按需启用内部凭证。只读模型目录，不试问 |
+| POST | `catalog/` | 已开通的成员获取本人的实时模型列表 `[{id,name,efforts}]`。网页对话按需启用内部凭证，查询名称时传 `{existing_only:true}` 只使用已有凭证，没有则返回空列表。读取目录不试问 |
 | GET | `/api/codex/dashboard/?period=7d` | 本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出调用数和估计费用。网关直接拦截的请求不计入调用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
 | GET | `management/health/` | 本组管理员和导师查看全站选定模型的健康记录，只需开放网页或本地其中一项。与运维的 `GET ai/probes/` 共用快照，不含网关地址、凭证、账号、提示词和回答。要求 HTTPS，只读，不触发检测 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
@@ -619,7 +619,9 @@
 
 `quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
 
-网页读取成员目录或设备首次领取密钥时启用同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。额度或凭证写入结果不明时阻止重领，需运维离线核对。
+本组已开放 AI 且成员在籍、审核通过，无本组授权记录时默认启用每月 10 美元。概览显示 `enabled: true`、`revision: null`，个人用量为零。查询不创建调用方。已存在的授权记录始终优先，停用或恢复待核对时不会重新开通。管理员可在首次使用前提交空版本号调整或停用。首次使用后再修改需带最新版本号。
+
+网页读取对话模型、提问、上传附件或设备首次领取密钥时按需创建同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。额度或凭证写入结果不明时阻止重领，需运维离线核对。
 
 同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
 
