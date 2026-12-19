@@ -4,6 +4,8 @@ using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
 using Forms = System.Windows.Forms;
 
 namespace PhaseCodex
@@ -15,8 +17,6 @@ namespace PhaseCodex
         readonly Forms.NotifyIcon tray;
         readonly RadioButton page;
         readonly TextBox site;
-        readonly TextBox folder;
-        readonly Button choose;
         readonly Button done;
         readonly Button open;
         readonly CheckBox connect;
@@ -33,8 +33,6 @@ namespace PhaseCodex
             connect = (CheckBox)form.FindName("Connect");
             login = (CheckBox)form.FindName("Login");
             site = (TextBox)form.FindName("Origin");
-            folder = (TextBox)form.FindName("Folder");
-            choose = (Button)form.FindName("Choose");
             status = (TextBlock)form.FindName("Status");
             done = (Button)form.FindName("Done");
             open = (Button)form.FindName("OpenSite");
@@ -42,17 +40,10 @@ namespace PhaseCodex
             var device = store.Bound;
             site.TextChanged += (sender, args) => ((TextBlock)form.FindName("OriginHint")).Visibility =
                 site.Text == "" ? Visibility.Visible : Visibility.Collapsed;
-            folder.TextChanged += (sender, args) => ((TextBlock)form.FindName("FolderHint")).Visibility =
-                folder.Text == "" ? Visibility.Visible : Visibility.Collapsed;
-            if (device != null)
-            {
-                site.Text = device.site;
-                folder.Text = device.cwd;
-            }
+            if (device != null) site.Text = device.site;
             else if (initialUrl != "") site.Text = Install.Origin(initialUrl);
             done.Click += (sender, args) => form.Close();
-            open.Click += (sender, args) => Program.OpenSite(form, site.Text);
-            choose.Click += (sender, args) => ChooseFolder();
+            open.Click += (sender, args) => Program.OpenSite(form, site.Text, history: true);
             connect.Click += async (sender, args) => {
                 if (connect.IsChecked == true) await Connect(false);
                 else if (ConfirmStop()) Stop();
@@ -69,6 +60,12 @@ namespace PhaseCodex
             tray = new Forms.NotifyIcon {
                 Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath), ContextMenuStrip = menu
             };
+            ((Image)form.FindName("DeviceIcon")).Source = Imaging.CreateBitmapSourceFromHIcon(
+                tray.Icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            site.TextChanged += (sender, args) => {
+                if (store.Bound != null && current == null)
+                    Status(MatchesBinding() ? "打开开关即可重新连接。" : "更换站点需要重新授权。");
+            };
             tray.DoubleClick += (sender, args) => Show();
             form.Closing += (sender, args) => {
                 if (args.Cancel || quitting || current == null) return;
@@ -81,16 +78,9 @@ namespace PhaseCodex
                 try { site.Text = Install.Origin(address); }
                 catch (InvalidDataException) { }
             };
-            Status(store.Unreadable ? "未能读取本机授权。请核对 Windows 用户后重新授权。" : device == null
+            Status(store.Unreadable ? "本机需要重新授权。旧版的目录授权不能用于全部对话。" : device == null
                 ? "打开开关后，在浏览器中登录并授权这台电脑。"
                 : "打开开关即可重新连接。");
-        }
-
-        void ChooseFolder()
-        {
-            using (var picker = new Forms.FolderBrowserDialog { Description = "选择允许本人远程操作的工作目录",
-                ShowNewFolderButton = false, SelectedPath = folder.Text })
-                if (picker.ShowDialog() == Forms.DialogResult.OK) folder.Text = picker.SelectedPath;
         }
 
         public void Show(bool local = false)
@@ -109,7 +99,6 @@ namespace PhaseCodex
             tray.Visible = running;
             connect.IsChecked = running;
             site.IsReadOnly = running;
-            choose.IsEnabled = !running;
             ((Border)form.FindName("RemoteField")).Background = running ?
                 (System.Windows.Media.Brush)form.Resources["Soft"] : System.Windows.Media.Brushes.White;
             ((TextBlock)form.FindName("RemoteLocked")).Visibility = running ? Visibility.Visible : Visibility.Collapsed;
@@ -117,15 +106,16 @@ namespace PhaseCodex
             open.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
 
             RefreshLogin();
-            var device = store.Bound;
-            status.Text = MatchesBinding() ? device.member + " · " + device.label + (text == "" ? "" : "\n" + text) : text;
+            var device = MatchesBinding() ? store.Bound : null;
+            ((TextBlock)form.FindName("DeviceName")).Text = device == null ? "这台电脑" : device.label;
+            status.Text = device == null ? text : device.member + " · 已授权" + (text == "" ? "" : "\n" + text);
             done.Content = running ? "收起到托盘" : "关闭";
         }
 
         bool MatchesBinding()
         {
             var device = store.Bound;
-            return device != null && device.cwd == folder.Text && device.site == site.Text;
+            return device != null && device.site == site.Text;
         }
 
         void RefreshLogin()
@@ -163,19 +153,18 @@ namespace PhaseCodex
         public async Task Connect(bool automatic)
         {
             page.IsChecked = true;
-            var error = "连接已停止。请检查站点、工作目录和 ChatGPT 桌面版。";
+            var error = "连接已停止。请检查站点和 ChatGPT 桌面版。";
             Bridge bridge = null;
             try
             {
                 string origin = Install.Origin(site.Text);
                 site.Text = origin;
-                if (folder.Text == "" && !automatic) ChooseFolder();
-                if (!Directory.Exists(folder.Text)) { error = "请选择本机工作目录。"; return; }
                 var device = store.Bound;
-                if (device != null && !MatchesBinding())
+                if (device != null && (!MatchesBinding() || !Directory.Exists(device.cwd)))
                 {
                     if (automatic) return;
-                    if (MessageBox.Show(form, "站点或目录已更改。继续授权将替换此电脑上的绑定，原设备可在网页移除。",
+                    var reason = MatchesBinding() ? "原默认目录已不可用。" : "站点已更改。";
+                    if (MessageBox.Show(form, reason + "继续授权将替换此电脑上的绑定，原设备可在网页移除。",
                         "重新授权", MessageBoxButton.OKCancel, MessageBoxImage.Information,
                         MessageBoxResult.Cancel) != MessageBoxResult.OK) { error = "已取消授权。"; return; }
                     if (store.Login) UpdateLogin(false);
@@ -183,7 +172,11 @@ namespace PhaseCodex
                     device = null;
                 }
                 if (automatic && (device == null || !store.Login)) return;
-                bridge = new Bridge(Desktop.AppFolder(), origin, folder.Text, device,
+                // Only new chats without a previous project need a default directory.
+                var cwd = device == null ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : device.cwd;
+                if (device == null && !Directory.Exists(cwd)) cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!Directory.Exists(cwd)) { error = "未能找到本机用户目录，请核对 Windows 账号。"; return; }
+                bridge = new Bridge(Desktop.AppFolder(), origin, cwd, device,
                     Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User));
                 current = bridge;
                 Status("正在连接…");
@@ -196,7 +189,7 @@ namespace PhaseCodex
                     {
                         var url = message.Authorization(origin);
                         using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
-                        Status("请在浏览器登录并授权，再回到这里核对账号和目录。");
+                        Status("请在浏览器登录并授权，再回到这里核对账号和设备。");
                     }
                     else if (device == null && message.type == "confirm")
                     {
@@ -215,7 +208,6 @@ namespace PhaseCodex
                     {
                         device = message.device;
                         store.Save(device, false);
-                        folder.Text = device.cwd;
                         bridge.Send(new { saved = true });
                     }
                     else if (message.type == "status")
@@ -235,8 +227,8 @@ namespace PhaseCodex
                     else return;
                 }
             }
-            catch (InvalidDataException) { error = "请核对 Phase 的 HTTPS 站点、授权账号和工作目录。"; }
-            catch (Exception) { error = "无法连接，请检查工作目录、Windows 账户权限和 ChatGPT 桌面版。"; }
+            catch (InvalidDataException) { error = "请核对 Phase 的 HTTPS 站点和授权账号。"; }
+            catch (Exception) { error = "无法连接，请检查 Windows 账户权限和 ChatGPT 桌面版。"; }
             finally
             {
                 if (bridge != null) bridge.Dispose();

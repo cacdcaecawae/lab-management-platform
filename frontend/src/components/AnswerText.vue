@@ -3,7 +3,7 @@ import { h, type VNode } from 'vue'
 import { CopyDocument } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
-import { highlight } from './highlight'
+import { highlight } from '@/utils/highlight'
 
 defineProps<{ text: string; live?: boolean }>()
 

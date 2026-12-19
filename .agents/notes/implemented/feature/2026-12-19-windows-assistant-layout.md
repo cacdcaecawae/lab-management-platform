@@ -10,7 +10,7 @@ Status: implemented
 
 使用 Windows 自带的 .NET Framework 4.8 WPF 布局，由系统编译器把界面和多尺寸图标嵌入[单文件助手](../../implemented/process/2026-12-18-windows-assistant-release.md)。标题栏、任务栏和托盘使用相同的图标。「本地 Codex」按是否已有地址区分初次配置和换钥，沿用[原有写入规则](../../implemented/feature/2026-12-18-codex-windows-provider.md)。密钥仅在明确操作时显示，切换页面、最小化或转到其他窗口时，助手清空明文显示框，恢复遮盖。保存后默认选「稍后重启」。
 
-「远程连接」保留[单独授权和托盘](../../implemented/feature/2026-12-18-codex-windows-tray.md)。区分等待授权、已连接与重连。「前往网页领取」与「我的设备」只打开用户提供且通过格式校验的 HTTPS 站点，链接仅含站点和站内路径。
+「远程连接」保留[单独授权和托盘](../../implemented/feature/2026-12-18-codex-windows-tray.md)。区分等待授权、已连接与重连。「前往网页领取」与「打开对话」只打开用户提供且通过格式校验的 HTTPS 站点，链接仅含站点和站内路径。
 
 ## Alternatives considered
 
