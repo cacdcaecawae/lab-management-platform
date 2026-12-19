@@ -29,7 +29,7 @@ class Peer {
   constructor(readonly url: string) { Peer.all.push(this) }
   close(code = 1000) { this.readyState = 3; this.onclose?.({ code }) }
   send(text: string) { this.sent.push(text) }
-  readonly viewer = 'v'.repeat(22)
+  readonly viewer = Buffer.from(webcrypto.getRandomValues(new Uint8Array(16))).toString('base64url')
   get pc() { return this.url.split('/').at(-2)! }
   selection = ''
   thread = 't1'
@@ -323,6 +323,90 @@ it('retries a list error on the same connection, preserving the active task when
   expect(Peer.all).toHaveLength(1)
   await byIcon('发送问题').trigger('click')
   expect((await peer.waitFor('start')).selection).toBe(peer.selection)
+})
+
+it('pauses a hidden tab without reporting the PC offline, and still shows an actual disconnect', async () => {
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('未发送')
+  hidden.mockReturnValue(true)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(peer.readyState).toBe(3)
+  hidden.mockReturnValue(false)
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  expect(page.text()).not.toContain('电脑已离线')
+  const next = Peer.all[1]!
+  await next.ready()
+  await next.list()
+  expect((await next.waitFor('open')).thread).toBe('t1')
+  await next.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('未发送')
+  vi.mocked(devices.list).mockResolvedValue([{ ...first, online: false }])
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(page.text()).toContain('电脑已离线'))
+  expect(input().element.value).toBe('未发送')
+})
+
+it('renews just the viewer on provider change and discards a delete confirmation from the old connection', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('保留草稿')
+  await peer.publish({ kind: 'catalog', query: '', mode: 'replace', more: false, manage: true,
+    rows: [{ id: 't1', title: '原记录', project: '工作目录', updated: 1, state: 'idle' }] })
+  let accept!: () => void
+  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(confirmed) }))
+  await vi.waitFor(() => page.getComponent({ name: 'ElDropdown' }))
+  page.getComponent({ name: 'ElDropdown' }).vm.$emit('command', 'delete')
+  await vi.waitFor(() => expect(accept).toBeTypeOf('function'))
+  await peer.publish({ kind: 'reconnect', retry: false })
+  await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  expect(page.text()).not.toContain('电脑已离线')
+  expect(page.text()).not.toContain('运行中的回答')
+  const next = Peer.all[1]!
+  await next.ready()
+  await next.list()
+  expect((await next.waitFor('open')).thread).toBe('t1')
+  await next.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  accept()
+  await flushPromises()
+  expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
+  expect(input().element.value).toBe('保留草稿')
+  await byIcon('发送问题').trigger('click')
+  expect((await next.waitFor('start')).text).toBe('保留草稿')
+})
+
+it('backs off on local Codex errors without dropping the online computer or replaying a pending approval', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'command', approval })
+  await vi.waitFor(() => expect(page.text()).toContain('允许一次'))
+  let accept!: () => void
+  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(confirmed) }))
+  await byText('允许一次').trigger('click')
+  vi.useFakeTimers()
+  try {
+    await peer.publish({ kind: 'reconnect', retry: true })
+    await vi.waitFor(() => expect(page.text()).toContain('正在重新连接电脑上的 Codex'))
+    expect(page.text()).not.toContain('电脑已离线')
+    expect(Peer.all).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(Peer.all).toHaveLength(2)
+  } finally { vi.useRealTimers() }
+  const next = Peer.all[1]!
+  await next.ready()
+  accept()
+  await next.waitFor('open')
+  expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
+  expect((await peer.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
 })
 
 it('keeps a new draft across a location change and a thread that failed on its first turn', async () => {

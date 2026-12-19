@@ -15,6 +15,7 @@ Status: implemented
 - [Codex 的 WebSocket 服务](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/app-server-transport/src/transport/websocket.rs)使用回环随机端口和独立随机凭证，启动参数只带摘要。助手先验证初始化，再开放本机桌面入口。桌面只能指定 URL，助手在另一回环随机端口校验随机路径、主机及 WebSocket 握手，拒绝网页来源，向上游补鉴权。两个入口都不交给站点。助手不把入口写入系统环境、配置、命令行或日志。网页仍走现有设备中继和逐项授权。
 - 只读历史不占写入权。每条对话的最后一个网页观察者离开时，助手取消自己的订阅。仅在此服务进程设置 [`thread_unload_delay_secs`](https://github.com/openai/codex/blob/rust-v0.178.0-alpha.5/codex-rs/core/config.schema.json#L9758-L9764) 为零。最后一个客户端离开且任务空闲时，Codex 尽快交还写入权。任务执行中或等待批准时保留同一轮。独占、连接超时和其他接续错误分别提示，失败不新建副本。
 - 网页的本机订阅绑定到这次站点连接。掉线后立即退订，避免等到下次上线才释放写入权。本机调用超时后结束网页客户端，以免迟到的接续结果留下无人管理的订阅。桌面客户端继续工作，网页不会自动重发请求。
+- [本机账号变化或订阅断开](./2026-12-19-codex-provider-reconnect.md)时，设备与站点继续保持连接，网页按当前账号重新读取对话。
 - 撤销或关闭远程立即切断站点控制。桌面仍连接时只保留本机通道和服务。桌面初始化会自行重连，最后一条本地连接断开后预留 1.5 秒重载时间，再回收无远程、无桌面的服务。桌面和助手均未运行时不设常驻守护程序。
 
 ## Alternatives considered

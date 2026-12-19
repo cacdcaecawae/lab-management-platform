@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { channel, checkDevice, desktopFiles, desktopRequest, memoryFiles, packets, sharedServer, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { channel, checkDevice, desktopFiles, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
@@ -42,6 +42,68 @@ test('only the matching device, key and direction can read each packet', async (
   assert.deepEqual(decoded, op)
   const other = await command(key, randomUUID(), viewer, op)
   assert.throws(() => link.decode(other))
+})
+
+test('changing providers or losing the local subscription renews viewers without dropping the device or replaying actions', async () => {
+  const device = { id: randomUUID(), key: secret() }
+  const site = new AbortController(), replies = [], calls = []
+  let work, local, connections = 0
+  const viewers = viewerSession(device, site.signal, frame => replies.push(frame), async () => {
+    connections++
+    local = new AbortController()
+    work = workspace(cwd, async method => {
+      calls.push(method)
+      return { data: [{ id: 'one', cwd, status: { type: 'idle' } }] }
+    }, assert.fail)
+    return Object.assign(work, { closed: local.signal, close: () => local.abort() })
+  })
+  const tab = () => randomBytes(16).toString('base64url')
+  const queue = async (viewer, kind = 'list') => viewers.receive({ viewer,
+    command: await command(device.key, device.id, viewer, { kind, id: randomUUID(), thread: 'one' }) })
+  async function check(viewer, kind, retry) {
+    const reply = replies.shift()
+    assert.equal(reply.viewer, viewer)
+    const packet = await reader(device.key, device.id, viewer)(reply.snapshot)
+    assert.equal(packet.kind, kind)
+    assert.equal(packet.retry, retry)
+  }
+  for (const change of ['account', 'disconnect']) {
+    const a = tab(), b = tab()
+    for (const viewer of [a, b]) {
+      await queue(viewer)
+      await viewers.poll()
+      await check(viewer, 'catalog')
+    }
+    await queue(a, 'delete')
+    if (change === 'account') work.observe({ method: 'account/updated', params: { authMode: 'chatgpt' } })
+    else local.abort()
+    await viewers.poll()
+    assert.ok(local.signal.aborted)
+    assert.equal(site.signal.aborted, false)
+    await check(a, 'reconnect', change === 'disconnect')
+    await check(b, 'reconnect', change === 'disconnect')
+    await queue(b, 'delete') // Already on the wire when the computer told the browser to reconnect.
+    await viewers.poll()
+    assert.equal(replies.length, 0)
+    viewers.receive({ left: a })
+    viewers.receive({ left: b })
+  }
+  const fresh = tab()
+  await queue(fresh)
+  await viewers.poll()
+  await check(fresh, 'catalog')
+  assert.equal(connections, 3)
+  assert.deepEqual(calls, Array(5).fill('thread/list'))
+})
+
+test('a temporary local client startup failure asks the tab to back off without disconnecting the site', async () => {
+  const device = { id: randomUUID(), key: secret() }, site = new AbortController(), replies = []
+  const viewers = viewerSession(device, site.signal, frame => replies.push(frame), async () => { throw Error('local') })
+  const viewer = randomBytes(16).toString('base64url')
+  viewers.receive({ viewer, command: await command(device.key, device.id, viewer, { kind: 'list', id: randomUUID() }) })
+  await viewers.poll()
+  assert.deepEqual(await reader(device.key, device.id, viewer)(replies[0].snapshot), { kind: 'reconnect', retry: true })
+  assert.equal(site.signal.aborted, false)
 })
 
 function mock({ existing = true, folder = cwd } = {}) {

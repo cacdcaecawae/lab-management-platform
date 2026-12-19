@@ -238,19 +238,26 @@ function loadOlder() {
   })
 }
 
+function disconnect(id: string, message: string) {
+  if (active.value?.pc === id) closeSelection(message)
+  // A fresh connection must check visibility before showing messages from the previous account.
+  for (const key of seen.keys()) if (key.startsWith(id + '/')) seen.delete(key)
+}
+
 function reconcile() {
   for (const [id, link] of links) {
     if (!document.hidden && online.value.some(d => d.id === id)) continue
     link.stop()
     links.delete(id)
-    if (id === active.value?.pc) closeSelection('电脑已离线')
+    disconnect(id, '')
   }
   if (document.hidden || stopped) return
+  if (active.value && !device.value?.online) problem.value = '电脑已离线'
   if (!online.value.some(d => d.id === filter.value)) filter.value = ''
   for (const { id } of online.value) {
     if (links.has(id)) continue
     const link = connectComputer(id, packet => receive(id, packet), message => {
-      if (active.value?.pc === id) closeSelection(message)
+      disconnect(id, message)
       emit('refresh')
     })
     links.set(id, link)
@@ -309,7 +316,9 @@ function confirm(message: string, title: string, action: string) {
 async function manage(pc: string, row: Thread, kind: Manage) {
   const link = links.get(pc)
   if (!link?.state.ready || busy.value) return
+  const viewer = link.viewer
   if (kind === 'delete' && !await confirm('删除后无法恢复，电脑上的 ChatGPT 里也会一起删除。', '删除「' + row.title + '」', '删除')) return
+  if (link.viewer !== viewer || links.get(pc) !== link) return
   // Leave it first, so the computer has no viewer on a chat it archives or deletes.
   const target = active.value
   if (kind !== 'pin' && kind !== 'unpin' && target?.pc === pc && target.thread === row.id) {
