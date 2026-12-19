@@ -7,10 +7,20 @@ import { highlight } from '@/utils/highlight'
 
 defineProps<{ text: string; live?: boolean }>()
 
-// Deliberately render a small, inert subset. No HTML, embeds or remote images from model output.
-const inline = (line: string) => line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((piece, index) => {
+// Deliberately render a small, inert subset. No HTML, embeds or remote images from model output; links only to
+// http(s), opened in a new tab. A bare address stops before trailing punctuation. Any other target (Codex cites
+// files on the user's computer, `[a.md](F:\x\a.md:12)` or `(<path with spaces>)`) shows only its name.
+const stop = '\\s<>"\'`，。、；：！？）】」'
+const token = new RegExp('(\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|[^\\s)]+)\\)|https?://[^' +
+  stop + ']*[^' + stop + '.,;:!?])', 'g')
+const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text)
+const inline = (line: string) => line.split(token).map((piece, index) => {
   if (index % 2 === 0) return piece
-  return piece.startsWith('*') ? h('strong', piece.slice(2, -2)) : h('code', piece.slice(1, -1))
+  if (piece.startsWith('**')) return h('strong', piece.slice(2, -2))
+  if (piece.startsWith('`')) return h('code', piece.slice(1, -1))
+  const named = piece.match(/^\[([^\]]+)\]\(<?(.+?)>?\)$/)
+  if (!named) return link(piece, piece)
+  return /^https?:\/\//.test(named[2]!) ? link(named[2]!, named[1]!) : h('span', { class: 'file-ref', title: named[2] }, named[1])
 })
 // The line the model is still writing: close its open ** or ` and drop a half-typed marker, so `为 **52` shows
 // bold 52 instead of the raw stars. Finished answers render as written.
@@ -39,6 +49,8 @@ const code = (language: string, text: string) => h('div', { class: 'code-block' 
   h('pre', highlight(text, language).map(token => token.kind ? h('span', { class: token.kind }, token.text) : token.text)),
 ])
 
+const listItem = /^\s*([-*+]|\d+[.)])\s+(.*)$/
+
 const blocks = (props: { value: string; live?: boolean }) => {
   const lines = props.value.split(/\r?\n/)
   const nodes: VNode[] = []
@@ -61,10 +73,20 @@ const blocks = (props: { value: string; live?: boolean }) => {
       nodes.push(h('div', { class: 'table-scroll' }, h('table', [h('thead', [row(line, 'th')]), h('tbody', rows)])))
     } else if (props.live && line.startsWith('|') && lines.slice(i).every(l => l.startsWith('|'))) {
       break // a table header or row still arriving
+    } else if (listItem.test(line)) {
+      // Consecutive items form one list (no gaps between them); a change of bullet kind starts a new one.
+      const ordered = /^\s*\d/.test(line)
+      const items: VNode[] = []
+      for (; i < lines.length; i++) {
+        const item = lines[i].match(listItem)
+        if (!item || /^\s*\d/.test(lines[i]) !== ordered) { i--; break }
+        items.push(h('li', inline(props.live && i === lines.length - 1 ? settle(item[2]!) : item[2]!)))
+      }
+      nodes.push(ordered ? h('ol', { start: parseInt(line) }, items) : h('ul', items))
     } else {
       if (props.live && i === lines.length - 1) line = settle(line)
       if (/^#{1,6}\s/.test(line)) nodes.push(h('h3', inline(line.replace(/^#+\s+/, ''))))
-      else if (line.trim()) nodes.push(h('p', inline(line.replace(/^[-*] /, '• '))))
+      else if (line.trim()) nodes.push(h('p', inline(line)))
     }
   }
   return nodes
@@ -79,9 +101,14 @@ const blocks = (props: { value: string; live?: boolean }) => {
 .answer { line-height: 1.8; overflow-wrap: anywhere; }
 .answer :deep(p) { margin: 8px 0; white-space: pre-wrap; }
 .answer :deep(h3) { margin: 16px 0 8px; font-size: var(--lab-heading); }
+.answer :deep(:is(ul, ol)) { margin: 8px 0; padding-left: 1.4em; }
+.answer :deep(li) { margin: 2px 0; white-space: pre-wrap; }
 .answer :deep(pre), .answer :deep(code), .answer :deep(.code-block) { background: var(--lab-bg); font-family: var(--lab-mono); border-radius: var(--lab-radius); }
 .answer :deep(pre) { overflow: auto; padding: 12px; }
 .answer :deep(code) { padding: 0 4px; }
+.answer :deep(a) { color: var(--lab-link); text-decoration: none; }
+.answer :deep(a:hover) { text-decoration: underline; }
+.answer :deep(.file-ref) { font-family: var(--lab-mono); font-size: .92em; padding: 0 4px; border-radius: 4px; background: var(--lab-bg); }
 .answer :deep(.code-block) { margin: 8px 0; }
 .answer :deep(.code-block pre) { margin: 0; padding-top: 0; }
 .answer :deep(.code-head) { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; font-family: var(--lab-font); font-size: var(--lab-caption); color: var(--lab-text-3); }

@@ -37,7 +37,7 @@ it('formats answers like web chat while keeping typed Markdown literal', () => {
   const page = mount(ThreadTurns, { props: { turns: [record] } })
   expect(page.get('.question').text()).toBe(text)
   expect(page.get('.answer strong').text()).toBe('结果')
-  expect(page.get('.answer').text()).toContain('• 第一组')
+  expect(page.get('.answer li').text()).toBe('第一组')
 })
 
 it('renders only expanded CSVs, preserving literal text, plus signs and quoted newlines', async () => {
@@ -50,7 +50,9 @@ it('renders only expanded CSVs, preserving literal text, plus signs and quoted n
     { role: 'csv', name: '宽表.csv', text: hostile + ','.repeat(25) },
   )
   const page = mount(ThreadTurns, { props: { turns: [record] } })
-  expect(page.findAll('script, a, iframe, embed')).toHaveLength(0)
+  expect(page.findAll('script, iframe, embed')).toHaveLength(0)
+  // Only plain http(s) links the page builds itself, opened in a new tab.
+  expect(page.findAll('a').every(a => /^https:\/\//.test(a.attributes('href')!) && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
   expect(page.findAll('img')).toHaveLength(1)
   expect(page.findAll('p').map(p => p.text())).toEqual([hostile, hostile])
   expect(page.find('table, pre').exists()).toBe(false)
@@ -59,7 +61,9 @@ it('renders only expanded CSVs, preserving literal text, plus signs and quoted n
     await card.trigger('toggle')
   }
   expect(page.get('pre').text()).toContain(hostile)
-  expect(page.findAll('script, a, iframe, embed')).toHaveLength(0)
+  expect(page.findAll('script, iframe, embed')).toHaveLength(0)
+  // Only plain http(s) links the page builds itself, opened in a new tab.
+  expect(page.findAll('a').every(a => /^https:\/\//.test(a.attributes('href')!) && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
   expect(page.findAll('td').map(td => td.text())).toEqual(['+1', 'a,b', '+2', 'a\nb', '+3', '=1+2', '已提交', '15', '请假', '1'])
   const card = page.get<HTMLDetailsElement>('details')
   card.element.open = false

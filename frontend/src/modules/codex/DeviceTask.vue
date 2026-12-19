@@ -11,11 +11,15 @@ import { states, type Action, type Operation, type Packet, type Task, type Threa
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadList from './ThreadList.vue'
 
-const props = defineProps<{ devices: Device[] }>()
+const props = defineProps<{ devices: Device[]; prefer?: string }>()
 const emit = defineEmits<{ refresh: []; close: [] }>()
 const links = shallowReactive(new Map<string, Computer>())
 const online = computed(() => props.devices.filter(d => d.online))
-const filter = ref('')
+const filter = ref(props.prefer ?? '')
+// Conversations already read in this visit, shown at once while the computer sends the current page.
+const seen = new Map<string, Turn[]>()
+// Hidden (the view stays loaded between visits): keep the list, release the open conversation.
+const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
 const active = ref<{ pc: string; thread: string; title: string; anchor: string; selection: string }>()
@@ -34,7 +38,7 @@ const drafts = reactive(new Map<string, { text: string; scope: string; label: st
 const draftKey = computed(() => active.value ? active.value.pc + '/' + active.value.thread : '')
 const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + d.text).join('\n\n'))
 useUnsavedGuard({}, () => true, () => !!held.value || busy.value)
-defineExpose({ draft: held, busy })
+defineExpose({ draft: held, busy, pause, resume })
 const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'
@@ -62,9 +66,19 @@ const canAccept = computed(() => {
 let wait: number | undefined, opening: number | undefined, searching: number | undefined
 let stopped = false
 
+function remember() {
+  const target = active.value
+  if (!target?.thread || !turns.value.length) return
+  const key = target.pc + '/' + target.thread
+  seen.delete(key)
+  seen.set(key, turns.value)
+  if (seen.size > 20) seen.delete(seen.keys().next().value!)
+}
+
 function closeSelection(message = '') {
   clearTimeout(opening)
   clearTimeout(wait)
+  remember()
   if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
   pending.value = undefined
   task.value = undefined
@@ -146,7 +160,7 @@ function receive(pc: string, packet: Packet) {
 
 function openCurrent() {
   const current = active.value, link = computer.value
-  if (!current || busy.value || !link?.state.ready) return
+  if (!current || paused.value || busy.value || !link?.state.ready) return
   clearTimeout(opening)
   const id = current.selection = crypto.randomUUID()
   problem.value = ''
@@ -155,14 +169,33 @@ function openCurrent() {
   void link.send({ id, kind: current.thread ? 'open' : 'new', thread: current.thread || current.anchor }).catch(fail)
 }
 
+// A computer still connecting is fine: the conversation opens once it is ready (see the watch below).
 function choose(pc: string, row?: Thread, anchor = '') {
-  if (busy.value || !links.get(pc)?.state.ready) return
+  if (busy.value || !links.get(pc)) return
   if (active.value?.selection && active.value.pc !== pc) {
     void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: active.value.selection }).catch(() => {})
   }
   closeSelection()
   active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', anchor, selection: '' }
+  turns.value = (row && seen.get(pc + '/' + row.id)) || []
   listOpen.value = false
+  openCurrent()
+}
+
+function pause() {
+  if (busy.value || paused.value) return
+  paused.value = true
+  const target = active.value
+  if (target?.selection) void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: target.selection }).catch(() => {})
+  closeSelection()
+}
+
+function resume() {
+  if (!paused.value) return
+  paused.value = false
+  const target = active.value
+  if (target?.thread) turns.value = seen.get(target.pc + '/' + target.thread) || []
+  for (const link of links.values()) link.list(query.value.trim())
   openCurrent()
 }
 
@@ -253,6 +286,11 @@ function changeDevice(id: string) {
   }
 }
 
+watch(() => props.prefer, id => { if (id !== undefined && id !== filter.value) changeDevice(id) })
+// Where the open conversation runs: its folder, and the computer only when several are online.
+const where = computed(() => [online.value.length > 1 ? device.value?.label : '',
+  task.value ? task.value.cwd.split(/[\\/]/).pop() || task.value.cwd : ''].filter(Boolean).join(' · '))
+
 function reload() {
   const link = computer.value
   if (!link || busy.value) return
@@ -331,11 +369,11 @@ onBeforeUnmount(() => {
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
         <div class="grow">
-          <h2 :title="active?.title">{{ active?.title || 'Codex 对话' }}</h2>
-          <div v-if="device" class="path">{{ device.label }}<template v-if="task"> · {{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</template></div>
+          <h2 :title="active?.title">{{ active?.title || '远程对话' }}</h2>
+          <div v-if="where" class="path">{{ where }}</div>
         </div>
         <el-tag v-if="task" class="status-tag" role="status"
-          :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : 'info'">
+          :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
           {{ states[task.state] }}
         </el-tag>
         <div class="bar tools">
@@ -354,7 +392,7 @@ onBeforeUnmount(() => {
           <p>{{ rows.length ? '选择一条对话' : '在电脑上使用 Codex' }}</p>
           <el-button type="primary" :disabled="!online.length" @click="newThread">新对话</el-button>
         </div>
-        <div v-else-if="!task" class="blank" role="status">正在读取对话…</div>
+        <div v-else-if="!task && !turns.length" class="blank" role="status">正在读取对话…</div>
         <div v-else class="conversation">
           <div v-if="older" class="earlier">
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
@@ -362,13 +400,13 @@ onBeforeUnmount(() => {
           <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
-            <h2>{{ task.thread ? '暂无消息' : '在这台电脑上开始新对话' }}</h2>
-            <div class="path">{{ device?.label }} · {{ task.cwd }}</div>
+            <h2>{{ task?.thread ? '暂无消息' : '在这台电脑上开始新对话' }}</h2>
+            <div class="path">{{ device?.label }} · {{ task?.cwd }}</div>
           </div>
           <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
             <div class="bar">
-              <strong class="grow">{{ task.state === 'command' ? '执行命令' : '修改文件' }}</strong>
-              <span v-if="task.approvals > 1">待审批 {{ task.approvals }} 项</span>
+              <strong class="grow">{{ task?.state === 'command' ? '执行命令' : '修改文件' }}</strong>
+              <span v-if="(task?.approvals ?? 0) > 1">待审批 {{ task?.approvals }} 项</span>
             </div>
             <code>{{ approval.cwd }}</code>
             <div v-if="canAccept && approval.reason">{{ approval.reason }}</div>
@@ -379,8 +417,8 @@ onBeforeUnmount(() => {
               <el-button v-if="canAccept" type="primary" :disabled="busy" @click="act('accept')">允许一次</el-button>
             </div>
           </section>
-          <el-alert v-else-if="needsReview || task.state === 'attention'" type="warning" :closable="false" title="请在电脑上确认请求" />
-          <el-alert v-else-if="task.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
+          <el-alert v-else-if="needsReview || task?.state === 'attention'" type="warning" :closable="false" title="请在电脑上确认请求" />
+          <el-alert v-else-if="task?.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
         </div>
       </div>
       <div v-if="task || draft" class="foot">
@@ -412,18 +450,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.workspace { height: 100%; display: grid; grid-template-columns: clamp(240px, 22vw, 320px) minmax(0, 1fr); gap: 16px;
-  background: var(--lab-bg); padding: 16px; box-sizing: border-box; color: var(--lab-text); }
-.pane { min-width: 0; min-height: 0; background: var(--lab-bg-card); box-shadow: var(--lab-shadow-card);
-  border-radius: var(--lab-radius-lg); display: flex; flex-direction: column; }
+/* As in ChatGPT: a light sidebar beside a white conversation, no grey frame around cards. */
+.workspace { height: 100%; display: grid; grid-template-columns: clamp(240px, 22vw, 300px) minmax(0, 1fr);
+  background: var(--lab-bg-card); box-sizing: border-box; color: var(--lab-text); }
+.workspace > :first-child { background: var(--lab-bg-subtle); border-right: 1px solid var(--lab-border); }
+.pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
-header { padding: 12px 16px; border-bottom: 1px solid var(--lab-border); }
+header { padding: 12px 20px; }
 h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .path, .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .path { margin-top: 4px; }
 header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.history { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; scroll-behavior: auto; overflow-anchor: none; }
+.history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; font-size: 15px; }
 .conversation, .composer { max-width: 860px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
@@ -442,7 +481,8 @@ summary { cursor: pointer; display: block; }
 summary .el-icon { margin-right: 8px; vertical-align: middle; }
 details code { display: block; padding: 8px 0; }
 @media (max-width: 768px) {
-  .workspace { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
+  .workspace > :first-child { background: var(--lab-bg-card); border-right: 0; }
   .show-list .pane, .workspace:not(.show-list) > :first-child { display: none; }
   .pane { border-radius: 0; }
   header, .tools { gap: 4px; }

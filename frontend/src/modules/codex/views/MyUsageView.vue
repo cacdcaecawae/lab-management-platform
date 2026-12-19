@@ -161,14 +161,16 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 .unpriced { color: var(--el-color-warning); }
 .failed { color: var(--el-color-danger); }
 .trend { margin: 0 0 16px; }
-.entries { container-type: inline-size; scroll-margin: 12px; }
+.entries { container-type: inline-size; scroll-margin: 12px; color: var(--lab-text); }
 .head, summary {
   /* px, not em: the header's smaller text must not shift the columns */
   display: grid; grid-template-columns: 120px 40px minmax(110px, 1fr) minmax(88px, .7fr) repeat(6, minmax(72px, .8fr)) minmax(100px, 1fr) 16px;
   gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;
 }
-.head { background: var(--lab-bg); border-radius: var(--lab-radius); }
-.head, .time, small { color: var(--lab-text-2); font-size: var(--lab-caption); }
+/* Plain header over the records, as in a native list: a rule, not a grey band. */
+.head { border-bottom: 1px solid var(--lab-border); font-weight: 500; }
+.head, small { color: var(--lab-text-3); font-size: var(--lab-caption); }
+.time { font-size: var(--lab-caption); }
 .head span:nth-child(-n+4), .time, .source, .model, .effort { text-align: left; }
 summary { list-style: none; cursor: pointer; min-height: 48px; box-sizing: border-box; }
 summary::-webkit-details-marker { display: none; }
