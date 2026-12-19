@@ -19,6 +19,10 @@ class Unavailable(APIException):
     default_code = "codex_gateway_unavailable"
 
 
+class NotSent(Unavailable):
+    """A write did not leave Phase. A timeout after sending is always ambiguous."""
+
+
 def policy():
     service = ai_service.current()
     fields = [service.pool, service.url]
@@ -50,6 +54,11 @@ def request(action="", **body):
             if response.status != 200:
                 raise Unavailable()
             result = json.loads(response.read(4 * 1024**2))
+    except ai_gateway.NotSent:
+        if data is None:
+            # A failed check after a rotation says nothing about the preceding write.
+            raise Unavailable() from None
+        raise NotSent() from None
     except (OSError, HTTPException, ValueError, RecursionError, ai_gateway.Unavailable):
         raise Unavailable() from None
     if not isinstance(result, dict):
@@ -126,6 +135,12 @@ def matches_limit(row, grant, amount):
             and type(limit.get("cost", 0)) in (float, int) and limit.get("cost", 0) == expected.get("cost", 0))
 
 
+def initial_caller(row, grant):
+    # A new caller must still be read-only, with no limit or exactly the initial one.
+    return (not row.get("off") and row.get("readOnly") is True
+            and ((not row.get("limit") and not row.get("moreLimits")) or matches_limit(row, grant, grant.quota_amount)))
+
+
 def stage_limit(grant, amount, period):
     snapshot = request()
     if missing(grant, snapshot["keys"]):
@@ -147,21 +162,32 @@ def write_limit(grant):
         # Names are not unique in Magpie. Only create after the hold is committed.
         try:
             row = owned(grant, request("add-key", name=grant.label, readOnly=True))
-        except Unavailable:
+        except Unavailable as error:
+            if grant.first_use and isinstance(error, NotSent):
+                grant.pending_amount = None
+                return False
             try:
                 row = owned(grant, request())
             except Unavailable:
                 grant.pending_amount = 0
                 return False
+        if grant.first_use and not initial_caller(row, grant):
+            grant.pending_amount = 0
+            return False
         grant.caller = row["id"]
+        if grant.first_use and matches_limit(row, grant, grant.quota_amount):
+            return True
     try:
         row = change(grant, "limit-key", limit=limit_for(grant, grant.quota_amount))
-    except Unavailable:
+    except Unavailable as error:
+        if grant.first_use and isinstance(error, NotSent):
+            grant.pending_amount = None
+            return False
         try:
             row = owned(grant, request())
         except Unavailable:
             return False
-    return matches_limit(row, grant, grant.quota_amount)
+    return matches_limit(row, grant, grant.quota_amount) and (not grant.first_use or initial_caller(row, grant))
 
 
 def confirmed_caller(grant, snapshot):

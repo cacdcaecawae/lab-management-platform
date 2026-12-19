@@ -15,10 +15,10 @@ vi.mock('@/api/client', async importOriginal => ({
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
-async function manualSetup(windows = false, issued = true) {
+async function manualSetup(windows = false, issued = true, state = {}) {
   vi.spyOn(api, 'get').mockResolvedValue({
     available: true, windows, handoff: false,
-    members: [{ id: 2, active: true, issued, suffix: issued ? '演练' : '', enabled: true, quota: { period: 'week', amount: 10, used: 2 } }],
+    members: [{ id: 2, active: true, issued, suffix: issued ? '演练' : '', enabled: true, quota: { period: 'week', amount: 10, used: 2 }, ...state }],
   })
   const pinia = createPinia()
   useAuthStore(pinia).user = { id: 2, codex_enabled: true } as Me
@@ -43,6 +43,15 @@ async function manualSetup(windows = false, issued = true) {
   }
   return { page, mac, manage, router }
 }
+
+it.each(['retry', 'review', ''])('only offers key issuance when a pending first use can resume (%s)', async first_use => {
+  const { page } = await manualSetup(false, false, { first_use, sync_pending: true, operator_required: true })
+  try {
+    const button = page.findAll('button').find(b => b.text() === '领取密钥')!
+    expect(button.attributes('disabled') === undefined).toBe(first_use === 'retry')
+    if (first_use === 'review') expect(page.text()).toContain('联系运维核对密钥')
+  } finally { page.unmount() }
+})
 
 it('opens the Mac walkthrough on demand and releases the player on close', async () => {
   const { page, mac } = await manualSetup(true)

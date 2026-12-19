@@ -91,6 +91,10 @@ BEGIN
     UPDATE public.codex_access_codexgrant
        SET digest = NULL, suffix = '';
     IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
+               AND table_name = 'codex_access_codexgrant' AND column_name = 'first_use') THEN
+      UPDATE public.codex_access_codexgrant SET first_use = '';
+    END IF;
+    IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema = 'public'
                AND table_name = 'codex_access_codexgrant' AND column_name = 'sealed_key') THEN
       UPDATE public.codex_access_codexgrant SET sealed_key = '' WHERE sealed_key IS NOT NULL;
     END IF;

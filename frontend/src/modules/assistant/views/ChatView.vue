@@ -125,8 +125,11 @@ function suggest(text: string) {
           <img :src="phase" alt="" />
           <h2>{{ ready ? '今天想研究什么？' : 'Phase AI' }}</h2>
           <template v-if="!ready">
-            <p>{{ !overview.configured ? '模型服务尚未配置' : '管理员或导师开通后即可使用网页对话' }}</p>
-            <el-button v-if="auth.isSupervisor" :icon="Setting" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员权限</el-button>
+            <p v-if="overview.first_use" role="status">
+              {{ overview.first_use === 'review' ? '首次开通未完成，请联系运维核对密钥。' : '首次开通待确认，请刷新重试。仍失败请联系运维。' }}
+            </p>
+            <p v-else>{{ !overview.configured ? '模型服务尚未配置' : '管理员或导师开通后即可使用网页对话' }}</p>
+            <el-button v-if="auth.isSupervisor && !overview.first_use" :icon="Setting" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员权限</el-button>
             <IconButton :icon="Refresh" label="刷新" :disabled="busy" @click="reloadModels" />
           </template>
         </div>

@@ -13,6 +13,7 @@ export type Grant = {
   issued: boolean
   needs_refresh: boolean
   sync_pending: boolean
+  first_use?: 'retry' | 'review' | ''
   operator_required: boolean
   missing: boolean
   reset_at: string | null

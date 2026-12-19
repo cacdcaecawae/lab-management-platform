@@ -265,15 +265,19 @@ def test_legacy_web_grant_never_overrides_a_paused_budget(site, api, group, mana
     assert not gateway
 
 
+def restore_grants():
+    sql = (Path(__file__).resolve().parents[3] / "scripts/restore.sh").read_text(encoding="utf8")
+    with connection.cursor() as cursor:
+        cursor.execute(sql.split("<<'CODEX_SQL'\n", 1)[1].split("\nCODEX_SQL", 1)[0])
+
+
 def test_restore_holds_both_channels_and_keeps_identity(site, api, manager, student_a, gateway, requests):
     student, admin = api(student_a), api(manager)
     assert save_quota(admin, student_a, BUDGET).data["synced"]
     key = issue(student).data["key"]
     assert send(student) == 200
     original = CodexGrant.objects.get()
-    sql = (Path(__file__).resolve().parents[3] / "scripts/restore.sh").read_text(encoding="utf8")
-    with connection.cursor() as cursor:
-        cursor.execute(sql.split("<<'CODEX_SQL'\n", 1)[1].split("\nCODEX_SQL", 1)[0])
+    restore_grants()
     held = CodexGrant.objects.get()
     assert held.caller == original.caller and held.sealed_key == "" and held.sync_pending and held.pending_amount == 0
     assert route(api, key, internal=True).status_code == 401 and send(student) == 403

@@ -76,6 +76,7 @@ async function applyBatch(rows: Grant[], budget: Budget | null) {
 
 function status(row: Grant) {
   if (!row.active) return '账号停用'
+  if (row.first_use === 'retry' && !row.missing) return '首次开通待确认'
   if (row.operator_required) return '待运维核对'
   if (row.missing) return '记录缺失'
   if (row.sync_pending) return '额度待同步'

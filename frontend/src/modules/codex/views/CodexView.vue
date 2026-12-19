@@ -37,7 +37,8 @@ const downloading = ref(false)
 const variable = 'PHASE_CODEX_KEY'
 // Scope the key to this launch. Never include its value in a copied command.
 const macStart = `(printf 'Phase 密钥：' && read -rs ${variable} && export ${variable} && echo && test -n "$${variable}" && open -a ChatGPT)`
-const canIssue = computed(() => overview.value?.available && !own.value?.missing && !own.value?.sync_pending && !own.value?.operator_required)
+const canIssue = computed(() => overview.value?.available && !own.value?.missing &&
+  (own.value?.first_use === 'retry' || (!own.value?.sync_pending && !own.value?.operator_required)))
 let active = true
 function forget() {
   secret.value = ''
@@ -119,7 +120,8 @@ async function changeKey(action: 'issue' | 'revoke') {
       }
     }
   } catch (e) {
-    if (active) showActionError(e)
+    // The refreshed grant shows the next step inline.
+    if (active && !(e instanceof ApiError && ['first_use_pending', 'first_use_review'].includes(e.body.code))) showActionError(e)
   } finally {
     if (active) await load()
     busy.value = false
@@ -145,6 +147,9 @@ async function changeKey(action: 'issue' | 'revoke') {
       <div class="intro" aria-hidden="true"><el-icon><Monitor /></el-icon>本地 Codex</div>
       <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
                 title="网关尚未就绪，用量暂时无法查询" />
+      <el-alert v-else-if="own.first_use === 'retry' && !own.missing" :closable="false" type="warning"
+                title="首次开通尚未确认，请重试领取密钥。仍无法开通时请联系运维。" />
+      <el-alert v-else-if="own.first_use === 'review'" :closable="false" type="warning" title="首次开通未完成，请联系运维核对密钥。" />
       <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由管理员或导师保存额度。" />
       <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
       <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />

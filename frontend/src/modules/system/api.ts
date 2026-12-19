@@ -27,6 +27,14 @@ export type GatewayOptions = {
   handoff_groups: string[]
   pool: string
 }
+export type FirstUseHold = {
+  id: number
+  member: string
+  group: string
+  label: string
+  stage: 'create' | 'limit' | 'key'
+  revision: string
+}
 export type AIService = ModuleSelection & {
   options: GatewayOptions & { models: string[]; monitor_model: string; interval: number }
   managed: boolean
@@ -64,6 +72,9 @@ export type EventPage = Page<AdminEvent> & {
 export const systemApi = {
   events: (q: ListQuery) => api.get<EventPage>('/api/system/events/', q),
   ai: () => api.get<AIService>(ai),
+  firstUseHolds: () => api.get<FirstUseHold[]>(ai + 'first-use/'),
+  confirmFirstUse: ({ id, revision }: FirstUseHold) =>
+    api.post<{ ok: true }>(ai + `first-use/${id}/`, { revision, confirmed: true }),
   checkAI: (body: GatewayWrite) => api.post<GatewayChecks>(ai + 'check/', body),
   saveAI: (body: GatewayWrite) => api.put<AIService>(ai, body),
   health: () => api.get<AIHealth>(probes),

@@ -21,6 +21,10 @@ class Unavailable(Exception):
     pass
 
 
+class NotSent(Unavailable):
+    """Failed before any HTTP request bytes could reach the gateway."""
+
+
 def public_ip(host):
     address = ipaddress.ip_address(host)
     if address.version == 6 and (address.is_reserved or address.is_site_local or address.sixtofour or address.teredo):
@@ -89,10 +93,13 @@ def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, 
     if session:
         headers["X-Magpie-Session"] = session
     try:
-        client.connect()
+        try:
+            client.connect()
+        except (OSError, ValueError) as exc:
+            raise NotSent() from exc
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise Unavailable
+            raise NotSent
         transport = client.sock
         if seconds > RESPONSE_DEADLINE:
             transport.settimeout(seconds)

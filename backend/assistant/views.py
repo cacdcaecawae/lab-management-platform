@@ -66,8 +66,10 @@ class Overview(PrivateView):
         access = own(request.user)
         totals = ledger.summary(access, ledger.month_start())
         service = ai_service.current()
+        enabled = shared.active(request.user).exists() or shared.has_default(request.user)
         return Response({
-            "enabled": shared.active(request.user).exists() or shared.has_default(request.user),
+            "enabled": enabled,
+            "first_use": "" if enabled else shared.member_recovery(request.user),
             "configured": codex_configured(),
             "search": service.search,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,

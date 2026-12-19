@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from codex_access.first_use import ConfirmFirstUse, FirstUseHolds
 from codex_access.views import check as codex_check
 from system.ai import GroupHealth
 from workbench.storage import GroupStorageView, OpsStorageView
@@ -24,6 +25,8 @@ urlpatterns = [
     path("api/suggestions/<str:field>/", SuggestionsView.as_view(), name="suggestions"),
     path("api/members/", include("accounts.member_urls")),
     path("api/system/storage/", OpsStorageView.as_view(), name="ops-storage"),
+    path("api/system/ai/first-use/", FirstUseHolds.as_view()),
+    path("api/system/ai/first-use/<int:pk>/", ConfirmFirstUse.as_view()),
     path("api/storage-usage/", GroupStorageView.as_view(), name="group-storage-usage"),
     path("api/system/", include("system.urls")),
     path("api/", include("projects.urls")),

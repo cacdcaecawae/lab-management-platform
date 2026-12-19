@@ -1,6 +1,6 @@
 import type { AIHealth } from '@/utils/aiStatus'
 import type { UsagePeriod, UsagePoint } from '@/api/types'
-import { api, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
+import { api, ApiError, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
   requests: number
@@ -17,6 +17,7 @@ export interface Attachment {
 export interface Overview {
   configured: boolean
   enabled: boolean
+  first_use?: 'retry' | 'review' | ''
   usage: Usage | null
   models: GatewayModel[]
   catalogError?: boolean
@@ -95,10 +96,14 @@ export const assistant = {
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   async overview(cached?: GatewayModel[]): Promise<Overview> {
     const info = await api.get<Omit<Overview, 'models'>>(base + 'overview/')
-    if (!info.enabled || !info.configured) return { ...info, models: [] }
+    const retry = info.first_use === 'retry'
+    if ((!info.enabled && !retry) || !info.configured) return { ...info, models: [] }
     try {
-      return { ...info, models: cached ?? await assistant.catalog() }
-    } catch {
+      const models = !retry && cached ? cached : await assistant.catalog()
+      return { ...info, models, enabled: true, first_use: '' }
+    } catch (e) {
+      if (e instanceof ApiError && ['first_use_pending', 'first_use_review'].includes(e.body.code))
+        return { ...info, models: [], enabled: false, first_use: e.body.code === 'first_use_review' ? 'review' : 'retry' }
       // Reading conversations and drafts does not depend on the gateway.
       return { ...info, models: [], catalogError: true }
     }

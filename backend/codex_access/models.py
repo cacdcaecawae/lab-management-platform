@@ -18,6 +18,8 @@ class CodexGrant(models.Model):
     sync_pending = models.BooleanField(default=False)
     # Positive = outstanding quota, zero = a key change or restore requires confirmation.
     pending_amount = models.PositiveBigIntegerField(db_column="unconfirmed_tokens", null=True)
+    # Only the first automatic grant can resume. Other pending writes require the original offline check.
+    first_use = models.CharField(max_length=12, blank=True)
     reset_at = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     caller = models.CharField(max_length=128, blank=True)
@@ -70,7 +72,7 @@ def end_old_connections(sender, previous, service, **kwargs):
     revoke_devices(Handoff.objects.exclude(group_id__in=service.handoff_groups))
     if not previous.managed or (previous.url, previous.pool) != (service.url, service.pool):
         grants = CodexGrant.objects.all()
-        grants.update(digest=None, suffix="", changed_at=timezone.now())
+        grants.update(digest=None, suffix="", first_use="", changed_at=timezone.now())
         grants.exclude(sealed_key=None).update(sealed_key="")
 
 
@@ -92,5 +94,5 @@ def invalidate_credentials(sender, instance, created, raw, update_fields, **kwar
     if instance.is_active and not instance.must_change_password:
         grants = grants.exclude(group_id=instance.group_id)
         devices = devices.exclude(group_id=instance.group_id)
-    grants.update(digest=None, suffix="", changed_at=timezone.now())
+    grants.update(digest=None, suffix="", first_use="", changed_at=timezone.now())
     revoke_devices(devices)
