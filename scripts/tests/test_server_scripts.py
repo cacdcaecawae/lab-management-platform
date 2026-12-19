@@ -764,6 +764,23 @@ class ServerScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn('没能记到网站上', r.stderr)
 
+    def test_backup_records_temporary_storage_failure_before_dump(self):
+        shutil.copyfile(ROOT / 'scripts/backup.sh', self.root / 'scripts/backup.sh')
+        tmp = self.root / 'tmp'
+        tmp.mkdir()
+        self.env['TMPDIR'] = str(tmp)
+        self.executable('mktemp', '#!/bin/bash\n[[ $1 == -d && $MODE == log ]] || exit 9\nexec /usr/bin/mktemp -d\n')
+        for mode in ('directory', 'log'):
+            with self.subTest(mode=mode):
+                (self.root / 'calls').unlink(missing_ok=True)
+                r = self.run_script('backup.sh', mode=mode)
+                self.assertEqual(r.returncode, 9, r.stderr)
+                [[kind, result, _, snap, _, detail]] = self.records()
+                self.assertEqual((kind, result, snap), ('backup', 'failed', ''))
+                self.assertIn('准备临时文件失败', detail)
+                self.assertFalse(any('pg_dump' in ' '.join(c) for c in self.calls()))
+                self.assertEqual(list(tmp.iterdir()), [])
+
     def test_optional_pin_also_verifies_non_mount_repo(self):
         self.configure_repository_pin(A, mounted=False)
         r = self.run_script('backup.sh', mode='other-repo')

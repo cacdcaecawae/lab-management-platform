@@ -22,7 +22,7 @@ Status: implemented
   - 顺带补上两处：收到 INT、TERM 时以 130、143 退出（原来 Ctrl-C 打断导出后返回 0）；restic 没打印唯一的 `snapshot <id> saved` 时算失败（原来照样返回 0，只有 `update.sh` 会检查）。
   - restic 的输出用 `tee` 写到备份目录之外的临时文件，从中取快照编号；`update.sh` 仍然从 stdout 读到唯一一行。
 - `restore-drill.sh` 的清理处理同样记一条：通过时记快照前 8 位和"附件校验：N 项"，失败时记退出码。参数、环境文件、挂载点检查在安装清理处理之前就退出的情况不记，由"逾期"暴露。
-- 记录都用一次性容器 `docker compose run --rm --no-deps -T backend python manage.py record_ops_run …`，不用 `exec`：`update.sh` 在 backend 停着时备份。共用函数 `record_ops_run` 在 `server-env.sh`；演练脚本不加载它，自己按同样的方式调用正式部署的 Compose 配置（`COMPOSE_FILE`，默认 `infra/docker-compose.prod.yml`）。
+- 备份用一次性容器调用 `record_ops_run`，因为更新前备份时 backend 已停。演练只在当前安装目录确认的站点 backend 容器里执行记录命令。失败后通知运维见[备份和恢复演练告警](./2026-12-19-backup-alerts.md)。
 - **记录失败绝不影响任务本身**：输出全部丢弃，只打印一行"结果没能记到网站上，不影响这次任务本身"。
 
 **显示**（只有运维账号能看，沿用 `/api/system/storage-status/`，字段见 `docs/api-contract.md`）：
@@ -45,7 +45,7 @@ Status: implemented
 
 ## Consequences
 
-- 每次备份和演练多启动一个一次性的 backend 容器，多花几秒。
+- 备份多启动一个一次性的 backend 容器，多花几秒。
 - 从 v0.1.0 更新到这一版时，更新前那次备份由旧脚本执行，不会记录；更新完成后的下一次每日备份开始记录。
 - 时间按服务器时钟计算。服务器时钟不准时，"逾期"会误报或漏报。
 - 数据库或 Docker 本身坏掉时一条也记不上，靠"逾期"暴露，最晚 26 小时后可见。

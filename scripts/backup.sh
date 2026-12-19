@@ -23,13 +23,14 @@ if [[ ${1:-} == --repo-id ]]; then
   exit
 fi
 need_site
-tag=${1:-daily} step=检查备份仓库 snap=
-tmp=$(mktemp -d) log=$(mktemp)  # the log stays out of $tmp, which is backed up
+tag=${1:-daily} step=准备临时文件 snap= tmp= log=
 # Every run ends with one record on the site (系统管理 → 存储与备份); recording never changes the exit code.
 finish() {
   local rc=$?
   trap - EXIT
-  rm -rf "$tmp" "$log"
+  if ! rm -rf -- "$tmp" "$log" && [[ $rc == 0 ]]; then
+    rc=1 step=清理临时文件
+  fi
   if [[ $rc == 0 ]]; then
     record_ops_run backup ok --snapshot "$snap" --detail "标签 $tag"
   else
@@ -40,6 +41,10 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+# Keep these assignments separate: a successful second mktemp must not mask a missing dump directory.
+tmp=$(mktemp -d)
+log=$(mktemp)  # the log stays out of $tmp, which is backed up
+step=检查备份仓库
 need_backup_repository
 
 step=导出数据库
