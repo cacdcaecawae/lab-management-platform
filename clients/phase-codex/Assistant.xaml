@@ -237,7 +237,7 @@
           <CheckBox Name="Connect" DockPanel.Dock="Right" AutomationProperties.Name="允许远程连接" />
           <TextBlock Style="{StaticResource Heading}" Text="允许远程连接" />
           <TextBlock Name="Connected" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#16773D"
-                     Text="已连接" Visibility="Collapsed" />
+                     Text="站点在线" Visibility="Collapsed" />
         </DockPanel>
         <TextBlock FontWeight="Bold" Text="Phase 站点" />
         <Border Name="RemoteField" Style="{StaticResource Field}">
@@ -265,6 +265,10 @@
             </StackPanel>
           </DockPanel>
         </Border>
+        <DockPanel Name="DesktopRow" Margin="0,0,0,12" Visibility="Collapsed">
+          <Button Name="ShareDesktop" DockPanel.Dock="Right" Content="连接桌面版" Style="{StaticResource Primary}" />
+          <TextBlock Name="DesktopStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
+        </DockPanel>
         <DockPanel Name="LoginRow" Margin="0,0,0,12" Visibility="Collapsed">
           <CheckBox Name="Login" DockPanel.Dock="Right" AutomationProperties.Name="登录 Windows 时自动连接" />
           <TextBlock Text="登录 Windows 时自动连接" VerticalAlignment="Center" />

@@ -1,0 +1,39 @@
+// Invoked as "node app-server …" by the desktop integration test. No user profile or real Codex.
+const assert = require('node:assert/strict')
+const { createHash } = require('node:crypto')
+const { createServer } = require('node:http')
+
+const [listen, address, auth, mode, flag, digest, config, unload] = process.argv.slice(2)
+assert.deepEqual([listen, address, auth, mode, flag, config, unload], [
+  '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token', '--ws-token-sha256', '-c', 'thread_unload_delay_secs=0',
+])
+const app = createServer()
+app.on('upgrade', (req, client) => {
+  assert.equal(req.url, '/')
+  assert.equal(req.headers.origin, undefined)
+  const token = req.headers.authorization.match(/^Bearer ([\w-]{43})$/)[1]
+  assert.equal(createHash('sha256').update(token).digest('hex'), digest)
+  const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+  client.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ' + accept + '\r\n\r\n')
+  client.on('error', () => client.destroy())
+  client.on('end', () => client.destroy())
+  // Only the first masked JSON frame (initialize) and a close are needed for this probe.
+  let input = Buffer.alloc(0)
+  client.on('data', chunk => {
+    if (!input) return client.end(Buffer.from([0x88, 0]))
+    input = Buffer.concat([input, chunk])
+    if (input.length < 8) return
+    const extended = (input[1] & 127) === 126
+    const size = extended ? input.readUInt16BE(2) : input[1] & 127
+    const start = extended ? 8 : 6
+    if (input.length < start + size) return
+    const data = input.subarray(start, start + size)
+    for (let i = 0; i < size; i++) data[i] ^= input[start - 4 + i % 4]
+    const { id, method } = JSON.parse(data.toString())
+    assert.equal(method, 'initialize')
+    const result = Buffer.from(JSON.stringify({ id, result: { pid: process.pid } }))
+    client.write(Buffer.concat([Buffer.from([0x81, result.length]), result]))
+    input = null
+  })
+})
+app.listen(0, '127.0.0.1', () => console.error('  listening on: ws://127.0.0.1:' + app.address().port))

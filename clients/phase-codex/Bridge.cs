@@ -4,6 +4,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using Microsoft.Win32;
 
@@ -145,15 +146,59 @@ namespace PhaseCodex
         }
     }
 
-    sealed class Bridge : IDisposable
+    // A ready local listener, a connected desktop and an online site are three independent states.
+    sealed class DesktopLink
+    {
+        public string Address { get; private set; }
+        public bool Connected { get; private set; }
+        public int Connections { get; private set; }
+        public bool Failed { get; private set; }
+        public bool RefreshRequired { get; set; }
+
+        public void Update(BridgeMessage message)
+        {
+            if (Failed) return;
+            if (message.state == "ready" && Address == null && Desktop.LocalEndpoint(message.url))
+            {
+                Address = message.url;
+                return;
+            }
+            if (Address != null && message.url == null &&
+                (message.state == "connected" || message.state == "disconnected"))
+            {
+                if (!Connected && message.state == "connected") Connections++;
+                Connected = message.state == "connected";
+                return;
+            }
+            // Never reuse a stale endpoint after an error or unexpected message.
+            Address = null;
+            Connected = false;
+            Failed = true;
+        }
+    }
+
+    interface IBridge : IDisposable
+    {
+        DesktopLink DesktopLink { get; }
+        bool HasExited { get; }
+        Task<string> ReadLineAsync();
+        void Send(object message);
+        void Stop();
+    }
+
+    sealed class Bridge : IBridge
     {
         readonly FileStream script;
         public readonly Process Child;
+        public DesktopLink DesktopLink { get; private set; }
+        public bool HasExited { get { return Child.HasExited; } }
+        public Task<string> ReadLineAsync() { return Child.StandardOutput.ReadLineAsync(); }
 
         bool stopped;
 
         public Bridge(string app, string site, string cwd, Device saved, string key)
         {
+            DesktopLink = new DesktopLink();
             if (app == null) throw new FileNotFoundException();
             var resources = Path.Combine(app, "resources");
             var codex = Path.Combine(resources, "codex.exe");
@@ -170,7 +215,8 @@ namespace PhaseCodex
                     RedirectStandardInput = true, RedirectStandardOutput = true,
                     StandardOutputEncoding = new UTF8Encoding(false)
                 };
-                foreach (var name in new[] { "NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED" })
+                foreach (var name in new[] { "NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED",
+                    "NODE_USE_ENV_PROXY", Desktop.ServerVariable })
                     start.EnvironmentVariables.Remove(name);
                 if (key == null) start.EnvironmentVariables.Remove(Install.KeyName);
                 else start.EnvironmentVariables[Install.KeyName] = key;
