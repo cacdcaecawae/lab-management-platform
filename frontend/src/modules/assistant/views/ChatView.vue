@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, Monitor, Paperclip, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { ArrowUp, Clock, Close, CopyDocument, DataAnalysis, Delete, Download, EditPen, Monitor, Paperclip, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import phase from '@/assets/phase-icon.png'
 import IconButton from '@/components/IconButton.vue'
@@ -28,7 +28,7 @@ const resize = () => { narrow.value = query.matches }
 query?.addEventListener('change', resize)
 onBeforeUnmount(() => query?.removeEventListener('change', resize))
 const {
-  overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, sendingFiles, failed, canSend,
+  overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, holding, sendingFiles, failed, canSend,
   historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
   upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
 } = useChat(scroll, focus)
@@ -104,13 +104,21 @@ function suggest(text: string) {
     <div class="chat" :class="{ empty: !turns.length, dragging }"
          @dragover.prevent="dragging = ready && !locked" @dragleave.self="dragging = false" @drop.prevent="drop">
       <div class="chat-tools">
+        <!-- a phone has no top bar on this page: the history and the page name lead this one bar (as ChatGPT's app) -->
+        <template v-if="phone">
+          <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
+          <h1 class="phone-title">Phase AI</h1>
+        </template>
         <span class="grow" />
         <IconButton v-if="!phone && auth.showModule('codex') && $router.hasRoute('codex')" :icon="Monitor"
                     label="本地 Codex" @click="$router.push({ name: 'codex' })" />
         <IconButton v-if="ready" :icon="DataAnalysis" label="我的用量"
                     @click="$router.push({ name: 'my-usage' })" />
-        <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
-        <el-button :icon="Plus" :disabled="locked" @click="go()">新对话</el-button>
+        <template v-if="!phone">
+          <IconButton :icon="Clock" label="最近对话" :disabled="locked" @click="history()" />
+          <el-button :icon="Plus" :disabled="locked" @click="go()">新对话</el-button>
+        </template>
+        <IconButton v-else :icon="EditPen" label="新对话" :disabled="locked" @click="go()" />
       </div>
       <div ref="body" class="transcript">
         <div v-if="!turns.length && overview" class="intro">
@@ -169,9 +177,9 @@ function suggest(text: string) {
           <div v-if="failed.length" class="warning" role="alert">
             未上传 {{ failed.join('、') }} <IconButton :icon="Close" label="忽略失败的附件" @click="failed = []" />
           </div>
-          <textarea ref="input" v-model="prompt" aria-label="问题" rows="2"
-                    :placeholder="overview?.documents ? '输入问题，或添加 Word、PDF、图片…' : '输入问题，或添加图片、文本、CSV…'"
-                    maxlength="12000" :readonly="generating || busy" @keydown="key" />
+          <textarea ref="input" v-model="prompt" aria-label="问题" :rows="phone ? 1 : 2"
+                    :placeholder="phone ? '输入问题' : overview?.documents ? '输入问题，或添加 Word、PDF、图片…' : '输入问题，或添加图片、文本、CSV…'"
+                    maxlength="12000" :readonly="holding || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />
             <IconButton :icon="Paperclip" label="添加附件" :disabled="locked || files.length >= 3" @click="picker?.click()" />
@@ -182,14 +190,15 @@ function suggest(text: string) {
               <IconButton :icon="Refresh" label="刷新模型" :disabled="locked" @click="reloadModels" />
             </div>
             <span class="grow" />
-            <el-button v-if="generating" :disabled="!runningId" :loading="stopping" @click="stop">停止</el-button>
+            <el-button v-if="generating" circle class="stop" aria-label="停止" title="停止" :disabled="!runningId" :loading="stopping"
+                       @click="stop"><span v-if="!stopping" class="square" /></el-button>
             <el-button v-else circle type="primary" :icon="ArrowUp" aria-label="发送" title="发送" :disabled="!canSend" @click="send" />
           </div>
         </div>
         <div v-if="!turns.length && !prompt && !files.length" class="suggestions">
           <button v-for="item in suggestions" :key="item.label" type="button" @click="suggest(item.prompt)">{{ item.label }}</button>
         </div>
-        <p class="muted note">
+        <p v-if="!phone" class="muted note">
           <span>对话闲置 {{ overview?.history_days }} 天后清理</span>
         </p>
       </div>
@@ -200,7 +209,8 @@ function suggest(text: string) {
   <el-dialog v-if="narrow && preview" :model-value="true" title="文档预览" fullscreen class="document-overlay" :show-close="false" @close="preview = undefined">
     <PreviewPane :file="preview" overlay @close="preview = undefined" />
   </el-dialog>
-  <el-drawer v-model="historyOpen" title="最近对话" :size="'min(380px, 100vw)'" direction="rtl">
+  <el-drawer v-model="historyOpen" title="最近对话" :size="phone ? '85%' : 'min(380px, 100vw)'" :direction="phone ? 'ltr' : 'rtl'"
+             class="history-drawer">
     <el-input v-model="keyword" class="history-search" :prefix-icon="Search" placeholder="搜索对话" aria-label="搜索对话"
               clearable @change="filters.search = keyword" />
     <div v-loading="busy || !!listing">
@@ -213,7 +223,7 @@ function suggest(text: string) {
         <el-divider />
       </template>
       <el-empty v-if="!busy && !listing && !chats.length" :description="filters.search ? '没有符合条件的对话' : '暂无对话'" />
-      <div v-for="chat in chats" :key="chat.id" class="history-row">
+      <div v-for="chat in chats" :key="chat.id" class="history-row" :class="{ current: current?.id === chat.id }">
         <button type="button" @click="go(chat)">
           {{ chat.title }}
           <small class="muted">{{ dayjs(chat.updated_at).format('M 月 D 日 HH:mm') }}</small>
@@ -221,6 +231,7 @@ function suggest(text: string) {
         <IconButton :icon="Delete" :label="'删除对话 ' + chat.title" @click="remove(chat)" />
       </div>
       <el-button v-if="more" :disabled="busy || !!listing" @click="history(true)">查看更多</el-button>
+      <p v-if="phone && overview" class="muted">对话闲置 {{ overview.history_days }} 天后清理</p>
     </div>
   </el-drawer>
 </template>
@@ -249,6 +260,9 @@ function suggest(text: string) {
 .grow { flex: 1; }
 .unavailable { display: flex; align-items: center; font-size: var(--lab-caption); }
 .compose-tools > .el-button.is-circle { width: 36px; height: 36px; font-size: var(--lab-heading); }
+/* Stop where send was, as a round button with a square (ChatGPT). */
+.stop .square { display: block; width: 12px; height: 12px; border-radius: 2px; background: currentColor; }
+.phone-title { margin: 0; font-size: var(--lab-heading); font-weight: 600; white-space: nowrap; }
 .recent { margin: 24px 12px 0; contain: inline-size; }
 .recent h3 { font-weight: 500; padding-left: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
 .recent button {
@@ -348,6 +362,7 @@ function suggest(text: string) {
 .sources a { color: var(--lab-link); }
 .history-search { margin-bottom: 12px; }
 .history-row { border-radius: 12px; margin-bottom: 4px; }
+.history-row.current { background: var(--lab-bg-hover); }
 .history-row > button:first-child { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
 .history-row.draft > button:first-child { white-space: normal; overflow-wrap: anywhere; }
 .history-row small { display: block; margin-top: 4px; }
@@ -361,24 +376,49 @@ function suggest(text: string) {
   border: 2px dashed var(--el-color-primary);
   border-radius: var(--lab-radius-lg);
 }
+/* A phone gets the whole screen above the tab bar, as a chat app: no grey frame, one bar on top, the greeting in the
+   middle, the suggestions and a compact input at the bottom. */
 @media (max-width: 768px) {
-  .chat-card { height: calc(100dvh - 128px - env(safe-area-inset-bottom)); min-height: 280px; }
-  .chat-tools { padding: 8px; gap: 4px; }
-  .messages, .editor-wrap { padding: 8px 12px; }
-  .editor { padding: 8px 12px; border-radius: var(--lab-radius-lg); }
-  .editor .attachments { max-height: clamp(92px, 18dvh, 168px); }
+  .chat-card {
+    height: calc(100dvh - 56px - env(safe-area-inset-bottom));
+    min-height: 280px;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .chat-tools { padding: max(8px, env(safe-area-inset-top)) 8px 4px; gap: 4px; }
+  .empty .chat-tools { margin-bottom: 0; }
+  .empty .transcript { flex: 1; display: grid; place-items: center; }
+  .empty::after { display: none; }
+  .empty .intro { padding: 0 16px; }
+  .intro img { width: 48px; height: 48px; }
+  .intro h2 { margin-top: 12px; }
+  .messages, .editor-wrap { padding: 8px 16px; }
+  .messages article { margin-bottom: 28px; }
+  .question { max-width: 85%; padding: 8px 14px; }
+  .who { margin: 16px 0 8px; }
+  .editor-wrap { display: flex; flex-direction: column; padding-bottom: 8px; }
+  .editor { margin-top: 0; padding: 6px 6px 6px 14px; border-radius: 24px; box-shadow: none; }
+  .editor .attachments { max-height: clamp(92px, 18dvh, 168px); padding-top: 6px; }
   .editor .attachment { width: 100%; }
+  .editor textarea { min-height: 28px; padding: 4px 0; } /* stays 16px: iOS zooms into a smaller field */
   .compose-tools { gap: 4px; }
-  .editor textarea { min-height: 56px; }
-  .suggestions { gap: 4px; margin: 12px 0; }
-  .suggestions button { padding: 8px; }
-  .note { margin-top: 8px; }
-  .empty .intro { padding-bottom: 12px; }
-  .intro img { width: 52px; height: 52px; }
+  .compose-tools > .el-button.is-circle { width: 32px; height: 32px; }
+  .suggestions {
+    order: -1;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 8px;
+    margin: 0 -16px 8px;
+    padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .suggestions button { flex: none; padding: 8px 14px; background: var(--lab-bg); }
 }
 </style>
 <style>
 .el-dialog.document-overlay { display: flex; padding: 0; }
+.history-drawer > .el-drawer__header { margin-bottom: 8px; }
 .document-overlay > .el-dialog__header { display: none; }
 .document-overlay > .el-dialog__body { min-height: 0; flex: 1; padding: 0 0 env(safe-area-inset-bottom); }
 </style>

@@ -373,3 +373,41 @@ it('copies the answer with its Markdown on a plain HTTP page, which has no clipb
   wrapper.unmount()
   Reflect.deleteProperty(document, 'execCommand')
 })
+
+it('lets the next question be typed while an answer streams, never while the sent one is still in the box', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: [] }],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  vi.spyOn(assistant, 'history').mockResolvedValue({ count: 0, results: [], previous: null, next: null })
+  let taken!: () => void, settle!: () => void
+  const send = vi.spyOn(assistant, 'send').mockImplementation((_draft, _signal, receive) => new Promise(resolve => {
+    taken = () => receive({
+      conversation: { id: 1, title: '测试', updated_at: '' },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+    })
+    settle = () => {
+      receive({ state: 'done', error: '', sources: [] })
+      resolve()
+    }
+  }))
+  const page = await onRoute(ChatView)
+  await flushPromises()
+  const box = page.get<HTMLTextAreaElement>('textarea[aria-label="问题"]')
+  await box.setValue('问题')
+  await page.get('[aria-label="发送"]').trigger('click')
+  expect(box.element.readOnly).toBe(true) // the box still holds the question on its way
+  taken()
+  await flushPromises()
+  expect(box.element.value).toBe('')
+  expect(box.element.readOnly).toBe(false)
+  await box.setValue('下一句')
+  await box.trigger('keydown', { key: 'Enter' })
+  expect(send).toHaveBeenCalledTimes(1)
+  expect(page.find('[aria-label="停止"]').exists()).toBe(true)
+  settle()
+  await flushPromises()
+  expect(box.element.value).toBe('下一句')
+  expect(page.get('[aria-label="发送"]').attributes('disabled')).toBeUndefined()
+  page.unmount()
+})
