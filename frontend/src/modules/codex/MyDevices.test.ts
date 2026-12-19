@@ -272,7 +272,7 @@ it('opens history directly from the helper, searches, groups, and starts a new t
   await peer.waitFor('more')
   await peer.list(['t3'], '', false, 'append')
   await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(3))
-  await byIcon('按文件夹分组').trigger('click')
+  await byIcon('按项目分组').trigger('click')
   expect(page.findAll('.folder')).toHaveLength(1)
   await page.get('input[aria-label="搜索对话"]').setValue('旧问题')
   expect((await peer.waitFor('list', 2)).text).toBe('旧问题')
@@ -291,7 +291,7 @@ it('finds loaded folders and device names alongside matching messages without du
   await peer.show({ state: 'done' })
   await peer.list(['t1', 't2'])
   const search = page.get('input[aria-label="搜索对话"]')
-  await byIcon('按文件夹分组').trigger('click')
+  await byIcon('按项目分组').trigger('click')
   await page.get('.folder').trigger('click')
   expect(page.findAll('.entry')).toHaveLength(0)
   await search.setValue('实验室')
@@ -370,7 +370,8 @@ it('shows the exact request as text, binds a single decision and never resends a
   await next.list()
   await next.waitFor('open')
   expect(devices.connect).toHaveBeenCalledTimes(2)
-  expect((await next.actions()).map(op => op.kind)).toEqual(['list', 'open'])
+  // Only the list and the reopening, never the approval again (the two are encrypted concurrently: either may go first).
+  expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
 })
 
 it('drops an approval replaced during confirmation, and leaves incomplete file changes to the computer', async () => {
@@ -434,4 +435,29 @@ it('ignores late packets from an old connection and hides actions if a snapshot 
   await vi.waitFor(() => expect(page.text()).toContain('连接无效'))
   expect(page.find('textarea').exists()).toBe(false)
   expect(next.sent).toHaveLength(3)
+})
+
+it('pins, archives and deletes through the computer, leaving the open chat first and asking before deleting', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await peer.publish({ kind: 'catalog', query: '', mode: 'replace', more: false, manage: true, rows: ['t1', 't2'].map((id, i) => ({
+    id, title: 'first-' + id, project: '工作目录', updated: 100 - i, state: 'idle',
+  })) })
+  const menus = () => page.findAllComponents({ name: 'ElDropdown' })
+  await vi.waitFor(() => expect(menus()).toHaveLength(2))
+  menus()[1]!.vm.$emit('command', 'pin')
+  expect((await peer.waitFor('pin')).thread).toBe('t2')
+  await vi.waitFor(() => expect(page.findAll('.section').map(s => s.text())).toEqual(['置顶', '最近']))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t2', 'first-t1'])
+  menus()[1]!.vm.$emit('command', 'delete')
+  const removed = await peer.waitFor('delete')
+  expect(removed.thread).toBe('t1')
+  expect(ElMessageBox.confirm).toHaveBeenLastCalledWith(expect.stringContaining('无法恢复'), '删除「first-t1」', expect.anything())
+  const ops = await peer.actions()
+  expect(ops.findIndex(op => op.kind === 'leave')).toBeLessThan(ops.findIndex(op => op.kind === 'delete'))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t2'])
+  // the computer refuses: the page says why and asks for the list again
+  await peer.publish({ kind: 'error', request: removed.id, note: '对话正在运行，请先停止再删除' })
+  await peer.waitFor('list', 2)
 })

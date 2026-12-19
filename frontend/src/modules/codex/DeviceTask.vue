@@ -7,7 +7,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import { states, type Action, type Operation, type Packet, type Task, type Thread, type Turn } from './handoff'
+import { states, type Action, type Manage, type Operation, type Packet, type Task, type Thread, type Turn } from './handoff'
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadList from './ThreadList.vue'
 
@@ -210,7 +210,7 @@ const rows = computed(() => {
     const found = new Map<string, Thread>()
     if (term) {
       for (const row of state.recent) {
-        if ([pc.label, row.project, row.title].some(name => name.toLowerCase().includes(term))) found.set(row.id, row)
+        if ([pc.label, row.project, row.group ?? '', row.title].some(name => name.toLowerCase().includes(term))) found.set(row.id, row)
       }
     }
     if (state.query === query.value.trim()) for (const row of state.rows) found.set(row.id, row)
@@ -306,6 +306,25 @@ function confirm(message: string, title: string, action: string) {
   }).then(() => true, () => false)
 }
 
+async function manage(pc: string, row: Thread, kind: Manage) {
+  const link = links.get(pc)
+  if (!link?.state.ready || busy.value) return
+  if (kind === 'delete' && !await confirm('删除后无法恢复，电脑上的 ChatGPT 里也会一起删除。', '删除「' + row.title + '」', '删除')) return
+  // Leave it first, so the computer has no viewer on a chat it archives or deletes.
+  const target = active.value
+  if (kind !== 'pin' && kind !== 'unpin' && target?.pc === pc && target.thread === row.id) {
+    if (target.selection) void link.send({ kind: 'leave', id: crypto.randomUUID(), selection: target.selection }).catch(() => {})
+    closeSelection()
+    seen.delete(pc + '/' + row.id)
+    active.value = undefined
+  }
+  try {
+    await link.manage(kind, row.id)
+  } catch {
+    ElMessage.warning('电脑连接已变化，请重试')
+  }
+}
+
 async function act(kind: Action) {
   const link = computer.value, target = active.value, view = task.value, review = approval.value
   const text = kind === 'start' || kind === 'steer' ? draft.value.trim() : ''
@@ -364,7 +383,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="workspace" :class="{ 'show-list': listOpen || !active }" aria-label="远程 Codex">
     <ThreadList v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
-      @filter="changeDevice" @choose="choose" @new="newThread" @close="emit('close')" />
+      @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" />
     <section class="pane" aria-label="当前对话">
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />

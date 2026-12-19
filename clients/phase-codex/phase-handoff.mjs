@@ -2,9 +2,10 @@
 import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { lstatSync, realpathSync, statSync } from 'node:fs'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
-import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Duplex } from 'node:stream'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -100,13 +101,65 @@ async function lookup(rpc, id) {
   return row
 }
 
-function summary(t) {
+// ChatGPT puts a chat in the project whose folder holds it (the innermost one). Chats begun from 新聊天 have none.
+function projectOf(cwd, projects) {
+  let best = '', depth = -1
+  for (const { name, roots } of projects) {
+    for (const root of roots) {
+      const part = relative(root, cwd)
+      if (isAbsolute(part) || part === '..' || part.startsWith('..' + sep) || root.length <= depth) continue
+      best = name
+      depth = root.length
+    }
+  }
+  return best
+}
+
+function summary(t, projects = [], pins = []) {
   const name = t.name?.trim() || t.preview?.trim() || '未命名对话'
   const active = t.status?.type === 'active'
   return {
     id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: (basename(t.cwd) || t.cwd).slice(0, 180),
+    group: projectOf(t.cwd, projects).slice(0, 180), pinned: pins.includes(t.id),
     updated: t.updatedAt || t.createdAt || 0,
     state: active ? (t.status.activeFlags?.length ? 'attention' : 'running') : 'idle',
+  }
+}
+
+// Pins are this computer's, kept by the helper. ChatGPT's own pins live in its window state, which we never write.
+const pinId = /^[\w-]{1,128}$/
+const cleanPins = ids => Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && pinId.test(id)))].slice(0, 50) : []
+export function memoryFiles(projects = []) {
+  let pins = []
+  return { projects: async () => projects, pins: () => pins, savePins: ids => { pins = cleanPins(ids) } }
+}
+export function desktopFiles(env = process.env) {
+  const state = join(env.CODEX_HOME || join(homedir(), '.codex'), '.codex-global-state.sqlite')
+  const file = join(env.LOCALAPPDATA || homedir(), 'Phase', 'Remote', 'pins.json')
+  let known = []
+  return {
+    // ChatGPT's sidebar projects, opened read-only. Unreadable (busy, or a ChatGPT that stores them elsewhere): the last list.
+    async projects() {
+      try {
+        const { DatabaseSync } = await import('node:sqlite')
+        const db = new DatabaseSync(state, { readOnly: true })
+        try {
+          const get = key => JSON.parse(db.prepare("select value from settings where scope = 'global' and key = ?").get(key)?.value ?? 'null')
+          const all = get('local-projects') ?? {}, order = get('project-order') ?? []
+          known = [...new Set([...order, ...Object.keys(all)])].map(id => all[id])
+            .filter(p => typeof p?.name === 'string' && p.name.trim() && Array.isArray(p.rootPaths))
+            .map(p => ({ name: p.name.trim(), roots: p.rootPaths.filter(root => typeof root === 'string' && isAbsolute(root)) }))
+        } finally { db.close() }
+      } catch {}
+      return known
+    },
+    pins() {
+      try { return cleanPins(JSON.parse(readFileSync(file, 'utf8'))) } catch { return [] }
+    },
+    savePins(ids) {
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify(cleanPins(ids)))
+    },
   }
 }
 
@@ -197,7 +250,7 @@ export function task(cwd, rpc, reply, shared, target = '') {
     }
     if (invalid || !threadId || p?.threadId !== threadId) return
     pollAfter = 0
-    if (method === 'thread/closed' || method === 'thread/archived') {
+    if (method === 'thread/closed' || method === 'thread/archived' || method === 'thread/deleted') {
       invalid = true
       return reset()
     }
@@ -397,30 +450,69 @@ export function packets(payload) {
 
 // One local App Server client. Browsers have independent page cursors and selections,
 // but observing the same thread shares its live approval and single-use revision.
-export function workspace(cwd, rpc, reply, shared, releaseWriters) {
+export function workspace(cwd, rpc, reply, shared, releaseWriters, files = memoryFiles()) {
   const peers = new Map()
   const tasks = new Set()
   let listDue = 0, changedAccount = false, released = false
   function observe(packet) {
     if (packet.method === 'account/updated' && (peers.size || tasks.size)) changedAccount = true
-    if (packet.method === 'thread/archived') {
+    if (packet.method === 'thread/archived' || packet.method === 'thread/deleted') {
       for (const peer of peers.values()) {
         peer.paged = false
         peer.first = undefined
       }
     }
-    if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived',
+    if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived', 'thread/deleted',
       'thread/status/changed', 'turn/completed'].includes(packet.method)) listDue = 0
     for (const work of tasks) work.observe(packet)
   }
   async function catalog(cursor, query = '') {
+    const projects = await files.projects(), pins = files.pins()
+    const row = t => summary(t, projects, pins)
     if (query) {
       const page = await rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'updated_at',
         cursor, limit: 40, searchTerm: query })
-      return { rows: page.data.map(item => item.thread).filter(visible).map(summary), cursor: page.nextCursor }
+      return { rows: page.data.map(item => item.thread).filter(visible).map(row), cursor: page.nextCursor }
     }
     const page = await rpc('thread/list', { ...scope, cursor, limit: 40 })
-    return { rows: page.data.filter(visible).map(summary), cursor: page.nextCursor }
+    const rows = page.data.filter(visible).map(row)
+    // Pinned chats lead the first page even when older than it. A later page may repeat one: the page keeps one per id.
+    const missing = cursor ? [] : pins.filter(id => !rows.some(r => r.id === id))
+    if (missing.length) {
+      const extra = await rpc('thread/list', { ...scope, includedThreadIds: missing, limit: missing.length })
+      rows.unshift(...extra.data.filter(t => missing.includes(t.id) && visible(t)).map(row))
+    }
+    return { rows, cursor: page.nextCursor }
+  }
+  const verbs = { pin: '置顶', unpin: '取消置顶', archive: '归档', delete: '删除' }
+  // Archive and delete are Codex's own (ChatGPT shows archived chats and can restore them). Never on a running chat.
+  async function manage(peer, op) {
+    const target = await lookup(rpc, op.thread)
+    const pins = files.pins().filter(id => id !== target.id)
+    if (op.kind === 'pin') {
+      // shortcut: a pin whose chat was archived or deleted in ChatGPT stays (unshown) and counts here; prune if anyone hits 50.
+      if (pins.length >= 50) return error(peer, op, '最多置顶 50 条对话')
+      files.savePins([target.id, ...pins])
+    } else {
+      if (op.kind !== 'unpin') {
+        const held = [...tasks].filter(work => work.view.thread === target.id)
+        if (target.status?.type === 'active' || held.some(work => !idle(work.view.state))) {
+          return error(peer, op, '对话正在运行，请先停止再' + verbs[op.kind])
+        }
+        for (const work of held) {
+          for (const other of peers.values()) {
+            if (other.work !== work) continue
+            other.work = undefined
+            other.send({ kind: 'unavailable', selection: other.selection, note: '对话已' + verbs[op.kind] })
+          }
+          await release(work)
+        }
+        await rpc(op.kind === 'archive' ? 'thread/archive' : 'thread/delete', { threadId: target.id })
+      }
+      files.savePins(pins)
+    }
+    listDue = 0
+    publishList(peer, await catalog(undefined, peer.query), 'replace')
   }
   function publishList(peer, page, mode) {
     const rows = JSON.stringify(page.rows)
@@ -431,7 +523,8 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
       peer.next = page.cursor
       peer.paged = mode === 'append'
     }
-    peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next })
+    // manage: this helper takes pin, unpin, archive and delete (an older one ignores them, so the page offers none).
+    peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next, manage: true })
   }
   async function publish(peer, page) {
     const view = peer.work.view
@@ -478,6 +571,7 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
         if (op.selection === peer.selection) peer.work = undefined
         return
       }
+      if (Object.hasOwn(verbs, op.kind)) return await manage(peer, op)
       if (op.kind === 'open' || op.kind === 'new') {
         const fresh = op.kind === 'new'
         peer.work = undefined
@@ -517,7 +611,8 @@ export function workspace(cwd, rpc, reply, shared, releaseWriters) {
       }
     } catch {
       error(peer, op, op.kind === 'list' || op.kind === 'more' ? '无法读取对话列表，请在电脑上检查 Codex'
-        : '无法访问原对话，请在电脑上核对账号、目录或占用状态')
+        : Object.hasOwn(verbs, op.kind) ? '无法' + verbs[op.kind] + '这条对话，请在电脑上核对'
+          : '无法访问原对话，请在电脑上核对账号、目录或占用状态')
     }
   }
   async function release(work) {
@@ -662,7 +757,7 @@ export async function local(codex, cwd, shared, signal) {
     client?.close()
     client = await runtime(codex, cwd, shared, signal, work.observe)
   }
-  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), shared, reopen)
+  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), shared, reopen, desktopFiles())
   await reopen()
   return Object.defineProperty(Object.assign(work, { close: () => client.close(), shared }), 'closed',
     { get: () => client.closed })

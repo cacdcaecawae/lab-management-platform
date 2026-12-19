@@ -32,7 +32,13 @@ export const states = {
   waiting: '等待提问', running: '正在处理', command: '命令审批', file: '文件审批', attention: '等待确认',
   done: '已完成', stopped: '已中断', failed: '任务失败', readonly: '只读', saved: '本机记录',
 }
-export type Thread = { id: string; title: string; project: string; updated: number; state: 'idle' | 'running' | 'attention' }
+// project: the folder's name. group: the ChatGPT project holding it ('' none); pinned: pinned on that computer.
+// An older helper sends neither.
+export type Thread = {
+  id: string; title: string; project: string; updated: number; state: 'idle' | 'running' | 'attention'
+  group?: string; pinned?: boolean
+}
+export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
 export type Turn = {
   id: string; at: number
   items: { role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string }[]
@@ -46,11 +52,11 @@ export type Task = {
 }
 export type Action = 'start' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
-  id: string; kind: Action | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave'
+  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave'
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
 }
 export type Packet =
-  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean }
+  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean }
   | { kind: 'view'; selection: string; task: Task; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
   | { kind: 'unavailable'; selection: string; note: string }

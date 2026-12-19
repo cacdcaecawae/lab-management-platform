@@ -1,18 +1,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowDown, Close, EditPen, Folder, FolderOpened, List, Monitor, Refresh, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Close, EditPen, Folder, FolderOpened, List, Monitor, MoreFilled, Refresh, Search } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import type { Computer } from './computer'
-import type { Thread } from './handoff'
+import type { Manage, Thread } from './handoff'
 
 type Row = { pc: Device; row: Thread }
 const props = defineProps<{
   computers: Device[]; links: Map<string, Computer>; filter: string; rows: Row[]
   active?: { pc: string; thread: string }; busy: boolean
 }>()
-const emit = defineEmits<{ filter: [id: string]; choose: [id: string, row: Thread]; new: []; close: [] }>()
+const emit = defineEmits<{
+  filter: [id: string]; choose: [id: string, row: Thread]; manage: [id: string, row: Thread, kind: Manage]; new: []; close: []
+}>()
 const query = defineModel<string>('query', { required: true })
 const grouped = ref(false)
 const collapsed = ref(new Set<string>())
@@ -27,19 +29,26 @@ const status = computed(() => {
   if (state?.ready) return { text: '在线', type: 'success' as const }
   return { text: state?.problem ? '重连中' : '连接中', type: 'info' as const }
 })
-// Like ChatGPT: what needs you first, then the rest by time. The device name only tells several computers apart.
+// Like ChatGPT: pinned first, then what needs you and the rest by time; or ChatGPT's projects as folders and the
+// chats in none (an older helper names no project: its chat's folder stands in). Device names tell computers apart.
+type Group = { name: string; entries: Row[]; folder: boolean }
 const groups = computed(() => {
+  const rest = props.rows.filter(item => !item.row.pinned)
+  const result: Group[] = [{ name: '置顶', entries: props.rows.filter(item => item.row.pinned), folder: false }]
   if (!grouped.value) {
-    const live = props.rows.filter(item => item.row.state !== 'idle')
-    const rest = props.rows.filter(item => item.row.state === 'idle')
-    return ([['进行中', live], ['最近', rest]] as [string, Row[]][]).filter(([, entries]) => entries.length)
+    result.push({ name: '进行中', entries: rest.filter(item => item.row.state !== 'idle'), folder: false },
+      { name: '最近', entries: rest.filter(item => item.row.state === 'idle'), folder: false })
+  } else {
+    const folders = new Map<string, Row[]>(), loose: Row[] = []
+    for (const item of rest) {
+      const name = item.row.group ?? item.row.project
+      if (!name) loose.push(item)
+      else folders.set(name, [...folders.get(name) ?? [], item])
+    }
+    result.push(...[...folders].map(([name, entries]) => ({ name, entries, folder: true })),
+      { name: '对话', entries: loose, folder: false })
   }
-  const items = new Map<string, Row[]>()
-  for (const item of props.rows) {
-    if (!items.has(item.row.project)) items.set(item.row.project, [])
-    items.get(item.row.project)!.push(item)
-  }
-  return [...items.entries()]
+  return result.filter(group => group.entries.length)
 })
 
 function when(value: number) {
@@ -79,7 +88,7 @@ function toggle(name: string) {
     </button>
     <div class="bar search">
       <el-input v-model="query" :prefix-icon="Search" placeholder="搜索对话" aria-label="搜索对话" clearable maxlength="120" />
-      <IconButton :icon="grouped ? List : FolderOpened" :label="grouped ? '按最近更新排序' : '按文件夹分组'"
+      <IconButton :icon="grouped ? List : FolderOpened" :label="grouped ? '按最近更新排序' : '按项目分组'"
         @click="grouped = !grouped; collapsed.clear()" />
     </div>
     <div class="scroll">
@@ -92,24 +101,40 @@ function toggle(name: string) {
       <div v-if="!showing.length" class="empty">暂无在线电脑</div>
       <div v-else-if="!rows.length && loading" class="empty" role="status">正在读取对话…</div>
       <div v-else-if="!rows.length && enabled" class="empty">{{ query ? '没有符合条件的对话' : '暂无历史对话' }}</div>
-      <div v-for="[name, entries] in groups" :key="name" :class="{ dir: grouped }">
-        <button v-if="grouped" type="button" class="folder bar row" :aria-expanded="!collapsed.has(name)" @click="toggle(name)">
-          <el-icon><Folder v-if="collapsed.has(name)" /><FolderOpened v-else /></el-icon>
-          <span class="grow title">{{ name }}</span>
+      <div v-for="group in groups" :key="(group.folder ? 'folder/' : '') + group.name" :class="{ dir: group.folder }">
+        <button v-if="group.folder" type="button" class="folder bar row" :aria-expanded="!collapsed.has(group.name)"
+          @click="toggle(group.name)">
+          <el-icon><Folder v-if="collapsed.has(group.name)" /><FolderOpened v-else /></el-icon>
+          <span class="grow title">{{ group.name }}</span>
         </button>
-        <h3 v-else class="section">{{ name }}</h3>
-        <template v-if="!grouped || !collapsed.has(name)">
-          <button v-for="{ row, pc } in entries" :key="pc.id + '/' + row.id" type="button" class="entry bar row"
-            :class="{ nested: grouped }" :disabled="busy"
-            :aria-pressed="active?.pc === pc.id && active.thread === row.id" :title="row.title" @click="emit('choose', pc.id, row)">
-            <span class="grow">
-              <span class="title">{{ row.title }}</span>
-              <small v-if="computers.length > 1">{{ pc.label }}</small>
-            </span>
-            <span v-if="row.state !== 'idle'" class="live" :class="row.state" role="img"
-              :aria-label="row.state === 'attention' ? '待确认' : '运行中'" :title="row.state === 'attention' ? '待确认' : '运行中'" />
-            <time v-else>{{ when(row.updated) }}</time>
-          </button>
+        <h3 v-else class="section">{{ group.name }}</h3>
+        <template v-if="!group.folder || !collapsed.has(group.name)">
+          <div v-for="{ row, pc } in group.entries" :key="pc.id + '/' + row.id" class="item" :class="{ nested: group.folder }">
+            <button type="button" class="entry bar row" :disabled="busy"
+              :aria-pressed="active?.pc === pc.id && active.thread === row.id" :title="row.title" @click="emit('choose', pc.id, row)">
+              <span class="grow">
+                <span class="title">{{ row.title }}</span>
+                <small v-if="computers.length > 1">{{ pc.label }}</small>
+              </span>
+              <span v-if="row.state !== 'idle'" class="live" :class="row.state" role="img"
+                :aria-label="row.state === 'attention' ? '待确认' : '运行中'" :title="row.state === 'attention' ? '待确认' : '运行中'" />
+              <time v-else>{{ when(row.updated) }}</time>
+            </button>
+            <el-dropdown v-if="links.get(pc.id)?.state.manage" trigger="click" placement="bottom-end" class="aside"
+              :disabled="busy" @command="(kind: Manage) => emit('manage', pc.id, row, kind)">
+              <el-button class="icon-only" text circle :icon="MoreFilled" :aria-label="'管理「' + row.title + '」'" :disabled="busy" />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item :command="row.pinned ? 'unpin' : 'pin'">{{ row.pinned ? '取消置顶' : '置顶' }}</el-dropdown-item>
+                  <template v-if="row.state === 'idle'">
+                    <el-dropdown-item command="archive">归档</el-dropdown-item>
+                    <el-dropdown-item command="delete" class="thread-delete">删除</el-dropdown-item>
+                  </template>
+                  <el-dropdown-item v-else disabled>运行中，不能归档或删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
         </template>
       </div>
       <template v-for="pc in showing" :key="'more-' + pc.id">
@@ -146,7 +171,19 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: var(--lab-bg-hover); padding: 2px 10px; }
 .search :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px var(--el-color-primary); background: var(--lab-bg-card); }
 .scroll { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-.scroll .row + .row { margin-top: 1px; }
+.item + .item { margin-top: 1px; }
+/* A chat's ⋯: over its time while the mouse is on it (claude-multi); beside it where nothing hovers. */
+.item { position: relative; display: flex; align-items: center; }
+.item .entry { flex: 1; min-width: 0; }
+.aside { flex: none; }
+/* The menu is teleported and its items take no scope id. */
+:global(.el-dropdown-menu__item.thread-delete:not(.is-disabled)) { color: var(--el-color-danger); }
+@media (hover: hover) {
+  .aside { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); visibility: hidden; }
+  .item:is(:hover, :focus-within) .aside { visibility: visible; }
+  .item:is(:hover, :focus-within) .entry > :is(time, .live) { visibility: hidden; }
+  .item:hover .entry:not(:disabled, [aria-pressed=true]) { background: var(--lab-bg); }
+}
 .section { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--lab-text-3); }
 /* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
 .dir { position: relative; }
@@ -157,7 +194,7 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .folder .el-icon { font-size: 16px; color: var(--lab-text-2); }
 .folder[aria-expanded=true]::after { content: ''; position: absolute; left: 18px; top: 34px; bottom: 4px; width: 1px;
   background: var(--lab-border); }
-.nested { margin-left: 26px; width: calc(100% - 26px); }
+.nested { margin-left: 26px; }
 /* Selected in grey, not blue (claude-multi, ChatGPT). */
 .entry[aria-pressed=true], .entry[aria-pressed=true]:hover { background: var(--lab-bg-hover); }
 .entry[aria-pressed=true] .title { font-weight: 600; }

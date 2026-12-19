@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { channel, checkDevice, packets, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { channel, checkDevice, desktopFiles, memoryFiles, packets, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
@@ -533,4 +534,66 @@ test('file approval needs the full matching patch, with all changes inside the a
     assert.equal(c.view.approvals, 0)
   }
   assert.equal(c.calls.length, 1)
+})
+
+test('lists chats under ChatGPT\'s projects, pins on this computer, and archives or deletes only an idle chat', async () => {
+  const paper = join(cwd, 'paper')
+  const threads = new Map([
+    ['a', { id: 'a', cwd: join(paper, 'ch1'), preview: '第一章', status: { type: 'idle' } }],
+    ['b', { id: 'b', cwd: join(cwd, 'Codex', 'new-chat'), preview: '新聊天', status: { type: 'idle' } }],
+    ['c', { id: 'c', cwd: paper, preview: '跑着', status: { type: 'active' } }],
+    ['old', { id: 'old', cwd, preview: '很早', status: { type: 'idle' } }],
+  ])
+  const changes = []
+  const files = memoryFiles([{ name: '论文', roots: [paper] }, { name: '章节', roots: [join(paper, 'ch1')] }])
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'thread/list') {
+      if (params.includedThreadIds) return { data: params.includedThreadIds.map(id => threads.get(id)).filter(Boolean) }
+      return { data: [...threads.values()].filter(t => t.id !== 'old') }
+    }
+    changes.push([method, params.threadId])
+    threads.delete(params.threadId)
+    return {}
+  }, () => {}, true, undefined, files)
+  const a = viewer(work)
+  const first = await a.call('list')
+  assert.equal(first.manage, true)
+  // the innermost project folder wins; a chat begun from 新聊天 has no project
+  assert.deepEqual(first.rows.map(r => [r.id, r.group, r.pinned]), [['a', '章节', false], ['b', '', false], ['c', '论文', false]])
+  // a pinned chat older than the first page still leads it
+  const pinned = await a.call('pin', { thread: 'old' })
+  assert.deepEqual(pinned.rows.map(r => [r.id, r.pinned]), [['old', true], ['a', false], ['b', false], ['c', false]])
+  assert.deepEqual(files.pins(), ['old'])
+  for (const kind of ['archive', 'delete']) {
+    assert.equal((await a.call(kind, { thread: 'c' })).kind, 'error')
+  }
+  assert.equal((await a.call('archive', { thread: 'old' })).kind, 'catalog')
+  assert.deepEqual(files.pins(), [])
+  assert.deepEqual((await a.call('delete', { thread: 'b' })).rows.map(r => r.id), ['a', 'c'])
+  assert.deepEqual(changes, [['thread/archive', 'old'], ['thread/delete', 'b']])
+  assert.match((await a.call('pin', { thread: 'gone' })).note, /无法置顶/)
+})
+
+test('reads ChatGPT\'s project list read-only in its order, and keeps pins in the helper\'s folder', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'phase-pins-'))
+  try {
+    const db = new DatabaseSync(join(dir, '.codex-global-state.sqlite'))
+    db.exec('create table settings (scope text, key text, value text)')
+    const put = db.prepare('insert into settings values (?, ?, ?)')
+    put.run('global', 'local-projects', JSON.stringify({
+      w: { name: '周报', rootPaths: [join(dir, 'w')] }, p: { name: ' 论文 ', rootPaths: [join(dir, 'p'), 'relative'] }, z: { rootPaths: [] },
+    }))
+    put.run('global', 'project-order', JSON.stringify(['p', 'gone']))
+    db.close()
+    const files = desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })
+    const projects = [{ name: '论文', roots: [join(dir, 'p')] }, { name: '周报', roots: [join(dir, 'w')] }]
+    assert.deepEqual(await files.projects(), projects)
+    files.savePins(['a', 'a', '../x', 'b'])
+    assert.deepEqual(desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir }).pins(), ['a', 'b'])
+    rmSync(join(dir, '.codex-global-state.sqlite'))
+    assert.deepEqual(await files.projects(), projects) // unreadable now: the last list read
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

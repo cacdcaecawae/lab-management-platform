@@ -29,6 +29,7 @@
 - 重启时助手按当前 Windows 用户的应用包定位 ChatGPT，先请求窗口正常关闭，15 秒后结束仍在运行的进程。仍结束不了或找不到应用时提示手动操作。
 
 - 远程仅从当前用户注册的官方桌面包启动随包的 Node 和 Codex。需要含 Node.js 24 或更新版本的桌面包和已开放远程连接的站点。连接脚本随助手嵌入，临时脚本在进程结束后删除。工作目录和设备凭证通过管道传递。设备凭证使用 Windows DPAPI 按当前登录用户加密，保存在 `%LOCALAPPDATA%\Phase\Remote\device.dat`。启用自动连接时在当前用户的 `Run` 项写入 `PhaseCodexRemote`，仅含带引号的助手路径和 `--remote`。
+- 远程列表按 ChatGPT 侧栏的项目分组：助手只读打开 `%USERPROFILE%\.codex\.codex-global-state.sqlite`（设了 `CODEX_HOME` 时用该目录），只取项目名称和目录，读不到时沿用上次结果。网页的置顶只存对话编号，保存在 `%LOCALAPPDATA%\Phase\Remote\pins.json`。归档和删除使用 Codex 自带的功能，运行中的对话不处理。
 
 ## 分发前复测
 
