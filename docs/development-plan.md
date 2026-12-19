@@ -359,6 +359,12 @@ Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在�
 - 验证：13 个脚本测试，两轮外部审查指出的问题在审查时的提交上都能复现、修复后通过；WSL Ubuntu 上用临时标签和本地镜像仓库实际安装两轮：首次登录改密、备份、拒绝重装、`update.sh` 升级，导出 `HTTP_PORT`、`APP_VERSION` 后安装仍按 `.env` 启动，未发布的标签不会被选中，`--host` 下的监听地址检查通过；预先手工建的无标签同名卷会让安装停下，导出 `POSTGRES_USER`、`POSTGRES_DB` 后数据库仍用默认的 `lab`。
 - 未验证：Mac、`--host` 下其他电脑访问。
 
+## 应用入口的内容安全策略与前端测试依赖（2026-12-19）
+
+- [入口策略](../.agents/notes/implemented/process/2026-12-19-phase-web-headers.md)限制脚本、表单和嵌入来源。Nginx 隐藏版本号，保留附件策略与 HTTPS 响应头。HSTS 仍从 300 秒开始。
+- 测试依赖 `js-beautify` 仍要求旧版 `glob`。只在其下覆盖到 14.0.9，处理 [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g) 和 [GHSA-qxr8-q827-836c](https://github.com/advisories/GHSA-qxr8-q827-836c)。上游支持修复版后可删除此覆盖。Linux 重建锁文件只改动 `glob` 和 `path-scurry`。
+- Windows 和 Linux 前端各 467 项通过，`npm audit` 为零。前端镜像构建、隔离响应头检查及 Chrome 真实页面配模拟接口的 PDF 预览、下载与视频通过。未验证正式证书、实体手机或真实设备中继。
+
 ## 首版发布与验收（2026-11-20）
 
 - 发布 v0.1.0（`fdb4524`）和 v0.1.1（`bf7ff46`，加了"备份结果可见"，方案见[备份结果可见](../.agents/notes/implemented/feature/2026-11-20-backup-status-visible.md)）。ghcr.io 上两个镜像匿名可拉。

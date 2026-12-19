@@ -222,7 +222,9 @@ cd /srv/lab-management-platform &&
    curl --fail --silent --show-error -o /dev/null "https://$domain/api/auth/csrf/"
    ```
 
-   运维用外部真实网络检查证书链、域名、时钟、HTTP 固定跳转、TLS 和登录的 Secure Cookie。从容器外访问 `/healthz` 应拒绝；更新/恢复在 web 容器内以证书域名及系统信任链校验真实 HTTPS 监听，要求 Django 返回 204，不能代替外部网络或浏览器验收。默认 HSTS 300 秒，确认稳定后再评估升至一年（31536000）；不要贸然加 `includeSubDomains` 或 preload。发布前可做公开 TLS 评级检查，先取得对该域名执行第三方检测的许可。
+   运维用外部真实网络检查证书链、域名、时钟、HTTP 固定跳转、TLS 和登录的 Secure Cookie。从容器外访问 `/healthz` 应拒绝。更新和恢复在 web 容器内以证书域名及系统信任链校验真实 HTTPS 监听，要求 Django 返回 204。浏览器还要检查 `/login` 的响应头含 `Content-Security-Policy`，`Server` 不含版本号。验证登录、PDF 预览和已开通的远程连接。发布前如需第三方 TLS 评级，先取得该域名的检测许可。
+
+   HSTS 默认 300 秒。确认域名、证书和自动续期稳定后，可在 `.env` 中设置 `HTTPS_HSTS_MAX_AGE=31536000`，沿用上面的 Compose 配置执行 `docker compose --env-file .env up -d --no-deps web`，核对 `/login` 的 `Strict-Transport-Security`。浏览器会记住一年内使用 HTTPS，回退到 HTTP 会影响已有访客。不要贸然加 `includeSubDomains` 或 preload。
 
 3. **让 Certbot 续期并重载 Nginx。** 使用宿主机安装的 Certbot 自带 timer 或已有的等效定时任务，不要重复开多个。用只针对该证书的可执行 deploy hook：放在默认 `/etc/letsencrypt/renewal-hooks/deploy/lab-nginx`，按实际绝对路径和正式域名替换；自定义 Certbot 配置目录时应使用对应 hook 目录。仅成功续期后重载，先 `nginx -t`；将续期失败/证书到期纳入运维告警。
 
