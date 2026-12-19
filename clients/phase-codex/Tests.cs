@@ -5,7 +5,8 @@ using System.Linq;
 using System.Security.Principal;
 using System.Text;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
 
 namespace PhaseCodex
 {
@@ -29,6 +30,9 @@ namespace PhaseCodex
         static void Run(string root, string binary)
         {
             var app = System.Reflection.Assembly.ReflectionOnlyLoadFrom(binary);
+            using (var icon = System.Drawing.Icon.ExtractAssociatedIcon(binary))
+                Check(icon != null && icon.Width >= 16, "missing Windows icon");
+            Check(app.GetManifestResourceNames().Contains("Assistant.xaml"), "missing embedded assistant layout");
             Check(!app.GetReferencedAssemblies().Any(a => a.Name == "Tomlyn"), "external parser binding");
             Check(app.GetCustomAttributesData().Any(a => a.AttributeType == typeof(System.Runtime.Versioning.TargetFrameworkAttribute) &&
                 (string)a.ConstructorArguments[0].Value == ".NETFramework,Version=v4.8"), "missing target framework");
@@ -176,59 +180,83 @@ namespace PhaseCodex
             }
         }
 
+        static void Click(Button button)
+        {
+            Check(button.IsVisible && button.IsEnabled, "button unavailable: " + button.Name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        }
+
         static void CheckDialog(string root)
         {
-            Application.EnableVisualStyles();
-            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             foreach (var accept in new[] { false, true })
             {
                 int saved = 0, restarted = 0;
                 var sample = SampleKey();
                 var initial = accept ? Site + "/codex/v1" : "";
-                using (var dialog = Program.Dialog(initial, (site, key) => {
+                var dialog = Program.Dialog(initial, (site, key) => {
+                    if (key == "") throw new InvalidDataException("请填写个人密钥");
                     Check(Install.Origin(site) == Site && key == sample, "wrong inputs");
                     saved++;
-                }, () => { restarted++; return false; }))
+                }, () => { restarted++; return false; });
                 using (var remote = new RemoteTab(dialog,
                     new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial))
                 {
                     dialog.ShowInTaskbar = false;
                     dialog.Opacity = 0;
                     Exception failure = null;
-                    dialog.Shown += async (sender, args) => {
+                    dialog.ContentRendered += async (sender, args) => {
                         try
                         {
-                            var tabs = (TabControl)dialog.Controls["pages"];
-                            Check(tabs.SelectedIndex == 0, "wrong initial tab");
-                            tabs.SelectedIndex = 1;
-                            Check(dialog.AcceptButton == null && dialog.CancelButton == null &&
-                                tabs.TabPages[1].Controls.OfType<CheckBox>().Count(b => !b.Checked) == 2,
-                                "remote control enabled by default");
-                            tabs.SelectedIndex = 0;
-                            var local = tabs.TabPages[0];
-                            var address = local.Controls.OfType<TextBox>().Single(t => !t.UseSystemPasswordChar);
-                            var masked = local.Controls.OfType<TextBox>().Single(t => t.UseSystemPasswordChar);
-                            Check(address.ReadOnly == accept && address.Text == initial && masked.Text == "", "initial state");
-                            if (!accept) address.Text = Site;
-                            masked.Text = sample;
-                            var save = local.Controls.OfType<Button>().Single(b => b.Text == "保存");
-                            var cancel = (Button)dialog.CancelButton;
-                            save.PerformClick();
-                            await WaitFor(() => save.Enabled);
-                            Check(saved == 1 && restarted == 0 && masked.Text == "" && dialog.AcceptButton == cancel &&
-                                save.Text == "重启 ChatGPT", "restart must be explicit");
+                            var local = (RadioButton)dialog.FindName("Local");
+                            var other = (RadioButton)dialog.FindName("Remote");
+                            var address = (TextBox)dialog.FindName("Site");
+                            var masked = (PasswordBox)dialog.FindName("Key");
+                            var plain = (TextBox)dialog.FindName("Plain");
+                            var reveal = (Button)dialog.FindName("Reveal");
+                            var save = (Button)dialog.FindName("Save");
+                            var cancel = (Button)dialog.FindName("Cancel");
+                            Check(local.IsChecked == true && other.IsChecked == false, "wrong initial tab");
+                            Check(address.IsReadOnly == accept && address.Text == initial && masked.Password == "" &&
+                                !reveal.IsVisible && plain.Text == "", "initial state");
+                            if (!accept)
+                            {
+                                address.Text = Site;
+                                Click(save);
+                                await WaitFor(() => save.IsEnabled);
+                                Check(saved == 0 && restarted == 0 && ((TextBlock)dialog.FindName("Error")).IsVisible &&
+                                    !address.IsReadOnly, "failed save locked the form");
+                            }
+                            masked.Password = sample;
+                            Click(reveal);
+                            Check(plain.Text == sample && plain.IsReadOnly && !plain.IsUndoEnabled && !masked.IsVisible,
+                                "explicit reveal");
+                            Click(reveal);
+                            Check(plain.Text == "" && masked.IsVisible, "concealed text retained");
+                            Click(reveal);
+                            other.IsChecked = true;
+                            Check(!save.IsVisible && plain.Text == "" && ((TextBox)dialog.FindName("Origin")).Text == Site,
+                                "switched tabs with cleartext or wrong site");
+                            Check(((CheckBox)dialog.FindName("Connect")).IsChecked == false &&
+                                ((CheckBox)dialog.FindName("Login")).IsChecked == false &&
+                                !((Button)dialog.FindName("OpenSite")).IsVisible, "remote enabled by default");
+                            local.IsChecked = true;
+                            Check(masked.IsVisible && masked.Password == sample && !plain.IsVisible, "lost masking");
+                            Click(save);
+                            await WaitFor(() => save.IsEnabled);
+                            Check(saved == 1 && restarted == 0 && masked.Password == "" && cancel.IsDefault &&
+                                (string)save.Content == "重启 ChatGPT" && !save.IsDefault, "restart must be explicit");
                             if (accept)
                             {
-                                save.PerformClick();
-                                await WaitFor(() => cancel.Enabled && !save.Visible && cancel.Text == "关闭");
-                                Check(restarted == 1 && cancel.Text == "关闭", "manual exit prompt missing");
+                                Click(save);
+                                await WaitFor(() => cancel.IsEnabled && !save.IsVisible);
+                                Check(restarted == 1 && (string)cancel.Content == "关闭", "manual exit prompt missing");
                             }
-                            cancel.PerformClick();
+                            Click(cancel);
                             Check(restarted == (accept ? 1 : 0), "cancel restarted client");
                         }
                         catch (Exception e) { failure = e; dialog.Close(); }
                     };
-                    Application.Run(dialog);
+                    dialog.ShowDialog();
                     if (failure != null) throw failure;
                 }
             }
