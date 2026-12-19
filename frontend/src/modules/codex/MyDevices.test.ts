@@ -8,7 +8,7 @@ import { api } from '@/api/client'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { devices, type Device } from './api'
-import { acceptHandoff, type Task } from './handoff'
+import { acceptHandoff, type Operation, type Task, type Turn } from './handoff'
 import MyDevices from './MyDevices.vue'
 
 const first = { id: 'first', label: '实验室', online: true, seen_at: null }
@@ -29,26 +29,55 @@ class Peer {
   constructor(readonly url: string) { Peer.all.push(this) }
   close(code = 1000) { this.readyState = 3; this.onclose?.({ code }) }
   send(text: string) { this.sent.push(text) }
-  ready() {
+  readonly viewer = 'v'.repeat(22)
+  get pc() { return this.url.split('/').at(-2)! }
+  selection = ''
+  thread = 't1'
+  async ready() {
     this.onopen?.()
-    this.onmessage?.({ data: JSON.stringify({ ready: true }) })
+    this.onmessage?.({ data: JSON.stringify({ ready: true, viewer: this.viewer }) })
+    await this.waitFor('list')
   }
-  async show(update: Partial<Task> = {}) {
+  async publish(data: object) {
     const iv = webcrypto.getRandomValues(new Uint8Array(12))
-    const view = { cwd: 'work', source: 'existing', state: 'running', turn: 'one', revision: 'v1', ...update }
     const encrypted = await webcrypto.subtle.encrypt({
-      name: 'AES-GCM', iv, additionalData: Buffer.from(first.id + '/snapshot'),
-    }, secret, Buffer.from(JSON.stringify(view)))
+      name: 'AES-GCM', iv, additionalData: Buffer.from(this.pc + '/' + this.viewer + '/snapshot'),
+    }, secret, Buffer.from(JSON.stringify(data)))
     const snapshot = Buffer.concat([iv, Buffer.from(encrypted)]).toString('base64url')
     this.onmessage?.({ data: JSON.stringify({ snapshot }) })
+    await flushPromises()
   }
-  async last() {
-    await vi.waitFor(() => expect(this.sent.length).toBeGreaterThan(1))
-    const body = Buffer.from(JSON.parse(this.sent.at(-1)!).command, 'base64url')
+  async list(items = ['t1'], query = '', more = false, mode = 'replace') {
+    await this.publish({ kind: 'catalog', query, mode, more, rows: items.map((id, i) => ({
+      id, title: this.pc + '-' + id, project: '工作目录', updated: 100 - i, state: 'idle',
+    })) })
+  }
+  async show(update: Partial<Task> = {}, history?: Turn[], more = false, selection = this.selection) {
+    const task = { cwd: 'work', source: 'existing', thread: this.thread, state: 'running', turn: 'one', revision: 'v1',
+      latest: { id: 't', items: [{ role: 'assistant', text: '运行中的回答' }] }, ...update }
+    await this.publish({ kind: 'view', selection, task, more, history })
+  }
+  async decode(text: string): Promise<Operation> {
+    const body = Buffer.from(JSON.parse(text).command, 'base64url')
     const plain = await webcrypto.subtle.decrypt({
-      name: 'AES-GCM', iv: body.subarray(0, 12), additionalData: Buffer.from(first.id + '/command'),
+      name: 'AES-GCM', iv: body.subarray(0, 12), additionalData: Buffer.from(this.pc + '/' + this.viewer + '/command'),
     }, secret, body.subarray(12))
     return JSON.parse(Buffer.from(plain).toString())
+  }
+  async actions() { return Promise.all(this.sent.slice(1).map(s => this.decode(s))) }
+  async waitFor(kind: string, count = 1) {
+    const found = () => this.actions().then(all => all.filter(op => op.kind === kind))
+    await vi.waitFor(async () => expect((await found()).length).toBeGreaterThanOrEqual(count))
+    const op = (await found())[count - 1]!
+    if (kind === 'open' || kind === 'new') {
+      this.selection = op.id
+      this.thread = kind === 'new' ? '' : op.thread!
+    }
+    return op
+  }
+  async last() {
+    await vi.waitFor(async () => expect((await this.actions()).some(op => ['start', 'steer', 'accept', 'decline', 'stop'].includes(op.kind))).toBe(true))
+    return this.decode(this.sent.at(-1)!)
   }
 }
 
@@ -68,12 +97,14 @@ async function visit(rows: Device[] = [first]) {
 }
 
 async function select() {
-  await byIcon(first.label).trigger('click')
+  await byIcon('全部 Codex 对话').trigger('click')
   await flushPromises()
   const peer = Peer.all.at(-1)!
   expect(peer.url).toMatch(/\/ws\/codex\/first\/$/)
-  peer.ready()
-  expect(peer.sent).toEqual([JSON.stringify({ ticket: 'ticket' })])
+  await peer.ready()
+  expect(peer.sent[0]).toBe(JSON.stringify({ ticket: 'ticket' }))
+  await peer.list()
+  expect((await peer.waitFor('open')).thread).toBe('t1')
   return peer
 }
 
@@ -142,35 +173,172 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
   await byIcon('发送问题').trigger('click')
   await flushPromises()
-  expect(peer.sent).toHaveLength(2)
+  expect(peer.sent).toHaveLength(4)
   await byIcon('发送问题').trigger('click')
-  await vi.waitFor(() => expect(peer.sent).toHaveLength(3))
+  await vi.waitFor(() => expect(peer.sent).toHaveLength(5))
   const next = await peer.last()
   expect(next.kind).toBe('start')
   await peer.show({ state: 'failed', receipt: next.id, ok: false })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   expect(input().element.value).toBe('补充图例')
   vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
-  await byIcon('宿舍').trigger('click')
+  await byIcon('关闭远程视图').trigger('click')
   await flushPromises()
   expect(input().element.value).toBe('补充图例')
 })
 
-it('distinguishes an attached task from creating a task and cannot steer an ambiguous directory', async () => {
+it('shows the original history before continuing, pages back and never creates on an unavailable selection', async () => {
   await visit()
   const peer = await select()
-  await peer.show({ state: 'attention', source: 'multiple' })
-  await vi.waitFor(() => expect(page.text()).toContain('此目录有多项任务'))
-  expect(page.text()).not.toContain('请在电脑上确认请求')
-  expect(page.find('textarea').exists()).toBe(false)
-  expect(page.find('[aria-label="停止任务"]').exists()).toBe(false)
-  await peer.show({ state: 'waiting', source: 'waiting' })
-  await vi.waitFor(() => expect(page.text()).toContain('发送将新建任务'))
-  await peer.show({ source: 'new' })
-  await vi.waitFor(() => expect(page.text()).toContain('网页发起的任务'))
-  await peer.show({ source: 'existing' })
-  await vi.waitFor(() => expect(page.text()).toContain('已接续电脑任务'))
-  expect(peer.sent).toHaveLength(1)
+  const firstTurn: Turn = { id: 'one', at: 0, items: [{ role: 'user', text: '原始问题' }] }
+  await peer.show({ state: 'done' }, [firstTurn], true)
+  await vi.waitFor(() => expect(page.text()).toContain('原始问题'))
+  await byText('查看更早的消息').trigger('click')
+  expect((await peer.waitFor('earlier')).selection).toBe(peer.selection)
+  await peer.publish({ kind: 'earlier', selection: peer.selection, history: [
+    { id: 'older', items: [{ role: 'user', text: '更早的问题' }] },
+  ], more: false })
+  await vi.waitFor(() => expect(page.text()).toContain('更早的问题'))
+  expect(page.text().indexOf('更早的问题')).toBeLessThan(page.text().indexOf('原始问题'))
+  const line = (id: string): Turn => ({ id, at: 0, items: [{ role: 'assistant', text: id + '回答' }] })
+  await peer.show({ state: 'done', latest: line('三') }, [line('t'), line('二'), line('三')])
+  await vi.waitFor(() => expect(page.text()).toContain('二回答'))
+  expect(page.text()).toContain('更早的问题')
+  expect(page.text()).not.toContain('运行中的回答')
+  expect(page.findAll('article')).toHaveLength(5)
+  await input().setValue('别发到新对话')
+  await peer.publish({ kind: 'unavailable', selection: peer.selection, note: '本机已关闭对话' })
+  await vi.waitFor(() => expect(page.text()).toContain('本机已关闭对话'))
+  expect(input().element.readOnly).toBe(true)
+  expect(page.find('[aria-label="发送问题"]').exists()).toBe(false)
+  expect((await peer.actions()).map(op => op.kind)).toEqual(['list', 'open', 'earlier'])
+})
+
+it('combines two PCs with identical thread IDs, keeps drafts apart and ignores superseded selections', async () => {
+  await visit([first, { ...second, online: true }])
+  await byIcon('全部 Codex 对话').trigger('click')
+  await flushPromises()
+  const [a, b] = Peer.all as [Peer, Peer]
+  await a.ready()
+  await b.ready()
+  await a.list(['t1', 't2'])
+  await b.list()
+  expect((await a.waitFor('open')).thread).toBe('t1')
+  await a.show({ state: 'done' })
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(3))
+  await vi.waitFor(() => expect(page.find('textarea').exists()).toBe(true))
+  await input().setValue('实验室草稿')
+  const click = (title: string) => page.get('button[title="' + title + '"]').trigger('click')
+  await click('second-t1')
+  await b.waitFor('open')
+  await b.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  await input().setValue('第二台草稿')
+  await click('first-t2')
+  await a.waitFor('open', 2)
+  await a.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  const previous = a.selection
+  await click('first-t1')
+  await a.waitFor('open', 3)
+  await a.show({ state: 'done' })
+  await a.show({ state: 'command', approval }, [], false, previous)
+  await vi.waitFor(() => expect(input().element.value).toBe('实验室草稿'))
+  expect(page.text()).not.toContain('允许一次')
+  await byIcon('发送问题').trigger('click')
+  expect(await a.last()).toMatchObject({ kind: 'start', selection: a.selection, text: '实验室草稿' })
+  expect((await b.actions()).map(op => op.kind)).toEqual(['list', 'open', 'leave'])
+})
+
+it('opens history directly from the helper, searches, groups, and starts a new thread only on request', async () => {
+  history.replaceState({}, '', '/codex#history')
+  acceptHandoff()
+  await visit()
+  expect(location.hash).toBe('')
+  const peer = Peer.all[0]!
+  await peer.ready()
+  await peer.list(['t1', 't2'], '', true)
+  await peer.waitFor('open')
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(2))
+  await byText('加载更多对话').trigger('click')
+  await peer.waitFor('more')
+  await peer.list(['t3'], '', false, 'append')
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(3))
+  await byIcon('按项目分组').trigger('click')
+  expect(page.findAll('.folder')).toHaveLength(1)
+  await page.get('input[aria-label="搜索历史对话"]').setValue('旧问题')
+  expect((await peer.waitFor('list', 2)).text).toBe('旧问题')
+  await peer.list(['t3'], '旧问题')
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(1))
+  await byText('新对话').trigger('click')
+  expect((await peer.waitFor('new')).thread).toBe('t1')
+  await peer.show({ source: 'waiting', state: 'waiting', latest: null, turn: '' })
+  await vi.waitFor(() => expect(page.text()).toContain('开始新对话'))
+  expect((await peer.actions()).some(op => op.kind === 'start')).toBe(false)
+})
+
+it('finds loaded folders and device names alongside matching messages without duplicate threads', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await peer.list(['t1', 't2'])
+  const search = page.get('input[aria-label="搜索历史对话"]')
+  await byIcon('按项目分组').trigger('click')
+  await page.get('.folder').trigger('click')
+  expect(page.findAll('.entry')).toHaveLength(0)
+  await search.setValue('实验室')
+  await peer.waitFor('list', 2)
+  await peer.list([], '实验室')
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(2))
+  await search.setValue('工作目录')
+  await peer.waitFor('list', 3)
+  await peer.list(['t1', 't3'], '工作目录')
+  await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(3))
+})
+
+it('retries a list error on the same connection, preserving the active task when another PC is revoked', async () => {
+  await visit([first, second])
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('原文')
+  vi.mocked(devices.list).mockResolvedValue([first])
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(input().element.value).toBe('原文')
+  await page.get('input[aria-label="搜索历史对话"]').setValue('其他问题')
+  const op = await peer.waitFor('list', 2)
+  await peer.publish({ kind: 'error', request: op.id, note: '读取失败' })
+  await vi.waitFor(() => expect(page.text()).toContain('读取失败'))
+  await byIcon('重新连接').trigger('click')
+  expect((await peer.waitFor('list', 3)).text).toBe('其他问题')
+  expect(Peer.all).toHaveLength(1)
+  await byIcon('发送问题').trigger('click')
+  expect((await peer.waitFor('start')).selection).toBe(peer.selection)
+})
+
+it('keeps a new draft across a location change and a thread that failed on its first turn', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await byText('新对话').trigger('click')
+  await peer.waitFor('new')
+  const fresh = { source: 'waiting', state: 'waiting', latest: null, turn: '' } as const
+  await peer.show(fresh)
+  await vi.waitFor(() => expect(page.text()).toContain('开始新对话'))
+  await input().setValue('核对试验记录')
+  page.getComponent({ name: 'ElSelect' }).vm.$emit('change', '')
+  expect((await peer.waitFor('new', 2)).thread).toBe('')
+  await peer.show({ ...fresh, cwd: 'other' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('核对试验记录')
+  await byIcon('发送问题').trigger('click')
+  const op = await peer.waitFor('start')
+  expect(ElMessageBox.confirm).toHaveBeenCalled()
+  await peer.show({ ...fresh, source: 'new', thread: 'new-id', cwd: 'other', receipt: op.id, ok: false })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('核对试验记录')
 })
 
 const approval = { id: 'a1', cwd: 'work/data', detail: 'echo <img src=x>', reason: '写入文本', canAccept: true }
@@ -179,21 +347,23 @@ it('shows the exact request as text, binds a single decision and never resends a
   const peer = await select()
   await peer.show({ state: 'command', approval, approvals: 2 })
   await vi.waitFor(() => expect(page.get('pre').text()).toBe(approval.detail))
-  expect(page.html()).not.toContain('<img src=')
+  expect(page.html()).not.toContain('src="x"')
   expect(page.text()).toContain('work/data')
   await byText('允许一次').trigger('click')
   await byText('允许一次').trigger('click')
   expect(await peer.last()).toMatchObject({ kind: 'accept', approval: 'a1', revision: 'v1' })
-  expect(peer.sent).toHaveLength(2)
+  expect(peer.sent).toHaveLength(4)
   peer.close(1006)
   await flushPromises()
   expect(page.text()).not.toContain('允许一次')
   await byIcon('重新连接').trigger('click')
   await flushPromises()
   const next = Peer.all.at(-1)!
-  next.ready()
+  await next.ready()
+  await next.list()
+  await next.waitFor('open')
   expect(devices.connect).toHaveBeenCalledTimes(2)
-  expect(next.sent).toHaveLength(1)
+  expect((await next.actions()).map(op => op.kind)).toEqual(['list', 'open'])
 })
 
 it('drops an approval replaced during confirmation, and leaves incomplete file changes to the computer', async () => {
@@ -210,7 +380,7 @@ it('drops an approval replaced during confirmation, and leaves incomplete file c
   await vi.waitFor(() => expect(page.text()).not.toContain('允许一次'))
   release()
   await vi.waitFor(() => expect(byText('拒绝').attributes('disabled')).toBeUndefined())
-  expect(peer.sent).toHaveLength(1)
+  expect(peer.sent).toHaveLength(3)
   await byText('拒绝').trigger('click')
   expect(await peer.last()).toMatchObject({ kind: 'decline', approval: 'a2' })
 })
@@ -218,7 +388,7 @@ it('drops an approval replaced during confirmation, and leaves incomplete file c
 it('only sends a stop for the current turn and drops access without leaking the unfinished draft', async () => {
   await visit()
   const peer = await select()
-  await peer.show({ answer: '运行中的回答' })
+  await peer.show()
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   await input().setValue('草稿')
   await byIcon('停止任务').trigger('click')
@@ -231,8 +401,8 @@ it('only sends a stop for the current turn and drops access without leaking the 
   peer.close(4403)
   await flushPromises()
   expect(page.text()).not.toContain('我的设备')
-  expect(page.findComponent(MyDevices).emitted('draft')).toEqual([['草稿']])
-  expect(peer.sent).toHaveLength(2)
+  expect(page.findComponent(MyDevices).emitted('draft')).toEqual([['实验室 · first-t1\n草稿']])
+  expect(peer.sent).toHaveLength(4)
 })
 
 it('ignores late packets from an old connection and hides actions if a snapshot cannot be authenticated', async () => {
@@ -245,14 +415,16 @@ it('ignores late packets from an old connection and hides actions if a snapshot 
   await byIcon('重新连接').trigger('click')
   await flushPromises()
   const next = Peer.all.at(-1)!
-  next.ready()
+  await next.ready()
+  await next.list()
+  await next.waitFor('open')
   await next.show({ state: 'waiting' })
   await vi.waitFor(() => expect(page.text()).toContain('等待提问'))
   await peer.show({ state: 'command', approval })
   await flushPromises()
   expect(page.text()).not.toContain('允许一次')
   next.onmessage?.({ data: JSON.stringify({ snapshot: 'tampered' }) })
-  await vi.waitFor(() => expect(page.text()).toContain('无法访问'))
+  await vi.waitFor(() => expect(page.text()).toContain('连接无效'))
   expect(page.find('textarea').exists()).toBe(false)
-  expect(next.sent).toHaveLength(1)
+  expect(next.sent).toHaveLength(3)
 })

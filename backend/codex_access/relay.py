@@ -48,16 +48,21 @@ def handshake(request):
     return path[1], session
 
 
-def field(frame, name, minimum, maximum):
-    if not isinstance(frame, str) or len(frame) > maximum + 64:
+def message(frame, name, minimum, maximum):
+    if not isinstance(frame, str) or len(frame) > min(FRAME, maximum + 64):
         raise ValueError
     data = json.loads(frame)
-    if not isinstance(data, dict) or data.keys() != {name} or not isinstance(data[name], str):
+    fields = {name, "viewer"} if name == "snapshot" else {name}
+    if not isinstance(data, dict) or data.keys() != fields or not isinstance(data[name], str):
         raise ValueError
+    if "viewer" in data:
+        viewer = data["viewer"]
+        if not isinstance(viewer, str) or not re.fullmatch(r"[-_a-zA-Z0-9]{22}", viewer):
+            raise ValueError
     value = data[name]
     if not minimum <= len(value) <= maximum or len(value) % 4 == 1 or not re.fullmatch(r"[-_a-zA-Z0-9]+", value):
         raise ValueError
-    return value
+    return data
 
 
 @sync_to_async
@@ -98,8 +103,8 @@ def authorize(pk, sessions=(), *, credential=None, ticket=None, heartbeat=None):
 class Link:
     def __init__(self, agent):
         self.agent = agent
+        self.ready = False
         self.viewers = {}
-        self.snapshot = None
 
     async def disconnect(self, code):
         await asyncio.gather(*(peer.close(code) for peer in [self.agent, *self.viewers]))
@@ -114,9 +119,9 @@ class Relay:
             pk, session = handshake(ws.request)
             first = await asyncio.wait_for(ws.recv(), AUTH_TIMEOUT)
             if session:
-                await self.browser(ws, pk, session, field(first, "ticket", 43, 43))
+                await self.browser(ws, pk, session, message(first, "ticket", 43, 43)["ticket"])
             else:
-                await self.computer(ws, pk, digest(field(first, "token", 43, 43)))
+                await self.computer(ws, pk, digest(message(first, "desktop", 43, 43)["desktop"]))
         except ConnectionClosed:
             pass
         except TimeoutError:
@@ -131,27 +136,29 @@ class Relay:
         if session not in (await authorize(pk, [session], ticket=ticket) or ()):
             return await ws.close(DENIED)
         link = self.online.get(pk)
-        if not link:
+        if not link or not link.ready:
             return await ws.close(OFFLINE)
-        await ws.send(READY)
+        # A second tab can share the login session, but never the selected thread or its replies.
+        viewer = secrets.token_urlsafe(16)
+        await ws.send(json.dumps({"ready": True, "viewer": viewer}))
         if self.online.get(pk) is not link:
             return await ws.close(OFFLINE)
-        link.viewers[ws] = session
+        link.viewers[ws] = (session, viewer)
         try:
-            if link.snapshot:
-                await ws.send(link.snapshot)
             async for frame in ws:
-                field(frame, "command", 38, 12 * 1024)
+                command = message(frame, "command", 38, 12 * 1024)
                 if session not in (await authorize(pk, [session]) or ()):
                     return await ws.close(DENIED)
                 if self.online.get(pk) is not link:
                     return await ws.close(OFFLINE)
                 try:
-                    await link.agent.send(frame)
+                    await link.agent.send(json.dumps({"viewer": viewer, **command}))
                 except ConnectionClosed:
                     return await ws.close(OFFLINE)
         finally:
             link.viewers.pop(ws, None)
+            if self.online.get(pk) is link:
+                await link.agent.send(json.dumps({"left": viewer}))
 
     async def computer(self, ws, pk, credential):
         seen = timezone.now()
@@ -163,33 +170,34 @@ class Relay:
             if old:
                 await old.disconnect(OFFLINE)
             await ws.send(READY)
+            link.ready = True
             last = time.monotonic()
             while self.online.get(pk) is link:
                 try:
                     frame = await asyncio.wait_for(ws.recv(), last + HEARTBEAT - time.monotonic())
-                    field(frame, "snapshot", 38, FRAME)
+                    data = message(frame, "snapshot", 38, FRAME)
                 except TimeoutError:
-                    frame = None
+                    data = None
                 if self.online.get(pk) is not link:
                     return
                 heartbeat = timezone.now() if time.monotonic() - last >= HEARTBEAT else None
                 viewers = link.viewers.copy()
-                valid = await authorize(pk, list(viewers.values()), credential=credential, heartbeat=heartbeat)
+                sessions = [session for session, _ in viewers.values()]
+                valid = await authorize(pk, sessions, credential=credential, heartbeat=heartbeat)
                 if valid is None:
                     return await link.disconnect(DENIED)
                 if self.online.get(pk) is not link:
                     return
                 if heartbeat:
                     seen, last = heartbeat, time.monotonic()
-                if frame is not None:
-                    link.snapshot = frame
-                # A new viewer was authenticated during the query and has only seen the previous snapshot.
-                for peer, session in list(link.viewers.items()):
-                    if peer in viewers and session not in valid:
+                for peer, (session, viewer) in viewers.items():
+                    if peer not in link.viewers:
+                        continue
+                    if session not in valid:
                         await peer.close(DENIED)
-                    elif frame is not None:
+                    elif data and data["viewer"] == viewer:
                         try:
-                            await asyncio.wait_for(peer.send(frame), 2)
+                            await asyncio.wait_for(peer.send(json.dumps({"snapshot": data["snapshot"]})), 2)
                         except (ConnectionClosed, TimeoutError):
                             await peer.close(1013)
         finally:

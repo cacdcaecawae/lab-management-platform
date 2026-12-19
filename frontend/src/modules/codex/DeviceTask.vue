@@ -1,119 +1,265 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { FolderOpened, Promotion, Refresh, VideoPause } from '@element-plus/icons-vue'
-import { ApiError } from '@/api/client'
+import { ArrowUp, ArrowLeft, Close, FolderOpened, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
-import { devices, type Device } from './api'
-import { command, readTask, sources, states, type Action, type Task } from './handoff'
+import { phone } from '@/layouts/phone'
+import type { Device } from './api'
+import { connectComputer, type Computer } from './computer'
+import { states, type Action, type Operation, type Packet, type Task, type Thread, type Turn } from './handoff'
+import ThreadTurns from './ThreadTurns.vue'
+import ThreadList from './ThreadList.vue'
 
-const props = defineProps<{ device: Device }>()
-const emit = defineEmits<{ refresh: [] }>()
-const id = props.device.id
-const task = ref<Task>()
-const thread = ref<HTMLElement>()
+const props = defineProps<{ devices: Device[] }>()
+const emit = defineEmits<{ refresh: []; close: [] }>()
+const links = shallowReactive(new Map<string, Computer>())
+const online = computed(() => props.devices.filter(d => d.online))
+const filter = ref('')
+const query = ref('')
+const listOpen = ref(phone.value)
+const active = ref<{ pc: string; thread: string; title: string; anchor: string; selection: string }>()
+const device = computed(() => props.devices.find(d => d.id === active.value?.pc))
+const computer = computed(() => active.value && links.get(active.value.pc))
+const task = shallowRef<Task>()
+const turns = shallowRef<Turn[]>([])
+const older = ref(false)
+const loadingOlder = ref('')
+const chat = ref<HTMLElement>()
 const problem = ref('')
-const draft = ref('')
+const pending = ref<{ id: string; text: string; key: string }>()
 const confirming = ref(false)
-const pending = ref<{ id: string; text: string }>()
-const busy = computed(() => confirming.value || !!pending.value)
-defineExpose({ draft, busy })
-useUnsavedGuard({}, () => true, () => !!draft.value.trim() || !!pending.value)
-
-const multiple = computed(() => task.value?.source === 'multiple')
+const busy = computed(() => !!pending.value || confirming.value)
+const drafts = reactive(new Map<string, { text: string; scope: string; label: string }>())
+const draftKey = computed(() => active.value ? active.value.pc + '/' + active.value.thread : '')
+const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + d.text).join('\n\n'))
+useUnsavedGuard({}, () => true, () => !!held.value || busy.value)
+defineExpose({ draft: held, busy })
 const mode = computed(() => {
-  if (multiple.value) return
   const state = task.value?.state
   if (state === 'running') return 'steer'
-  if (state && ['waiting', 'done', 'stopped', 'failed'].includes(state)) return 'start'
+  if (state && ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)) return 'start'
 })
-const scope = computed(() => [task.value?.source, mode.value, task.value?.turn || task.value?.revision].join('/'))
-let draftTurn: string | undefined
-watch(draft, text => {
-  if (!text.trim()) draftTurn = undefined
-  else draftTurn ??= scope.value
-}, { flush: 'sync' })
+const scope = computed(() => [task.value?.thread, task.value?.cwd, mode.value, task.value?.turn].join('/'))
+const draft = computed({
+  get: () => drafts.get(draftKey.value)?.text || '',
+  set(text: string) {
+    const key = draftKey.value
+    if (!text) drafts.delete(key)
+    else if (key) drafts.set(key, { text, scope: drafts.get(key)?.scope ?? scope.value,
+      label: device.value?.label + ' · ' + active.value!.title })
+  },
+})
 const needsReview = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
 const approval = computed(() => {
   const a = task.value?.approval
-  if (!multiple.value && needsReview.value && a && typeof a.id === 'string' && a.id) return a
+  if (needsReview.value && a && typeof a.id === 'string' && a.id) return a
 })
 const canAccept = computed(() => {
   const a = approval.value
   return a?.canAccept === true && typeof a.cwd === 'string' && !!a.cwd && typeof a.detail === 'string' && !!a.detail.trim()
 })
+let wait: number | undefined, opening: number | undefined, searching: number | undefined
+let stopped = false
 
-let controller: AbortController | undefined
-let link: { socket: WebSocket; key: string } | undefined
-let timer: number | undefined
-let wait: number | undefined
+function closeSelection(message = '') {
+  clearTimeout(opening)
+  clearTimeout(wait)
+  if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
+  pending.value = undefined
+  task.value = undefined
+  turns.value = []
+  older.value = false
+  loadingOlder.value = ''
+  problem.value = message
+  if (active.value) active.value.selection = ''
+}
 
-function update(view: Task) {
-  const el = thread.value
-  const follow = !el || el.scrollHeight - el.scrollTop - el.clientHeight < 96
+function receive(pc: string, packet: Packet) {
+  const target = active.value
+  if (!target || target.pc !== pc || packet.kind === 'catalog') return
+  if (packet.kind === 'error') {
+    if (packet.request === target.selection) closeSelection(packet.note)
+    else if (packet.request === loadingOlder.value) {
+      loadingOlder.value = ''
+      ElMessage.warning(packet.note)
+    } else if (packet.request === pending.value?.id) {
+      clearTimeout(wait)
+      pending.value = undefined
+      ElMessage.warning(packet.note)
+    }
+    return
+  }
+  if (!packet.selection || packet.selection !== target.selection) return
+  if (packet.kind === 'unavailable') return closeSelection(packet.note)
+  const el = chat.value
+  const offset = el ? el.scrollHeight - el.scrollTop : 0
+  if (packet.kind === 'earlier') {
+    loadingOlder.value = ''
+    older.value = packet.more
+    turns.value = [...new Map([...packet.history, ...turns.value].map(t => [t.id, t])).values()]
+    void nextTick(() => { if (el && el === chat.value) el.scrollTop = el.scrollHeight - offset })
+    return
+  }
+
+  const view = packet.task
+  if (target.thread && target.thread !== view.thread) return closeSelection('对话已变化，请重新打开')
+  if (!target.thread && view.thread) {
+    const key = draftKey.value, saved = drafts.get(key)
+    target.thread = view.thread
+    target.title = pending.value?.text.slice(0, 60) || '新对话'
+    // Codex can create the thread but fail to start its first turn.
+    if (saved) {
+      drafts.delete(key)
+      drafts.set(draftKey.value, saved)
+      if (pending.value?.key === key) pending.value.key = draftKey.value
+    }
+    computer.value?.list()
+  }
+  clearTimeout(opening)
+  const follow = !el || offset - el.clientHeight < 96 || !task.value
   task.value = view
-  if (follow) void nextTick(() => { if (thread.value) thread.value.scrollTop = thread.value.scrollHeight })
+  problem.value = ''
+  older.value = packet.more
+  let history = turns.value
+  if (packet.history) {
+    const first = packet.history[0]?.id
+    const at = history.findIndex(t => t.id === first)
+    history = at < 0 ? packet.history : [...history.slice(0, at), ...packet.history]
+  }
+  const latest = view.latest
+  if (!latest && !view.turn) turns.value = []
+  else if (latest) {
+    const at = history.findIndex(turn => turn.id === latest.id)
+    turns.value = [...(at < 0 ? history : history.slice(0, at)), latest]
+  }
+  if (follow) void nextTick(() => { if (chat.value) chat.value.scrollTop = chat.value.scrollHeight })
   const op = pending.value
   if (!op) return
   const receipt = op.id === view.receipt ? view : view.receipts?.find(r => r.id === op.id)
   if (!receipt) return
   clearTimeout(wait)
   pending.value = undefined
-  if (receipt.ok && op.text && draft.value.trim() === op.text) draft.value = ''
-  if (receipt.note) ElMessage.info(receipt.note)
+  if (receipt.ok && op.text && drafts.get(op.key)?.text.trim() === op.text) drafts.delete(op.key)
+  if (!receipt.ok) ElMessage.warning(receipt.note || '操作未确认，请核对电脑')
 }
 
-function close() {
-  clearTimeout(timer)
-  controller?.abort()
-  controller = undefined
-  link?.socket.close()
-  link = undefined
-  task.value = undefined
-}
-
-function lost(invalid = false) {
-  close()
-  problem.value = invalid ? '无法访问这台电脑' : '连接中断，正在重连…'
-  emit('refresh')
-  if (!invalid) timer = window.setTimeout(connect, 4000)
-}
-
-async function connect() {
-  close()
+function openCurrent() {
+  const current = active.value, link = computer.value
+  if (!current || busy.value || !link?.state.ready) return
+  clearTimeout(opening)
+  const id = current.selection = crypto.randomUUID()
   problem.value = ''
-  if (!props.device.online || document.hidden) return
-  const req = controller = new AbortController()
-  timer = window.setTimeout(lost, 12000)
-  try {
-    const { ticket, key } = await devices.connect(id, req.signal)
-    if (req.signal.aborted) return
-    const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(protocol + '//' + location.host + '/ws/codex/' + id + '/')
-    link = { socket, key }
-    socket.onopen = () => { if (!req.signal.aborted) socket.send(JSON.stringify({ ticket })) }
-    socket.onclose = e => { if (!req.signal.aborted) lost(e.code === 4403) }
-    // Keep async decryption in wire order so a stale approval cannot replace a later one.
-    let queue = Promise.resolve()
-    let ready = false
-    socket.onmessage = e => {
-      queue = queue.then(async () => {
-        if (req.signal.aborted) return
-        if (typeof e.data !== 'string' || e.data.length > 96 * 1024) throw new Error()
-        const data = JSON.parse(e.data)
-        if (!ready && data.ready === true) { ready = true; return }
-        if (!ready || typeof data.snapshot !== 'string') throw new Error()
-        const view = await readTask(key, id, data.snapshot)
-        if (!req.signal.aborted) {
-          clearTimeout(timer)
-          update(view)
-        }
-      }).catch(() => { if (!req.signal.aborted) lost(true) })
-    }
-  } catch (err) {
-    if (!req.signal.aborted) lost(err instanceof ApiError && [401, 403, 404].includes(err.status))
+  const fail = () => { if (active.value?.selection === id) closeSelection('无法打开这条对话，请重试') }
+  opening = window.setTimeout(fail, 24000)
+  void link.send({ id, kind: current.thread ? 'open' : 'new', thread: current.thread || current.anchor }).catch(fail)
+}
+
+function choose(pc: string, row?: Thread, anchor = '') {
+  if (busy.value || !links.get(pc)?.state.ready) return
+  if (active.value?.selection && active.value.pc !== pc) {
+    void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: active.value.selection }).catch(() => {})
   }
+  closeSelection()
+  active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', anchor, selection: '' }
+  listOpen.value = false
+  openCurrent()
+}
+
+const rows = computed(() => {
+  const result = []
+  const term = query.value.trim().toLowerCase()
+  for (const pc of online.value) {
+    if (filter.value && pc.id !== filter.value) continue
+    const state = links.get(pc.id)?.state
+    if (!state) continue
+    // App Server searches messages. Device names and folder labels are local to this view.
+    const found = new Map<string, Thread>()
+    if (term) {
+      for (const row of state.recent) {
+        if ([pc.label, row.project, row.title].some(name => name.toLowerCase().includes(term))) found.set(row.id, row)
+      }
+    }
+    if (state.query === query.value.trim()) for (const row of state.rows) found.set(row.id, row)
+    for (const row of found.values()) result.push({ pc, row })
+  }
+  return result.sort((a, b) => b.row.updated - a.row.updated)
+})
+
+function newThread() {
+  const id = filter.value || (active.value && computer.value?.state.ready && active.value.pc)
+    || rows.value[0]?.pc.id || online.value.find(d => links.get(d.id)?.state.ready)?.id
+  if (!id) return
+  const here = active.value?.pc === id ? active.value.thread || active.value.anchor : rows.value.find(t => t.pc.id === id)?.row.id
+  choose(id, undefined, here)
+}
+
+function loadOlder() {
+  if (!older.value || loadingOlder.value || !active.value?.selection || !computer.value) return
+  const id = loadingOlder.value = crypto.randomUUID()
+  void computer.value.send({ id, kind: 'earlier', selection: active.value.selection }).catch(() => {
+    if (id === loadingOlder.value) {
+      loadingOlder.value = ''
+      ElMessage.warning('无法读取更早的消息')
+    }
+  })
+}
+
+function reconcile() {
+  for (const [id, link] of links) {
+    if (!document.hidden && online.value.some(d => d.id === id)) continue
+    link.stop()
+    links.delete(id)
+    if (id === active.value?.pc) closeSelection('电脑已离线')
+  }
+  if (document.hidden || stopped) return
+  if (!online.value.some(d => d.id === filter.value)) filter.value = ''
+  for (const { id } of online.value) {
+    if (links.has(id)) continue
+    const link = connectComputer(id, packet => receive(id, packet), message => {
+      if (active.value?.pc === id) closeSelection(message)
+      emit('refresh')
+    })
+    links.set(id, link)
+    link.list(query.value.trim())
+  }
+}
+
+watch(online, reconcile, { immediate: true })
+watch(() => !busy.value && computer.value?.state.ready, ready => {
+  if (ready && active.value && !active.value.selection) openCurrent()
+})
+watch(() => [...links.values()].some(link => link.state.loading) ? undefined : rows.value[0], first => {
+  if (!active.value && first && !phone.value && !query.value.trim()) choose(first.pc.id, first.row)
+}, { flush: 'post' })
+watch(query, value => {
+  clearTimeout(searching)
+  searching = window.setTimeout(() => {
+    for (const link of links.values()) link.list(value.trim())
+  }, 300)
+})
+
+function changeDevice(id: string) {
+  if (busy.value) return
+  filter.value = id
+  if (active.value && id && active.value.pc !== id) {
+    const next = rows.value[0]
+    if (next && !phone.value) choose(next.pc.id, next.row)
+    else {
+      void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: active.value.selection }).catch(() => {})
+      closeSelection()
+      active.value = undefined
+    }
+  }
+}
+
+function reload() {
+  const link = computer.value
+  if (!link || busy.value) return
+  if (!link.state.ready) return void link.connect()
+  closeSelection()
+  link.list(query.value.trim())
+  openCurrent()
 }
 
 function confirm(message: string, title: string, action: string) {
@@ -123,124 +269,192 @@ function confirm(message: string, title: string, action: string) {
 }
 
 async function act(kind: Action) {
-  const current = link
-  const view = task.value
-  const review = approval.value
+  const link = computer.value, target = active.value, view = task.value, review = approval.value
   const text = kind === 'start' || kind === 'steer' ? draft.value.trim() : ''
-  if (!current || !view || busy.value || (kind === 'accept' && !canAccept.value)) return
+  if (!link?.state.ready || !view || !target?.selection || busy.value ||
+    (kind === 'accept' && !canAccept.value) || (['start', 'steer'].includes(kind) && (!text || kind !== mode.value))) return
+  const selection = target.selection, key = draftKey.value
   confirming.value = true
   try {
-    if (text && draftTurn !== scope.value &&
+    if (text && drafts.get(key)?.scope !== scope.value &&
       !await confirm('这段文字写于上一轮，仍要发送吗？', '电脑上的任务已变化', '发送')) return
     if (kind === 'stop' && !await confirm('电脑会中断正在处理的任务。', '停止任务', '停止')) return
     if (kind === 'accept' || kind === 'decline') {
       if (!review) return
       const action = kind === 'accept' ? '允许一次' : '拒绝'
       const object = view.state === 'command' ? '执行命令' : '修改文件'
-      if (!await confirm('这只会处理「' + props.device.label + '」的当前请求。', action + ' · ' + object, action)) return
+      if (!await confirm('这只会处理「' + device.value?.label + '」的当前请求。', action + ' · ' + object, action)) return
     }
-    const op = { id: crypto.randomUUID(), revision: view.revision, kind, text,
+    const op: Operation = { id: crypto.randomUUID(), kind, selection, revision: view.revision, text,
       approval: kind === 'accept' || kind === 'decline' ? review?.id : undefined }
-    const encrypted = await command(current.key, id, op)
-    if (current !== link || current.socket.readyState !== WebSocket.OPEN || encrypted.length > 12 * 1024 ||
-      task.value?.revision !== view.revision || task.value.source !== view.source ||
-      task.value.state !== view.state || task.value.turn !== view.turn ||
-      (op.approval && (review?.id !== approval.value?.id || review?.detail !== approval.value?.detail ||
-        review?.cwd !== approval.value?.cwd || review?.reason !== approval.value?.reason || (kind === 'accept' && !canAccept.value)))) {
-      ElMessage.warning('任务状态已变化，请重新核对')
-      return
-    }
-    current.socket.send(JSON.stringify({ command: encrypted }))
-    pending.value = op
+    await link.send(op, () => !stopped && active.value?.selection === selection &&
+      task.value?.revision === view.revision && task.value.thread === view.thread && task.value.cwd === view.cwd &&
+      task.value.state === view.state && task.value.turn === view.turn &&
+      (!op.approval || (review?.id === approval.value?.id && review?.detail === approval.value?.detail &&
+        review?.cwd === approval.value?.cwd && review?.reason === approval.value?.reason && (kind !== 'accept' || canAccept.value))))
+    pending.value = { id: op.id, text, key }
     wait = window.setTimeout(() => {
       pending.value = undefined
       ElMessage.warning('电脑尚未确认，请核对任务后再操作')
-      void connect()
+      closeSelection()
+      void link.connect()
     }, 21000)
   } catch {
-    ElMessage.warning('无法发送，请核对电脑连接')
+    ElMessage.warning('任务状态或连接已变化，请重新核对')
   } finally {
     confirming.value = false
   }
 }
 
-watch(() => props.device.online, connect)
-onMounted(() => {
-  document.addEventListener('visibilitychange', connect)
-  void connect()
-})
+function enter(e: Event) {
+  if (!(e instanceof KeyboardEvent) || e.isComposing || e.shiftKey || phone.value || !mode.value) return
+  e.preventDefault()
+  void act(mode.value)
+}
+
+onMounted(() => document.addEventListener('visibilitychange', reconcile))
 onBeforeUnmount(() => {
-  document.removeEventListener('visibilitychange', connect)
+  stopped = true
+  document.removeEventListener('visibilitychange', reconcile)
+  clearTimeout(searching)
+  clearTimeout(opening)
   clearTimeout(wait)
-  close()
+  for (const link of links.values()) link.stop()
 })
 </script>
 
 <template>
-  <section v-if="task" class="remote" aria-label="当前任务">
-    <div class="bar">
-      <el-icon><FolderOpened /></el-icon>
-      <details class="grow" :key="task.cwd">
-        <summary :title="task.cwd">{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</summary>
-        <code>{{ task.cwd }}</code>
-      </details>
-      <el-tag v-if="!multiple" class="status-tag" role="status"
-        :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : 'info'">
-        {{ states[task.state] }}
-      </el-tag>
-      <IconButton v-if="mode !== 'start' && !multiple" :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
-    </div>
-    <strong role="status">{{ sources[task.source] }}</strong>
-
-    <div v-if="task.question || task.answer" ref="thread" class="thread" tabindex="0">
-      <div v-if="task.question" class="bubble">{{ task.question }}</div>
-      <div v-if="task.answer">{{ task.answer }}</div>
-    </div>
-    <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
-      <div class="bar">
-        <strong class="grow">{{ task.state === 'command' ? '执行命令' : '修改文件' }}</strong>
-        <span v-if="task.approvals > 1">待审批 {{ task.approvals }} 项</span>
+  <section class="workspace" :class="{ 'show-list': listOpen || !active }" aria-label="远程 Codex">
+    <ThreadList v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
+      @filter="changeDevice" @choose="choose" @new="newThread" @close="emit('close')" />
+    <section class="pane" aria-label="当前对话">
+      <header class="bar">
+        <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
+        <div class="grow">
+          <h2 :title="active?.title">{{ active?.title || 'Codex 对话' }}</h2>
+          <div v-if="device" class="path">{{ device.label }}<template v-if="task"> · {{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</template></div>
+        </div>
+        <el-tag v-if="task" class="status-tag" role="status"
+          :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : 'info'">
+          {{ states[task.state] }}
+        </el-tag>
+        <div class="bar tools">
+          <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />
+          <IconButton v-if="phone" :icon="Plus" label="新对话" :disabled="busy" @click="newThread" />
+          <IconButton :icon="Close" label="关闭远程视图" @click="emit('close')" />
+        </div>
+      </header>
+      <div ref="chat" class="history" tabindex="0" aria-label="对话记录">
+        <div v-if="problem" class="blank">
+          <p role="status">{{ problem }}</p>
+          <el-button v-if="computer" @click="reload">重新连接</el-button>
+        </div>
+        <div v-else-if="!active" class="blank">
+          <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
+          <p>{{ rows.length ? '选择一条对话' : '在电脑上使用 Codex' }}</p>
+          <el-button type="primary" :disabled="!online.length" @click="newThread">新对话</el-button>
+        </div>
+        <div v-else-if="!task" class="blank" role="status">正在读取对话…</div>
+        <div v-else class="conversation">
+          <div v-if="older" class="earlier">
+            <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
+          </div>
+          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" />
+          <div v-else class="blank">
+            <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
+            <h2>{{ task.thread ? '暂无消息' : '在这台电脑上开始新对话' }}</h2>
+            <div class="path">{{ device?.label }} · {{ task.cwd }}</div>
+          </div>
+          <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
+            <div class="bar">
+              <strong class="grow">{{ task.state === 'command' ? '执行命令' : '修改文件' }}</strong>
+              <span v-if="task.approvals > 1">待审批 {{ task.approvals }} 项</span>
+            </div>
+            <code>{{ approval.cwd }}</code>
+            <div v-if="canAccept && approval.reason">{{ approval.reason }}</div>
+            <pre v-if="approval.detail" dir="ltr">{{ approval.detail }}</pre>
+            <div v-if="!canAccept" role="status">请回到电脑核对完整请求。</div>
+            <div class="actions">
+              <el-button :disabled="busy" @click="act('decline')">拒绝</el-button>
+              <el-button v-if="canAccept" type="primary" :disabled="busy" @click="act('accept')">允许一次</el-button>
+            </div>
+          </section>
+          <el-alert v-else-if="needsReview || task.state === 'attention'" type="warning" :closable="false" title="请在电脑上确认请求" />
+          <el-alert v-else-if="task.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
+        </div>
       </div>
-      <code>{{ approval.cwd }}</code>
-      <div v-if="canAccept && approval.reason">{{ approval.reason }}</div>
-      <pre v-if="approval.detail" dir="ltr">{{ approval.detail }}</pre>
-      <div v-if="!canAccept" role="status">请回到电脑核对完整请求。</div>
-      <div class="bar actions">
-        <el-button :disabled="busy" @click="act('decline')">拒绝</el-button>
-        <el-button v-if="canAccept" type="primary" :disabled="busy" @click="act('accept')">允许一次</el-button>
+      <div v-if="task || draft" class="foot">
+        <div class="composer">
+          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="busy || !mode" :autosize="{ minRows: 2, maxRows: 6 }"
+            :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
+            :placeholder="mode === 'steer' ? '给当前任务补充要求…' : task?.source === 'waiting' ? '输入新任务…' : '继续这条对话…'"
+            @keydown.enter="enter" />
+          <div class="bar">
+            <details v-if="task" class="grow">
+              <summary :title="task.cwd"><el-icon><FolderOpened /></el-icon>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</summary>
+              <code>{{ task.cwd }}</code>
+              <el-select v-if="!task.thread && computer?.state.rows.length" :model-value="active?.anchor" aria-label="新对话工作位置"
+                :disabled="busy" @change="(id: string) => choose(active!.pc, undefined, id)">
+                <el-option label="默认位置" value="" />
+                <el-option v-for="row in computer.state.rows" :key="row.id" :value="row.id" :label="row.project + ' · ' + row.title" />
+              </el-select>
+            </details>
+            <span v-if="pending" role="status">等待电脑确认…</span>
+            <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
+              :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
+            <el-button v-if="mode" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
+              circle type="primary" :icon="ArrowUp" @click="act(mode)" />
+          </div>
+        </div>
       </div>
     </section>
-    <el-alert v-else-if="!multiple && (needsReview || task.state === 'attention')" type="warning" :closable="false" title="请在电脑上确认请求" />
-    <div v-if="mode || draft" class="bar">
-      <el-input v-model="draft" type="textarea" :readonly="busy || !mode" :autosize="{ minRows: 2, maxRows: 6 }"
-        :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
-        :placeholder="mode === 'steer' ? '给当前任务补充要求…' : task.source === 'waiting' ? '在这台电脑上发起任务…' : '继续这条任务…'" />
-      <IconButton v-if="mode" :icon="Promotion" :label="mode === 'start' ? '发送问题' : '发送补充'"
-        :disabled="busy || !draft.trim()" @click="act(mode)" />
-    </div>
   </section>
-  <template v-else>
-    <div v-if="device.online" class="bar" role="status">
-      <span class="grow">{{ problem || '正在连接…' }}</span>
-      <IconButton v-if="problem" :icon="Refresh" label="重新连接" @click="connect" />
-    </div>
-    <el-input v-if="draft" type="textarea" aria-label="保留的草稿" readonly :model-value="draft"
-      :autosize="{ minRows: 2, maxRows: 6 }" />
-  </template>
-  <span v-if="pending" role="status">等待电脑确认…</span>
 </template>
 
 <style scoped>
-.remote, .review, .thread { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; line-height: 1.6; }
-.remote { margin: 12px 0; }
+.workspace { height: 100%; display: grid; grid-template-columns: clamp(240px, 22vw, 320px) minmax(0, 1fr); gap: 16px;
+  background: var(--lab-bg); padding: 16px; box-sizing: border-box; color: var(--lab-text); }
+.pane { min-width: 0; min-height: 0; background: var(--lab-bg-card); box-shadow: var(--lab-shadow-card);
+  border-radius: var(--lab-radius-lg); display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
-code, pre { font-family: var(--lab-mono); font-size: var(--el-font-size-small); }
-.review { background: var(--lab-bg-subtle); padding: 16px; border-radius: var(--lab-radius-lg); }
-summary { cursor: pointer; }
-.actions { justify-content: flex-end; }
-.actions .el-button { margin: 0; }
-.thread { max-height: 38dvh; overflow-y: auto; white-space: pre-wrap; }
-.bubble { justify-self: end; max-width: 90%; background: var(--lab-selected-bg); border-radius: var(--lab-radius-lg); padding: 8px 12px; }
+header { padding: 12px 16px; border-bottom: 1px solid var(--lab-border); }
+h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
+.path, .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
+.path { margin-top: 4px; }
+header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.history { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; scroll-behavior: auto; overflow-anchor: none; }
+.conversation, .composer { max-width: 860px; margin: auto; }
+.earlier, .blank { text-align: center; margin: 0 auto 16px; }
+.blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
+.review, .blank, details { overflow-wrap: anywhere; }
+.review { padding: 16px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); display: grid;
+  gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
+.actions { text-align: right; }
+code, pre { font-family: var(--lab-mono); font-size: var(--lab-caption); }
 pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-radius); background: var(--lab-bg-card); }
+.foot { padding: 8px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
+.composer { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); box-shadow: var(--lab-composer-shadow); padding: 12px; }
+.composer:focus-within { border-color: var(--el-color-primary-light-5); }
+.composer :deep(.el-textarea__inner) { padding: 0; box-shadow: none; resize: none; line-height: 1.65; }
+.composer .bar { margin-top: 4px; }
+summary { cursor: pointer; display: block; }
+summary .el-icon { margin-right: 8px; vertical-align: middle; }
+details code { display: block; padding: 8px 0; }
+@media (max-width: 768px) {
+  .workspace { grid-template-columns: minmax(0, 1fr); padding: 0; gap: 0; }
+  .show-list .pane, .workspace:not(.show-list) > :first-child { display: none; }
+  .pane { border-radius: 0; }
+  header, .tools { gap: 4px; }
+  header { padding: 8px; }
+  .history { padding: 12px; }
+  .foot { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  header.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
+  header .grow { display: contents; }
+  header .path { grid-area: 2 / 2; margin: 0; }
+  header .status-tag { grid-area: 2 / 3; justify-self: end; }
+  .tools { grid-area: 1 / 3; }
+}
 </style>

@@ -93,11 +93,11 @@ namespace PhaseCodex
                 String.Equals(other.Replace('/', '\\').TrimEnd('\\'), home, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static void OpenSite(Window dialog, string site)
+        internal static void OpenSite(Window dialog, string site, bool history = false)
         {
             try
             {
-                string url = Install.Origin(site) + "/codex";
+                string url = Install.Origin(site) + (history ? "/codex#history" : "/codex");
                 using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
             }
             catch (InvalidDataException)

@@ -250,15 +250,19 @@
             </Grid>
           </DockPanel>
         </Border>
-        <TextBlock FontWeight="Bold" Text="工作目录" />
-        <Border Style="{StaticResource Field}">
+        <Border Background="{StaticResource Soft}" CornerRadius="12" Padding="14,12" Margin="0,0,0,16">
           <DockPanel>
-            <Button Name="Choose" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE8B7;"
-                    ToolTip="选择工作目录" AutomationProperties.Name="选择工作目录" />
-            <Grid>
-              <TextBox Name="Folder" IsReadOnly="True" AutomationProperties.Name="工作目录" />
-              <TextBlock Name="FolderHint" Style="{StaticResource Placeholder}" Text="选择允许本人远程操作的目录" />
+            <Grid Width="32" Height="32" Margin="0,0,12,0">
+              <Image Name="DeviceIcon" RenderOptions.BitmapScalingMode="HighQuality" />
+              <Ellipse Fill="#29B765" Width="12" Height="12" Stroke="White" StrokeThickness="2"
+                       VerticalAlignment="Bottom" HorizontalAlignment="Right"
+                       Visibility="{Binding Visibility, ElementName=Connected}" />
             </Grid>
+            <StackPanel>
+              <TextBlock Name="DeviceName" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,2" />
+              <TextBlock Name="Scope" Style="{StaticResource DetailText}"
+                         Text="本机当前用户的全部 Codex 对话，包括个人订阅的历史" />
+            </StackPanel>
           </DockPanel>
         </Border>
         <DockPanel Name="LoginRow" Margin="0,0,0,12" Visibility="Collapsed">
@@ -282,7 +286,7 @@
           </StackPanel>
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"
                       Visibility="{Binding IsChecked, ElementName=Remote, Converter={StaticResource Shown}}">
-            <Button Name="OpenSite" Content="我的设备" Visibility="Collapsed" Style="{StaticResource Primary}" />
+            <Button Name="OpenSite" Content="打开对话" Visibility="Collapsed" Style="{StaticResource Primary}" />
             <Button Name="Done" Content="关闭" Foreground="#1D1D1F" FontWeight="Bold" Margin="12,0,0,0" />
           </StackPanel>
         </DockPanel>

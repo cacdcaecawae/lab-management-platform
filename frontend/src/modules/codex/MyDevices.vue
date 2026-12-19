@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowDown, ArrowRight, Delete, EditPen, Monitor, Refresh } from '@element-plus/icons-vue'
+import { computed, h, onBeforeUnmount, onMounted, ref } from 'vue'
+import { ElInput, ElMessage, ElMessageBox } from 'element-plus'
+import { ArrowRight, Delete, EditPen, Monitor, Refresh, Setting } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
@@ -10,16 +10,19 @@ import { formatTime } from '@/utils/format'
 import { showActionError } from '@/utils/errors'
 import DeviceTask from './DeviceTask.vue'
 import { devices, type Device } from './api'
-import { takeHandoff } from './handoff'
+import { takeHandoff, takeHistoryRequest } from './handoff'
 
 defineProps<{ windows?: boolean }>()
 const emit = defineEmits<{ draft: [text: string] }>()
 const auth = useAuthStore()
 const owner = auth.user!
 const rows = ref<Device[]>([])
-const selected = ref('')
-const panels = ref<InstanceType<typeof DeviceTask>[]>([])
-const panel = computed(() => panels.value[0])
+const online = computed(() => rows.value.filter(row => row.online))
+const showing = ref(false)
+const manage = ref(false)
+const guide = ref(false)
+const panel = ref<InstanceType<typeof DeviceTask>>()
+let requested = false
 const saving = ref(false)
 const error = ref(false)
 const open = ref(false)
@@ -32,8 +35,8 @@ let timer: number | undefined
 let controller: AbortController | undefined
 
 function reset() {
-  if (selected.value && panel.value?.draft.trim() && auth.user?.id === owner.id) emit('draft', panel.value.draft)
-  selected.value = ''
+  if (showing.value && panel.value?.draft.trim() && auth.user?.id === owner.id) emit('draft', panel.value.draft)
+  showing.value = false
 }
 
 async function refresh() {
@@ -47,8 +50,13 @@ async function refresh() {
     const data = await devices.list(req.signal)
     if (controller !== req || !active) return
     if (!Array.isArray(data) || req.signal.aborted) throw new Error()
-    if (selected.value && !data.some(d => d.id === selected.value)) reset()
+    if (showing.value && !rows.value.some(row => data.some(d => d.id === row.id))) reset()
     rows.value = data
+    if (requested && !open.value) {
+      requested = false
+      if (online.value.length) showing.value = true
+      else ElMessage.info('暂无在线电脑，请在助手中开启远程连接')
+    }
     error.value = false
     if (waiting && data.some(d => d.id === waiting?.id)) {
       waiting = undefined
@@ -74,18 +82,26 @@ async function refresh() {
   }
 }
 
-async function toggle(row: Device) {
+async function closeHistory() {
   if (panel.value?.busy) return
-  if (panel.value?.draft.trim() && !await ElMessageBox.confirm('未发送的文字将被清除。', '关闭当前任务视图', {
+  const draft = panel.value?.draft
+  if (draft?.trim() && !await ElMessageBox.confirm(h('div', [
+    h('p', '关闭后将清除以下草稿，可先复制。'),
+    h(ElInput, { type: 'textarea', readonly: true, modelValue: draft, rows: 4, 'aria-label': '未发送的草稿' }),
+  ]), '关闭远程视图', {
     confirmButtonText: '清除', cancelButtonText: '留下',
   }).then(() => true, () => false)) return
-  if (active && !panel.value?.busy && rows.value.some(d => d.id === row.id))
-    selected.value = selected.value === row.id ? '' : row.id
+  if (!panel.value?.busy) showing.value = false
+}
+
+function openHistory() {
+  if (takeHistoryRequest()) { requested = true; void refresh() }
 }
 
 function edit(row?: Device) {
+  if (saving.value || open.value) return
   const incoming = row ? undefined : takeHandoff()
-  if (saving.value || open.value || (!row && !incoming)) return
+  if (!row && !incoming) return
   invitation = incoming
   rename.value = row
   name.value = row?.label ?? ''
@@ -124,7 +140,6 @@ async function revoke(row: Device) {
   try {
     await devices.revoke(row.id)
     if (!active) return
-    if (selected.value === row.id) reset()
     rows.value = rows.value.filter(d => d.id !== row.id)
     void refresh()
   } catch (err) {
@@ -138,6 +153,8 @@ function authorize() { edit() }
 function visible() { if (!document.hidden) void refresh() }
 onMounted(() => {
   window.addEventListener('phase-handoff', authorize)
+  window.addEventListener('phase-history', openHistory)
+  requested = takeHistoryRequest()
   document.addEventListener('visibilitychange', visible)
   authorize()
   void refresh()
@@ -148,45 +165,59 @@ onBeforeUnmount(() => {
   controller?.abort()
   clearTimeout(timer)
   window.removeEventListener('phase-handoff', authorize)
+  window.removeEventListener('phase-history', openHistory)
   document.removeEventListener('visibilitychange', visible)
 })
 </script>
 
 <template>
   <el-card v-if="rows.length || error" class="my-devices" shadow="never">
-    <section aria-label="我的设备">
+    <template #header>
       <div class="bar">
         <h2>我的设备</h2>
+        <IconButton v-if="rows.length" :icon="Setting" label="管理设备" :aria-expanded="manage" @click="manage = !manage" />
         <IconButton :icon="Refresh" label="刷新设备" @click="refresh" />
       </div>
-      <el-alert v-if="error" type="warning" :closable="false" title="无法更新设备列表，请刷新重试" />
-      <div v-for="row in rows" :key="row.id" class="device">
-        <div class="bar">
-          <button class="pick" type="button" :aria-expanded="row.id === selected" :disabled="panel?.busy"
-            :aria-label="row.label" @click="toggle(row)">
-            <el-icon class="monitor"><Monitor /></el-icon>
-            <span>{{ row.label }}</span>
-            <el-tag class="status-tag" :type="row.online ? 'success' : 'info'">{{ row.online ? '在线' : '离线' }}</el-tag>
-            <el-icon><ArrowDown v-if="row.id === selected" /><ArrowRight v-else /></el-icon>
-          </button>
-          <IconButton :icon="EditPen" :label="'重命名' + row.label" :disabled="saving" @click="edit(row)" />
-          <IconButton :icon="Delete" :label="'撤销' + row.label + '的授权'" :disabled="saving" @click="revoke(row)" />
-        </div>
-        <template v-if="row.id === selected">
-          <div v-if="!row.online" class="seen">
-            {{ row.seen_at ? '上次在线 ' + formatTime(row.seen_at) : '等待电脑连接' }}
-          </div>
-          <DeviceTask ref="panels" :device="row" @refresh="refresh" />
-        </template>
+    </template>
+    <el-alert v-if="error" type="warning" :closable="false" title="无法更新设备列表，请刷新重试" />
+    <button v-if="online.length" type="button" class="pick bar" aria-label="全部 Codex 对话" @click="showing = true">
+      <img src="@/assets/phase-codex.svg" alt="" width="36" height="36" />
+      <span class="grow"><strong>全部 Codex 对话</strong><small>{{ online.map(d => d.label).join('、') }} · 在线</small></span>
+      <el-icon><ArrowRight /></el-icon>
+    </button>
+    <template v-if="manage || rows.some(row => !row.online)">
+      <div v-for="row in rows.filter(row => manage || !row.online)" :key="row.id" class="bar device">
+        <span class="grow">{{ row.label }}
+          <small>{{ row.online ? '在线' : row.seen_at ? '离线 · ' + formatTime(row.seen_at) : '离线' }}</small>
+        </span>
+        <IconButton :icon="EditPen" :label="'重命名' + row.label" :disabled="saving" @click="edit(row)" />
+        <IconButton :icon="Delete" :label="'撤销' + row.label + '的授权'" :disabled="saving" @click="revoke(row)" />
       </div>
-    </section>
+    </template>
   </el-card>
+  <el-card v-else-if="windows" class="my-devices device-guide" shadow="never">
+    <button type="button" class="pick bar" :aria-expanded="guide" @click="guide = !guide">
+      <el-icon class="monitor"><Monitor /></el-icon>
+      <span class="grow"><strong>远程连接</strong><small>在手机或另一台电脑上继续本机对话</small></span>
+      <el-icon :class="{ expanded: guide }"><ArrowRight /></el-icon>
+    </button>
+    <ol v-if="guide">
+      <li>在 Windows 配置助手中打开「允许远程连接」。</li>
+      <li>在网页上登录并授权，回到助手确认账号和设备。</li>
+      <li>打开「我的设备 → 全部 Codex 对话」。</li>
+    </ol>
+  </el-card>
+
+  <el-dialog v-if="showing" :model-value="true" fullscreen class="codex-history" title="全部 Codex 对话" :show-close="false"
+    :close-on-click-modal="false" :before-close="closeHistory">
+    <DeviceTask ref="panel" :devices="rows" @refresh="refresh" @close="closeHistory" />
+  </el-dialog>
 
   <FormDialog v-model="open" :title="rename ? '重命名设备' : '授权电脑远程连接'" size="sm"
     :confirm-text="rename ? '保存' : '授权连接'" :loading="saving" :disabled="!name.trim()" @submit="save">
     <template v-if="!rename" #before>
       <p><strong>{{ owner.name }}（{{ owner.username }}）</strong> · {{ owner.group?.name }}</p>
-      <p>仅当你刚在自己的电脑上开启远程连接时授权。这个账号能接续所选目录中的任务、发起新任务和审批操作。已有任务沿用电脑上的执行权限。</p>
+      <p>仅在你刚开启远程连接时授权。此账号可查看和继续这台电脑上当前用户的全部 Codex 对话，包括个人订阅的历史。已有对话沿用本机权限，可发起任务、审批命令和文件修改。</p>
     </template>
     <el-form-item label="设备名称" required>
       <el-input v-model="name" maxlength="32" clearable placeholder="例如，实验室电脑" :disabled="saving" />
@@ -195,24 +226,29 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.bar, .pick { display: flex; align-items: center; gap: 8px; }
+.bar { display: flex; align-items: center; gap: 8px; }
 h2 { flex: 1; margin: 0; font-size: var(--el-font-size-large); font-weight: 600; }
-.device { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--lab-border); }
-.pick {
-  flex: 1; min-width: 0; min-height: 44px; padding: 4px 8px; background: transparent; color: inherit; border: 0;
-  text-align: left; font: inherit; cursor: pointer; border-radius: var(--lab-radius);
-}
+.grow { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.device { padding: 12px 0; }
+.device + .device, .pick + .device { margin-top: 8px; border-top: 1px solid var(--lab-border); }
+.pick { width: 100%; min-height: 48px; padding: 4px 8px; background: transparent; color: inherit; border: 0;
+  text-align: left; font: inherit; cursor: pointer; border-radius: var(--lab-radius); }
 .pick:hover { background: var(--lab-bg-subtle); }
-.pick > span:first-of-type { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
 .pick .el-icon { flex: none; color: var(--lab-text-3); }
-.monitor { font-size: var(--el-font-size-extra-large); }
-.seen, p { overflow-wrap: anywhere; line-height: 1.6; margin: 8px 0 16px; }
-.seen { font-size: var(--el-font-size-small); color: var(--lab-text-3); }
+.pick .monitor { padding: 8px; font-size: var(--el-font-size-extra-large); color: var(--lab-selected-fg);
+  background: var(--lab-selected-bg); border-radius: 12px; }
+.expanded { transform: rotate(90deg); }
+small, p, ol { overflow-wrap: anywhere; line-height: 1.6; }
+small { display: block; margin-top: 4px; font-size: var(--lab-caption); color: var(--lab-text-3); }
+ol { margin: 12px 0 0; padding-left: 20px; }
 @media (max-width: 768px) {
   .my-devices { order: -1; }
+  .device-guide { order: 3; }
 }
-@media (max-width: 520px) {
-  .monitor { display: none; }
-  .bar { gap: 4px; }
-}
+</style>
+
+<style>
+.el-dialog.codex-history.is-fullscreen { padding: 0; height: 100dvh; overflow: hidden; }
+.el-dialog.codex-history > .el-dialog__header { display: none; }
+.el-dialog.codex-history > .el-dialog__body { height: 100%; padding: 0; overflow: hidden; }
 </style>

@@ -239,6 +239,9 @@ namespace PhaseCodex
                             Check(((CheckBox)dialog.FindName("Connect")).IsChecked == false &&
                                 ((CheckBox)dialog.FindName("Login")).IsChecked == false &&
                                 !((Button)dialog.FindName("OpenSite")).IsVisible, "remote enabled by default");
+                            var scope = (TextBlock)dialog.FindName("Scope");
+                            Check(scope.IsVisible && scope.Text.Contains("全部 Codex 对话") && scope.Text.Contains("个人订阅") &&
+                                dialog.FindName("Folder") == null, "missing whole-device consent scope");
                             local.IsChecked = true;
                             Check(masked.IsVisible && masked.Password == sample && !plain.IsVisible, "lost masking");
                             Click(save);
@@ -279,7 +282,19 @@ namespace PhaseCodex
             var device = new Device { site = Site, cwd = root, id = Guid.NewGuid().ToString(),
                 key = SampleKey(), token = SampleKey(), member = "本人", label = "电脑" };
             var receipt = new BridgeMessage { type = "confirm", cwd = root, member = "本人", label = "电脑" };
+            Check(!receipt.Matches(device, Site), "directory consent is not history consent");
+            Refused(() => store.Save(device, true));
+            Directory.CreateDirectory(folder);
+            var legacy = BridgeMessage.Json.Serialize(new { device = device, login = true });
+            File.WriteAllBytes(Path.Combine(folder, "device.dat"), System.Security.Cryptography.ProtectedData.Protect(
+                Encoding.UTF8.GetBytes(legacy), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+            registered = true;
+            var upgraded = new DeviceStore(folder, startup);
+            Check(!registered && upgraded.Unreadable && upgraded.Bound == null && !upgraded.Login,
+                "old authorization enabled history");
+            device.history = true;
             Check(receipt.Matches(device, Site) && receipt.Confirmation(Site).Contains(root), "confirmation");
+            Check(receipt.Confirmation(Site).Contains("个人订阅"), "scope must include personal history");
             Check(receipt.Confirmation(Site).Contains("沿用本机权限"), "authority on existing threads");
             receipt.cwd = folder;
             Check(!receipt.Matches(device, Site), "directory changed after consent");

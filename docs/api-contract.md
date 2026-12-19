@@ -637,7 +637,12 @@
 | DELETE | `{id}/` | 本人撤销，204。不能取消已交给电脑执行的操作 |
 | POST | `{id}/connect/` | 本人获取 `{ticket, key}`。ticket 绑定当前登录会话与设备，一次有效，30 秒过期 |
 
-WSS 路径为 `/ws/codex/{id}/`。浏览器要求同源和有效登录会话。首帧在 5 秒内发送，浏览器发 `{ticket}`，无 Cookie 和 Origin 的电脑端发 `{token}`。收到 `{ready:true}` 后，电脑发 `{snapshot}`，浏览器发 `{command}`。状态和操作分别用设备 UUID 加 `/snapshot` 或 `/command` 作附加认证数据。AES-256-GCM 使用随机 12 字节 IV，按 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。中继只在内存保留最新状态，按当前授权转发。4403 表示授权无效，4404 表示设备离线。操作按任务、轮次、状态版本、审批编号和时效核对，断线后不重放。
+WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授权无效，4404 表示设备离线。
+
+- 无 Cookie 和 Origin 的电脑端发 `{desktop: token}`，收到 `{ready:true}`。同源且已登录的浏览器发 `{ticket}`，收到 `{ready:true, viewer}`。每个浏览器连接有独立、随机的 22 字符标识。
+- 浏览器发 `{command}`，中继补上 `viewer` 再转发。电脑发 `{viewer, snapshot}`，中继只向对应窗口发 `{snapshot}`。窗口断开后中继通知电脑 `{left: viewer}`，不缓存历史或重放指令。
+- 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
+- 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。`new` 明确新建，位置来自本机默认目录或所选历史。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
 
 ## 系统管理 `/api/system/`
 

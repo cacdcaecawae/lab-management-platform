@@ -11,6 +11,7 @@ namespace PhaseCodex
 {
     sealed class Device
     {
+        public bool history { get; set; }
         public string site { get; set; }
         public string cwd { get; set; }
         public string id { get; set; }
@@ -50,14 +51,15 @@ namespace PhaseCodex
             // Display names can fall back to a 150-character username, followed by that login again.
             if (member.Length > (150 + 3 + 150) * 2 || label.Length > 32 * 2 || !Path.IsPathRooted(cwd))
                 throw new InvalidDataException();
-            return "站点　" + site + "\n账号　" + member + "\n设备　" + label + "\n目录　" + cwd +
-                "\n\n该账号可以接续此目录的任务、发起新任务和审批操作。已有任务沿用本机权限，可能直接运行命令、修改文件或访问其他目录。单次批准的命令可能在沙箱外运行。" +
-                "\n\n请确认这是你的账号和工作目录。允许远程连接吗？";
+            return "站点　" + site + "\n账号　" + member + "\n设备　" + label + "\n新对话默认位置　" + cwd +
+                "\n\n该账号可以查看和继续本机当前用户的全部 Codex 对话，包括个人订阅的历史，还能新建对话和审批操作。" +
+                "已有任务沿用本机权限，可能执行命令、修改文件。单次批准的命令可能在沙箱外运行。" +
+                "\n\n请核对账号。允许远程连接吗？";
         }
 
         public bool Matches(Device bound, string site)
         {
-            return type == "confirm" && bound != null && bound.site == site && bound.cwd == cwd &&
+            return type == "confirm" && bound != null && bound.history && bound.site == site && bound.cwd == cwd &&
                 bound.member == member && bound.label == label && !String.IsNullOrEmpty(bound.id) &&
                 !String.IsNullOrEmpty(bound.token) && !String.IsNullOrEmpty(bound.key);
         }
@@ -88,6 +90,13 @@ namespace PhaseCodex
                 if (bytes == null) return;
                 var data = ProtectedData.Unprotect(bytes, null, DataProtectionScope.CurrentUser);
                 var settings = BridgeMessage.Json.Deserialize<Settings>(Encoding.UTF8.GetString(data));
+                // A directory-only authorization cannot grant access to history, even at login.
+                if (settings.device != null && !settings.device.history)
+                {
+                    Unreadable = true;
+                    if (settings.login) startup(false);
+                    return;
+                }
                 Bound = settings.device;
                 Login = settings.login && Bound != null;
             }
@@ -96,7 +105,7 @@ namespace PhaseCodex
 
         public void Save(Device device, bool login)
         {
-            if (login && device == null) throw new InvalidDataException();
+            if ((login && device == null) || (device != null && !device.history)) throw new InvalidDataException();
             Directory.CreateDirectory(folder);
             var record = new Edit(folder, "device.dat");
             byte[] next = null;
