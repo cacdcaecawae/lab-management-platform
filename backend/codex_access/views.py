@@ -5,6 +5,7 @@ import uuid
 from contextlib import ExitStack
 from http.client import HTTPException
 from io import BytesIO
+from threading import BoundedSemaphore
 
 from django.conf import settings
 from django.db import transaction
@@ -29,6 +30,7 @@ from .models import CodexGrant
 from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
+RELAY_SLOTS = BoundedSemaphore(4)  # Keep half of each Gunicorn worker's eight threads for the site.
 
 
 def windows_available():
@@ -92,6 +94,27 @@ def check(request, *, exchange=False):
     return response
 
 
+class RelayResponse(StreamingHttpResponse):
+    def __init__(self, upstream, mime, stack):
+        super().__init__(self.chunks(upstream), content_type=mime, headers={"Cache-Control": "no-store"})
+        self.resources = stack.pop_all()
+
+    def chunks(self, upstream):
+        with self.resources:
+            try:
+                while chunk := upstream.read1(65536):
+                    yield chunk
+            except (OSError, HTTPException):
+                return
+
+    def close(self):
+        # WSGI can close a response before the generator enters its context.
+        try:
+            self.resources.close()
+        finally:
+            super().close()
+
+
 @csrf_exempt
 @require_POST
 def relay(request):
@@ -99,12 +122,17 @@ def relay(request):
     if not request.is_secure() or not remote():
         return HttpResponse(status=404)
     grant = authorized(request)
-    if not grant or not magpie.pool_allows(grant):
+    if not grant:
         return HttpResponse(status=403)
     length = request.headers.get("Content-Length", "")
     if not re.fullmatch(r"[0-9]{1,10}", length) or not 0 < int(length) <= 32 * 1024**2:
         return HttpResponse(status=413)
     with ExitStack() as stack:
+        if not RELAY_SLOTS.acquire(blocking=False):
+            return HttpResponse(status=429, headers={"Retry-After": "2", "Cache-Control": "no-store"})
+        stack.callback(RELAY_SLOTS.release)
+        if not magpie.pool_allows(grant):
+            return HttpResponse(status=403)
         try:
             key = magpie.internal_key(grant)
             upstream = stack.enter_context(ai_gateway.exchange(
@@ -118,17 +146,7 @@ def relay(request):
         mime = upstream.getheader("Content-Type", "").partition(";")[0].strip().lower()
         if mime not in ("text/event-stream", "application/json"):
             return HttpResponse(status=502)
-        resources = stack.pop_all()
-
-    def chunks():
-        with resources:
-            try:
-                while chunk := upstream.read1(65536):
-                    yield chunk
-            except (OSError, HTTPException):
-                return
-
-    return StreamingHttpResponse(chunks(), content_type=mime, headers={"Cache-Control": "no-store"})
+        return RelayResponse(upstream, mime, stack)
 
 
 class PerGroup(APIView):
