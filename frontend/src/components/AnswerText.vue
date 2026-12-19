@@ -10,9 +10,11 @@ defineProps<{ text: string; live?: boolean }>()
 // Deliberately render a small, inert subset. No HTML, embeds or remote images from model output; links only to
 // http(s), opened in a new tab. A bare address stops before trailing punctuation. Any other target (Codex cites
 // files on the user's computer, `[a.md](F:\x\a.md:12)` or `(<path with spaces>)`) shows only its name.
-const stop = '\\s<>"\'`，。、；：！？）】」'
-const token = new RegExp('(\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|[^\\s)]+)\\)|https?://[^' +
-  stop + ']*[^' + stop + '.,;:!?])', 'g')
+// One level of parentheses belongs to the address (wiki/Stress_(mechanics)); an unmatched one is the text's own.
+const stop = '\\s<>"\'`，。、；：！？）】」()'
+const paren = '\\([^' + stop + ']*\\)'
+const token = new RegExp('(\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
+  'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + '))', 'g')
 const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text)
 const inline = (line: string) => line.split(token).map((piece, index) => {
   if (index % 2 === 0) return piece

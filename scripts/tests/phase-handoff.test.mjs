@@ -646,6 +646,34 @@ test('lists chats under ChatGPT\'s projects, pins on this computer, and archives
   assert.match((await a.call('pin', { thread: 'gone' })).note, /无法置顶/)
 })
 
+test('archive and delete never act after the account changes, and stale pins never block pinning', async () => {
+  const threads = new Map([['a', { id: 'a', cwd, preview: '空闲', status: { type: 'idle' } }]])
+  const calls = []
+  let switching = false
+  const files = memoryFiles()
+  const work = workspace(cwd, async (method, params) => {
+    calls.push(method)
+    if (method !== 'thread/list') return {}
+    if (switching) work.observe({ method: 'account/updated' }) // while the chat is looked up
+    const ids = params.includedThreadIds
+    return { data: ids ? ids.map(id => threads.get(id)).filter(Boolean) : [...threads.values()] }
+  }, () => {}, files)
+  const a = viewer(work)
+  await a.call('list')
+  // fifty chats pinned once, then archived or deleted in ChatGPT: never listed, they must not block a new pin
+  files.savePins(Array.from({ length: 50 }, (_, i) => 'gone' + i))
+  assert.deepEqual((await a.call('pin', { thread: 'a' })).rows.map(r => [r.id, r.pinned]), [['a', true]])
+  assert.deepEqual(files.pins(), ['a'])
+  files.savePins(['a', 'gone'])
+  await a.call('unpin', { thread: 'gone' }) // its chat is gone, the pin still comes off
+  assert.deepEqual(files.pins(), ['a'])
+  switching = true
+  calls.length = 0
+  await a.call('delete', { thread: 'a' })
+  assert.deepEqual(calls, ['thread/list'])
+  assert.ok(threads.has('a'))
+})
+
 test('reads ChatGPT\'s project list read-only in its order, and keeps pins in the helper\'s folder', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   const dir = mkdtempSync(join(tmpdir(), 'phase-pins-'))

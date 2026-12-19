@@ -104,14 +104,14 @@ p, pre, td { margin: 0; white-space: pre-wrap; }
 .question { justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
 .question:not(:first-child), .question + .author { margin-top: 12px; }
 .author, summary { display: flex; align-items: center; gap: 8px; }
-.author { gap: 6px; font-size: 12px; font-weight: 600; color: var(--lab-text-2); padding-bottom: 7px;
+.author { gap: 6px; font-size: var(--lab-caption); font-weight: 600; color: var(--lab-text-2); padding-bottom: 7px;
   border-bottom: 1px solid var(--lab-border); }
 summary { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
 details[open] > summary > svg { transform: rotate(90deg); }
 .steps summary { width: fit-content; gap: 2px; padding: 3px 10px 3px 4px; border-radius: 6px; background: var(--lab-bg);
-  color: var(--lab-text-2); font-size: 13px; line-height: 1.5; }
+  color: var(--lab-text-2); font-size: var(--lab-caption); line-height: 1.5; }
 .steps summary:hover { color: var(--lab-text); }
 .steps ol { margin: 6px 0 4px 7px; padding-left: 11px; border-left: 2px solid var(--lab-border); list-style: none;
   color: var(--lab-text-2); }

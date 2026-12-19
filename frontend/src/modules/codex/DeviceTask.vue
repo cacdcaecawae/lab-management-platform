@@ -481,7 +481,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .path, .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .path { margin-top: 4px; }
 header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; font-size: 15px; }
+.history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
 .conversation, .composer { max-width: 860px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }

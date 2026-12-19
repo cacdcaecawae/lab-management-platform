@@ -154,19 +154,19 @@ function toggle(name: string) {
 .device select { appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0; }
 .device:focus-within { outline: 2px solid var(--el-color-primary); border-radius: 12px; }
 .tile { background: var(--lab-selected-bg); color: var(--lab-selected-fg); border-radius: 10px; padding: 6px;
-  display: inline-flex; font-size: 18px; }
-.name { font-size: 16px; }
+  display: inline-flex; font-size: var(--el-font-size-large); }
+.name { font-size: var(--lab-heading); }
 .online { flex: none; }
 .grow { flex: 1; min-width: 0; }
 .title, small, .name { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
+small, time { font-size: var(--lab-caption); color: var(--lab-text-3); flex: none; }
 .grow small { margin-top: 2px; }
 .row { width: 100%; background: transparent; border: 0; border-radius: 10px; color: var(--lab-text);
-  font: inherit; font-size: 14px; text-align: left; padding: 8px 10px; cursor: pointer; min-height: 38px; }
+  font: inherit; font-size: var(--el-font-size-base); text-align: left; padding: 8px 10px; cursor: pointer; min-height: 38px; }
 .row:hover:not(:disabled) { background: var(--lab-bg); }
 .row:disabled { cursor: default; }
 .new { font-weight: 500; }
-.new .el-icon { font-size: 16px; }
+.new .el-icon { font-size: var(--lab-heading); }
 .search { padding: 4px 0 8px; }
 .search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: var(--lab-bg-hover); padding: 2px 10px; }
 .search :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px var(--el-color-primary); background: var(--lab-bg-card); }
@@ -184,14 +184,14 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
   .item:is(:hover, :focus-within) .entry > :is(time, .live) { visibility: hidden; }
   .item:hover .entry:not(:disabled, [aria-pressed=true]) { background: var(--lab-bg); }
 }
-.section { margin: 12px 10px 4px; font-size: 12px; font-weight: 500; color: var(--lab-text-3); }
+.section { margin: 12px 10px 4px; font-size: var(--lab-caption); font-weight: 500; color: var(--lab-text-3); }
 /* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
 .dir { position: relative; }
 .dir + .dir { margin-top: 2px; }
 .scroll .row { min-height: 34px; padding-block: 6px; }
 .scroll .folder { min-height: 32px; padding-block: 4px; font-weight: 600; }
 .folder.row:hover { background: none; }
-.folder .el-icon { font-size: 16px; color: var(--lab-text-2); }
+.folder .el-icon { font-size: var(--lab-heading); color: var(--lab-text-2); }
 .folder[aria-expanded=true]::after { content: ''; position: absolute; left: 18px; top: 34px; bottom: 4px; width: 1px;
   background: var(--lab-border); }
 .nested { margin-left: 26px; }
@@ -204,12 +204,12 @@ small, time { font-size: 12px; color: var(--lab-text-3); flex: none; }
 .live.attention { width: 8px; height: 8px; border: 0; background: var(--el-color-warning); animation: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .live { animation: none; } }
-.issue, .empty { padding: 12px 10px; line-height: 1.6; overflow-wrap: anywhere; font-size: 13px; color: var(--lab-text-3); }
+.issue, .empty { padding: 12px 10px; line-height: 1.6; overflow-wrap: anywhere; font-size: var(--lab-caption); color: var(--lab-text-3); }
 .more { margin: 0; width: 100%; }
 .more :deep(span) { overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 768px) {
   .thread-list { padding: 12px 12px max(12px, env(safe-area-inset-bottom)); }
-  .row, .scroll .row, .scroll .folder { min-height: 44px; font-size: 15px; }
+  .row, .scroll .row, .scroll .folder { min-height: 44px; font-size: var(--lab-heading); }
   .folder[aria-expanded=true]::after { top: 46px; }
 }
 </style>

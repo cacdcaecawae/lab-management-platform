@@ -56,9 +56,20 @@ it('links only http(s) addresses, named or bare, in a new tab and without traili
   ])
   expect(links.every(a => a.attributes('target') === '_blank' && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
   expect(wrapper.find('a[href^="javascript"]').exists()).toBe(false)
-  expect(wrapper.findAll('.file-ref').map(f => [f.text(), f.attributes('title')])).toEqual([['坏链接', 'javascript:alert(1']])
+  expect(wrapper.findAll('.file-ref').map(f => [f.text(), f.attributes('title')])).toEqual([['坏链接', 'javascript:alert(1)']])
   expect(wrapper.get('code').text()).toBe('https://in.code')
   expect(wrapper.get('strong').text()).toBe('https://bold.example')
+  wrapper.unmount()
+})
+
+it('keeps parentheses that belong to an address and leaves the ones around it', () => {
+  const wrapper = render('[应力](https://en.wikipedia.org/wiki/Stress_(mechanics)) 见 https://en.wikipedia.org/wiki/Strain_(mechanics)，' +
+    '原文（https://example.org/paper）和 (https://example.org/note).')
+  expect(wrapper.findAll('a').map(a => a.attributes('href'))).toEqual([
+    'https://en.wikipedia.org/wiki/Stress_(mechanics)', 'https://en.wikipedia.org/wiki/Strain_(mechanics)',
+    'https://example.org/paper', 'https://example.org/note',
+  ])
+  expect(wrapper.text()).toContain('(https://example.org/note).')
   wrapper.unmount()
 })
 

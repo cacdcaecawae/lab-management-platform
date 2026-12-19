@@ -489,11 +489,20 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
   }
   const verbs = { pin: '置顶', unpin: '取消置顶', archive: '归档', delete: '删除' }
   // Archive and delete are Codex's own (ChatGPT shows archived chats and can restore them). Never on a running chat.
-  async function manage(peer, op) {
-    const target = await lookup(rpc, op.thread)
-    const pins = files.pins().filter(id => id !== target.id)
+  async function manage(peer, op, signal) {
+    // A chat archived or deleted in ChatGPT can still be unpinned: no lookup for that.
+    const target = op.kind === 'unpin' ? { id: op.thread } : await lookup(rpc, op.thread)
+    // The account may change while a call is pending: never act for the previous one.
+    const stale = () => changedAccount || signal?.aborted
+    if (stale()) return
+    let pins = files.pins().filter(id => id !== target.id)
     if (op.kind === 'pin') {
-      // shortcut: a pin whose chat was archived or deleted in ChatGPT stays (unshown) and counts here; prune if anyone hits 50.
+      if (pins.length >= 50) {
+        // Pins of chats archived or deleted in ChatGPT are never shown: drop them before counting.
+        const live = await rpc('thread/list', { ...scope, includedThreadIds: pins, limit: pins.length })
+        if (stale()) return
+        pins = pins.filter(id => live.data.some(t => t.id === id && visible(t)))
+      }
       if (pins.length >= 50) return error(peer, op, '最多置顶 50 条对话')
       files.savePins([target.id, ...pins])
     } else {
@@ -510,6 +519,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
           }
           await release(work)
         }
+        if (stale()) return
         await rpc(op.kind === 'archive' ? 'thread/archive' : 'thread/delete', { threadId: target.id })
       }
       files.savePins(pins)
@@ -574,7 +584,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         if (op.selection === peer.selection) peer.work = undefined
         return
       }
-      if (Object.hasOwn(verbs, op.kind)) return await manage(peer, op)
+      if (Object.hasOwn(verbs, op.kind)) return await manage(peer, op, signal)
       if (op.kind === 'open' || op.kind === 'new') {
         const fresh = op.kind === 'new'
         peer.work = undefined
