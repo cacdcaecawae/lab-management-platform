@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import ElementPlus from 'element-plus'
+import { api, ApiError } from '@/api/client'
 import type { AIHealth } from '@/utils/aiStatus'
-import { systemApi, type AIService } from '../api'
+import { systemApi, type AIService, type FirstUseHold } from '../api'
 import SystemAI from './SystemAI.vue'
 
 const model = 'demo/sample'
@@ -31,8 +32,9 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
-async function open(managed = true, status = health()) {
+async function open(managed = true, status = health(), holds: FirstUseHold[] = []) {
   const config = panel(managed)
+  vi.spyOn(systemApi, 'firstUseHolds').mockResolvedValue(holds)
   vi.spyOn(systemApi, 'ai').mockResolvedValue(config)
   const read = vi.spyOn(systemApi, 'health').mockResolvedValue(status)
   const tryModel = vi.spyOn(systemApi, 'probe').mockResolvedValue(health().manual!)
@@ -50,6 +52,7 @@ async function open(managed = true, status = health()) {
 
 it('reads status without inference and flags a mixed hour even after recovery', async () => {
   const { wrapper, read, tryModel, schedule } = await open()
+  expect(wrapper.text()).not.toContain('首次开通待核对')
   expect(read).toHaveBeenCalledTimes(1)
   expect(tryModel).not.toHaveBeenCalled()
   expect(schedule).not.toHaveBeenCalled()
@@ -60,6 +63,92 @@ it('reads status without inference and flags a mixed hour even after recovery', 
   expect(wrapper.get('.timeline .failed').attributes('aria-label')).toContain('检测 2 次，失败 1 次')
   expect(wrapper.get('.health .status-tag').text()).toBe('正常')
   wrapper.unmount()
+})
+
+const holds = [
+  { id: 7, member: '甲', group: '测试组', label: 'Phase-abc', stage: 'create', revision: 'one' },
+  { id: 9, member: '乙', group: '二组', label: 'Phase-def', stage: 'limit', revision: 'two' },
+] satisfies FirstUseHold[]
+
+it('requires a fresh confirmation for the selected first use and sends only its revision once', async () => {
+  const { wrapper, button, tryModel } = await open(true, health(), holds)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ ok: true })
+  vi.mocked(systemApi.firstUseHolds).mockResolvedValue(holds.slice(0, 1))
+  const check = () => document.querySelector<HTMLInputElement>('.el-dialog input[type=checkbox]')!
+  const submit = () => document.querySelector<HTMLButtonElement>('.el-dialog .el-button--primary')!
+  try {
+    expect(wrapper.text()).toContain('首次开通待核对')
+    await button('核对 甲').trigger('click')
+    await flushPromises()
+    check().click()
+    await button('取消').trigger('click')
+    await flushPromises()
+    expect(post).not.toHaveBeenCalled()
+    await button('核对 乙').trigger('click')
+    await flushPromises()
+    const dialog = document.querySelector('.el-dialog')!.textContent!
+    for (const text of ['二组', '乙', 'Phase-def', '设置额度', '旧请求', '重复']) expect(dialog).toContain(text)
+    expect(dialog).not.toContain('Phase-abc')
+    expect(submit().disabled).toBe(true)
+    check().click()
+    await flushPromises()
+    submit().click()
+    submit().click()
+    await flushPromises()
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/system/ai/first-use/9/', { revision: 'two', confirmed: true })
+    expect(systemApi.firstUseHolds).toHaveBeenCalledTimes(2)
+    expect(systemApi.ai).toHaveBeenCalledTimes(1)
+    expect(button('核对 甲')).toBeDefined()
+    expect(button('核对 乙')).toBeUndefined()
+    expect(tryModel).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
+
+it('requires another check after a failure and refreshes on conflict without automatic resubmission', async () => {
+  const { wrapper, button } = await open(true, health(), holds)
+  const post = vi.spyOn(api, 'post')
+    .mockRejectedValueOnce(new ApiError(503, { code: 'unavailable', message: '网关未响应' }))
+    .mockRejectedValueOnce(new ApiError(409, { code: 'conflict', message: '额度已经变化' }))
+  vi.mocked(systemApi.firstUseHolds).mockResolvedValue([])
+  try {
+    await button('核对 甲').trigger('click')
+    await flushPromises()
+    const check = document.querySelector<HTMLInputElement>('.el-dialog input[type=checkbox]')!
+    const submit = document.querySelector<HTMLButtonElement>('.el-dialog .el-button--primary')!
+    for (const error of ['网关未响应', '额度已经变化']) {
+      expect(check.checked).toBe(false)
+      expect(submit.disabled).toBe(true)
+      check.click()
+      await flushPromises()
+      submit.click()
+      await flushPromises()
+      expect(document.body.textContent).toContain(error)
+    }
+    expect(post).toHaveBeenCalledTimes(2)
+    expect(systemApi.firstUseHolds).toHaveBeenCalledTimes(2)
+    expect(systemApi.ai).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('首次开通待核对')
+  } finally { wrapper.unmount() }
+})
+
+it('keeps gateway health independent of a failed review list', async () => {
+  const { wrapper, button, read } = await open(true, health(), holds)
+  vi.spyOn(api, 'post').mockResolvedValue({ ok: true })
+  vi.mocked(systemApi.firstUseHolds).mockRejectedValueOnce(new Error('读取失败')).mockResolvedValue([])
+  try {
+    await button('核对 甲').trigger('click')
+    await flushPromises()
+    document.querySelector<HTMLInputElement>('.el-dialog input[type=checkbox]')!.click()
+    await flushPromises()
+    document.querySelector<HTMLButtonElement>('.el-dialog .el-button--primary')!.click()
+    await flushPromises()
+    expect(wrapper.text()).toContain('开通记录读取失败')
+    expect(wrapper.get('.health .status-tag').text()).toBe('正常')
+    await button('重试').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('开通记录读取失败')
+    expect(read).toHaveBeenCalledTimes(1)
+  } finally { wrapper.unmount() }
 })
 
 it('marks the monitor overdue instead of claiming that an old success is current', async () => {

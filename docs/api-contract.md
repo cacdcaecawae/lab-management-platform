@@ -83,7 +83,7 @@
 
 | 方法 | 相对路径 | 约定 |
 |---|---|---|
-| GET | `overview/` | `{enabled, configured, search, documents, history_days, usage, drafts}`。授权来自共同预算。未发送附件保留 24 小时 |
+| GET | `overview/` | `{enabled, configured, first_use, search, documents, history_days, usage, drafts}`。授权来自共同预算。`first_use` 含义同本地 Codex。未发送附件保留 24 小时 |
 | GET | `usage/?month=YYYY-MM` | 本组管理员或导师按月查看网页请求统计，包括 `month, daily, members`，已转组成员不返回身份 |
 | POST | `catalog/` | 已开通的成员获取本人的实时模型列表 `[{id,name,efforts}]`。网页对话按需启用内部凭证，查询名称时传 `{existing_only:true}` 只使用已有凭证，没有则返回空列表。读取目录不试问 |
 | GET | `/api/codex/dashboard/?period=7d` | 本组管理员或导师。period 可用 today、7d、30d，返回 `{as_of, incomplete, spend, trend, accounts}`。spend 按今日、本月、累计给出调用数和估计费用。网关直接拦截的请求不计入调用。trend 含 labels、按成员统计的 calls、cost、tokens、unpriced、points 和按模型统计的 models。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。incomplete 表示部分成员身份未核实。不可用的数据为 null。无网关地址、调用方或账号标识 |
@@ -621,7 +621,9 @@
 
 本组已开放 AI 且成员在籍、审核通过，无本组授权记录时默认启用每月 10 美元。概览显示 `enabled: true`、`revision: null`，个人用量为零。查询不创建调用方。已存在的授权记录始终优先，停用或恢复待核对时不会重新开通。管理员可在首次使用前提交空版本号调整或停用。首次使用后再修改需带最新版本号。
 
-网页读取对话模型、提问、上传附件或设备首次领取密钥时按需创建同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。额度或凭证写入结果不明时阻止重领，需运维离线核对。
+网页读取对话模型、提问、上传附件或设备首次领取密钥时按需创建同一个网关调用方。设备刷新仅更换随机的 Phase 密钥。网关内部凭证加密保存，管理、领用、统计接口不返回。Phase 不写网关模型名单。
+
+网页概览和本地成员记录的 `first_use` 默认为空字符串。`retry` 允许成员重试开通，先核对原调用方和每月 10 美元上限。`review` 需运维先核对该成员。开通结果未确认时可返回 `first_use_pending` 或 `first_use_review`。其他额度或凭证写入结果不明时仍阻止重领，需运维离线核对。
 
 同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
 
@@ -656,6 +658,8 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 | 方法 | 相对路径 | 行为 |
 |---|---|---|
 | GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, groups, enabled, intervals, documents`。尚未按当前格式保存时 `managed=false`。课题组 id 为字符串 |
+| GET | `ai/first-use/` | 首次开通待核对列表，每项为 `{id, member, group, stage, label, revision}`。阶段为 `create`、`limit` 或 `key`。不请求网关 |
+| POST | `ai/first-use/{id}/` | 运维提交 `{revision, confirmed: true}`，确认旧请求已结束且没有重复记录。仅核对所选授权，成功记录操作并返回 `{ok: true}`，不写网关或签发密钥。已处理返回 404，版本或授权冲突返回 409 |
 | PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或检测密钥变化会清除旧检测记录。更换检测密钥、网关或移除正在检测的模型会取消定时检测 |
 | POST | `ai/check/` | 同一表单，仅用草稿查询目录。返回 `web` 和 `admin`，各含 `status, latency_ms, models, pools`。账号组只含 id 和显示名。3 秒内重复检查返回 429 |
 | GET | `ai/probes/` | 返回 `revision, configured, model, interval, as_of, next_at, late, samples, manual`。configured 表示已配调用凭证及模型，interval 为 0 时未开启。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |

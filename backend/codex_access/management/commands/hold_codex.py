@@ -21,7 +21,7 @@ class Command(BaseCommand):
             grants = grants.filter(pending_amount__isnull=False)
         grants.exclude(sealed_key=None).update(sealed_key="")
         count = grants.filter(quota_amount__gt=0).update(
-            sync_pending=True, pending_amount=None, digest=None, suffix="",
+            sync_pending=True, pending_amount=None, first_use="", digest=None, suffix="",
         )
-        grants.filter(quota_amount=0, pending_amount__isnull=False).update(pending_amount=None, sync_pending=False)
+        grants.filter(quota_amount=0, pending_amount__isnull=False).update(pending_amount=None, sync_pending=False, first_use="")
         self.stdout.write(f"已暂停 {count} 条授权。请核对恢复后的剩余额度并重新保存。")

@@ -31,7 +31,7 @@ ResearchGroup 1─* Consumable ─* StockTxn *─1 User (handler)   StockTxn *�
 |---|---|---|---|
 | `ResearchGroup` 课题组 | accounts | name | name 唯一 |
 | `ModuleSettings` 全站功能 | core | enabled, revision, changed_by, changed_at | 只读写主键 1。缺行或 enabled 为 null 时沿用部署，空数组表示关闭全部业务功能。保存时锁行并校验版本，保留最后修改人和时间 |
-| `CodexGrant` AI 授权 | codex_access | group, member, quota_amount, quota_period, pending_amount, changed_by, changed_at, identity, caller, sealed_key, digest, policy, suffix, issued_at, sync_pending, reset_at | 每人每组一条。按周或月存美分，未设周期的旧数值不作金额使用。额度和待确认额度沿用 monthly_tokens、unconfirmed_tokens 两个物理列。0 或待同步时暂停。网关身份沿用，记录丢失后由管理员或导师确认重建并记录时间。设备密钥只存摘要，另存密钥末四位。sealed_key 为空值时尚未开通或等待确认，空串表示尚未启用网关，非空为绑定身份和网关的密文 |
+| `CodexGrant` AI 授权 | codex_access | group, member, quota_amount, quota_period, pending_amount, first_use, changed_by, changed_at, identity, caller, sealed_key, digest, policy, suffix, issued_at, sync_pending, reset_at | 每人每组一条。按周或月存美分，未设周期的旧数值不作金额使用。额度和待确认额度沿用 monthly_tokens、unconfirmed_tokens 两个物理列。0 或待同步时暂停。first_use 只记录首次自动开通的阶段，开通成功、人工设置和恢复备份时清空。网关身份沿用，记录丢失后由管理员或导师确认重建并记录时间。设备密钥只存摘要，另存密钥末四位。sealed_key 为空值时尚未开通或等待确认，空串表示尚未启用网关，非空为绑定身份和网关的密文 |
 | `Handoff` 本人设备 | codex_access | id, member, group, label, requested_at, challenge, credential, sealed_key, seen_at, online | 申请与设备凭证只存唯一摘要。设备消息密钥按成员、组和设备加密。首次上线才出现在本人列表。无任务正文或操作队列。撤销与恢复备份时删除 |
 | `DeviceTicket` 网页连接票据 | codex_access | device, digest, expires_at | 摘要绑定登录会话，30 秒有效，兑换后删除，设备撤销时级联删除 |
 | `User` 成员 | accounts | username（学号/工号）, name, group, role, phone, research_direction, must_change_password | 继承 `AbstractUser`；`AUTH_USER_MODEL = accounts.User` |

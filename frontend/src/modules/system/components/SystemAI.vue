@@ -7,6 +7,7 @@ import { errorMessage } from '@/utils/errors'
 import { systemApi, type AIService } from '../api'
 import AIGatewayForm from './AIGatewayForm.vue'
 import AIHealth from './AIHealth.vue'
+import FirstUseHolds from './FirstUseHolds.vue'
 
 const panel = ref<AIService>()
 const editing = ref(false)
@@ -48,6 +49,7 @@ function saved(data: AIService) {
             <IconButton label="连接设置" :icon="Setting" @click="editing = true" />
           </template>
         </PageToolbar>
+        <FirstUseHolds v-if="!loading && !failure" :key="'holds-' + panel.revision" />
         <AIHealth v-if="!loading" :key="panel.revision" :panel="panel" @saved="saved" @reload="load" />
       </template>
     </template>

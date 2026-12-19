@@ -417,6 +417,20 @@ it('searches recent conversations and drops the search when the drawer closes', 
   }
 })
 
+it('checks an unfinished first use instead of reusing cached models or asking a supervisor to enable AI', async () => {
+  const { wrapper, catalog } = await setup()
+  try {
+    const pending = { enabled: false, configured: true, first_use: 'retry', drafts: [] }
+    vi.mocked(api.get).mockResolvedValue(pending)
+    catalog.mockRejectedValueOnce(new ApiError(409, { code: 'first_use_pending', message: '稍后刷新' }))
+    expect(await assistant.overview(models)).toMatchObject({ enabled: false, first_use: 'retry', models: [] })
+    expect(await assistant.overview(models)).toMatchObject({ enabled: true, first_use: '', models })
+    vi.mocked(api.get).mockResolvedValue({ ...pending, first_use: 'review' })
+    expect(await assistant.overview(models)).toMatchObject({ enabled: false, models: [] })
+    expect(catalog).toHaveBeenCalledTimes(3)
+  } finally { wrapper.unmount() }
+})
+
 it('can open history through a failed catalog request and recovers the last available effort on retry', async () => {
   const { wrapper, catalog } = await setup(true, [conversation])
   try {

@@ -200,6 +200,7 @@ class Overview(BudgetView):
                 "revision": grant.changed_at.isoformat() if grant and grant.pk else None,
                 "usage": usage, "needs_refresh": issued and grant.policy != magpie.policy(),
                 "sync_pending": bool(grant and grant.sync_pending),
+                "first_use": shared.recovery(grant) if grant and not restored else "",
                 "operator_required": restored or bool(grant and grant.pending_amount == 0),
                 "missing": bool(grant and available and magpie.missing(grant, keys.values())),
                 "reset_at": grant.reset_at if grant else None,
@@ -334,6 +335,7 @@ class SetLimit(BudgetView):
         if "revision" not in request.data or request.data["revision"] != revision:
             raise Conflict("成员授权已变化，请核对最新额度后再保存", code="grant_changed")
         grant.changed_by = request.user
+        grant.first_use = ""
         if grant.sealed_key is None or not amount or request.data.get("recover") is True:
             grant.sealed_key = ""
             grant.digest = grant.issued_at = None
