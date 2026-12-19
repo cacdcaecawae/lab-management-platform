@@ -262,7 +262,7 @@ function suggest(text: string) {
 .compose-tools > .el-button.is-circle { width: 36px; height: 36px; font-size: var(--lab-heading); }
 /* Stop where send was, as a round button with a square (ChatGPT). */
 .stop .square { display: block; width: 12px; height: 12px; border-radius: 2px; background: currentColor; }
-.phone-title { margin: 0; font-size: 17px; font-weight: 600; white-space: nowrap; }
+.phone-title { margin: 0; font-size: var(--lab-heading); font-weight: 600; white-space: nowrap; }
 .recent { margin: 24px 12px 0; contain: inline-size; }
 .recent h3 { font-weight: 500; padding-left: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
 .recent button {
