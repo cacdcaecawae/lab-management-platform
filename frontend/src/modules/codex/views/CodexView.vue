@@ -196,7 +196,7 @@ async function changeKey(action: 'issue' | 'revoke') {
                   <strong>Windows 配置助手</strong>
                   <IconButton label="下载 Windows 配置助手" :icon="Download" :loading="downloading" @click="downloadAssistant" />
                 </div>
-                <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。换密钥时再打开同一个助手。</span>
+                <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。重启 ChatGPT 后新对话默认使用 Phase，之前的对话仍用原来的账号。换密钥时再打开同一个助手。</span>
               </div>
               <el-collapse v-if="own.enabled">
                 <el-collapse-item name="setup">
@@ -229,7 +229,7 @@ async function changeKey(action: 'issue' | 'revoke') {
                         <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
                       </div>
                     </li>
-                    <li>保存后在「模型提供商」里切换到 Phase，新建对话。使用个人订阅时切回 OpenAI，再新建对话。</li>
+                    <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
                   </ol>
                 </el-collapse-item>
               </el-collapse>

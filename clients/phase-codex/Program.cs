@@ -175,8 +175,7 @@ namespace PhaseCodex
                     confirm.Visible = false;
                     cancel.Text = "关闭";
                     title.Text = "请手动重启 ChatGPT";
-                    info.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开。\n\n" +
-                        "在「设置 → 模型提供商」切换到 Phase，然后新建对话。";
+                    info.Text = "配置已保存。请从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
                     return;
                 }
                 var location = site.Text.Trim();
@@ -192,8 +191,8 @@ namespace PhaseCodex
                     title.Text = "Phase 已保存";
                     info.Top = address.Top;
                     info.Height = cancel.Top - info.Top;
-                    info.Text = "打开 ChatGPT，在「设置 → 模型提供商」切换到 Phase，新建对话。使用个人订阅时可随时切回 OpenAI。\n\n" +
-                        "重启后新密钥才会生效。重启可能中断正在运行的任务，请先保存工作。";
+                    info.Text = "重启 ChatGPT 后，新对话默认使用 Phase，之前的对话仍用原来的账号。使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI。\n\n" +
+                        "重启会中断正在运行的任务，请先保存工作。";
                     cancel.Text = "稍后";
                     confirm.Text = "重启 ChatGPT";
                     form.AcceptButton = cancel;

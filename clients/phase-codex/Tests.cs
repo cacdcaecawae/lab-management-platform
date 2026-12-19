@@ -87,6 +87,7 @@ namespace PhaseCodex
                 "[model_providers]\n\"ph\\u0061se\".name = \"existing\"",
                 "model_providers = { other = { name = \"my model\" } }",
                 "[model_providers.unrelated]\nenv_key = 'PHASE_CODEX_KEY'",
+                "\"model_provider\" = \"openai\"",
                 "this is not valid TOML"
             })
             {
@@ -99,7 +100,9 @@ namespace PhaseCodex
             Check(Install.ConfiguredUrl(home) == "", "unconfigured site");
             install();
             var after = File.ReadAllText(config);
-            Check(File.ReadAllBytes(config).Take(original.Length).SequenceEqual(original), "altered original bytes");
+            Check(File.ReadAllBytes(config).Take(3).SequenceEqual(original.Take(3)) &&
+                after.StartsWith(before.Replace("\"personal\"\r\n[", "\"phase\"\r\n[") + "\r\n[model_providers.phase]\r\n"),
+                "altered original settings other than the default provider");
             Check(File.ReadAllBytes(Directory.GetFiles(home, "*.phase.bak").Single()).SequenceEqual(original), "backup");
             Check(after.Contains("[model_providers.phase]") && after.Contains(site) &&
                 after.Contains("env_key = \"PHASE_CODEX_KEY\"") && after.Contains("wire_api = \"responses\"") &&
@@ -136,8 +139,12 @@ namespace PhaseCodex
             Check(File.ReadAllText(newConfig) == "# concurrent edit" && value == key, "overwrote concurrent edit");
             Check(!Directory.GetFiles(root, "*.tmp", SearchOption.AllDirectories).Any(), "staging files leaked");
             Install.Apply(fresh, site, failed, () => value, next => value = next);
+            Check(File.ReadAllText(newConfig).StartsWith("model_provider = \"phase\"\n# concurrent edit\n[model_providers.phase]\n"),
+                "Phase is not the default provider");
             var first = Path.Combine(root, "first");
             Install.Apply(first, site, key, () => value, next => value = next);
+            Check(File.ReadAllText(Path.Combine(first, "config.toml")).StartsWith("model_provider = \"phase\"\n[model_providers.phase]"),
+                "new configuration has no default provider");
             var acl = File.GetAccessControl(Path.Combine(first, "config.toml"));
             var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
             using (var user = WindowsIdentity.GetCurrent())
@@ -234,6 +241,11 @@ namespace PhaseCodex
             }
             var app = Desktop.AppFolder();
             Console.WriteLine(app == null ? "Desktop package not present." : "ChatGPT package found. No restart attempted.");
+            // A windowless stand-in for ChatGPT left in the tray: the restart ends it after asking.
+            Check(Desktop.Stop(new Process[0], 100), "nothing to stop");
+            using (var tray = Process.Start(new ProcessStartInfo("ping.exe", "-n 60 127.0.0.1") {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true }))
+                Check(Desktop.Stop(new[] { tray }, 100) && tray.HasExited, "left a running client");
         }
 
         static void CheckRemote(string root)

@@ -238,7 +238,28 @@ namespace PhaseCodex
                 !Matches(provider, "base_url", url) || !Matches(provider, "wire_api", "responses") ||
                 !Matches(provider, "env_key", KeyName))
                 throw new InvalidDataException("已有同名提供商的设置不同，请核对 .codex/config.toml 中的 Phase。");
-            config.After = Utf8.GetBytes(original);
+            config.After = Utf8.GetBytes(SetDefault(original));
+        }
+
+        // New conversations start on Phase. ChatGPT keeps each existing conversation on the provider it began with.
+        static string SetDefault(string text)
+        {
+            var root = Parse(text);
+            if (Matches(root, "model_provider", "phase")) return text;
+            // Root keys come before the first table header; skip a byte order mark.
+            var tables = Regex.Match(text, @"^[ \t]*\[", RegexOptions.Multiline);
+            var end = tables.Success ? tables.Index : text.Length;
+            var key = new Regex(@"^([ \t]*)model_provider[ \t]*=[^\r\n]*", RegexOptions.Multiline);
+            var lines = key.Matches(text.Substring(0, end));
+            var start = text.Length > 0 && text[0] == '﻿' ? 1 : 0;
+            var line = text.Contains("\r\n") ? "\r\n" : "\n";
+            var result = lines.Count == 1
+                ? key.Replace(text, "$1model_provider = \"phase\"", 1, lines[0].Index)
+                : text.Insert(start, "model_provider = \"phase\"" + line);
+            var after = Parse(result);
+            if (!Matches(after, "model_provider", "phase") || after.Count != root.Count + (lines.Count == 1 ? 0 : 1))
+                throw new InvalidDataException("无法把 Phase 设为默认提供商，请核对 .codex/config.toml 开头的 model_provider。");
+            return result;
         }
 
         public static void Apply(string home, string site, string key, Func<string> read, Action<string> write)

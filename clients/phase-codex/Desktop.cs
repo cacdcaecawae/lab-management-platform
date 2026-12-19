@@ -57,18 +57,36 @@ namespace PhaseCodex
                 using (var self = Process.GetCurrentProcess()) session = self.SessionId;
                 var running = processes.Where(p => p.SessionId == session && !p.HasExited &&
                     String.Equals(p.MainModule.FileName, exe, StringComparison.OrdinalIgnoreCase)).ToArray();
-                if (running.Length != 0)
-                {
-                    var windows = running.Where(p => p.MainWindowHandle != IntPtr.Zero).ToArray();
-                    if (windows.Length != 1 || !windows[0].CloseMainWindow() || !windows[0].WaitForExit(6000))
-                        return false;
-                }
+                if (!Stop(running, 15000)) return false;
             }
             finally { foreach (var process in processes) process.Dispose(); }
             var start = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = app };
             start.EnvironmentVariables[Install.KeyName] = Environment.GetEnvironmentVariable(Install.KeyName,
                 EnvironmentVariableTarget.User);
             using (var client = Process.Start(start)) return client != null;
+        }
+
+        // The user has confirmed the restart. Closing the window may only hide ChatGPT in the tray, and quitting can
+        // take a while, so ask first and then end whatever is still running.
+        internal static bool Stop(Process[] running, int patience)
+        {
+            bool asked = false;
+            foreach (var process in running.Where(p => p.MainWindowHandle != IntPtr.Zero))
+                asked |= process.CloseMainWindow();
+            if (asked && Exited(running, patience)) return true;
+            foreach (var process in running)
+            {
+                try { process.Kill(); }
+                catch (InvalidOperationException) { } // already gone
+                catch (System.ComponentModel.Win32Exception) { } // already exiting
+            }
+            return Exited(running, 10000);
+        }
+
+        static bool Exited(Process[] processes, int milliseconds)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(milliseconds);
+            return processes.All(p => p.WaitForExit(Math.Max(0, (int)(deadline - DateTime.UtcNow).TotalMilliseconds)));
         }
     }
 }
