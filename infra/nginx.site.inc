@@ -9,6 +9,7 @@
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "DENY" always;
     add_header Referrer-Policy "same-origin" always;
+    add_header Content-Security-Policy $phase_csp always;
     include /etc/nginx/lab/codex/*.inc;
 
     # Both peers authenticate in the first frame. Avoid logging private device paths.
