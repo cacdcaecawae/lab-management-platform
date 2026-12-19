@@ -1,13 +1,81 @@
 """The gateway identity behind a member's browser and devices."""
+from django.conf import settings
 from django.db import transaction
 from django.db.models import F
 from rest_framework.exceptions import PermissionDenied
 
+from accounts.models import User
 from core import ai_service, modules
 from core.exceptions import Conflict
 
 from . import magpie
 from .models import CodexGrant
+
+INITIAL_BUDGET = {"quota_period": "month", "quota_amount": 1000, "sealed_key": ""}  # cents
+
+
+def restore_pending():
+    # The host retains the pre-restore database when it has unmatched caller identities.
+    try:
+        (settings.PHASE_CODEX_DIR / "reconcile").stat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def initial(user):
+    # An unsaved grant has no revision, caller or spend. Even a paused grant overrides it.
+    return CodexGrant(group_id=user.group_id, member=user, changed_by=user, **INITIAL_BUDGET)
+
+
+def unassigned(user):
+    return (user.is_active and not user.pending and not user.must_change_password and user.group_id is not None
+            and not CodexGrant.objects.filter(group_id=user.group_id, member=user).exists())
+
+
+def has_default(user):
+    return unassigned(user) and magpie.configured() and not restore_pending()
+
+
+@transaction.atomic
+def sync_limit(grant, event=None):
+    current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
+    if (current.identity != grant.identity or current.pending_amount != grant.quota_amount
+            or current.quota_period != grant.quota_period):
+        raise Conflict("授权已变化，请刷新后核对")
+    if not current.quota_amount:
+        # Paused before the request left Phase.
+        current.pending_amount = None
+    elif magpie.write_limit(current):
+        current.sync_pending = False
+        current.pending_amount = None
+    current.save()
+    synced = current.pending_amount is None and bool(current.quota_amount)
+    if synced and event:
+        event.outcome = "applied"
+        event.save(update_fields=["outcome"])
+    return synced
+
+
+def start_default(user):
+    if not unassigned(user):
+        return
+    # Serialize with the first manual edit and the other channel. Commit the hold before adding a caller.
+    with transaction.atomic(durable=True):
+        member = User.objects.select_for_update().filter(pk=user.pk, group_id=user.group_id).first()
+        if not member or not unassigned(member):
+            return
+        if restore_pending():
+            raise Conflict("恢复后的用量归属待核对，请联系运维后再设置额度。")
+        if not magpie.configured():
+            raise magpie.Unavailable()
+        grant = initial(member)
+        magpie.stage_limit(grant, grant.quota_amount, grant.quota_period)
+        grant.save()
+    if grant.sync_pending and not sync_limit(grant):
+        raise magpie.Unavailable()
 
 
 def active(user):
@@ -52,9 +120,13 @@ def provision(grant, row, accounts):
     return current
 
 
-def for_web(user):
+def for_web(user, *, existing_only=False):
+    if not existing_only:
+        start_default(user)
     with transaction.atomic(durable=True):
         grant = active(user).select_for_update(of=("self",)).first()
+        if existing_only and (not grant or not grant.sealed_key):
+            return None
         if not grant:
             raise PermissionDenied("请先让管理员或导师开通 AI 额度")
         if not grant.sealed_key:

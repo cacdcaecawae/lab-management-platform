@@ -11,7 +11,7 @@ from django.db import connection, connections
 from django.db.migrations.executor import MigrationExecutor
 from django.utils import timezone
 
-from codex_access import magpie
+from codex_access import magpie, shared
 from codex_access.models import CodexGrant
 from core import ai_service
 
@@ -74,7 +74,7 @@ def check(client, key):
     return client.get("/_internal/codex/check/", HTTP_AUTHORIZATION="Bearer " + key).status_code
 
 
-def test_roles_and_opt_in(api, settings, advisor, other_advisor, manager, student_a, ops, gateway):
+def test_default_access_does_not_grant_management(api, settings, advisor, other_advisor, manager, student_a, ops, gateway):
     path = BASE + "overview/"
     assert api(ops).get(path, secure=True).status_code == 403
     assert api(other_advisor).get(path, secure=True).status_code == 404
@@ -83,10 +83,11 @@ def test_roles_and_opt_in(api, settings, advisor, other_advisor, manager, studen
     update_ai(groups=ai_service.current().groups + [str(other_advisor.group_id)])
     assert set_limit(api(other_advisor), student_a, 10).status_code == 404
     assert set_limit(api(student_a), student_a, 10).status_code == 403
-    for user in (manager, student_a):
-        assert issue(api(user)).status_code == 403
     assert set_limit(api(advisor), student_a, -1).status_code == 400
     assert not gateway and not CodexGrant.objects.exists()
+    for user in (manager, student_a):
+        assert issue(api(user)).status_code == 201
+    assert len(gateway) == 2 and all(k["limit"] == {"cost": 10, "period": "month"} for k in gateway)
 
 
 def test_module_pause_checks_existing_keys(api, ops, advisor, student_a, gateway):
@@ -157,9 +158,13 @@ def test_eligibility_checked_on_each_request(api, advisor, student_a, other_grou
     student_a.is_active = True
     student_a.group = other_group
     student_a.save()
+    assert issue(api(student_a)).status_code == 404
     update_ai(groups=ai_service.current().groups + [str(other_group.pk)])
     assert check(api(), key) == 401
-    assert issue(api(student_a)).status_code == 403
+    new = issue(api(student_a)).data["key"]
+    assert check(api(), new) == 204 and check(api(), key) == 401
+    assert len(gateway) == 2 and gateway[1]["limit"]["cost"] == 10
+    assert CodexGrant.objects.get(group=advisor.group).quota_amount == 200
 
 
 def test_pause_survives_gateway_failure(api, advisor, student_a, gateway, monkeypatch):
@@ -631,6 +636,9 @@ def test_unmatched_restore_blocks_even_first_grant(api, advisor, student_a, gate
     marker = tmp_path / "reconcile"
     marker.mkdir()
     assert api(student_a).get(BASE + "overview/", secure=True).data["members"][0]["operator_required"]
+    assert not api(student_a).get("/api/ai/overview/").data["enabled"]
+    assert api(student_a).post("/api/ai/catalog/").status_code == 409
+    assert issue(api(student_a)).status_code == 409
     assert set_limit(teacher, student_a, 100).status_code == 409
     assert not gateway and not CodexGrant.objects.exists()
     call_command("hold_codex", "--confirm")
@@ -681,7 +689,38 @@ def test_uncertain_first_caller_is_never_created_twice(api, advisor, student_a, 
     assert check(api(), issue(api(student_a)).data["key"]) == 204
 
 
-def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, student_a, gateway, monkeypatch):
+@pytest.mark.django_db(transaction=True)
+def test_first_use_respects_pause_and_never_starts_a_second_budget(api, advisor, student_a, gateway, monkeypatch):
+    waiting, resume = Event(), Event()
+    sync = shared.sync_limit
+
+    def slow(grant):
+        waiting.set()
+        assert resume.wait(10)
+        return sync(grant)
+
+    def first():
+        try:
+            return issue(api(student_a)).status_code
+        finally:
+            connections.close_all()
+
+    monkeypatch.setattr(shared, "sync_limit", slow)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        result = pool.submit(first)
+        try:
+            assert waiting.wait(10)
+            assert api(student_a).post("/api/ai/catalog/").status_code == 403
+            assert set_limit(api(advisor), student_a, 0).data["synced"]
+        finally:
+            resume.set()
+        assert result.result(timeout=10) == 503
+    assert not gateway and CodexGrant.objects.get().quota_amount == 0
+    assert issue(api(student_a)).status_code == 403
+
+
+@pytest.mark.parametrize("default", [False, True])
+def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, student_a, gateway, monkeypatch, default):
     teacher, student = api(advisor), api(student_a)
     request = magpie.request
 
@@ -691,7 +730,11 @@ def test_first_quota_write_unconfirmed_requires_reconciliation(api, advisor, stu
         return request(action, **kwargs)
 
     monkeypatch.setattr(magpie, "request", lost)
-    assert not set_limit(teacher, student_a, 700).data["synced"]
+    if default:
+        assert issue(student).status_code == 503
+        assert not student.get("/api/ai/overview/").data["enabled"]
+    else:
+        assert not set_limit(teacher, student_a, 700).data["synced"]
     assert gateway[0]["readOnly"]
     assert issue(student).status_code == 409
     monkeypatch.setattr(magpie, "request", request)

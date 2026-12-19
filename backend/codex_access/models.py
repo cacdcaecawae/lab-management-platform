@@ -21,7 +21,7 @@ class CodexGrant(models.Model):
     reset_at = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     caller = models.CharField(max_length=128, blank=True)
-    # Null until the group explicitly approves a shared budget. A blank grant needs provisioning.
+    # Null keeps legacy grants on hold. A blank grant needs provisioning.
     sealed_key = models.TextField(null=True, editable=False)
     digest = models.CharField(max_length=64, unique=True, null=True, editable=False)
     policy = models.CharField(max_length=64, blank=True, editable=False)

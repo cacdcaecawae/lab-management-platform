@@ -63,6 +63,11 @@ def personal(user, params):
     if not page or (model and not model_id(model)):
         raise ValidationError("请核对页码和模型")
     grant = shared.active(user).first()
+    if not grant and shared.has_default(user):
+        return {
+            "quota": magpie.quota(shared.initial(user), None, None), "models": [], "count": 0, "results": [],
+            "trend": None, "tokens": 0, "cost": 0, "unpriced": 0,
+        }
     if not grant or not grant.caller or not grant.quota_period:
         raise NotFound()
     entry = magpie.confirmed_caller(grant, magpie.request())

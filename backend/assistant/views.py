@@ -51,7 +51,10 @@ class PrivateView(APIView):
 
 class Catalog(PrivateView):
     def post(self, request):
-        grant, key = shared.for_web(request.user)
+        credentials = shared.for_web(request.user, existing_only=request.data == {"existing_only": True})
+        if not credentials:
+            return Response([])
+        grant, key = credentials
         models = magpie.catalog(key)
         if not shared.active(request.user).filter(pk=grant.pk, changed_at=grant.changed_at).exists():
             raise Conflict("授权已变化，请重新加载")
@@ -64,7 +67,8 @@ class Overview(PrivateView):
         totals = ledger.summary(access, ledger.month_start())
         service = ai_service.current()
         return Response({
-            "enabled": shared.active(request.user).exists(), "configured": codex_configured(),
+            "enabled": shared.active(request.user).exists() or shared.has_default(request.user),
+            "configured": codex_configured(),
             "search": service.search,
             "documents": bool(settings.PHASE_AI_PREVIEW_URL), "history_days": settings.PHASE_AI_HISTORY_DAYS,
             "usage": totals.get(request.user.pk), "drafts": FileInfo(
@@ -202,6 +206,7 @@ class Upload(PrivateView):
         super().initial(request, *args, **kwargs)
 
     def post(self, request):
+        shared.start_default(request.user)
         with transaction.atomic():
             grant = ledger.writable(request.user)
         ledger.cleanup(opportunistic=True)
