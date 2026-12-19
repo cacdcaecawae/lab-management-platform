@@ -103,6 +103,10 @@ docker compose -f infra/docker-compose.prod.yml --env-file .env up -d --no-build
 docker compose -f infra/docker-compose.prod.yml --env-file .env exec backend python manage.py createsuperuser
 ```
 
+启动后，在安装目录运行 `docker compose -f infra/docker-compose.prod.yml --env-file .env ps backend`，**等后端状态变为 `healthy`**。请沿用启动时的项目名和全部 `-f` 参数，包括启用的 HTTPS 或 NAS 配置。首次从旧版升级仍由旧脚本验收，请在升级后核对一次。
+
+后端会单独重启退出的 AI 检测和设备中继进程。容器每 20 秒检查网站响应、设备中继和 AI 检测循环，不会额外调用模型。持续显示 `unhealthy` 时，用同一条命令把 `ps backend` 换成 `logs --tail 100 backend` 查日志，或换成 `exec -T backend python -m config.production --check` 立即检查。进程仍在但没有响应时，Docker 只标记异常，不会自动重启整站。
+
 **首次升级到自带预览的版本前**，请确认目标版本已在 GitHub Releases 发布。旧更新脚本只会预拉取前端和后端，请在停站前进入安装目录，先下载同版本的预览镜像。若拉取失败，先检查仓库和磁盘，保持原站运行。
 
 ```bash

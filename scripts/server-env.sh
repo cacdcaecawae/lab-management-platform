@@ -223,6 +223,7 @@ tls_mode() {
 
 healthy() {
   local host status tls=false http_host_pattern='^([A-Za-z0-9._:-]+|\[[0-9a-fA-F:.]+\])$'
+  local backend deadline=$((SECONDS + 180))
   # The documented Compose overlay sets Django's allowed host to HTTPS_DOMAIN.
   if tls_mode; then
     tls=true
@@ -235,18 +236,22 @@ healthy() {
     [[ "$host" =~ $http_host_pattern ]] || return 1
   fi
   for _ in $(seq 60); do
+    (( SECONDS < deadline )) || break
     if [ "$tls" = true ]; then
       status=$(tls_health_status "$host") || status=''
-      [ "$status" != 204 ] || return 0
     else
       status=$(http_health_status "$host" /healthz) || status=''
-      [ "$status" != 204 ] || return 0
       # Older plain-HTTP images return 200 (Vue history fallback) or 404 for /healthz.
       # Only fall back for those codes, and still require 204 from the actual backend.
       case "$status" in
         200|404)
-          [ "$(http_health_status "$host" /api/auth/csrf/)" != 204 ] || return 0 ;;
+          status=$(http_health_status "$host" /api/auth/csrf/) || status='' ;;
       esac
+    fi
+    if [ "$status" = 204 ]; then
+      # Plain ps excludes one-off management commands. Older stacks have no healthcheck on backend.
+      backend=$(dc ps --format '{{.State}}|{{.Health}}' backend) || backend=''
+      [[ $backend == 'running|healthy' || $backend == 'running|' ]] && return 0
     fi
     sleep 3
   done

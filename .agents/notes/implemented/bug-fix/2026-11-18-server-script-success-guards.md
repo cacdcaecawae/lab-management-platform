@@ -23,6 +23,8 @@ Status: implemented
 
 新增 7 个 unittest 回归，由 backend/tests/test_server_scripts.py 纳入现有 pytest/CI。真实 shell 脚本在隔离临时目录配合命令替身运行，7 项全部通过：启动失败旧健康仍通过也必须回退；正常更新和健康失败回退不变；latest 中途变化仍对数据库和文件使用同一 ID；无快照/查询失败不得停止网站；显式 ID 和 db-only 保持兼容。
 
+安装、更新和恢复还核对[常驻后端健康状态](2026-12-19-backend-supervision.md)，避免仅凭网页正常就接受后台异常的部署。
+
 ### 验证边界
 
 两个核心回归在原 PR 基线失败，修复后通过。另用官方 restic 0.19.1 和隔离临时仓库验证 JSON 选择及编号提取：A 快照固定后新增 B，固定编号 dump 返回 A，latest dump 返回 B。bash -n 和 git diff --check 通过。命令替身不是 Docker/PostgreSQL 集成。本机无 Docker；完整 scripts/check.sh 在三项笔记校验通过后因缺少 Django 停止，迁移、全量后端、前端未运行。快照被删除仍会失败，固定 ID 不是备份锁；现有数据库迁移行数判断和文件恢复失败恢复策略不在本次范围。

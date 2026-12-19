@@ -107,6 +107,18 @@ elif 'pg_restore' in command:
     if mode == 'pg-restore-fails':
         sys.exit(1)
 elif 'ps' in args and '--format' in args:
+    if args[-2:] == ['{{.State}}|{{.Health}}', 'backend']:
+        assert '-a' not in args and '--all' not in args
+        if (root / 'backend').read_text() == 'v0.1.0':
+            print('running|')  # rolling back to a release without a healthcheck
+        elif mode == 'background-fails':
+            print('running|unhealthy')
+        elif mode == 'background-starting' and not (root / 'starting').exists():
+            (root / 'starting').touch()
+            print('running|starting')
+        else:
+            print('running|healthy')
+        sys.exit(0)
     for service in args[args.index('--format') + 2:]:
         image = 'backend:preview-' if service == 'ai-preview' else service + ':'
         print(f"ghcr.io/x/{image}{(root / service).read_text()}")
@@ -475,6 +487,18 @@ class ServerScripts(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('已退回 v0.1.0', r.stderr)
         self.assertIn('APP_VERSION=v0.1.0', (self.root / '.env').read_text())
+
+    def test_web_ready_before_background_workers(self):
+        r = self.run_script('update.sh', 'v0.2.0', mode='background-starting')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.health_requests()), 2)
+
+    def test_unhealthy_background_workers_roll_back_to_legacy_backend(self):
+        self.enable_tls()
+        r = self.run_script('update.sh', 'v0.2.0', mode='background-fails')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('已退回 v0.1.0', r.stderr)
+        self.assertEqual((self.root / 'backend').read_text(), 'v0.1.0')
 
     def test_unknown_migration_state_stops_rollback(self):
         r = self.run_script('update.sh', 'v0.2.0', mode='unknown-migrations')
