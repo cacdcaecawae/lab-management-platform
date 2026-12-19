@@ -254,7 +254,7 @@ namespace PhaseCodex
                             Click(save);
                             await WaitFor(() => save.IsEnabled);
                             Check(saved == 1 && restarted == 0 && masked.Password == "" && save.IsDefault &&
-                                (string)save.Content == "下一步" && (string)cancel.Content == "跳过", "remote is the next step");
+                                (string)save.Content == "设置远程连接" && (string)cancel.Content == "完成", "remote is the next step");
                             if (accept)
                             {
                                 Click(save);
@@ -262,7 +262,7 @@ namespace PhaseCodex
                                 Click((Button)dialog.FindName("Done"));
                             }
                             else Click(cancel);
-                            // Leaving the second step, or skipping it, offers the restart instead of closing.
+                            // Leaving the second step, or finishing without it, offers the restart instead of closing.
                             Check(dialog.IsVisible && local.IsChecked == true && restarted == 0 && cancel.IsDefault &&
                                 (string)save.Content == "重启 ChatGPT" && !save.IsDefault, "restart must be explicit and last");
                             if (accept)

@@ -154,7 +154,7 @@ namespace PhaseCodex
                 if (args.Key == Key.Escape && form.IsEnabled) form.Close();
             };
             // Two steps: the local provider, then the optional remote connection. The restart is offered once the
-            // member leaves the second step (Done, the tray button, closing the window) or skips it.
+            // member leaves the second step (Done, the tray button, closing the window) or finishes without it.
             bool pending = false;
             Action offerRestart = () => {
                 pending = false;
@@ -249,9 +249,9 @@ namespace PhaseCodex
                     fields.Visibility = Visibility.Collapsed;
                     saved.Visibility = Visibility.Visible;
                     ((TextBlock)form.FindName("Result")).Text = "配置已保存";
-                    hint.Text = "下一步设置远程连接，只在本机使用可以跳过。";
-                    cancel.Content = "跳过";
-                    confirm.Content = "下一步";
+                    hint.Text = "远程连接用于在手机或网页上接续本机的 Codex 任务，不需要可以直接完成。";
+                    cancel.Content = "完成";
+                    confirm.Content = "设置远程连接";
                     pending = true;
                 }
                 catch (Exception ex)
