@@ -124,6 +124,12 @@
 
 报销说明、采购用途、项目最新进展等按手机卡片的可用宽度换行。电脑上仍可悬停查看全文。验证尺寸和示例见[决策笔记](../.agents/notes/implemented/bug-fix/2026-12-14-mobile-card-text.md)。
 
+## Windows 配置助手界面（2026-12-19）
+
+新版助手使用 Windows 自带的 WPF，配置、换钥、重启确认和托盘连接仍在一个可执行文件内。可执行文件、标题栏与托盘共用多尺寸图标。见[界面决策](../.agents/notes/implemented/feature/2026-12-19-windows-assistant-layout.md)。
+
+在 Windows PowerShell 构建并运行独立测试。用模拟回调验证首次配置、更新密钥、切页隐藏和保存后重启选择，检查 96 至 192 DPI 的控件渲染。未重启日常客户端，未修改真实开机启动项。
+
 ## Windows 上配置本地 Codex（2026-12-16）
 
 - [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。当前助手直接使用本人领取的密钥，可重复打开，并可选[远程连接](codex-handoff.md)。见[决策记录](../.agents/notes/implemented/feature/2026-12-18-codex-windows-provider.md)。
