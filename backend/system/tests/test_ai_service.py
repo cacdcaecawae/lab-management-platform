@@ -361,22 +361,25 @@ def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, stud
     assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404
 
 
-def test_monitor_loop_survives_an_unexpected_error(monkeypatch, capsys):
+def test_monitor_heartbeat_only_after_successful_round(monkeypatch, capsys, tmp_path):
     from system.management.commands import monitor_ai
 
     rounds = []
+    heartbeat = tmp_path / "heartbeat"
 
-    def fail():
+    def fail_once():
         rounds.append(1)
-        raise KeyError("url")
+        if len(rounds) == 1:
+            raise KeyError("url")
 
     def stop_after_two(seconds):
+        assert heartbeat.exists() == (len(rounds) == 2)
         if len(rounds) == 2:
             raise SystemExit
-    monkeypatch.setattr(monitor_ai, "run_due", fail)
+    monkeypatch.setattr(monitor_ai, "run_due", fail_once)
     monkeypatch.setattr(monitor_ai.time, "sleep", stop_after_two)
     with pytest.raises(SystemExit):
-        call_command("monitor_ai")
+        call_command("monitor_ai", "--heartbeat", str(heartbeat))
     assert len(rounds) == 2
     assert "AI 服务检测出错：KeyError" in capsys.readouterr().err
 

@@ -93,6 +93,9 @@ if 'up' in args:
             'POSTGRES_USER', 'POSTGRES_DB', 'MAX_UPLOAD_SIZE')
     (root / 'up_env').write_text(json.dumps({k: os.environ.get(k) for k in keys}))
 if 'ps' in args and '--format' in args:
+    if args[-2:] == ['{{.State}}|{{.Health}}', 'backend']:
+        print('running|starting' if mode == 'background-starting' else 'running|healthy')
+        sys.exit(0)
     service = args[-1]
     version = 'v0.0.1' if mode == 'old-image' and service == 'web' else env_file('APP_VERSION')
     if service == 'ai-preview':
@@ -394,6 +397,11 @@ class Install(unittest.TestCase):
         self.assertFalse((self.root / 'volumes').exists())  # no data volume left to block the retry
         r = self.install(mode='init-fails-once')  # the cause is fixed: the second init succeeds
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_only_create_ops_after_backend_is_ready(self):
+        r = self.install(mode='background-starting')
+        self.assertNotEqual(r.returncode, 0)
+        self.assertFalse((self.root / 'shell_input').exists())
 
     def test_failed_start_keeps_settings_and_says_how_to_retry(self):
         r = self.install(mode='unhealthy')
