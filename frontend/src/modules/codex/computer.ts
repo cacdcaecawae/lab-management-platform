@@ -10,6 +10,8 @@ export type Computer = ReturnType<typeof connectComputer>
 export function connectComputer(id: string, receive: (packet: Packet) => void, disconnect: (reason: string) => void) {
   let stopped = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
+  let localFailures = 0
+  const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
   const managing = new Set<string>()
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
@@ -56,7 +58,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
     if (!state.ready) return
     clearTimeout(listTimer)
     state.loading = true
-    state.problem = ''
+    state.problem = guidance()
     const key = request = crypto.randomUUID()
     listTimer = window.setTimeout(() => lost(), 18000)
     void send({ id: key, kind: more ? 'more' : 'list', text: query }).catch(() => {
@@ -78,6 +80,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
 
   function incoming(packet: Packet) {
     if (packet.kind === 'catalog') {
+      // The site handshake can succeed while the local Codex is still unreachable.
+      localFailures = 0
       state.manage = packet.manage === true
       if (!packet.query && packet.mode === 'replace') state.recent = packet.rows
       if (packet.query !== state.query) return
@@ -104,7 +108,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
   async function connect() {
     close()
     if (stopped) return
-    state.problem = ''
+    state.problem = guidance()
     state.loading = true
     const current = req = new AbortController()
     timer = window.setTimeout(() => lost(), 15000)
@@ -140,7 +144,11 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
           const packet = await decode(data.snapshot)
           if (!packet || current.signal.aborted) return
           if (packet.kind === 'reconnect') {
-            if (packet.retry) return lost(false, '正在重新连接电脑上的 Codex…')
+            if (packet.retry) {
+              localFailures++
+              return lost(false, guidance() || '正在重新连接电脑上的 Codex…')
+            }
+            localFailures = 0
             disconnect('')
             return connect()
           }

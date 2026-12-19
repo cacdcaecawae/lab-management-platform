@@ -409,6 +409,34 @@ it('backs off on local Codex errors without dropping the online computer or repl
   expect((await peer.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
 })
 
+it('suggests checking the PC after three local failures and keeps retrying until the list is readable', async () => {
+  await visit()
+  await byIcon('打开实验室的 Codex 对话').trigger('click')
+  await flushPromises()
+  const hint = '请在电脑上打开 ChatGPT'
+  vi.useFakeTimers()
+  try {
+    for (let i = 0; i < 4; i++) {
+      const peer = Peer.all[i]!
+      await peer.ready()
+      await peer.publish({ kind: 'reconnect', retry: true })
+      await vi.waitFor(() => expect(peer.readyState).toBe(3))
+      expect(page.get('.issue').text()).toContain(i < 2 ? '正在重新连接' : hint)
+      expect(page.text()).not.toContain('电脑已离线')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(Peer.all).toHaveLength(i + 2)
+    }
+    const recovered = Peer.all[4]!
+    await recovered.ready()
+    expect(page.text()).toContain(hint)
+    await recovered.list()
+    await vi.waitFor(() => expect(page.text()).toContain('first-t1'))
+    expect(page.text()).not.toContain(hint)
+    await recovered.publish({ kind: 'reconnect', retry: true })
+    await vi.waitFor(() => expect(page.get('.issue').text()).toContain('正在重新连接'))
+  } finally { vi.useRealTimers() }
+})
+
 it('keeps a new draft across a location change and a thread that failed on its first turn', async () => {
   await visit()
   const peer = await select()
