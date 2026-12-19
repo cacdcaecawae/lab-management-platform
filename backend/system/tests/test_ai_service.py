@@ -60,7 +60,7 @@ def gateway(monkeypatch, directory):
     calls = []
 
     @contextmanager
-    def fake(url, data, content_type, key, managed, seconds=None):
+    def fake(url, data, content_type, key, managed, seconds=None, session=None):
         assert managed
         body = data.read() if hasattr(data, "read") else data
         calls.append((url, key, json.loads(body) if body else None))

@@ -12,7 +12,7 @@ import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { formatTime, formatUSD } from '@/utils/format'
-import { modelLabel as label, modelNames } from '@/modules/assistant/api'
+import { effortNames, modelLabel as label, modelNames } from '@/modules/assistant/api'
 import { codex, type MyUsage } from '../api'
 
 const auth = useAuthStore()
@@ -114,13 +114,15 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
         <el-empty v-if="!data.results.length" :description="model ? '没有符合条件的使用记录' : '暂无使用记录'" />
         <div v-else :key="refresh + '/' + period + '/' + page + '/' + model" ref="entries" class="entries">
           <div class="head" aria-hidden="true">
-            <span>时间</span><span>模型</span><span>首响</span><span>总耗时</span><span>输入</span>
+            <span>时间</span><span>来源</span><span>模型</span><span>思考深度</span><span>首响</span><span>总耗时</span><span>输入</span>
             <span>输出</span><span>缓存读</span><span>缓存写</span><span>估算费用</span>
           </div>
           <details v-for="(row, i) in data.results" :key="i">
             <summary>
               <span class="time"><small>时间</small>{{ dayjs(row.time).format('MM/DD HH:mm:ss') }}</span>
+              <span class="source"><small>来源</small>{{ row.web ? '网页' : '本地' }}</span>
               <b class="model" :title="row.model"><span v-if="!row.ok" class="failed">失败 </span>{{ modelLabel(row.model) }}</b>
+              <span class="effort"><small>思考深度</small>{{ row.effort ? effortNames[row.effort] ?? row.effort : '—' }}</span>
               <span class="first"><small>首响</small>{{ duration(row.first) }}</span>
               <span class="duration"><small>总耗时</small>{{ duration(row.duration) }}</span>
               <span class="input"><small>输入</small>{{ local(row.input) }}</span>
@@ -161,13 +163,14 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 .trend { margin: 0 0 16px; }
 .entries { container-type: inline-size; scroll-margin: 12px; }
 .head, summary {
-  display: grid; grid-template-columns: 1.5fr 1.7fr repeat(2, 1fr) repeat(2, .85fr) repeat(2, 1fr) 1.25fr 16px;
+  /* px, not em: the header's smaller text must not shift the columns */
+  display: grid; grid-template-columns: 120px 40px minmax(110px, 1fr) minmax(88px, .7fr) repeat(6, minmax(72px, .8fr)) minmax(100px, 1fr) 16px;
   gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;
 }
 .head { background: var(--lab-bg); border-radius: var(--lab-radius); }
 .head, .time, small { color: var(--lab-text-2); font-size: var(--lab-caption); }
-.head span:nth-child(-n+2), .time, .model { text-align: left; }
-summary { list-style: none; cursor: pointer; min-height: 48px; }
+.head span:nth-child(-n+4), .time, .source, .model, .effort { text-align: left; }
+summary { list-style: none; cursor: pointer; min-height: 48px; box-sizing: border-box; }
 summary::-webkit-details-marker { display: none; }
 summary small { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 details + details { border-top: 1px solid var(--lab-border); }
@@ -184,8 +187,14 @@ details[open] .el-icon { transform: rotate(90deg); }
   .cost { grid-area: 1 / 3 / 2 / 5; text-align: right; }
   .el-icon { grid-area: 1 / 5; }
   .time { grid-area: 2 / 1 / 3 / 3; }
-  .duration { grid-area: 2 / 4 / 3 / 6; }
-  .write { grid-area: 3 / 4 / 4 / 6; }
+  .source { grid-area: 2 / 3; }
+  .effort { grid-area: 2 / 4 / 3 / 6; }
+  .first { grid-area: 3 / 1; }
+  .duration { grid-area: 3 / 2; }
+  .input { grid-area: 3 / 3; }
+  .output { grid-area: 3 / 4 / 4 / 6; }
+  .read { grid-area: 4 / 1; }
+  .write { grid-area: 4 / 2; }
   .extra { grid-template-columns: repeat(2, minmax(0,1fr)); padding-inline: 0; }
 }
 @media (max-width: 768px) {

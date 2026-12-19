@@ -2,12 +2,11 @@
 import { computed, ref, watch } from 'vue'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
-import type { GatewayModel } from './api'
+import { effortNames as names, type GatewayModel } from './api'
 
 const props = defineProps<{ models: GatewayModel[]; model: string; disabled: boolean }>()
 const effort = defineModel<string>('effort', { required: true })
 const emit = defineEmits<{ select: [id: string]; reload: [] }>()
-const names: Record<string, string> = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' }
 const current = computed(() => props.models.find(item => item.id === props.model))
 const levels = computed(() => current.value?.efforts ?? [])
 const index = computed(() => levels.value.indexOf(effort.value))

@@ -33,6 +33,7 @@ export type MyUsage = {
     time: string; model: string; ok: boolean
     first: number | null; text: number | null; duration: number
     input: number; output: number; cache_read: number | null; cache_write: number | null; cost: number | null
+    effort: string | null; web: boolean
   }[]
 }
 const base = '/api/codex/'
