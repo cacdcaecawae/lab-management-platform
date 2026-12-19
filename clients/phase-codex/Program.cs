@@ -1,8 +1,13 @@
 using System;
-using System.Drawing;
+using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Markup;
+using System.Windows.Threading;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -15,8 +20,7 @@ namespace PhaseCodex
         {
             bool automatic = args.Length == 1 && args[0] == "--remote";
             if (!automatic && args.Length != 0) return 1;
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            System.Windows.Forms.Application.EnableVisualStyles();
             try
             {
                 bool first;
@@ -34,7 +38,7 @@ namespace PhaseCodex
             {
                 MessageBox.Show(error is InvalidDataException ? error.Message :
                     "请检查 Windows 账户权限和 .codex/config.toml。", "Phase · Codex",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBoxButton.OK, MessageBoxImage.Information);
                 return 1;
             }
         }
@@ -50,7 +54,8 @@ namespace PhaseCodex
             // A broken local provider must not prevent a device from being disconnected.
             try { if (native) url = Install.ConfiguredUrl(home); }
             catch (Exception) { }
-            using (var dialog = Dialog(url, (site, key) => {
+            var app = new Application();
+            var dialog = Dialog(url, (site, key) => {
                 if (!native)
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。请按网页说明在该目录手动配置。");
                 var system = Path.Combine(Environment.GetFolderPath(
@@ -60,22 +65,25 @@ namespace PhaseCodex
                 Install.Apply(home, site, key,
                     () => Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User),
                     value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User));
-            }, Desktop.Restart))
+            }, Desktop.Restart);
             using (var remote = new RemoteTab(dialog, store, url))
-            using (var wake = new Timer { Interval = 500 })
             {
+                var wake = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
                 wake.Tick += (sender, args) => { if (signal.WaitOne(0)) remote.Show(true); };
                 wake.Start();
                 if (automatic)
                 {
                     dialog.Opacity = 0;
-                    dialog.Shown += async (sender, args) => {
+                    dialog.Loaded += async (sender, args) => {
+                        if (!automatic) return;
+                        automatic = false;
                         dialog.Hide();
                         dialog.Opacity = 1;
                         await remote.Connect(true);
                     };
                 }
-                Application.Run(dialog);
+                app.Run(dialog);
+                wake.Stop();
             }
         }
 
@@ -85,127 +93,155 @@ namespace PhaseCodex
                 String.Equals(other.Replace('/', '\\').TrimEnd('\\'), home, StringComparison.OrdinalIgnoreCase);
         }
 
-        internal static Form Dialog(string url, Action<string, string> apply, Func<bool> restart)
+        internal static void OpenSite(Window dialog, string site, bool history = false)
         {
-            var blue = Color.FromArgb(0, 102, 204);
-            var form = new Form {
-                Text = "Phase · Codex", StartPosition = FormStartPosition.CenterScreen,
-                Font = new Font("Microsoft YaHei UI", 10), ForeColor = Color.FromArgb(29, 29, 31), BackColor = Color.White,
-                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                ClientSize = new Size(516, 386), AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi
+            try
+            {
+                string url = Install.Origin(site) + (history ? "/codex#history" : "/codex");
+                using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
+            }
+            catch (InvalidDataException)
+            {
+                MessageBox.Show(dialog, "请先从 Phase 的「本地 Codex」粘贴完整的 HTTPS 接口地址。", "Phase");
+            }
+            catch (Exception) { MessageBox.Show(dialog, "未能打开浏览器，请从网站进入「本地 Codex」。", "Phase"); }
+        }
+
+        internal static Window Dialog(string url, Action<string, string> apply, Func<bool> restart)
+        {
+            Window form;
+            using (var input = typeof(Program).Assembly.GetManifestResourceStream("Assistant.xaml"))
+                form = (Window)XamlReader.Load(input);
+            form.MaxHeight = SystemParameters.WorkArea.Height;
+            var local = (RadioButton)form.FindName("Local");
+            var site = (TextBox)form.FindName("Site");
+            var key = (PasswordBox)form.FindName("Key");
+            var plain = (TextBox)form.FindName("Plain");
+            var reveal = (Button)form.FindName("Reveal");
+            var error = (TextBlock)form.FindName("Error");
+            var confirm = (Button)form.FindName("Save");
+            var cancel = (Button)form.FindName("Cancel");
+            var fields = (FrameworkElement)form.FindName("Fields");
+            var saved = (FrameworkElement)form.FindName("Saved");
+            var hint = (TextBlock)form.FindName("RestartHint");
+            var getKey = (Button)form.FindName("GetKey");
+            var pasteSite = (Button)form.FindName("PasteSite");
+
+            Action<bool> show = visible => {
+                plain.Text = visible ? key.Password : "";
+                plain.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+                key.Visibility = visible ? Visibility.Hidden : Visibility.Visible;
+                reveal.Content = visible ? "\uED1A" : "\uE7B3";
+                reveal.ToolTip = visible ? "隐藏密钥" : "显示密钥";
+                AutomationProperties.SetName(reveal, (string)reveal.ToolTip);
             };
-            var title = new Label {
-                Text = url == "" ? "添加 Phase 提供商" : "更新 Phase 密钥",
-                Left = 28, Top = 22, Width = 452, Height = 38,
-                Font = new Font(form.Font.FontFamily, 16, FontStyle.Bold)
+            key.PasswordChanged += (sender, args) => {
+                show(false);
+                bool empty;
+                using (var password = key.SecurePassword) empty = password.Length == 0;
+                reveal.Visibility = empty ? Visibility.Collapsed : Visibility.Visible;
+                ((TextBlock)form.FindName("KeyHint")).Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
+                error.Visibility = Visibility.Collapsed;
             };
-            var address = new Label { Text = "接口地址", Left = 28, Top = 74, Width = 92, Height = 28 };
-            var site = new TextBox {
-                Name = "site", Text = url, ReadOnly = url != "", Left = 126, Top = 71, Width = 350,
-                AccessibleName = address.Text, TabStop = url == ""
+            site.TextChanged += (sender, args) => {
+                ((TextBlock)form.FindName("SiteHint")).Visibility = site.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+                error.Visibility = Visibility.Collapsed;
             };
-            var keyLabel = new Label { Text = "个人密钥", Left = 28, Top = 121, Width = 92, Height = 28 };
-            var key = new TextBox {
-                Left = 126, Top = 118, Width = 350, UseSystemPasswordChar = true, AccessibleName = keyLabel.Text
+            reveal.Click += (sender, args) => show(plain.Visibility != Visibility.Visible);
+            form.Deactivated += (sender, args) => show(false);
+            form.StateChanged += (sender, args) => show(false);
+            form.PreviewKeyDown += (sender, args) => {
+                if (args.Key == Key.Escape && form.IsEnabled) form.Close();
             };
-            var info = new Label {
-                Left = 28, Width = 452, Top = 174, Height = 100,
-                Text = "从 Phase 的「本地 Codex」复制" + (url == "" ? "接口地址和" : "新的") + "个人密钥。\n\n" +
-                    "密钥存入当前 Windows 用户的环境变量，登录此账号的程序可以读取。"
+            form.Closing += (sender, args) => { if (!form.IsEnabled) args.Cancel = true; };
+
+            pasteSite.Click += (sender, args) => { site.Focus(); site.SelectAll(); site.Paste(); };
+            ((Button)form.FindName("PasteKey")).Click += (sender, args) => {
+                show(false);
+                key.Focus();
+                key.SelectAll();
+                key.Paste();
             };
-            var cancel = new Button {
-                Text = "取消", Left = 218, Top = 284, Width = 98, Height = 40,
-                FlatStyle = FlatStyle.Flat, DialogResult = DialogResult.Cancel
-            };
-            cancel.FlatAppearance.BorderSize = 0;
-            var confirm = new Button {
-                Text = "保存", Left = 322, Top = 284, Width = 154, Height = 40,
-                BackColor = blue, ForeColor = Color.White, FlatStyle = FlatStyle.Flat
-            };
-            confirm.FlatAppearance.BorderSize = 0;
-            var license = new LinkLabel {
-                Text = "开源许可", Left = 28, Top = 293, AutoSize = true, LinkColor = blue
-            };
-            license.LinkClicked += (sender, args) => {
+            getKey.Click += (sender, args) => OpenSite(form, site.Text);
+            ((Button)form.FindName("About")).Click += (sender, args) => {
                 using (var reader = new StreamReader(typeof(Program).Assembly.GetManifestResourceStream("Tomlyn.License")))
-                    MessageBox.Show(form, reader.ReadToEnd(), "Tomlyn · BSD-2-Clause");
+                    MessageBox.Show(form, reader.ReadToEnd(), "Phase 配置助手 · Tomlyn 开源许可");
             };
-            var pages = new TabControl { Name = "pages", Dock = DockStyle.Fill };
-            var local = new TabPage("本地 Codex") { BackColor = Color.White };
-            local.Controls.AddRange(new Control[] { title, address, site, keyLabel, key, info, license, cancel, confirm });
-            pages.TabPages.Add(local);
-            form.Controls.Add(pages);
-            form.ActiveControl = url == "" ? site : key;
             cancel.Click += (sender, args) => form.Close();
-            form.CancelButton = cancel;
-            form.AcceptButton = confirm;
-            bool saved = false;
-            pages.SelectedIndexChanged += (sender, args) => {
-                form.AcceptButton = pages.SelectedTab == local ? (saved ? cancel : confirm) : null;
-                form.CancelButton = pages.SelectedTab == local ? cancel : null;
+
+            Action edit = () => {
+                saved.Visibility = Visibility.Collapsed;
+                fields.Visibility = confirm.Visibility = Visibility.Visible;
+                confirm.IsDefault = true;
+                cancel.IsDefault = false;
+                cancel.Content = "取消";
+                error.Visibility = Visibility.Collapsed;
+                if (site.Text == "") return;
+                site.IsReadOnly = true;
+                site.IsUndoEnabled = false;
+                ((Border)form.FindName("SiteField")).Background = (System.Windows.Media.Brush)form.Resources["Soft"];
+                pasteSite.Visibility = Visibility.Collapsed;
+                ((TextBlock)form.FindName("SiteLocked")).Visibility = Visibility.Visible;
+                ((TextBlock)form.FindName("TitleText")).Text = "更新密钥";
+                ((TextBlock)form.FindName("GetKeyLabel")).Text = "管理个人密钥";
+                ((TextBlock)form.FindName("KeyLabel")).Text = "新个人密钥";
+                ((TextBlock)form.FindName("KeyHint")).Text = "粘贴新的个人密钥";
+                confirm.Content = "更新密钥";
             };
-            var initialInfo = info.Bounds;
-            form.VisibleChanged += (sender, args) => {
-                if (form.Visible) return;
+            site.Text = url;
+            edit();
+            form.Loaded += (sender, args) => { if (site.IsReadOnly) key.Focus(); else site.Focus(); };
+            form.IsVisibleChanged += (sender, args) => {
+                if (form.IsVisible) return;
                 key.Clear();
-                if (!saved) return;
-                saved = false;
-                title.Text = "更新 Phase 密钥";
-                foreach (var control in new Control[] { address, site, keyLabel, key, confirm })
-                    control.Visible = control.Enabled = true;
-                site.ReadOnly = true;
-                cancel.Text = "取消";
-                confirm.Text = "保存";
-                info.Bounds = initialInfo;
-                info.Text = "从 Phase 的「本地 Codex」复制新的个人密钥。";
-                if (pages.SelectedTab == local) form.AcceptButton = confirm;
+                if (saved.Visibility == Visibility.Visible) edit();
             };
-            form.FormClosing += (sender, args) => args.Cancel = !cancel.Enabled;
+            local.Unchecked += (sender, args) => show(false);
             confirm.Click += async (sender, args) => {
-                if (saved)
+                show(false);
+                form.IsEnabled = false;
+                if (saved.Visibility == Visibility.Visible)
                 {
-                    pages.Enabled = confirm.Enabled = cancel.Enabled = false;
-                    confirm.Text = "正在重启…";
+                    confirm.Content = "正在重启…";
                     bool opened;
                     try { opened = await Task.Run(restart); }
                     catch { opened = false; }
-                    pages.Enabled = cancel.Enabled = true;
+                    form.IsEnabled = true;
                     if (opened) { form.Close(); return; }
-                    form.ActiveControl = cancel;
-                    confirm.Visible = false;
-                    cancel.Text = "关闭";
-                    title.Text = "请手动重启 ChatGPT";
-                    info.Text = "配置已保存。请从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
+                    cancel.Focus();
+                    confirm.Visibility = Visibility.Collapsed;
+                    cancel.Content = "关闭";
+                    hint.Text = "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
+                    ((TextBlock)form.FindName("Result")).Text = "请手动重启 ChatGPT";
                     return;
                 }
                 var location = site.Text.Trim();
-                var value = key.Text.Trim();
-                pages.Enabled = confirm.Enabled = cancel.Enabled = site.Enabled = key.Enabled = false;
-                confirm.Text = "正在保存…";
+                var value = key.Password.Trim();
+                confirm.Content = "正在保存…";
                 try
                 {
                     await Task.Run(() => apply(location, value));
-                    saved = true;
                     key.Clear();
-                    foreach (var control in new Control[] { address, site, keyLabel, key }) control.Visible = false;
-                    title.Text = "Phase 已保存";
-                    info.Top = address.Top;
-                    info.Height = cancel.Top - info.Top;
-                    info.Text = "重启 ChatGPT 后，新对话默认使用 Phase，之前的对话仍用原来的账号。使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI。\n\n" +
-                        "重启会中断正在运行的任务，请先保存工作。";
-                    cancel.Text = "稍后";
-                    confirm.Text = "重启 ChatGPT";
-                    form.AcceptButton = cancel;
+                    site.Text = Install.Origin(location) + "/codex/v1";
+                    fields.Visibility = Visibility.Collapsed;
+                    saved.Visibility = Visibility.Visible;
+                    ((TextBlock)form.FindName("Result")).Text = "配置已保存";
+                    hint.Text = "重启后新密钥生效。重启可能中断当前任务，请先保存工作。";
+                    cancel.Content = "稍后重启";
+                    confirm.Content = "重启 ChatGPT";
+                    confirm.IsDefault = false;
+                    cancel.IsDefault = true;
                 }
-                catch (Exception error)
+                catch (Exception ex)
                 {
-                    info.Text = error is InvalidDataException ? error.Message :
+                    error.Text = ex is InvalidDataException ? ex.Message :
                         "保存失败，请检查磁盘空间、文件占用和 .codex 的读写权限。";
-                    confirm.Text = "保存";
-                    site.Enabled = key.Enabled = true;
+                    error.Visibility = Visibility.Visible;
+                    confirm.Content = site.IsReadOnly ? "更新密钥" : "保存配置";
                 }
-                pages.Enabled = confirm.Enabled = cancel.Enabled = true;
-                form.ActiveControl = saved ? (Control)cancel : key;
+                form.IsEnabled = true;
+                if (saved.Visibility == Visibility.Visible) cancel.Focus();
+                else key.Focus();
             };
             return form;
         }

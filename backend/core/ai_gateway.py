@@ -13,6 +13,8 @@ from .ai_service import LOCAL
 
 RESPONSE_DEADLINE = 150
 ADMIN_PATH = "/magpie/admin/gateway-keys"
+# Web chat names its conversation to the gateway; 我的用量 tells web from local Codex requests by this prefix.
+WEB_SESSION = "phase-web-"
 
 
 class Unavailable(Exception):
@@ -67,7 +69,7 @@ def public_connect(address, timeout, source_address):
 
 
 @contextmanager
-def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, params=None):
+def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, params=None, session=None):
     target = urlsplit(url)
     if (target.scheme not in {"http", "https"} or not target.hostname or target.username is not None
             or target.query or target.fragment):
@@ -84,6 +86,8 @@ def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, 
     if key:
         headers["Authorization"] = f"Bearer {key}"
         headers["Accept"] = "text/event-stream" if target.path.endswith("/responses") else "application/json"
+    if session:
+        headers["X-Magpie-Session"] = session
     try:
         client.connect()
         remaining = deadline - time.monotonic()

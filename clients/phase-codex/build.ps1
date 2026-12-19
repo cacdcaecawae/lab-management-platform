@@ -31,6 +31,11 @@ try {
     [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('lib/netstandard2.0/Tomlyn.dll'), $toml, $true)
 } finally { $zip.Dispose() }
 $flags = '/nologo', '/codepage:65001', '/optimize+', '/warnaserror+', '/r:System.Security.dll', '/r:System.Web.Extensions.dll'
+$flags += '/r:System.Xaml.dll'
+foreach ($assembly in 'WindowsBase', 'PresentationCore', 'PresentationFramework') {
+    $flags += "/r:$framework\WPF\$assembly.dll"
+}
+$flags += "/win32icon:$PSScriptRoot\Phase-Codex.ico", "/resource:$PSScriptRoot\Assistant.xaml,Assistant.xaml"
 $flags += "/resource:$toml,Tomlyn.dll", "/resource:$license,Tomlyn.License"
 $bridge = Join-Path $PSScriptRoot 'phase-handoff.mjs'
 $flags += "/resource:$bridge,phase-handoff.mjs"

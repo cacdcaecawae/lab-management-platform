@@ -1,4 +1,4 @@
-// Embedded in the Windows helper. The browser never chooses a path, Codex RPC or thread id.
+// Embedded in the Windows helper. Only user-visible conversations resolved locally can be continued.
 import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -11,20 +11,20 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 const nonce = () => randomBytes(16).toString('base64url')
-const clip = text => text.length > 2200 ? '…' + text.slice(-2200) : text
+const clip = text => text.length > 64000 ? text.slice(0, 64000) + '…' : text
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 const validKey = value => typeof value === 'string' && /^[\w-]{43}$/.test(value)
 const output = message => process.stdout.write(JSON.stringify(message) + '\n')
 const status = (state, message) => output({ type: 'status', state, message })
 
-export function channel({ id, key: secret }) {
-  if (!uuid.test(id) || !validKey(secret)) throw Error('设备凭证无效')
+export function channel({ id, key: secret }, viewer) {
+  if (!uuid.test(id) || !validKey(secret) || typeof viewer !== 'string' || !/^[\w-]{22}$/.test(viewer)) throw Error('设备凭证无效')
   const key = Buffer.from(secret, 'base64url')
   return {
     encode(snapshot) {
       const iv = randomBytes(12)
       const cipher = createCipheriv('aes-256-gcm', key, iv)
-      cipher.setAAD(Buffer.from(id + '/snapshot'))
+      cipher.setAAD(Buffer.from(id + '/' + viewer + '/snapshot'))
       const packet = Buffer.concat([iv, cipher.update(JSON.stringify(snapshot)), cipher.final(), cipher.getAuthTag()])
       if (packet.length > 73_000) throw Error('任务详情过长')
       return packet.toString('base64url')
@@ -33,7 +33,7 @@ export function channel({ id, key: secret }) {
       if (typeof command !== 'string' || command.length > 12288 || !/^[\w-]+$/.test(command)) throw Error('指令无效')
       const buf = Buffer.from(command, 'base64url')
       const cipher = createDecipheriv('aes-256-gcm', key, buf.subarray(0, 12))
-      cipher.setAAD(Buffer.from(id + '/command'))
+      cipher.setAAD(Buffer.from(id + '/' + viewer + '/command'))
       cipher.setAuthTag(buf.subarray(-16))
       return JSON.parse(Buffer.concat([cipher.update(buf.subarray(12, -16)), cipher.final()]).toString())
     },
@@ -85,15 +85,83 @@ function review(cwd, kind, p, changes) {
   return { ...pending, detail, reason, canAccept: true }
 }
 
-const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
-const idle = state => ['waiting', 'done', 'stopped', 'failed'].includes(state)
+// Only current-account, interactive parent threads. An empty provider filter includes
+// Phase and the user's other providers. Never accept a path, a model or an RPC from the web.
+const scope = { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'updated_at' }
+function visible(t) {
+  return !!t?.id && typeof t.cwd === 'string' && isAbsolute(t.cwd) && !t.parentThreadId && !t.attachedToThreadId &&
+    !t.agentRole && !t.agentNickname && !t.ephemeral && !t.archived && !t.source?.subAgent
+}
+async function lookup(rpc, id) {
+  if (typeof id !== 'string' || !id || id.length > 128) throw Error('无效的对话')
+  const list = await rpc('thread/list', { ...scope, includedThreadIds: [id], limit: 1 })
+  const row = list.data.find(t => t.id === id && visible(t))
+  if (!row) throw Error('对话已不可用')
+  return row
+}
 
-export function task(cwd, rpc, reply, shared) {
-  const view = { cwd, source: 'waiting', state: 'waiting', question: '', answer: '', turn: '', revision: nonce(),
-    receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
+function summary(t) {
+  const name = t.name?.trim() || t.preview?.trim() || '未命名对话'
+  const active = t.status?.type === 'active'
+  return {
+    id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: (basename(t.cwd) || t.cwd).slice(0, 180),
+    updated: t.updatedAt || t.createdAt || 0,
+    state: active ? (t.status.activeFlags?.length ? 'attention' : 'running') : 'idle',
+  }
+}
+
+// Whitelist visible messages, never include reasoning, environment, shell output or image bytes.
+function transcript(turn, partial) {
+  const items = []
+  let left = 64000
+  const push = (role, text, name) => {
+    if (!text || !left) return
+    if (text.length > left || items.length >= 256) {
+      items.push({ role, text: text.slice(0, left) + '\n…内容过长，请在电脑上查看完整记录', name })
+      left = 0
+      return
+    }
+    left -= text.length
+    items.push({ role, text, name })
+  }
+  for (const item of turn.items) {
+    if (!left) break
+    if (item.type === 'userMessage') {
+      push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
+    }
+    if (item.type === 'agentMessage') push('assistant', item.text)
+    if (item.type === 'commandExecution') push('step', '执行命令')
+    if (item.type === 'webSearch') push('step', '联网搜索')
+    if (item.type === 'fileChange') {
+      for (const f of item.changes || []) {
+        const name = basename(f.path).slice(0, 180)
+        push('step', '文件变更 · ' + name)
+        // Preview the recorded addition, never read a path mentioned in a message.
+        if (item.status === 'completed' && f.kind?.type === 'add' && /\.csv$/i.test(name) &&
+            typeof f.diff === 'string' && f.diff.length <= 16000) push('csv', f.diff, name)
+      }
+    }
+  }
+  if (partial?.turnId === turn.id && turn.status === 'inProgress' && !turn.items.some(i => i.id === partial.id)) {
+    push('assistant', partial.text)
+  }
+  return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items }
+}
+
+function turns(rpc, threadId, cursor, limit, itemsView = 'full') {
+  return rpc('thread/turns/list', { threadId, cursor, limit, itemsView, deferImages: true, sortDirection: 'desc' })
+}
+
+const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
+const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
+
+export function task(cwd, rpc, reply, shared, target = '') {
+  const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
+    turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   const requests = new Map()
   const patches = new Map()
-  let threadId, turnId, approval, partial, needsInput = false
+  let startingUntil = 0, pollAfter = 0
+  let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
   function invalidate() { view.revision = nonce() }
   function change(state) {
     if (state !== view.state) invalidate()
@@ -109,8 +177,8 @@ export function task(cwd, rpc, reply, shared) {
   function reset() {
     clear()
     turnId = undefined
-    view.question = view.answer = view.turn = ''
-    if (!threadId) view.source = 'waiting'
+    view.latest = null
+    view.turn = ''
     change('waiting')
     invalidate()
   }
@@ -123,16 +191,17 @@ export function task(cwd, rpc, reply, shared) {
     change(approval?.kind ?? (needsInput ? 'attention' : 'running'))
   }
   function observe({ method, params: p, id }) {
-    if (method === 'account/updated' && threadId) {
-      threadId = undefined
+    if (method === 'account/updated') {
+      invalid = true
       return reset()
     }
-    if (!threadId || p?.threadId !== threadId) return
-    if (method === 'thread/closed') {
-      threadId = undefined
+    if (invalid || !threadId || p?.threadId !== threadId) return
+    pollAfter = 0
+    if (method === 'thread/closed' || method === 'thread/archived') {
+      invalid = true
       return reset()
     }
-    if (method === 'turn/started' || method === 'turn/completed') invalidate()
+    if ((method === 'turn/started' && p.turn?.id !== turnId) || method === 'turn/completed') invalidate()
     if (method === 'thread/status/changed') {
       needsInput = !!p.status.activeFlags?.some(f => f === 'waitingOnApproval' || f === 'waitingOnUserInput')
       if (turnId && !idle(view.state)) running()
@@ -162,58 +231,37 @@ export function task(cwd, rpc, reply, shared) {
       if (turnId === p.turnId && !idle(view.state)) running()
     }
   }
-  function inScope(thread) {
-    return thread?.cwd === cwd && !thread.parentThreadId && !thread.agentRole && !thread.ephemeral
+  async function check() {
+    const thread = await lookup(rpc, threadId)
+    if (invalid || thread.cwd !== cwd) throw Error('对话或目录已变化')
+    return thread
   }
-  async function discover() {
-    // Only this daemon's active, top-level threads in the locally confirmed directory.
-    const loaded = await rpc('thread/loaded/list', { limit: 100 })
-    const list = loaded.data.length && !loaded.nextCursor
-      ? await rpc('thread/list', { cwd, currentAccountOnly: true, includedThreadIds: loaded.data, limit: 100 })
-      : { data: [] }
-    const active = list.data.filter(t => loaded.data.includes(t.id) && inScope(t) && t.status.type === 'active')
-    if (threadId && !loaded.nextCursor && (!active.length || active.some(t => t.id === threadId))) return
-    if (threadId) {
-      const previous = threadId
-      threadId = undefined
-      reset()
-      if (loaded.data.includes(previous)) await rpc('thread/unsubscribe', { threadId: previous })
-    }
-    if (loaded.nextCursor || active.length > 1) {
-      view.source = 'multiple'
-      return change('attention')
-    }
-    if (!active.length) {
-      view.source = 'waiting'
-      return change('waiting')
-    }
-    threadId = active[0].id
-    try {
-      const session = await rpc('thread/resume', { threadId, excludeTurns: true })
-      if (session.cwd !== cwd || !inScope(session.thread) || session.thread.id !== threadId) throw Error('任务已变化')
-      view.source = 'existing'
-      needsInput = session.thread.status.activeFlags?.length > 0
-    } catch (error) {
-      threadId = undefined
-      reset()
-      throw error
-    }
+
+  async function attach() {
+    if (attached) return
+    const session = await rpc('thread/resume', { threadId, excludeTurns: true })
+    if (invalid || session.cwd !== cwd || !visible(session.thread) || session.thread.cwd !== cwd ||
+        session.thread.id !== threadId) throw Error('任务已变化')
+    attached = true
+    needsInput = !!session.thread.status?.activeFlags?.length
   }
-  async function refresh() {
-    if (shared && (!threadId || (turnId && idle(view.state)))) await discover()
-    if (!threadId) return
-    const { thread } = await rpc('thread/read', { threadId })
-    if (!inScope(thread) || thread.id !== threadId || thread.status.type === 'notLoaded') {
-      threadId = undefined
-      return reset()
-    }
-    const list = itemsView => rpc('thread/turns/list', { threadId, limit: 1, itemsView, sortDirection: 'desc' })
-    if (turnId && idle(view.state)) {
-      const { data } = await list('notLoaded')
+
+  async function refresh(poll = false) {
+    if (invalid) throw Error('对话已不可用')
+    if (!threadId || (poll && Date.now() < pollAfter)) return
+    // Newly started threads aren't indexed until after the first turn reaches disk.
+    if (Date.now() < startingUntil) return
+    const thread = await check()
+    const live = thread.status?.type === 'active'
+    // Reading unloaded history must never acquire the desktop client's writer lock.
+    if (live && shared && !attached) await attach()
+    pollAfter = live ? 0 : Date.now() + 4000
+    if (turnId && idle(view.state) && !live) {
+      const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }
-    const { data } = await list('full')
-    if (!threadId) return
+    const { data } = await turns(rpc, threadId, undefined, 1)
+    if (invalid) throw Error('对话已变化')
     if (!data.length) return turnId ? reset() : undefined
     const turn = data[0]
     if (turn.id !== turnId) {
@@ -222,18 +270,27 @@ export function task(cwd, rpc, reply, shared) {
       turnId = turn.id
       for (const [key, r] of requests) if (r.turnId !== turnId) requests.delete(key)
     }
-    if (turn.status === 'inProgress') running()
-    else {
-      change(finished[turn.status] ?? 'failed')
+    if (turn.status === 'inProgress') {
+      if (attached) running()
+      else change('readonly')
+    } else {
+      // Another process may still be writing its rollout. Its disk snapshot alone can't prove a stop.
+      change((view.state === 'saved' || (!attached && thread.status?.type === 'notLoaded')) && turn.status === 'interrupted'
+        ? 'saved' : finished[turn.status] ?? 'failed')
       clear()
     }
-    view.question = clip(turn.items.filter(i => i.type === 'userMessage')
-      .flatMap(i => i.content.filter(c => c.type === 'text').map(c => c.text)).join('\n'))
-    const answers = turn.items.filter(i => i.type === 'agentMessage')
-    if (partial?.turnId === turn.id && turn.status === 'inProgress' && !answers.some(i => i.id === partial.id)) {
-      answers.push(partial)
-    }
-    view.answer = clip(answers.map(i => i.text).join('\n'))
+    view.latest = transcript(turn, partial)
+  }
+
+  async function history(cursor) {
+    await check()
+    const page = await turns(rpc, threadId, cursor, 8)
+    if (invalid) throw Error('对话已变化')
+    return { history: page.data.map(t => transcript(t, partial)).reverse(), cursor: page.nextCursor }
+  }
+
+  async function release() {
+    if (attached && shared && !invalid) await rpc('thread/unsubscribe', { threadId })
   }
   async function apply(action, connection) {
     if (!action || typeof action.id !== 'string' || !/^[\w-]{16,50}$/.test(action.id)) return
@@ -245,7 +302,11 @@ export function task(cwd, rpc, reply, shared) {
     view.receipt = action.id
     view.ok = false
     view.note = '状态已变化，未执行'
-    if (connection?.aborted || action.revision !== view.revision || !Number.isSafeInteger(action.ts) || Math.abs(Date.now() - action.ts) > 20000) return
+    if (action.kind !== 'stop' && action.kind !== 'decline' && !directory(cwd)) {
+      view.note = '原工作目录不可用，请在电脑上核对'
+      return
+    }
+    if (invalid || !validAction(action, connection) || action.revision !== view.revision) return
     invalidate() // Consume before I/O. A lost acknowledgement never triggers a replay.
     const text = typeof action.text === 'string' && action.text.length <= 800 ? action.text.trim() : ''
     const input = [{ type: 'text', text }]
@@ -253,16 +314,39 @@ export function task(cwd, rpc, reply, shared) {
     if (action.kind === 'start' && idle(view.state) && text) {
       if (!threadId) {
         const session = await rpc('thread/start', { cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
-        if (connection?.aborted || session.cwd !== cwd || !inScope(session.thread) || session.sandbox.type !== 'readOnly') return
-        threadId = session.thread.id
+        if (invalid || !validAction(action, connection) || session.cwd !== cwd || !visible(session.thread) ||
+            session.thread.cwd !== cwd || session.sandbox.type !== 'readOnly') return
+        view.thread = threadId = session.thread.id
         view.source = 'new'
+        attached = true
+      } else if (!attached) {
+        const before = view.revision
+        try {
+          await attach()
+        } catch {
+          view.note = '无法接续，原对话可能正被其他 Codex 进程占用。请在电脑上核对后重试'
+          return
+        }
+        // A desktop turn could have started while the writer was being acquired.
+        await refresh()
+        if (invalid || before !== view.revision || !idle(view.state) || !validAction(action, connection)) {
+          view.note = '电脑上的对话已变化，请重新核对'
+          return
+        }
       }
-      await rpc('turn/start', { threadId, input })
+      const result = await rpc('turn/start', { threadId, input })
+      // An immediate interrupt or steer must target the new turn before it is indexed.
+      turnId = result?.turn?.id
+      view.turn = nonce()
+      view.latest = turnId ? { id: turnId, at: Date.now(), items: [{ role: 'user', text }] } : null
+      startingUntil = Date.now() + 500
+      pollAfter = 0
+      change('running')
       view.note = '已发送到电脑'
     } else if (action.kind === 'steer' && view.state === 'running' && !needsInput && text) {
       await rpc('turn/steer', { threadId, expectedTurnId: turnId, input })
       view.note = '已补充到当前任务'
-    } else if (action.kind === 'stop' && threadId && turnId && !idle(view.state)) {
+    } else if (action.kind === 'stop' && attached && threadId && turnId && !idle(view.state)) {
       await rpc('turn/interrupt', { threadId, turnId })
       view.note = '已请求停止'
     } else if (approval && approval.turnId === turnId && approval.kind === view.state &&
@@ -283,7 +367,204 @@ export function task(cwd, rpc, reply, shared) {
     } else return
     view.ok = true
   }
-  return { view, observe, refresh, apply, invalidate }
+  return { view, observe, refresh, apply, history, release, invalidate, get attached() { return attached } }
+}
+
+function validAction(action, connection) {
+  return !connection?.aborted && Number.isSafeInteger(action.ts) && Math.abs(Date.now() - action.ts) <= 20000
+}
+
+function directory(cwd) {
+  try {
+    return !cwd.startsWith('\\\\') && realpathSync.native(cwd) === cwd && statSync(cwd).isDirectory()
+  } catch { return false }
+}
+
+// The relay still limits each frame to 96 KiB. Split *bounded* pages, never approvals
+// or commands at arbitrary character offsets. Each encrypted fragment carries its own index.
+export function packets(payload) {
+  const raw = Buffer.from(JSON.stringify(payload))
+  if (raw.length <= 72000) return [payload]
+  if (raw.length > 4 * 1024 * 1024) throw Error('对话过长')
+  const stream = nonce()
+  const result = []
+  for (let i = 0; i < raw.length; i += 48000) {
+    result.push({ kind: 'part', stream, index: result.length, last: i + 48000 >= raw.length,
+      data: raw.subarray(i, i + 48000).toString('base64url') })
+  }
+  return result
+}
+
+// One local App Server client. Browsers have independent page cursors and selections,
+// but observing the same thread shares its live approval and single-use revision.
+export function workspace(cwd, rpc, reply, shared, releaseWriters) {
+  const peers = new Map()
+  const tasks = new Set()
+  let listDue = 0, changedAccount = false, released = false
+  function observe(packet) {
+    if (packet.method === 'account/updated' && (peers.size || tasks.size)) changedAccount = true
+    if (packet.method === 'thread/archived') {
+      for (const peer of peers.values()) {
+        peer.paged = false
+        peer.first = undefined
+      }
+    }
+    if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived',
+      'thread/status/changed', 'turn/completed'].includes(packet.method)) listDue = 0
+    for (const work of tasks) work.observe(packet)
+  }
+  async function catalog(cursor, query = '') {
+    if (query) {
+      const page = await rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'updated_at',
+        cursor, limit: 40, searchTerm: query })
+      return { rows: page.data.map(item => item.thread).filter(visible).map(summary), cursor: page.nextCursor }
+    }
+    const page = await rpc('thread/list', { ...scope, cursor, limit: 40 })
+    return { rows: page.data.filter(visible).map(summary), cursor: page.nextCursor }
+  }
+  function publishList(peer, page, mode) {
+    const rows = JSON.stringify(page.rows)
+    if (mode === 'update' && rows === peer.first) return
+    if (mode === 'update' && (!peer.paged || !page.cursor)) mode = 'replace'
+    if (mode !== 'append') peer.first = rows
+    if (mode !== 'update') {
+      peer.next = page.cursor
+      peer.paged = mode === 'append'
+    }
+    peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next })
+  }
+  async function publish(peer, page) {
+    const view = peer.work.view
+    const current = JSON.stringify(view)
+    if (!page && peer.last === current) return
+    // Another client may have finished several turns between polls. Replace the
+    // previous partial turn too. A larger gap gets a fresh page and cursor.
+    if (!page && peer.tail && view.latest && view.latest.id !== peer.tail) {
+      page = await peer.work.history()
+      const start = page.history.findIndex(turn => turn.id === peer.tail)
+      if (start >= 0) page = { history: page.history.slice(start), cursor: peer.older }
+    }
+    if (page) peer.older = page.cursor
+    peer.tail = view.latest?.id
+    peer.last = current
+    peer.send({ kind: 'view', selection: peer.selection, task: view,
+      history: page?.history, more: !!peer.older })
+  }
+  function leave(viewer) {
+    peers.delete(viewer)
+  }
+  function error(peer, op, note) {
+    peer.send({ kind: 'error', request: op.id, selection: op.selection, note })
+  }
+  async function dispatch(viewer, op, send, signal) {
+    if (changedAccount || signal?.aborted || typeof op?.id !== 'string' || !/^[\w-]{16,50}$/.test(op.id)) return
+    if (!peers.has(viewer)) {
+      peers.set(viewer, { send: message => {
+        if (!signal?.aborted && !changedAccount) send(message)
+      } })
+    }
+    const peer = peers.get(viewer)
+    if (!validAction(op, signal)) return error(peer, op, '指令已过期，请核对电脑和手机的时间')
+    try {
+      if (op.kind === 'list' || op.kind === 'more') {
+        const more = op.kind === 'more'
+        if (more && !peer.next) return error(peer, op, '请刷新对话列表')
+        if (!more) peer.query = typeof op.text === 'string' ? op.text.trim().slice(0, 120) : ''
+        publishList(peer, await catalog(more ? peer.next : undefined, peer.query), more ? 'append' : 'replace')
+        listDue = Date.now() + 15000
+        return
+      }
+      if (op.kind === 'leave') {
+        if (op.selection === peer.selection) peer.work = undefined
+        return
+      }
+      if (op.kind === 'open' || op.kind === 'new') {
+        const fresh = op.kind === 'new'
+        peer.work = undefined
+        peer.selection = op.id
+        peer.last = ''
+        const original = fresh && !op.thread ? null : await lookup(rpc, op.thread)
+        if (signal?.aborted || changedAccount) return
+        let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
+        if (!work) {
+          work = task(original?.cwd ?? cwd, rpc, reply, shared, fresh ? '' : original.id)
+          tasks.add(work)
+        }
+        const page = fresh ? { history: [] } : await work.history()
+        await work.refresh()
+        if (changedAccount || signal?.aborted) return
+        peer.work = work
+        await publish(peer, page)
+        return
+      }
+      const work = peer.work
+      if (!work || op.selection !== peer.selection) return error(peer, op, '对话已切换，请重新核对')
+      if (op.kind === 'earlier') {
+        if (!peer.older) return error(peer, op, '已到最早一条消息')
+        const page = await work.history(peer.older)
+        peer.older = page.cursor
+        peer.send({ kind: 'earlier', selection: peer.selection, history: page.history, more: !!peer.older })
+        return
+      }
+      if (!['start', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
+      await work.refresh()
+      if (signal?.aborted || changedAccount) return
+      try {
+        await work.apply(op, signal)
+      } finally {
+        if (work.view.thread) listDue = 0
+        await publish(peer)
+      }
+    } catch {
+      error(peer, op, op.kind === 'list' || op.kind === 'more' ? '无法读取对话列表，请在电脑上检查 Codex'
+        : '无法访问原对话，请在电脑上核对账号、目录或占用状态')
+    }
+  }
+  async function release(work) {
+    released ||= work.attached
+    tasks.delete(work)
+    await work.release().catch(() => {})
+  }
+  async function refresh() {
+    if (changedAccount) throw Error('本机账号已变化')
+    if (peers.size && Date.now() >= listDue) {
+      const live = [...peers.values()].filter(peer => peer.query === '')
+      if (live.length) {
+        const page = await catalog()
+        for (const peer of live) publishList(peer, page, 'update')
+      }
+      listDue = Date.now() + 15000
+    }
+    for (const work of tasks) {
+      const viewers = [...peers.values()].filter(peer => peer.work === work)
+      if (!viewers.length && (!work.attached || shared || idle(work.view.state))) {
+        await release(work)
+        continue
+      }
+      try {
+        await work.refresh(true)
+        for (const peer of viewers) await publish(peer)
+        work.retrying = false
+      } catch {
+        for (const peer of viewers) {
+          peer.work = undefined
+          peer.send({ kind: 'unavailable', selection: peer.selection, note: '无法读取原对话，请刷新后重试' })
+        }
+        // A transient read failure must not kill a private task owning its writer.
+        if (!shared && work.attached && !idle(work.view.state) && !work.retrying) work.retrying = true
+        else await release(work)
+      }
+    }
+    // Unsubscribing does not release a private writer. Recycle our stdio child only
+    // after all its writers have finished, preserving read-only windows and cursors.
+    if (released && !shared && peers.size && ![...tasks].some(work => work.attached)) {
+      await releaseWriters?.()
+      released = false
+    }
+  }
+  return { observe, dispatch, refresh, leave, disconnect: () => peers.clear(),
+    get changedAccount() { return changedAccount },
+    get idle() { return !peers.size && !tasks.size } }
 }
 
 // Codex's proxy passes raw WebSocket bytes over stdin/stdout. The dispatcher's
@@ -311,7 +592,7 @@ function controlSocket({ stdin, stdout }) {
   } })
 }
 
-export async function local(codex, cwd, shared, signal) {
+async function runtime(codex, cwd, shared, signal, observe) {
   const child = spawn(codex, ['app-server', shared ? 'proxy' : '--stdio'], {
     cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   })
@@ -347,11 +628,11 @@ export async function local(codex, cwd, shared, signal) {
       reply({ method, params, id })
     })
   }
-  const work = task(cwd, rpc, reply, shared)
   function receive(line) {
+    if (ended.signal.aborted) return
     try {
       const packet = JSON.parse(line)
-      if (packet.method) work.observe(packet)
+      if (packet.method) observe(packet)
       else pending.get(packet.id)?.(packet)
     } catch { close() }
   }
@@ -368,15 +649,27 @@ export async function local(codex, cwd, shared, signal) {
       capabilities: { experimentalApi: true }, // Include additional permission scopes on approvals.
     })
     reply({ method: 'initialized' })
-    return { ...work, closed: ended.signal, close, shared }
+    return { rpc, reply, closed: ended.signal, close }
   } catch (error) {
     close()
     throw error
   }
 }
 
+export async function local(codex, cwd, shared, signal) {
+  let client
+  async function reopen() {
+    client?.close()
+    client = await runtime(codex, cwd, shared, signal, work.observe)
+  }
+  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), shared, reopen)
+  await reopen()
+  return Object.defineProperty(Object.assign(work, { close: () => client.close(), shared }), 'closed',
+    { get: () => client.closed })
+}
+
 export function checkDevice(device, site, cwd) {
-  if (!device || device.site !== site || device.cwd !== cwd || !uuid.test(device.id) ||
+  if (!device || device.history !== true || device.site !== site || device.cwd !== cwd || !uuid.test(device.id) ||
       !validKey(device.token) || !validKey(device.key)) throw Error('请重新授权设备')
   return device
 }
@@ -398,7 +691,7 @@ async function bind(site, cwd, read, signal) {
     if (response.status === 202) { await response.body?.cancel(); continue }
     if (response.status !== 200) throw Error('设备授权失败')
     const { id, token, key, member, label } = await response.json()
-    device = checkDevice({ site, cwd, id, token, key, member, label }, site, cwd)
+    device = checkDevice({ site, cwd, id, token, key, member, label, history: true }, site, cwd)
   }
   try {
     output({ type: 'confirm', cwd, member: device.member, label: device.label })
@@ -417,19 +710,19 @@ async function bind(site, cwd, read, signal) {
 
 async function run(device, codex, signal) {
   const { site, cwd, id, token } = device
-  const link = channel(device)
-  let work, retry = 1000, retryProxy = 0, localErrors = 0
+  let work, retry = 1000, localErrors = 0
   while (!signal.aborted) {
     status('connecting')
     const ws = new WebSocket('wss://' + site.slice(8) + '/ws/codex/' + id + '/')
     const gone = new AbortController()
     const active = AbortSignal.any([gone.signal, signal])
     const commands = []
+    const peers = new Map()
     let revoked = false
-    const close = () => ws.close()
+    const close = () => { gone.abort(); ws.close() }
     signal.addEventListener('abort', close, { once: true })
     ws.onopen = () => {
-      if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ token }))
+      if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ desktop: token }))
     }
     ws.onclose = e => {
       revoked = e.code === 4403
@@ -441,48 +734,59 @@ async function run(device, codex, signal) {
       if (event.data.length > 128 || JSON.parse(event.data).ready !== true) throw Error('未授权')
       ws.onmessage = e => {
         try {
-          if (e.data.length > 13312 || commands.length >= 8) return close()
-          commands.push(link.decode(JSON.parse(e.data).command))
+          if (e.data.length > 13312) return close()
+          const { left, viewer, command } = JSON.parse(e.data)
+          if (left) {
+            peers.get(left)?.abort()
+            peers.delete(left)
+            work?.leave(left)
+            return
+          }
+          if (commands.length >= 32) return close()
+          const link = channel(device, viewer)
+          if (!peers.has(viewer)) peers.set(viewer, new AbortController())
+          const watch = AbortSignal.any([active, peers.get(viewer).signal])
+          const send = message => {
+            if (watch.aborted || ws.readyState !== WebSocket.OPEN) return
+            for (const part of packets(message)) ws.send(JSON.stringify({ viewer, snapshot: link.encode(part) }))
+          }
+          commands.push([viewer, link.decode(command), send, watch])
         } catch { close() }
       }
-      work?.invalidate()
-      let last = ''
+      status('online')
+      retry = 1000
       while (!active.aborted && ws.readyState === WebSocket.OPEN) {
         try {
-          if (realpathSync.native(cwd) !== cwd) throw Error('目录已变化')
-          if (!work || work.closed.aborted) {
-            work = await local(codex, cwd, true, signal).catch(() => local(codex, cwd, false, signal))
-            retryProxy = Date.now() + 30000
-          } else if (!work.shared && work.view.state === 'waiting' && Date.now() >= retryProxy) {
-            // The user may have launched the shared daemon since opening the helper.
-            retryProxy = Date.now() + 30000
-            const next = await local(codex, cwd, true, signal).catch(() => null)
-            if (next) { work.close(); work = next }
+          if (work?.closed.aborted || work?.changedAccount) {
+            work.close()
+            work = undefined
+            throw Error('本机连接已变化')
           }
-          await work.refresh()
+          if (!work && commands.length) {
+            work = await local(codex, cwd, true, signal).catch(() => local(codex, cwd, false, signal))
+          }
+          if (commands.length) await work.dispatch(...commands.shift())
+          if (!commands.length) {
+            await work?.refresh()
+            // Exiting our private process releases its writer locks. The daemon lives on.
+            if (work?.idle) { work.close(); work = undefined }
+          }
           localErrors = 0
         } catch {
           localErrors++
           break
         }
-        if (active.aborted || ws.readyState !== WebSocket.OPEN) break
-        if (commands.length) await work.apply(commands.shift(), active).catch(() => {})
-        if (!last) { status('online'); retry = 1000 }
-        const current = JSON.stringify(work.view)
-        if (last !== current && !active.aborted && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ snapshot: link.encode(work.view) }))
-          last = current
-        }
-        if (!commands.length) await wait(900, null, { signal: active })
+        if (!commands.length) await wait(700, null, { signal: active })
       }
     } catch {
-      // Disconnects only trigger a fresh snapshot. Never queue an action for the next connection.
+      // Disconnects only trigger a fresh selection. Never queue a command for the next connection.
     } finally {
       signal.removeEventListener('abort', close)
       close()
+      work?.disconnect()
     }
     if (revoked) { work?.close(); return status('revoked') }
-    if (localErrors >= 3) { work?.close(); throw Error('请检查本机 Codex 和工作目录') }
+    if (localErrors >= 3) { work?.close(); throw Error('请检查本机 Codex') }
     if (!signal.aborted) status('offline')
     await wait(retry, null, { signal })
     retry = Math.min(30000, retry * 2)

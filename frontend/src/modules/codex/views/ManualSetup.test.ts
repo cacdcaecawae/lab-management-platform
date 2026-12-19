@@ -13,34 +13,49 @@ vi.mock('@/api/client', async importOriginal => ({
   downloadAttachment: vi.fn(),
 }))
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
-async function manualSetup(windows = false) {
+async function manualSetup(windows = false, issued = true) {
   vi.spyOn(api, 'get').mockResolvedValue({
     available: true, windows, handoff: false,
-    members: [{ id: 2, active: true, issued: true, suffix: '演练', enabled: true, quota: { period: 'month', amount: 10, used: 2 } }],
+    members: [{ id: 2, active: true, issued, suffix: issued ? '演练' : '', enabled: true, quota: { period: 'week', amount: 10, used: 2 } }],
   })
   const pinia = createPinia()
   useAuthStore(pinia).user = { id: 2, codex_enabled: true } as Me
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/codex', component: CodexView }] })
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/codex', component: CodexView },
+    { path: '/ai/mine', name: 'my-usage', component: { template: '<div>记录</div>' } },
+  ] })
   await router.push('/codex')
   // ElDialog releases its contents in the transition's after-leave hook.
-  const page = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router], stubs: { transition: false } } })
+  const page = mount(RouterView, { global: { plugins: [ElementPlus, pinia, router], stubs: { transition: false } }, attachTo: document.body })
   await flushPromises()
-  await page.get('.el-collapse-item__header').trigger('click')
-  return page
+  async function mac() {
+    await page.get('input[value="mac"]').setValue()
+    await flushPromises()
+  }
+  async function manage(action: string) {
+    await page.get('button[aria-label="管理个人密钥"]').trigger('click')
+    await flushPromises()
+    const items = document.querySelectorAll<HTMLElement>('.el-dropdown-menu__item')
+    Array.from(items).find(i => i.textContent?.trim() === action)!.click()
+    await flushPromises()
+  }
+  return { page, mac, manage, router }
 }
 
 it('opens the Mac walkthrough on demand and releases the player on close', async () => {
-  const page = await manualSetup()
+  const { page, mac } = await manualSetup(true)
   try {
-    // numbered in the order a new member follows: the key, then the manual setup under 配置 Codex
-    const steps = page.findAll('.steps > li')
-    expect(steps.map(s => s.get('h3').text())).toEqual(['领取个人密钥', '配置 Codex'])
-    expect(steps[1]!.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
+    expect(page.text()).toContain('Windows 配置助手')
+    expect(page.text()).not.toContain('观看演示')
+    await mac()
+    expect(page.text()).not.toContain('Windows 配置助手')
+    expect(page.text()).toContain('PHASE_CODEX_KEY')
+    expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
     expect(page.find('details[open]').exists()).toBe(false)
     expect(page.find('video').exists()).toBe(false)
-    await page.findAll('button').find(b => b.text() === '播放 Mac 设置演示')!.trigger('click')
+    await page.findAll('button').find(b => b.text() === '观看演示')!.trigger('click')
     await flushPromises()
     const video = page.get('video')
     expect(video.attributes('src')).toContain('codex-mac.mp4')
@@ -54,12 +69,14 @@ it('opens the Mac walkthrough on demand and releases the player on close', async
 })
 
 it('copies only the site endpoint, the environment variable name and a one-launch prompt', async () => {
-  const page = await manualSetup()
+  const { page, mac } = await manualSetup()
   const copy = vi.fn()
   try {
     vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
     expect(page.find('[aria-label="下载 Windows 配置助手"]').exists()).toBe(false)
     expect(page.text()).not.toMatch(/命令行配置|可用模型|\.toml|--profile/)
+    expect(page.text()).toContain('用户变量')
+    await mac()
     await page.get('summary').trigger('click')
     for (const label of ['复制接口地址', '复制变量名', '复制 Mac 启动命令']) {
       await page.get(`button[aria-label="${label}"]`).trigger('click')
@@ -71,14 +88,12 @@ it('copies only the site endpoint, the environment variable name and a one-launc
     await flushPromises()
     expect(document.querySelectorAll('.el-message--success')).toHaveLength(1)
   } finally {
-    vi.unstubAllGlobals()
     page.unmount()
   }
 })
 
 it('downloads a reusable Windows program independently of rotating the personal key', async () => {
-  const page = await manualSetup(true)
-  expect(page.findAll('.steps > li')[1]!.find('button[aria-label="下载 Windows 配置助手"]').exists()).toBe(true)
+  const { page, manage } = await manualSetup(true)
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
     .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
   const post = vi.spyOn(api, 'post').mockResolvedValue({ key: 'mock-private-key' })
@@ -91,18 +106,53 @@ it('downloads a reusable Windows program independently of rotating the personal 
     expect(downloadAttachment).toHaveBeenCalledTimes(2)
     expect(downloadAttachment).toHaveBeenCalledWith('/api/codex/assistant/', 'PhaseCodex.exe')
     expect(confirm).not.toHaveBeenCalled()
-    const refresh = page.get('button[aria-label="刷新密钥"]')
-    await refresh.trigger('click')
-    await flushPromises()
+    await manage('刷新密钥')
     expect(post).not.toHaveBeenCalled()
-    await refresh.trigger('click')
-    await flushPromises()
+    await manage('刷新密钥')
     expect(post).toHaveBeenCalledExactlyOnceWith('/api/codex/key/', { replace: true })
     expect(downloadAttachment).toHaveBeenCalledTimes(2)
     const key = page.get<HTMLInputElement>('input[aria-label="个人密钥"]')
     expect(key.element.value).toBe('mock-private-key')
     await page.findAll('button').find(b => b.text() === '关闭')!.trigger('click')
-    await vi.waitFor(() => expect(key.element.value).toBe(''))
+    await vi.waitFor(() => expect(page.find('input[aria-label="个人密钥"]').exists()).toBe(false))
+  } finally {
+    page.unmount()
+  }
+})
+
+it('keeps one grant across systems and opens the personal usage page with a return path', async () => {
+  const { page, mac, router } = await manualSetup(true, false)
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ key: 'mock-private-key' })
+  try {
+    await mac()
+    expect(post).not.toHaveBeenCalled()
+    expect(api.get).toHaveBeenCalledOnce()
+    expect(page.text()).toContain('本周用量')
+    expect(page.text()).toContain('$2.00 / $10.00')
+    await page.findAll('button').find(b => b.text() === '领取密钥')!.trigger('click')
+    await flushPromises()
+    expect(post).toHaveBeenCalledExactlyOnceWith('/api/codex/key/', { replace: false })
+    expect(page.get('input[aria-label="个人密钥"]').attributes('type')).toBe('password')
+    await page.findAll('button').find(b => b.text() === '关闭')!.trigger('click')
+    await vi.waitFor(() => expect(page.find('input[aria-label="个人密钥"]').exists()).toBe(false))
+    await page.findAll('button').find(b => b.text() === '用量明细')!.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.fullPath).toBe('/ai/mine?from=codex')
+  } finally {
+    page.unmount()
+  }
+})
+
+it('confirms revocation separately from refreshing the personal key', async () => {
+  const { page, manage } = await manualSetup(true)
+  vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel')
+    .mockResolvedValue('confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>)
+  const revoke = vi.spyOn(api, 'delete').mockResolvedValue({ synced: true })
+  try {
+    await manage('撤销密钥')
+    expect(revoke).not.toHaveBeenCalled()
+    await manage('撤销密钥')
+    expect(revoke).toHaveBeenCalledExactlyOnceWith('/api/codex/key/')
   } finally {
     page.unmount()
   }

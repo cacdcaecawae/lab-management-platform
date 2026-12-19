@@ -10,7 +10,7 @@ Status: implemented
 
 助手产生一次性随机凭据，浏览器只接收它的摘要。本人登录后确认这台电脑，助手凭原值在两分钟内认领。每台设备按用户与当时课题组绑定，独立生成长期令牌和消息密钥。令牌只存摘要。消息密钥用站点密钥保护，绑定设备、用户和组。只有认领成功时的设备和已登录的本人能取到它。撤销设备、关闭接续或账号停用、换组、强制改密时清除绑定。
 
-同站 HTTPS 反向代理在公网提供 WSS，独立的单进程 [WebSocket 服务](https://websockets.readthedocs.io/en/stable/howto/django.html)在内网接收转发。电脑用设备令牌，浏览器用同源、当前登录会话和 30 秒有效的一次性票据。每次发送前重查权限。浏览器可同时查看自己的设备，离线立即停止转发。最近一份密文状态只存于中继内存，中断后不重放操作。沿用[轮次与回执](../../implemented/bug-fix/2026-12-17-phone-turns.md)避免过时操作。后端不代替桌面程序执行命令。
+同站 HTTPS 反向代理在公网提供 WSS，独立的单进程 [WebSocket 服务](https://websockets.readthedocs.io/en/stable/howto/django.html)在内网接收转发。电脑用设备令牌，浏览器用同源、当前登录会话和 30 秒有效的一次性票据。每次发送前重查权限。浏览器可同时查看自己的设备，离线立即停止转发。[历史对话](../../implemented/feature/2026-12-19-codex-history.md)按设备和浏览器窗口定向传输，不缓存状态，中断后不重放操作。沿用[轮次与回执](../../implemented/bug-fix/2026-12-17-phone-turns.md)避免过时操作。后端不代替桌面程序执行命令。
 
 ## Alternatives considered
 

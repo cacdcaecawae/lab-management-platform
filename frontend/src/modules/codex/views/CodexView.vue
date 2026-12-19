@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CopyDocument, DataAnalysis, Download, Monitor, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowRight, CopyDocument, DataAnalysis, Delete, Download, Monitor, MoreFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import macDemo from '@/assets/codex-mac.mp4'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { formatTime, formatUSD } from '@/utils/format'
@@ -22,6 +22,8 @@ const busy = ref(false)
 const secret = ref('')
 const reveal = ref(false)
 const showMacDemo = ref(false)
+const platform = ref(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
+const isWindows = computed(() => platform.value === 'windows' || !own.value?.enabled)
 // Handoff can be disabled without leaving this page. Never transfer a draft to a new pairing.
 const heldDraft = ref('')
 useUnsavedGuard({}, () => true, () => !!heldDraft.value)
@@ -91,7 +93,7 @@ async function downloadAssistant() {
 }
 
 async function changeKey(action: 'issue' | 'revoke') {
-  if (busy.value || !own.value) return
+  if (busy.value || pending.value || !own.value?.enabled || (action === 'issue' && !canIssue.value)) return
   const member = own.value.id
   const replace = own.value.issued
   const revoke = action === 'revoke'
@@ -103,7 +105,7 @@ async function changeKey(action: 'issue' | 'revoke') {
       type: 'warning', confirmButtonText: label, cancelButtonText: '取消',
     }).then(() => true, () => false)) return
   }
-  if (!active || member !== auth.user?.id) return
+  if (!active || member !== auth.user?.id || busy.value || own.value?.issued !== replace) return
   busy.value = true
   forget()
   try {
@@ -126,7 +128,7 @@ async function changeKey(action: 'issue' | 'revoke') {
 </script>
 
 <template>
-  <div v-loading="pending" class="local">
+  <div v-loading="pending && !overview" class="local">
     <el-card v-if="heldDraft" shadow="never">
       <p role="status">设备已断开，草稿只保留在本页。</p>
       <el-input type="textarea" aria-label="保留的草稿" readonly :model-value="heldDraft" :autosize="{ minRows: 2, maxRows: 6 }" />
@@ -140,109 +142,147 @@ async function changeKey(action: 'issue' | 'revoke') {
       </template>
     </el-result>
     <template v-if="overview && own">
-      <el-card shadow="never">
-        <div class="intro">
-          <div class="badge"><el-icon><Monitor /></el-icon></div>
-          <div class="grow">
-            <h2>在电脑上使用 Phase</h2>
-          </div>
-          <IconButton v-if="own.enabled" label="我的用量" :icon="DataAnalysis" :disabled="busy"
-            @click="$router.push({ name: 'my-usage', query: { from: 'codex' } })" />
-          <IconButton label="刷新用量" :icon="Refresh" :disabled="busy" @click="load" />
-        </div>
-        <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
-                  title="网关尚未就绪，用量暂时无法查询" />
-        <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由管理员或导师保存额度。" />
-        <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
-        <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />
-        <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
-        <p v-if="own.reset_at">网关记录已重建，仅统计 {{ new Date(own.reset_at).toLocaleDateString('zh-CN') }} 重建后的用量。</p>
-        <div class="personal">
-          <section v-if="own.enabled" class="meter">
-            <template v-if="own.quota">
-              <b>{{ own.quota.period === 'week' ? '本周' : '本月' }}已用金额</b>
-              <QuotaMeter :quota="own.quota" />
-              <span v-if="own.quota.reset">下次刷新 {{ formatTime(own.quota.reset) }}</span>
-            </template>
-            <span v-if="own.usage">今日 {{ formatUSD(own.usage.today.cost) }} · 累计 {{ formatUSD(own.usage.total.cost) }}</span>
-          </section>
-          <div v-else class="hint">
-            <el-button v-if="auth.isSupervisor" type="primary" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员额度</el-button>
-            <span v-else>本地 Codex 尚未开通</span>
-          </div>
-          <!-- the order a new member follows: the key first, then Codex, then (optional) the phone -->
-          <ol v-if="own.enabled || overview.windows" class="steps">
-            <li v-if="own.enabled">
-              <h3>领取个人密钥</h3>
-              <div class="pair key">
-                <template v-if="own.issued">
-                  <span>个人密钥</span><code>•••• {{ own.suffix }}</code>
-                  <IconButton label="刷新密钥" :icon="Refresh" :disabled="!canIssue || busy" @click="changeKey('issue')" />
-                  <el-button text type="danger" :disabled="busy" @click="changeKey('revoke')">撤销密钥</el-button>
-                </template>
-                <el-button v-else type="primary" :disabled="!canIssue" :loading="busy" @click="changeKey('issue')">
-                  {{ own.issued_at ? '重新领取密钥' : '领取密钥' }}
-                </el-button>
+      <div class="intro" aria-hidden="true"><el-icon><Monitor /></el-icon>本地 Codex</div>
+      <el-alert v-if="!overview.available" :closable="false" type="warning" show-icon
+                title="网关尚未就绪，用量暂时无法查询" />
+      <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由管理员或导师保存额度。" />
+      <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
+      <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />
+      <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
+      <div class="cards" :class="{ single: !own.enabled && !overview.windows }">
+        <el-card v-if="own.enabled || overview.windows" class="setup">
+          <template #header>
+            <div class="row">
+              <h2>电脑配置</h2>
+              <el-radio-group v-if="own.enabled" v-model="platform" aria-label="电脑系统">
+                <el-radio-button value="windows">Windows</el-radio-button>
+                <el-radio-button value="mac">Mac</el-radio-button>
+              </el-radio-group>
+            </div>
+          </template>
+          <div class="system row">
+            <svg class="system-icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path v-if="isWindows" fill="currentColor" d="M1 1h10.5v10.5H1zM12.5 1H23v10.5H12.5zM1 12.5h10.5V23H1zM12.5 12.5H23V23H12.5z" />
+              <g v-else fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <rect x="4" y="4" width="16" height="12" rx="1.4" />
+                <path d="M4 16l-2.5 3h21L20 16M11 17.5h2" />
+              </g>
+            </svg>
+            <template v-if="isWindows && overview.windows">
+              <div class="grow">
+                <h3>Windows 配置助手</h3>
+                <p v-if="own.enabled">{{ own.issued ? '换密钥时，双击原来的助手即可。' : '打开助手，填入接口地址和个人密钥。重启 ChatGPT 后，新对话默认使用 Phase。' }}</p>
               </div>
-            </li>
-            <li>
-              <h3>{{ own.enabled ? '配置 Codex' : '下载配置助手' }}</h3>
-              <div class="pair">
-                <span>接口地址</span><code>{{ base }}</code>
+              <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
+                :loading="downloading" @click="downloadAssistant">下载助手</el-button>
+            </template>
+            <h3 v-else-if="isWindows" class="grow">在 Windows 上配置 Codex</h3>
+            <template v-else>
+              <div class="grow">
+                <h3>在 Mac 上配置 Codex</h3>
+                <p>跟着演示，在 ChatGPT 中添加 Phase。</p>
+              </div>
+              <el-button type="primary" :icon="VideoPlay" @click="showMacDemo = true">观看演示</el-button>
+            </template>
+          </div>
+          <div class="fields">
+            <div class="field row stacked">
+              <strong>接口地址</strong>
+              <div class="value row">
+                <code>{{ base }}</code>
                 <IconButton label="复制接口地址" :icon="CopyDocument" @click="copy(base)" />
               </div>
-              <div v-if="overview.windows" class="helper">
-                <div class="pair">
-                  <strong>Windows 配置助手</strong>
-                  <IconButton label="下载 Windows 配置助手" :icon="Download" :loading="downloading" @click="downloadAssistant" />
+            </div>
+            <div v-if="own.enabled" class="field row">
+              <template v-if="own.issued">
+                <div class="status"><strong>个人密钥</strong><el-tag class="status-tag" type="success">已领取</el-tag></div>
+                <div class="suffix row">
+                  <code>•••• {{ own.suffix }}</code>
+                  <el-dropdown trigger="click" placement="bottom-end" :disabled="busy || pending" @command="changeKey">
+                    <el-button class="icon-only" text circle :icon="MoreFilled" aria-label="管理个人密钥" :disabled="busy || pending" />
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="issue" :icon="Refresh" :disabled="!canIssue">刷新密钥</el-dropdown-item>
+                        <el-dropdown-item command="revoke" :icon="Delete" class="revoke">撤销密钥</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
                 </div>
-                <span v-if="own.enabled">双击 PhaseCodex.exe，粘贴接口地址和个人密钥。重启 ChatGPT 后新对话默认使用 Phase，之前的对话仍用原来的账号。换密钥时再打开同一个助手。</span>
+              </template>
+              <template v-else>
+                <div>
+                  <strong>个人密钥</strong>
+                  <p>完整密钥只显示一次，{{ isWindows && overview.windows ? '打开助手后再领取。' : '请及时保存。' }}</p>
+                </div>
+                <el-button type="primary" plain :disabled="!canIssue || pending" :loading="busy" @click="changeKey('issue')">
+                  {{ own.issued_at ? '重新领取密钥' : '领取密钥' }}
+                </el-button>
+              </template>
+            </div>
+            <div v-if="!isWindows" class="field row stacked">
+              <strong>环境变量名</strong>
+              <div class="value row">
+                <code>{{ variable }}</code>
+                <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
               </div>
-              <el-collapse v-if="own.enabled">
-                <el-collapse-item name="setup">
-                  <template #title>
-                    <span>手动配置 Codex</span><span class="platforms">Mac · Windows</span>
-                  </template>
-                  <el-button type="primary" link :icon="VideoPlay" @click="showMacDemo = true">播放 Mac 设置演示</el-button>
-                  <ol class="setup">
-                    <li>
-                      让 ChatGPT 读取个人密钥。已设置好环境变量可直接到下一步。
-                      <details>
-                        <summary>Mac 首次设置或更新密钥</summary>
-                        <p>保存工作，按 ⌘ Q 完全退出 ChatGPT。在「终端」运行下方命令。</p>
-                        <div class="snippet">
-                          <pre>{{ macStart }}</pre>
-                          <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
-                        </div>
-                        <p>看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符。仅本次启动有效。</p>
-                      </details>
-                      <details>
-                        <summary>Windows 手动设置密钥</summary>
-                        <p>在开始菜单搜索「编辑帐户的环境变量」。在用户变量中添加或更新 <code>PHASE_CODEX_KEY</code>，变量值填个人密钥。保存工作后完全退出并重启 ChatGPT。</p>
-                      </details>
-                    </li>
-                    <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
-                    <li>
-                      名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填下方变量名。
-                      <div class="pair">
-                        <code>{{ variable }}</code>
-                        <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
-                      </div>
-                    </li>
-                    <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
-                  </ol>
-                </el-collapse-item>
-              </el-collapse>
-            </li>
-            <li v-if="overview.windows && overview.handoff">
-              <h3>远程连接（可选）</h3>
-              <p>在助手里开启「远程连接」并选择工作目录。</p>
-            </li>
-          </ol>
+            </div>
+          </div>
+          <details v-if="own.enabled" :key="platform">
+            <summary class="link row">
+              {{ isWindows ? '手动配置 Windows' : '查看 Mac 配置步骤' }}
+              <el-icon><ArrowRight /></el-icon>
+            </summary>
+            <ol>
+              <li v-if="isWindows">
+                在开始菜单搜索「编辑帐户的环境变量」。用下方名称添加或更新用户变量，值填个人密钥。保存工作后完全退出并重启 ChatGPT。
+                <div class="variable row">
+                  <code>{{ variable }}</code>
+                  <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
+                </div>
+              </li>
+              <li v-else>
+                首次设置或更新密钥时，保存工作，按 ⌘ Q 完全退出 ChatGPT。在「终端」运行下方命令。已能读取密钥可直接到下一步。
+                <div class="snippet row">
+                  <pre>{{ macStart }}</pre>
+                  <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
+                </div>
+                看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符，仅本次启动有效。
+              </li>
+              <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
+              <li>名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填变量名 <code>{{ variable }}</code>。</li>
+              <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
+            </ol>
+          </details>
+        </el-card>
+        <div class="side">
+          <el-card class="usage">
+            <div class="row">
+              <h2>{{ own.quota ? (own.quota.period === 'week' ? '本周用量' : '本月用量') : '我的用量' }}</h2>
+              <IconButton label="刷新用量" :icon="Refresh" :loading="pending" :disabled="busy" @click="load" />
+            </div>
+            <template v-if="own.enabled">
+              <template v-if="own.quota">
+                <QuotaMeter :quota="own.quota" />
+                <div v-if="own.quota.reset" class="row stats"><span>下次重置</span>{{ formatTime(own.quota.reset) }}</div>
+              </template>
+              <div v-if="own.usage" class="row stats">
+                <span>今日 {{ formatUSD(own.usage.today.cost) }}</span>
+                <span>累计 {{ formatUSD(own.usage.total.cost) }}</span>
+              </div>
+              <button type="button" class="link row" :disabled="busy" @click="$router.push({ name: 'my-usage', query: { from: 'codex' } })">
+                <el-icon><DataAnalysis /></el-icon><span class="grow">用量明细</span><el-icon><ArrowRight /></el-icon>
+              </button>
+            </template>
+            <div v-else class="row stats">
+              <span>本地 Codex 尚未开通</span>
+              <el-button v-if="auth.isSupervisor" type="primary" @click="$router.push({ name: 'ai-usage', query: { tab: 'keys' } })">设置成员额度</el-button>
+            </div>
+            <p v-if="own.reset_at">网关记录已重建，仅统计 {{ new Date(own.reset_at).toLocaleDateString('zh-CN') }} 重建后的用量。</p>
+          </el-card>
+          <MyDevices :key="auth.user?.id" v-if="!heldDraft && auth.showModule('handoff') && overview.handoff"
+            :windows="isWindows && overview.windows" @draft="heldDraft = $event" />
         </div>
-      </el-card>
-      <MyDevices :key="auth.user?.id" v-if="!heldDraft && auth.showModule('handoff') && overview.handoff"
-        @draft="heldDraft = $event" />
+      </div>
     </template>
   </div>
   <el-dialog v-model="showMacDemo" title="在 Mac 上连接 Phase" width="min(1080px, 95vw)" align-center destroy-on-close>
@@ -251,47 +291,85 @@ async function changeKey(action: 'issue' | 'revoke') {
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
     <template #after>
       <p>完整密钥只显示一次。请先存入自己的密码管理器。</p>
-      <el-input type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
+      <el-input v-if="reveal" type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
       <el-button class="copy" type="primary" :icon="CopyDocument" @click="copy(secret)">复制密钥</el-button>
     </template>
   </FormDialog>
 </template>
 
 <style scoped>
-.local { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 200px; }
-h2 { font-size: var(--el-font-size-large); margin: 0; font-weight: 600; }
-p { color: var(--lab-text-2); line-height: 1.6; margin: 8px 0; }
-.intro, .pair, .helper { display: flex; gap: 12px; align-items: center; }
-.grow { flex: 1; }
-.intro { margin-bottom: 20px; }
-.badge { background: var(--lab-selected-bg); color: var(--lab-selected-fg); padding: 16px; display: flex; border-radius: var(--lab-radius-lg); font-size: var(--el-font-size-extra-large); }
-.personal { display: grid; grid-template-columns: 2fr 3fr; gap: 24px; margin: 16px 0; align-items: start; }
-.meter, .hint { border-radius: var(--lab-radius-lg); padding: 16px 20px; background: var(--lab-bg-subtle); }
-.meter { display: grid; gap: 12px; }
-.meter .el-progress { margin: 16px 0; }
-.steps li, .setup li { min-width: 0; }
-.steps h3 { margin: 0 0 4px; font-size: inherit; font-weight: 600; }
-.key { flex-wrap: wrap; }
-.helper { flex-wrap: wrap; gap: 4px 20px; }
-.helper span { color: var(--lab-text-2); line-height: 1.6; }
-.pair { min-height: 44px; }
-.pair span { flex: none; color: var(--lab-text-3); }
-code, pre { font-family: var(--lab-mono); color: var(--lab-text); overflow-wrap: anywhere; white-space: pre-wrap; }
-.platforms { margin-left: 12px; font-weight: 400; color: var(--lab-text-3); font-size: var(--el-font-size-small); }
+.local, .side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 16px; }
+.local { min-height: 200px; }
+.cards { display: grid; grid-template-columns: minmax(0, 3fr) minmax(320px, 2fr); gap: 16px; align-items: start; }
+.single { grid-template-columns: minmax(0, 1fr); }
+.row, .intro, .status { display: flex; gap: 12px; align-items: center; }
+.row { justify-content: space-between; }
+.intro { padding-top: 20px; font-size: var(--lab-display); font-weight: 600; }
+.intro .el-icon {
+  width: 48px; height: 48px; border-radius: var(--lab-radius-lg); color: var(--lab-selected-fg);
+  font-size: var(--el-font-size-extra-large); background: var(--lab-selected-bg);
+}
+h2, h3 { font-size: var(--el-font-size-large); margin: 0; font-weight: 600; }
+h3 { font-size: var(--lab-heading); }
+.grow { flex: 1; min-width: 0; }
+p, .stats { margin: 4px 0 0; font-size: var(--lab-caption); color: var(--lab-text-2); line-height: 1.6; }
+.setup { container-type: inline-size; }
+.system { margin: 8px 0 24px; gap: 16px; }
+.system-icon { flex: none; width: 40px; color: var(--el-color-primary); }
+.system .el-button { height: 40px; }
+.fields { background: var(--lab-bg-subtle); padding: 0 16px; border-radius: var(--lab-radius-lg); }
+.field { min-height: 40px; padding: 12px 0; }
+.field + .field { border-top: 1px solid var(--lab-border); }
+.field strong { white-space: nowrap; font-weight: 500; }
+.value, .status, .suffix { gap: 8px; }
+.status { flex-wrap: wrap; }
+.value { min-width: 0; }
+.icon-button, .suffix { flex: none; }
+.revoke { color: var(--el-color-danger); }
+code, pre { color: var(--lab-text); font-family: var(--lab-mono); overflow-wrap: anywhere; white-space: pre-wrap; user-select: all; }
+.link {
+  width: 100%; border: none; border-top: 1px solid var(--lab-border); padding: 16px 0 0; margin-top: 20px;
+  color: var(--lab-text); background: transparent; cursor: pointer; text-align: left; font: inherit; line-height: 24px;
+}
+.link:hover, .link .el-icon:first-child { color: var(--lab-link); }
+.link .el-icon { font-size: var(--lab-heading); }
+.link .el-icon:last-child { color: var(--lab-text-3); }
+summary::-webkit-details-marker { display: none; }
+details[open] summary .el-icon { transform: rotate(90deg); }
+ol { margin: 12px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-left: 24px; line-height: 1.65; }
+.variable { justify-content: flex-start; }
+.snippet { align-items: flex-start; padding: 8px; margin: 8px 0; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
+.snippet pre { margin: 4px 0; min-width: 0; font-size: var(--lab-caption); }
+.usage .quota { margin: 16px 0; gap: 12px; color: var(--lab-text-2); }
+.usage .quota :deep(b) { color: var(--lab-text); font-size: var(--lab-display); font-weight: 600; }
+.stats { flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
 video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 132px); border-radius: var(--lab-radius); }
-summary { padding: 8px 0; cursor: pointer; font-weight: 500; }
-.steps, .setup { display: grid; gap: 12px; line-height: 1.6; margin: 16px 0 0; padding-left: 24px; grid-template-columns: minmax(0, 1fr); }
-.steps { gap: 20px; margin: 0; }
-.steps > li::marker, .setup li::marker { font-weight: 600; }
-.snippet { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
-.snippet pre { margin: 4px 0; min-width: 0; flex: 1; line-height: 1.6; user-select: all; }
 .copy { margin-top: 16px; }
-@media (max-width: 1024px) {
-  .personal { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+@container (max-width: 480px) {
+  .system { flex-wrap: wrap; gap: 12px; margin: 0 0 16px; }
+  .system .el-button { width: 100%; }
+  .fields { padding: 0 12px; }
+  .field { padding: 8px 0; gap: 8px; }
+  .stacked { align-items: stretch; flex-direction: column; gap: 0; padding-top: 12px; }
+  code { font-size: var(--lab-caption); }
+  .link { margin-top: 12px; padding-top: 12px; }
+}
+@container (max-width: 300px) {
+  .fields { padding-inline: 8px; }
+  .status, .suffix { gap: 4px; }
+  .status .el-tag { padding-inline: 6px; }
+}
+@media (max-width: 960px) {
+  .cards, .cards.single { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+  .side { display: contents; }
+  .setup { order: 1; }
+  .side :deep(.device-guide) { order: 2; }
 }
 @media (max-width: 768px) {
-  .badge { display: none; }
-  .pair { gap: 8px; }
-  .platforms { display: none; }
+  .intro { display: none; }
+  h2 { font-size: var(--lab-heading); }
+  .usage .quota { margin: 12px 0; }
+  .usage .link { margin-top: 12px; padding-top: 12px; }
+  .setup :deep(.el-radio-button__inner) { padding-inline: 12px; }
 }
 </style>

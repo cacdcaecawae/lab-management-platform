@@ -105,10 +105,10 @@ def numbers(response):
     }
 
 
-def generate(data, service):
+def generate(data, service, session):
     try:
         with post(f"{service.url}/responses", json.dumps(data).encode(), "application/json",
-                  service.web_key, service.managed) as response:
+                  service.web_key, service.managed, session=session) as response:
             if response.status == 429:
                 yield {"error": "模型服务已限流或额度不足，请稍后再试"}
                 return

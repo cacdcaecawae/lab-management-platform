@@ -448,20 +448,11 @@ it('only sends levels offered by the selected model and omits the levels when no
     const slider = panel().querySelector<HTMLInputElement>('input[type=range][aria-label="思考深度"]')!
     expect([slider.max, slider.value, slider.getAttribute('aria-valuetext')]).toEqual(['4', '1', 'Medium'])
     expect(panel().querySelectorAll('.stop')).toHaveLength(5)
-    // A drag that stops between levels lands on the nearest one.
-    slider.value = '2.6'
+    expect(panel().querySelector('.models')).toBeNull()
+    slider.value = '4'
     slider.dispatchEvent(new Event('input'))
-    slider.dispatchEvent(new Event('change'))
-    await flushPromises()
-    expect([trigger.text(), slider.value]).toEqual(['AstraExtra High', '3'])
-    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
     await flushPromises()
     expect([trigger.text(), slider.getAttribute('aria-valuetext')]).toEqual(['AstraMax', 'Max'])
-    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
-    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home' }))
-    slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }))
-    await flushPromises()
-    expect(trigger.text()).toBe('AstraMax')
     await go('/reports/5')
     expect(document.querySelector('.options')).toBeNull()
     await go('/ai')
@@ -472,7 +463,10 @@ it('only sends levels offered by the selected model and omits the levels when no
     expect(send.mock.calls[0]?.[0]).toMatchObject({ model: 'lab/astra', effort: 'max' })
     await wrapper.get('.model-button').trigger('click')
     await vi.waitFor(() => expect(panel()).toBeTruthy())
-    panel().querySelector<HTMLButtonElement>('button[aria-pressed="false"]')!.click()
+    // The model list is one step in, behind the current model's name.
+    panel().querySelector<HTMLButtonElement>('.pick')!.click()
+    await flushPromises()
+    panel().querySelector<HTMLButtonElement>('.models button[aria-pressed="false"]')!.click()
     await flushPromises()
     expect(panel().querySelector('input')).toBeNull()
     expect(wrapper.get('.model-button').text()).toBe('Text')

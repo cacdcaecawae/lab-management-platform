@@ -1,128 +1,144 @@
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Threading.Tasks;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Imaging;
+using Forms = System.Windows.Forms;
 
 namespace PhaseCodex
 {
     sealed class RemoteTab : IDisposable
     {
-        readonly Form form;
+        readonly Window form;
         readonly DeviceStore store;
-        readonly NotifyIcon tray;
-        readonly TabPage page;
+        readonly Forms.NotifyIcon tray;
+        readonly RadioButton page;
         readonly TextBox site;
-        readonly TextBox folder;
-        readonly Button choose;
         readonly Button done;
+        readonly Button open;
         readonly CheckBox connect;
         readonly CheckBox login;
-        readonly Label status;
+        readonly TextBlock status;
         Bridge current;
         bool quitting;
 
-        public RemoteTab(Form form, DeviceStore store, string initialUrl)
+        public RemoteTab(Window form, DeviceStore store, string initialUrl)
         {
             this.form = form;
             this.store = store;
-            page = new TabPage("远程连接") { BackColor = Color.White };
-            var tabs = (TabControl)form.Controls["pages"];
-            tabs.TabPages.Add(page);
-            var device = store.Bound;
-            connect = new CheckBox {
-                Text = "允许远程连接", Left = 28, Top = 18, Width = 220, Height = 34,
-                Font = new Font(form.Font.FontFamily, 12, FontStyle.Bold)
-            };
-            login = new CheckBox {
-                Text = "登录 Windows 时自动连接", Left = 263, Top = 18, Width = 218, Height = 34,
-                Checked = store.Login, Enabled = false
-            };
-            site = new TextBox {
-                Left = 124, Top = 76, Width = 352, AccessibleName = "Phase 站点",
-                Text = device == null ? initialUrl : device.site
-            };
-            folder = new TextBox {
-                Left = 124, Top = 124, Width = 267, AccessibleName = "工作目录",
-                Text = device == null ? "" : device.cwd, ReadOnly = true
-            };
-            choose = new Button { Text = "选择…", Left = 398, Top = 120, Width = 78, Height = 34 };
-            status = new Label { Left = 28, Top = 175, Width = 448, Height = 98, UseMnemonic = false, AutoEllipsis = true };
-            done = new Button { Text = "关闭", Left = 322, Top = 284, Width = 154, Height = 40 };
-            page.Controls.AddRange(new Control[] {
-                connect, login, new Label { Text = "Phase 站点", Left = 28, Top = 79, AutoSize = true }, site,
-                new Label { Text = "工作目录", Left = 28, Top = 127, AutoSize = true }, folder, choose, status, done
-            });
-            done.Click += (sender, args) => form.Close();
-            choose.Click += (sender, args) => ChooseFolder();
-            connect.Click += async (sender, args) => {
-                if (connect.Checked) await Connect(false);
-                else if (ConfirmStop()) Stop();
-                else connect.Checked = true;
-            };
-            login.Click += (sender, args) => UpdateLogin(login.Checked);
+            page = (RadioButton)form.FindName("Remote");
+            connect = (CheckBox)form.FindName("Connect");
+            login = (CheckBox)form.FindName("Login");
+            site = (TextBox)form.FindName("Origin");
+            status = (TextBlock)form.FindName("Status");
+            done = (Button)form.FindName("Done");
+            open = (Button)form.FindName("OpenSite");
 
-            var menu = new ContextMenuStrip();
+            var device = store.Bound;
+            site.TextChanged += (sender, args) => ((TextBlock)form.FindName("OriginHint")).Visibility =
+                site.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+            if (device != null) site.Text = device.site;
+            else if (initialUrl != "") site.Text = Install.Origin(initialUrl);
+            done.Click += (sender, args) => form.Close();
+            open.Click += (sender, args) => Program.OpenSite(form, site.Text, history: true);
+            connect.Click += async (sender, args) => {
+                if (connect.IsChecked == true) await Connect(false);
+                else if (ConfirmStop()) Stop();
+                else connect.IsChecked = true;
+            };
+            login.Click += (sender, args) => UpdateLogin(login.IsChecked == true);
+
+            var menu = new Forms.ContextMenuStrip();
             menu.Items.Add("打开助手", null, (sender, args) => Show());
             menu.Items.Add("关闭远程", null, (sender, args) => { if (ConfirmStop()) Stop(); Show(); });
-            menu.Items.Add("退出助手", null, (sender, args) => { if (ConfirmStop()) { quitting = true; form.Close(); } });
-            tray = new NotifyIcon { Text = "Phase · 远程连接", Icon = form.Icon, ContextMenuStrip = menu };
+            menu.Items.Add("退出助手", null, (sender, args) => {
+                if (form.IsEnabled && ConfirmStop(true)) { quitting = true; form.Close(); }
+            });
+            tray = new Forms.NotifyIcon {
+                Icon = System.Drawing.Icon.ExtractAssociatedIcon(Forms.Application.ExecutablePath), ContextMenuStrip = menu
+            };
+            ((Image)form.FindName("DeviceIcon")).Source = Imaging.CreateBitmapSourceFromHIcon(
+                tray.Icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+            site.TextChanged += (sender, args) => {
+                if (store.Bound != null && current == null)
+                    Status(MatchesBinding() ? "打开开关即可重新连接。" : "更换站点需要重新授权。");
+            };
             tray.DoubleClick += (sender, args) => Show();
-            form.FormClosing += (sender, args) => {
-                if (args.Cancel || quitting || current == null || args.CloseReason != CloseReason.UserClosing) return;
+            form.Closing += (sender, args) => {
+                if (args.Cancel || quitting || current == null) return;
                 args.Cancel = true;
                 form.Hide();
             };
-            tabs.SelectedIndexChanged += (sender, args) => {
-                if (tabs.SelectedTab != page) return;
-                var local = (TextBox)tabs.TabPages[0].Controls["site"];
-                if (site.Text == "" && local.Text != "") site.Text = local.Text;
+            page.Checked += (sender, args) => {
+                if (site.Text != "") return;
+                var address = ((TextBox)form.FindName("Site")).Text;
+                try { site.Text = Install.Origin(address); }
+                catch (InvalidDataException) { }
             };
-            Status(store.Unreadable ? "未能读取本机设备授权。请核对 Windows 用户后重新授权。" : device == null ? "选择工作目录，打开远程连接，在浏览器登录本人账号。"
-                : "设备「" + device.label + "」。切换账号前，请在原账号的「我的设备」中撤销授权。");
-        }
-
-        void ChooseFolder()
-        {
-            using (var picker = new FolderBrowserDialog { Description = "选择允许本人远程操作的工作目录",
-                ShowNewFolderButton = false, SelectedPath = folder.Text })
-                if (picker.ShowDialog(form) == DialogResult.OK) folder.Text = picker.SelectedPath;
+            Status(store.Unreadable ? "本机需要重新授权。旧版的目录授权不能用于全部对话。" : device == null
+                ? "打开开关后，在浏览器中登录并授权这台电脑。"
+                : "打开开关即可重新连接。");
         }
 
         public void Show(bool local = false)
         {
-            ((TabControl)page.Parent).SelectedIndex = local ? 0 : 1;
+            if (quitting) return;
+            ((RadioButton)form.FindName(local ? "Local" : "Remote")).IsChecked = true;
             form.Show();
-            form.WindowState = FormWindowState.Normal;
+            form.WindowState = WindowState.Normal;
             form.Activate();
         }
 
-        void Status(string text)
+        void Status(string text, bool online = false)
         {
             bool running = current != null;
+            tray.Text = online ? "Phase · 远程已连接" : "Phase · 远程连接";
             tray.Visible = running;
-            connect.Checked = running;
-            site.ReadOnly = running;
-            choose.Enabled = !running;
-            login.Enabled = store.Login || running && store.Bound != null && store.Bound.cwd == folder.Text && store.Bound.site == site.Text;
-            status.Text = store.Bound == null ? text : "绑定账号　" + store.Bound.member + "\n" + text;
-            done.Text = running ? "收起到托盘" : "关闭";
+            connect.IsChecked = running;
+            site.IsReadOnly = running;
+            ((Border)form.FindName("RemoteField")).Background = running ?
+                (System.Windows.Media.Brush)form.Resources["Soft"] : System.Windows.Media.Brushes.White;
+            ((TextBlock)form.FindName("RemoteLocked")).Visibility = running ? Visibility.Visible : Visibility.Collapsed;
+            ((TextBlock)form.FindName("Connected")).Visibility = online ? Visibility.Visible : Visibility.Collapsed;
+            open.Visibility = online ? Visibility.Visible : Visibility.Collapsed;
+
+            RefreshLogin();
+            var device = MatchesBinding() ? store.Bound : null;
+            ((TextBlock)form.FindName("DeviceName")).Text = device == null ? "这台电脑" : device.label;
+            status.Text = device == null ? text : device.member + " · 已授权" + (text == "" ? "" : "\n" + text);
+            done.Content = running ? "收起到托盘" : "关闭";
+        }
+
+        bool MatchesBinding()
+        {
+            var device = store.Bound;
+            return device != null && device.site == site.Text;
+        }
+
+        void RefreshLogin()
+        {
+            login.IsChecked = store.Login;
+            login.IsEnabled = store.Login || current != null && MatchesBinding();
+            ((FrameworkElement)form.FindName("LoginRow")).Visibility = login.IsEnabled ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void UpdateLogin(bool enabled)
         {
             try { store.Save(store.Bound, enabled); }
             catch { MessageBox.Show(form, "未能更新自动连接，请检查 Windows 启动应用和本机权限。", "Phase"); }
-            login.Checked = store.Login;
+            RefreshLogin();
         }
 
-        bool ConfirmStop()
+        bool ConfirmStop(bool exit = false)
         {
-            return current == null || MessageBox.Show(form,
-                "助手独立启动的任务可能中断。已接续的桌面任务会留在电脑上。确定断开远程连接吗？",
-                "断开连接", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
-                MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            var action = exit ? "退出助手会断开本次连接，保留自动连接设置。" : "关闭远程会取消自动连接，保留这台电脑的授权。";
+            return current == null || MessageBox.Show(form, action +
+                "\n\n助手独立启动的任务可能中断。已接续的桌面任务会留在电脑上。",
+                exit ? "退出助手？" : "关闭远程连接？", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                MessageBoxResult.No) == MessageBoxResult.Yes;
         }
 
         void Stop()
@@ -136,29 +152,31 @@ namespace PhaseCodex
 
         public async Task Connect(bool automatic)
         {
-            var tabs = (TabControl)page.Parent;
-            tabs.SelectedTab = page;
-            var error = "连接已停止。请检查站点、工作目录和 ChatGPT 桌面版。";
+            page.IsChecked = true;
+            var error = "连接已停止。请检查站点和 ChatGPT 桌面版。";
             Bridge bridge = null;
             try
             {
                 string origin = Install.Origin(site.Text);
                 site.Text = origin;
-                if (folder.Text == "" && !automatic) ChooseFolder();
-                if (!Directory.Exists(folder.Text)) { error = "请选择本机工作目录。"; return; }
                 var device = store.Bound;
-                if (device != null && (device.site != origin || device.cwd != folder.Text))
+                if (device != null && (!MatchesBinding() || !Directory.Exists(device.cwd)))
                 {
                     if (automatic) return;
-                    if (MessageBox.Show(form, "站点或目录已更改。继续授权将替换此电脑上的绑定，原设备可在网页移除。",
-                        "重新授权", MessageBoxButtons.OKCancel, MessageBoxIcon.Information,
-                        MessageBoxDefaultButton.Button2) != DialogResult.OK) { error = "已取消授权。"; return; }
+                    var reason = MatchesBinding() ? "原默认目录已不可用。" : "站点已更改。";
+                    if (MessageBox.Show(form, reason + "继续授权将替换此电脑上的绑定，原设备可在网页移除。",
+                        "重新授权", MessageBoxButton.OKCancel, MessageBoxImage.Information,
+                        MessageBoxResult.Cancel) != MessageBoxResult.OK) { error = "已取消授权。"; return; }
                     if (store.Login) UpdateLogin(false);
                     if (store.Login) return;
                     device = null;
                 }
                 if (automatic && (device == null || !store.Login)) return;
-                bridge = new Bridge(Desktop.AppFolder(), origin, folder.Text, device,
+                // Only new chats without a previous project need a default directory.
+                var cwd = device == null ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : device.cwd;
+                if (device == null && !Directory.Exists(cwd)) cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!Directory.Exists(cwd)) { error = "未能找到本机用户目录，请核对 Windows 账号。"; return; }
+                bridge = new Bridge(Desktop.AppFolder(), origin, cwd, device,
                     Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User));
                 current = bridge;
                 Status("正在连接…");
@@ -171,13 +189,13 @@ namespace PhaseCodex
                     {
                         var url = message.Authorization(origin);
                         using (Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })) { }
-                        Status("请在浏览器登录并授权，再回到这里核对账号和目录。");
+                        Status("请在浏览器登录并授权，再回到这里核对账号和设备。");
                     }
                     else if (device == null && message.type == "confirm")
                     {
                         Show();
-                        if (MessageBox.Show(form, message.Confirmation(origin), "授权这台电脑", MessageBoxButtons.YesNo,
-                            MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                        if (MessageBox.Show(form, message.Confirmation(origin), "授权这台电脑", MessageBoxButton.YesNo,
+                            MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                         {
                             error = "已取消授权。";
                             return;
@@ -190,7 +208,6 @@ namespace PhaseCodex
                     {
                         device = message.device;
                         store.Save(device, false);
-                        folder.Text = device.cwd;
                         bridge.Send(new { saved = true });
                     }
                     else if (message.type == "status")
@@ -198,11 +215,11 @@ namespace PhaseCodex
                         if (device != null && message.state == "revoked")
                         {
                             store.Save(null, false);
-                            login.Checked = false;
+                            login.IsChecked = false;
                             error = "设备授权已撤销。需要再次连接时，请重新授权。";
                             return;
                         }
-                        if (message.state == "online") Status("已连接。用本人账号打开 Phase 的「我的设备」即可操作。");
+                        if (message.state == "online" && device != null) Status("", true);
                         else if (message.state == "offline") Status("网络已断开，正在重连…");
                         else if (message.state == "connecting") Status("正在连接…");
                         else return;
@@ -210,26 +227,29 @@ namespace PhaseCodex
                     else return;
                 }
             }
-            catch (InvalidDataException) { error = "请核对 Phase 的 HTTPS 站点、授权账号和工作目录。"; }
-            catch (Exception) { error = "无法连接，请检查工作目录、Windows 账户权限和 ChatGPT 桌面版。"; }
+            catch (InvalidDataException) { error = "请核对 Phase 的 HTTPS 站点和授权账号。"; }
+            catch (Exception) { error = "无法连接，请检查 Windows 账户权限和 ChatGPT 桌面版。"; }
             finally
             {
                 if (bridge != null) bridge.Dispose();
-                if (current == bridge && !form.IsDisposed)
+                if (current == bridge && !quitting)
                 {
                     current = null;
                     Status(error);
-                    if (!form.Visible) Show();
+                    if (!form.IsVisible) Show();
                 }
             }
         }
 
         public void Dispose()
         {
+            quitting = true;
             var bridge = current;
             current = null;
             if (bridge != null) bridge.Dispose();
+            tray.Visible = false;
             tray.ContextMenuStrip.Dispose();
+            tray.Icon.Dispose();
             tray.Dispose();
         }
     }

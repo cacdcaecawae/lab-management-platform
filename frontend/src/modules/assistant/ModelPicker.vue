@@ -1,99 +1,180 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { Check, Refresh } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { ArrowLeft, ArrowRight, Check, Refresh, RefreshLeft } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
-import type { GatewayModel } from './api'
+import { effortNames as names, type GatewayModel } from './api'
 
 const props = defineProps<{ models: GatewayModel[]; model: string; disabled: boolean }>()
 const effort = defineModel<string>('effort', { required: true })
 const emit = defineEmits<{ select: [id: string]; reload: [] }>()
-const names: Record<string, string> = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' }
 const current = computed(() => props.models.find(item => item.id === props.model))
 const levels = computed(() => current.value?.efforts ?? [])
-const index = computed(() => levels.value.indexOf(effort.value))
-const ratio = (at: number) => (levels.value.length > 1 ? at / (levels.value.length - 1) : 0)
-const accent = computed(() => ({ '--ratio': ratio(index.value) }))
+const position = computed(() => levels.value.indexOf(effort.value))
+const ratio = computed(() => (levels.value.length > 1 ? Math.max(position.value, 0) / (levels.value.length - 1) : 0))
+const accent = computed(() => ({ '--ratio': ratio.value }))
+const browsing = ref(false)
 const panel = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
-
-// The thumb follows the pointer between levels while dragging and glides to the nearest level on release.
-const position = ref(0)
-const pressed = ref(false)
-const dragging = ref(false)
-watch(index, at => { if (!pressed.value) position.value = at }, { immediate: true })
-function slide(value: number) {
-  position.value = value
-  effort.value = levels.value[Math.round(value)]!
-}
-function release() {
-  pressed.value = dragging.value = false
-  position.value = index.value
-}
-const moves: Record<string, (at: number) => number> = {
-  ArrowLeft: at => at - 1, ArrowDown: at => at - 1, PageDown: at => at - 1,
-  ArrowRight: at => at + 1, ArrowUp: at => at + 1, PageUp: at => at + 1,
-  Home: () => 0, End: () => levels.value.length - 1,
-}
-function step(event: KeyboardEvent) {
-  const move = moves[event.key]
-  if (!move) return
-  event.preventDefault()
-  effort.value = levels.value[Math.min(Math.max(move(index.value), 0), levels.value.length - 1)]!
-}
+const choices = computed(() => browsing.value || !levels.value.length)
+// The panel focuses the slider when it opens; only someone on the keyboard needs to see that ring.
+const keyed = ref(false)
 
 // On a phone the panel is wider than the room right of the button: keep it 12px off the screen edge.
 const edge = { modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }
 
-const focusChosen = () => panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus()
+function focusOption() {
+  const target = panel.value?.querySelector<HTMLElement>('input, [aria-pressed="true"]') ?? panel.value?.querySelector<HTMLElement>('.pick')
+  target?.focus()
+}
+function choose(id: string) {
+  if (id !== props.model) emit('select', id)
+  browsing.value = false
+}
 function escape(hide: () => void) {
+  if (browsing.value && levels.value.length) {
+    browsing.value = false
+    return
+  }
   hide()
   trigger.value?.focus()
+}
+
+// Stars drift right inside the fill, faster at higher levels, each twinkling on its own phase; a quarter are
+// soft glows. The canvas spans the whole track so the stars keep their shape while the fill grows.
+const track = ref<HTMLElement>()
+const canvas = ref<HTMLCanvasElement>()
+let stopStars = () => {}
+watch([track, canvas], ([box, sky]) => {
+  stopStars()
+  stopStars = box && sky && 'ResizeObserver' in window ? sparkle(box, sky) : () => {}
+})
+onBeforeUnmount(() => stopStars())
+
+function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
+  const ctx = sky.getContext('2d')
+  if (!ctx) return () => {}
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const tints = getComputedStyle(box).getPropertyValue('--lab-reasoning-stars').split(',').map(t => t.trim())
+  const stars = Array.from({ length: 36 }, (_, i) => {
+    const glow = i % 4 === 0
+    return {
+      glow, tint: tints[i % tints.length], x: 0, y: 4 + Math.random() * 22,
+      r: glow ? 1.2 + Math.random() * 1.4 : 0.4 + Math.random() * 0.7,
+      vx: glow ? 0.06 + Math.random() * 0.12 : 0.12 + Math.random() * 0.25, vy: (Math.random() - 0.5) * 0.06,
+      phase: Math.random() * Math.PI * 2, twinkle: 0.015 + Math.random() * 0.04,
+    }
+  })
+  let width = 0
+  let height = 0
+  let frame = 0
+  let then = performance.now()
+  const draw = (now: number) => {
+    const steps = still ? 0 : Math.min((now - then) / (1000 / 60), 3) // the same speed on 60 Hz and 120 Hz screens
+    then = now
+    const boost = 0.7 + 1.4 * ratio.value
+    ctx.clearRect(0, 0, width, height)
+    for (const star of stars) {
+      star.x += star.vx * boost * steps
+      star.y += star.vy * steps
+      star.phase += star.twinkle * steps
+      if (star.x > width + 4) {
+        star.x = -4
+        star.y = 4 + Math.random() * (height - 8)
+      }
+      if (star.y < 3 || star.y > height - 3) star.vy *= -1
+      const alpha = (Math.sin(star.phase) / 2 + 0.5) * (star.glow ? 0.55 : 0.95)
+      const radius = star.glow ? star.r * 2.4 : star.r
+      if (star.glow) {
+        const light = ctx.createRadialGradient(star.x, star.y, 0, star.x, star.y, radius)
+        light.addColorStop(0, `rgb(${star.tint} / ${alpha})`)
+        light.addColorStop(1, `rgb(${star.tint} / 0)`)
+        ctx.fillStyle = light
+      } else ctx.fillStyle = `rgb(${star.tint} / ${alpha})`
+      ctx.beginPath()
+      ctx.arc(star.x, star.y, radius, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    if (!still) frame = requestAnimationFrame(draw)
+  }
+  const resize = new ResizeObserver(() => {
+    const scale = devicePixelRatio || 1
+    const first = !width // the popover lays the track out after it mounts: scatter the stars on the first real width
+    width = box.clientWidth
+    if (first) for (const star of stars) star.x = Math.random() * width
+    height = box.clientHeight
+    sky.style.width = `${width}px`
+    sky.style.height = `${height}px`
+    sky.width = Math.round(width * scale)
+    sky.height = Math.round(height * scale)
+    ctx.setTransform(scale, 0, 0, scale, 0, 0)
+    if (still) draw(performance.now())
+  })
+  resize.observe(box)
+  if (!still) frame = requestAnimationFrame(draw)
+  return () => {
+    cancelAnimationFrame(frame)
+    resize.disconnect()
+  }
 }
 </script>
 
 <template>
-  <el-popover trigger="click" role="dialog" placement="top-start" width="min(340px, calc(100vw - 24px))"
+  <el-popover trigger="click" role="dialog" placement="top-start" width="min(276px, calc(100vw - 24px))"
               :disabled="disabled" :show-arrow="false" :persistent="false" :trigger-keys="[]" :popper-options="edge"
               :popper-style="{ borderRadius: '20px', boxShadow: 'var(--lab-composer-shadow)' }"
-              @after-enter="focusChosen">
+              @before-enter="browsing = false" @after-enter="focusOption">
     <template #reference>
       <button ref="trigger" class="model-button" type="button" :disabled="disabled" :style="accent"
+              @pointerdown="keyed = false" @keydown="keyed = true"
               aria-label="选择模型和思考深度" :aria-description="[current?.name, names[effort]].join(' ')">
         <svg class="spark" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
         <span>{{ current?.name }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
       </button>
     </template>
     <template #default="{ hide }">
-      <div ref="panel" class="options" @keydown.esc.stop.prevent="escape(hide)">
-        <header>
-          <span>模型</span>
-          <IconButton :icon="Refresh" label="刷新模型" @click="hide(); emit('reload')" />
-        </header>
-        <div class="models" role="group" aria-label="模型">
-          <button v-for="item in models" :key="item.id" type="button" :aria-pressed="item.id === model"
-                  :title="item.id" @click="item.id !== model && emit('select', item.id)">
-            <span>{{ item.name }}<small v-if="models.some(m => m.name === item.name && m.id !== item.id)">{{ item.id }}</small></span>
-            <el-icon v-if="item.id === model"><Check /></el-icon>
-          </button>
-        </div>
-        <template v-if="levels.length > 1">
-          <header class="depth" :style="accent"><span>思考深度</span><strong aria-hidden="true">{{ names[effort] }}</strong></header>
-          <div class="track" :class="{ pressed, dragging }" :style="{ '--ratio': ratio(position) }">
-            <span v-for="(level, at) in levels" :key="level" class="stop" :class="{ lit: at <= position }" :style="{ '--at': ratio(at) }" />
-            <span class="thumb" />
-            <input type="range" min="0" :max="levels.length - 1" step="any" :value="position"
-                   aria-label="思考深度" :aria-valuetext="names[effort]"
-                   @input="slide(($event.target as HTMLInputElement).valueAsNumber)" @change="release" @keydown="step"
-                   @pointerdown="pressed = true" @pointermove="dragging = pressed" @pointerup="release" @pointercancel="release" />
+      <div ref="panel" class="options" :class="{ keyed }" :style="accent" @keydown.esc.stop.prevent="escape(hide)"
+           @pointerdown="keyed = false" @keydown="keyed = true">
+        <Transition :name="choices ? 'forward' : 'back'" mode="out-in" @after-enter="focusOption">
+          <div v-if="choices" key="models">
+            <header>
+              <IconButton v-if="levels.length" :icon="ArrowLeft" label="返回思考深度" @click="browsing = false" />
+              <strong>选择模型</strong>
+              <IconButton :icon="Refresh" label="刷新模型" @click="hide(); emit('reload')" />
+            </header>
+            <div class="models" role="group" aria-label="模型">
+              <button v-for="item in models" :key="item.id" type="button" :aria-pressed="item.id === model"
+                      :title="item.id" @click="choose(item.id)">
+                <span>{{ item.name }}<small v-if="models.some(m => m.name === item.name && m.id !== item.id)">{{ item.id }}</small></span>
+                <el-icon v-if="item.id === model"><Check /></el-icon>
+              </button>
+            </div>
           </div>
-        </template>
+          <div v-else key="depth">
+            <header>
+              <svg class="spark depth" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
+              <strong class="depth" aria-hidden="true">{{ names[effort] }}</strong>
+              <IconButton v-if="levels.length > 1" :icon="RefreshLeft" label="恢复默认档位" @click="emit('select', model)" />
+            </header>
+            <button class="pick" type="button" aria-label="选择模型" @click="browsing = true">
+              {{ current?.name }}<el-icon><ArrowRight /></el-icon>
+            </button>
+            <div v-if="levels.length > 1" ref="track" class="track">
+              <span v-for="(level, at) in levels" :key="level" class="stop" :style="{ '--at': at / (levels.length - 1) }" />
+              <div class="fill"><canvas ref="canvas" /></div>
+              <input type="range" min="0" :max="levels.length - 1" step="1" :value="position"
+                     aria-label="思考深度" :aria-valuetext="names[effort]"
+                     @input="effort = levels[($event.target as HTMLInputElement).valueAsNumber]!" />
+              <span class="thumb" />
+            </div>
+          </div>
+        </Transition>
       </div>
     </template>
   </el-popover>
 </template>
 
 <style scoped>
-.model-button, .models button {
+.model-button, .options button:not(.el-button) {
   border: 0;
   border-radius: 20px;
   color: var(--lab-text);
@@ -108,87 +189,93 @@ function escape(hide: () => void) {
 .model-button { min-width: 0; white-space: nowrap; }
 .model-button:hover { background: var(--lab-bg-hover); }
 .model-button span { overflow: hidden; text-overflow: ellipsis; }
-.model-button strong, .depth strong {
+.model-button strong, .depth {
   color: var(--lab-reasoning);
   color: color-mix(in srgb, var(--lab-selected-fg), var(--lab-reasoning) calc(var(--ratio) * 100%));
-  transition: color 0.28s;
+  transition: color 0.26s;
 }
 .spark { width: 16px; height: 16px; fill: currentColor; flex-shrink: 0; }
-header { display: flex; align-items: center; justify-content: space-between; min-height: 32px; padding-left: 12px; color: var(--lab-text-3); font-size: var(--lab-caption); }
-header.depth { padding-right: 12px; }
-.depth strong { font-size: var(--lab-heading); }
-.models { max-height: min(36dvh, 320px); overflow-y: auto; margin-bottom: 8px; }
-.models button { width: 100%; justify-content: space-between; text-align: left; background: transparent; border-radius: var(--lab-radius); overflow-wrap: anywhere; }
-.models button:hover { background: var(--lab-bg); }
+header { display: grid; grid-template-columns: 32px 1fr 32px; align-items: center; text-align: center; }
+header > .spark { justify-self: center; }
+header strong { grid-column: 2; color: var(--lab-text); font-size: var(--lab-heading); }
+.options button:not(.el-button) { background: transparent; border-radius: var(--lab-radius); overflow-wrap: anywhere; }
+.options button:not(.el-button):hover { background: var(--lab-bg); }
+.options .pick:not(.el-button) { margin: 0 auto; padding: 4px 8px; color: var(--lab-text-2); font-size: var(--lab-caption); }
+.models { max-height: min(36dvh, 320px); overflow-y: auto; }
+.models button { width: 100%; justify-content: space-between; text-align: left; }
 .models button[aria-pressed="true"] { background: var(--lab-selected-bg); color: var(--lab-selected-fg); }
 .models small { display: block; font-size: var(--lab-caption); }
+.forward-enter-active, .forward-leave-active, .back-enter-active, .back-leave-active { transition: transform 0.12s ease-out, opacity 0.12s ease-out; }
+.forward-enter-from, .back-leave-to { opacity: 0; transform: translateX(12px); }
+.forward-leave-to, .back-enter-from { opacity: 0; transform: translateX(-12px); }
 
-/* Blue-violet pill that ends under the thumb; one dot per level. The native range on top takes pointer and keys. */
+/* Track, level dots, the flowing fill with its stars, the thumb inset 3px at the fill's end; the native range
+   on top takes pointer, touch and keys, and each level change glides. */
 .track {
-  --size: 28px;
-  --glide: 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  --size: 30px;
+  --glide: 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   height: var(--size);
-  margin: 4px 12px 12px;
+  margin: 10px 4px 4px;
   border-radius: var(--size);
   background: var(--lab-bg);
-}
-.track::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: calc(var(--size) + (100% - var(--size)) * var(--ratio));
-  border-radius: inherit;
-  background: var(--lab-reasoning-dots) 2px 4px / 31px 19px, var(--lab-reasoning-dots) 8px 9px / 17px 13px,
-              var(--lab-reasoning-dots) 10px 3px / 41px 23px, var(--lab-reasoning-track);
-  transition: width var(--glide);
+  box-shadow: var(--lab-reasoning-groove);
+  user-select: none;
 }
 .stop {
   position: absolute;
   top: 50%;
   left: calc(var(--size) / 2 + (100% - var(--size)) * var(--at));
-  width: 4px;
-  height: 4px;
-  margin: -2px;
+  width: 3.5px;
+  height: 3.5px;
+  margin: -1.75px;
   border-radius: 50%;
   background: var(--lab-text-3);
-  opacity: 0.4;
-  transition: background-color 0.2s, opacity 0.2s;
+  opacity: 0.35;
 }
-.stop.lit { background: var(--lab-bg-card); opacity: 1; }
-.thumb {
+.fill {
   position: absolute;
-  top: 0;
-  left: calc((100% - var(--size)) * var(--ratio));
-  box-sizing: border-box;
-  width: var(--size);
-  height: var(--size);
-  border: 1px solid var(--lab-border);
-  border-radius: 50%;
-  background: var(--lab-bg-card);
-  box-shadow: var(--lab-shadow-card);
-  transition: left var(--glide), transform 0.16s ease-out;
+  inset: 0 auto 0 0;
+  width: calc(var(--size) + (100% - var(--size)) * var(--ratio));
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--lab-reasoning-track) 0 50% / 200% 100%;
+  box-shadow: var(--lab-reasoning-glow);
+  animation: flow 6s ease-in-out infinite alternate;
+  transition: width var(--glide);
 }
-.track.dragging::before { transition: none; }
-.track.dragging .thumb { transition: transform 0.16s ease-out; }
-.track.pressed .thumb { transform: scale(1.12); }
-.track:has(input:focus-visible) .thumb { outline: 2px solid var(--lab-selected-fg); outline-offset: 2px; }
+@keyframes flow { to { background-position: 100% 50%; } }
+canvas { position: absolute; top: 0; left: 0; display: block; }
 input {
   position: absolute;
-  inset: -8px 0;
+  z-index: 2;
+  inset: -6px 0;
   width: 100%;
-  height: calc(100% + 16px);
+  height: calc(100% + 12px);
   margin: 0;
   opacity: 0;
   cursor: pointer;
   appearance: none;
 }
-.track.dragging input { cursor: grabbing; }
-/* Same thumb width as the drawn one, so the pointer maps to the same level. */
-input::-webkit-slider-thumb { appearance: none; width: var(--size); height: var(--size); }
-input::-moz-range-thumb { width: var(--size); height: var(--size); border: 0; }
+/* The native thumb is as wide as the drawn one, so the pointer lands on the level it shows. */
+input::-webkit-slider-thumb { appearance: none; width: 24px; height: 24px; }
+input::-moz-range-thumb { width: 24px; height: 24px; border: 0; }
+.thumb {
+  position: absolute;
+  z-index: 1;
+  top: 3px;
+  left: calc(3px + (100% - var(--size)) * var(--ratio));
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--lab-bg-card);
+  box-shadow: var(--lab-reasoning-thumb);
+  transition: left var(--glide), transform 0.15s ease;
+}
+input:active ~ .thumb { transform: scale(1.06); }
+.keyed input:focus-visible ~ .thumb { outline: 2px solid var(--lab-selected-fg); outline-offset: 2px; }
 @media (forced-colors: active) {
-  .track::before, .track > span { display: none; }
+  .track > :not(input) { display: none; }
   input { opacity: 1; appearance: auto; }
 }
 @media (max-width: 768px) {

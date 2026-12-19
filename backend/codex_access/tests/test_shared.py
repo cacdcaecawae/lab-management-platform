@@ -56,7 +56,7 @@ def requests(monkeypatch):
     received = []
 
     @contextmanager
-    def post(url, data, content_type, key, managed, *args):
+    def post(url, data, content_type, key, managed, *args, session=None):
         received.append(key)
         response = BytesIO(b'data: {"type":"response.output_text.delta","delta":"ok"}\n\n'
                            b'data: {"type":"response.completed","response":{"usage":{}}}\n\n')

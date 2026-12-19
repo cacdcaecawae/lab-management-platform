@@ -1,13 +1,16 @@
+import re
 from collections import Counter
 
 from rest_framework.exceptions import NotFound, ValidationError
 
+from core.ai_gateway import WEB_SESSION
 from core.params import plain_int
 
 from . import magpie, shared
 from .ledger import model_id, number, period_of, points, read, series_with_labels, timestamp, tokens
 
 PAGE_SIZE = 20
+EFFORT = re.compile(r"[a-z_]{1,16}")
 
 
 def record(row, caller, selected):
@@ -22,6 +25,7 @@ def record(row, caller, selected):
         raise magpie.Unavailable()
     # Magpie splits cached tokens out of input. A provider which withholds cache data is not a cache miss.
     unknown = row.get("cache_unknown")
+    effort = row.get("effort")
     return {
         "time": timestamp(row.get("t")), "model": name, "ok": 200 <= number(row, "status") < 300,
         "duration": number(row, "ms"),
@@ -31,6 +35,8 @@ def record(row, caller, selected):
         "cache_read": None if unknown else number(row, "cache_read"),
         "cache_write": None if unknown else number(row, "cache_write"),
         "cost": magpie.cost(row) if row.get("priced") is True else None,
+        "effort": effort if isinstance(effort, str) and EFFORT.fullmatch(effort) else None,
+        "web": isinstance(row.get("session"), str) and row["session"].startswith(WEB_SESSION),
     }
 
 

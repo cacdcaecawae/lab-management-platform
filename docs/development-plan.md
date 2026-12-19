@@ -6,6 +6,12 @@
 
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
+## 本地 Codex 配置页（2026-12-19）
+
+Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在领取时显示全文，刷新或撤销前需确认。用量卡直达个人明细。见[配置页决策](../.agents/notes/implemented/feature/2026-12-19-codex-setup-page.md)。
+
+前端测试与构建通过。Chrome 使用模拟接口验证下载、领钥、换钥、撤销和 Mac 演示，在 320 至 1920 像素宽度检查布局。未验证 Mac 真机和生产服务。
+
 ## 首页登录框防误关（2026-12-18）
 
 在登录框外点按或松开拖选时保留输入，点 × 或按 Esc 关闭。组件测试覆盖背景点击、从输入框拖出、主动关闭和登录跳转。原生 Esc 和触屏交互按[登录验收清单](../.claude/skills/verify-lab/features/login.md)核对。见[决策记录](../.agents/notes/implemented/bug-fix/2026-12-18-login-dialog-dismiss.md)。
@@ -124,6 +130,12 @@
 
 报销说明、采购用途、项目最新进展等按手机卡片的可用宽度换行。电脑上仍可悬停查看全文。验证尺寸和示例见[决策笔记](../.agents/notes/implemented/bug-fix/2026-12-14-mobile-card-text.md)。
 
+## Windows 配置助手界面（2026-12-19）
+
+新版助手使用 Windows 自带的 WPF，配置、换钥、重启确认和托盘连接仍在一个可执行文件内。可执行文件、标题栏与托盘共用多尺寸图标。见[界面决策](../.agents/notes/implemented/feature/2026-12-19-windows-assistant-layout.md)。
+
+在 Windows PowerShell 构建并运行独立测试。用模拟回调验证首次配置、更新密钥、切页隐藏和保存后重启选择，检查 96 至 192 DPI 的控件渲染。未重启日常客户端，未修改真实开机启动项。
+
 ## Windows 上配置本地 Codex（2026-12-16）
 
 - [配置助手](../clients/phase-codex/README.md)在当前用户下添加 Phase 提供商。沿用个人默认设置，空闲时重启桌面版后手动切换。当前助手直接使用本人领取的密钥，可重复打开，并可选[远程连接](codex-handoff.md)。见[决策记录](../.agents/notes/implemented/feature/2026-12-18-codex-windows-provider.md)。
@@ -211,6 +223,8 @@
 2026-12-18 增加[个人用量趋势](../.agents/notes/implemented/feature/2026-12-18-personal-usage-trend.md)（#138）。今日按小时、近 7 天和近 30 天按天查看估算费用或 Token。切换模型同时更新趋势和明细，翻页保留整个时段的趋势。
 
 ## 本地 Codex 试点
+
+[远程连接](codex-handoff.md)按[电脑授权](../.agents/notes/implemented/feature/2026-12-19-codex-history.md)。多台在线电脑的对话按更新时间合并。项目只用于分组和标识位置。通过原对话编号接续，不可接续时保留草稿并提示。旧助手需更新，已有的目录授权需本人重新确认。
 
 按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。由 Magpie 决定模型范围。Windows 助手支持换钥和可选的本人设备授权。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
 

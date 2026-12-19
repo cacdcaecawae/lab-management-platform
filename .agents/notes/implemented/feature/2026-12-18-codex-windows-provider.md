@@ -10,7 +10,7 @@ Status: implemented
 
 学生在 Phase 领取密钥，首次在助手内粘贴站点接口和密钥。助手将 `PHASE_CODEX_KEY` 写入当前 Windows 用户的环境变量。在原有 `config.toml` 中追加 `model_providers.phase`，用 `env_key` 引用变量。用内置 TOML 解析器核对已有配置和同名冲突，保留个人登录及其他设置。首次修改已有配置时保留备份。换钥时只更新变量，助手不领取密钥，也不指定模型。参见[官方网关说明](https://learn.chatgpt.com/docs/enterprise/connect-to-a-gateway?gateway-auth=api-key)。
 
-配置完成后由本人决定是否立即重启。默认提供商和重启方式已由[设为默认并完成重启](2026-12-19-codex-helper-phase-default.md)取代：助手把 Phase 设为默认提供商，确认重启后先请应用正常关闭，仍在运行就结束进程再打开。远程入口另有独立授权。通用程序[随后端镜像发布](../process/2026-12-18-windows-assistant-release.md)。
+配置完成后，本人在[助手窗口](2026-12-19-windows-assistant-layout.md)决定是否立即重启。默认提供商和重启方式已由[设为默认并完成重启](2026-12-19-codex-helper-phase-default.md)取代：助手把 Phase 设为默认提供商，确认重启后先请应用正常关闭，仍在运行就结束进程再打开。远程入口另有独立授权。通用程序[随后端镜像发布](../process/2026-12-18-windows-assistant-release.md)。
 
 ## Alternatives considered
 

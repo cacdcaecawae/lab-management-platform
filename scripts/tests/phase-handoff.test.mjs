@@ -4,15 +4,16 @@ import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { channel, checkDevice, task } from '../../clients/phase-codex/phase-handoff.mjs'
-import { command, readTask } from '../../frontend/src/modules/codex/handoff.ts'
+import { channel, checkDevice, packets, task, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
 const secret = () => randomBytes(32).toString('base64url')
 
 test('saved device authorization binds one site and canonical work directory', () => {
   const site = 'https://phase.invalid'
-  const device = { site, cwd, id: randomUUID(), token: secret(), key: secret() }
+  const device = { site, cwd, history: true, id: randomUUID(), token: secret(), key: secret() }
+  assert.throws(() => checkDevice({ ...device, history: undefined }, site, cwd))
   assert.equal(checkDevice(device, site, cwd), device)
   assert.throws(() => checkDevice(device, 'https://elsewhere.invalid', cwd))
   assert.throws(() => checkDevice(device, site, join(cwd, 'elsewhere')))
@@ -22,28 +23,28 @@ test('saved device authorization binds one site and canonical work directory', (
 test('only the matching device, key and direction can read each packet', async () => {
   const id = randomUUID()
   const key = secret()
-  const link = channel({ id, key })
-  const snapshot = { cwd, source: 'existing', revision: 'one', state: 'running', question: '试件温度' }
+  const viewer = randomBytes(16).toString('base64url')
+  const link = channel({ id, key }, viewer)
+  const snapshot = { kind: 'view', task: { cwd, thread: 'a', source: 'existing', revision: 'one', state: 'running' } }
   const packet = link.encode(snapshot)
-  assert.deepEqual(await readTask(key, id, packet), snapshot)
-  await assert.rejects(readTask(key, randomUUID(), packet))
-  await assert.rejects(readTask(secret(), id, packet))
+  assert.deepEqual(await reader(key, id, viewer)(packet), snapshot)
+  await assert.rejects(reader(key, randomUUID(), viewer)(packet))
+  await assert.rejects(reader(secret(), id, viewer)(packet))
   assert.throws(() => link.decode(packet))
   assert.throws(() => link.decode('A'.repeat(12289)))
   assert.throws(() => link.encode({ answer: '文'.repeat(30000) }))
   const op = { kind: 'steer', revision: randomUUID(), id: randomUUID(), text: '核对温度' }
-  const { ts, ...decoded } = link.decode(await command(key, id, op))
+  const { ts, ...decoded } = link.decode(await command(key, id, viewer, op))
   assert.ok(Math.abs(ts - Date.now()) < 20000)
   assert.deepEqual(decoded, op)
-  const other = await command(key, randomUUID(), op)
+  const other = await command(key, randomUUID(), viewer, op)
   assert.throws(() => link.decode(other))
 })
 
-function mock({ shared = true } = {}) {
+function mock({ shared = true, folder = cwd } = {}) {
   const calls = []
   const views = []
-  const loaded = ['local']
-  const thread = { id: 'local', cwd, modelProvider: 'personal', status: { type: 'active' } }
+  const thread = { id: 'local', cwd: folder, modelProvider: 'personal', status: { type: 'active' } }
   const listed = [thread]
   const turn = {
     id: 'current', status: 'inProgress',
@@ -56,17 +57,16 @@ function mock({ shared = true } = {}) {
   const turns = [turn]
   let resumed = 0
   async function rpc(method, params) {
-    if (method === 'thread/read') return { thread: listed.find(t => t.id === params.threadId) }
-    if (method === 'thread/loaded/list') return { data: loaded }
     if (method === 'thread/list') {
-      assert.deepEqual(params, { cwd, currentAccountOnly: true, includedThreadIds: loaded, limit: 100 })
+      assert.deepEqual(params, { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'updated_at',
+        includedThreadIds: ['local'], limit: 1 })
       return { data: listed }
     }
     if (method === 'thread/resume') {
       assert.ok(params.excludeTurns)
-      assert.ok(loaded.includes(params.threadId))
+      assert.equal(params.threadId, 'local')
       resumed++
-      return { thread: listed.find(t => t.id === params.threadId), cwd }
+      return { thread: listed.find(t => t.id === params.threadId), cwd: folder }
     }
     if (method === 'thread/turns/list') {
       views.push(params.itemsView)
@@ -75,63 +75,181 @@ function mock({ shared = true } = {}) {
     calls.push({ method, params })
     if (method === 'thread/start') return { thread, cwd, sandbox: { type: 'readOnly' } }
   }
-  const client = task(cwd, rpc, reply => calls.push(reply), shared)
+  const client = task(folder, rpc, reply => calls.push(reply), shared, shared ? 'local' : '')
   const send = (kind, revision = client.view.revision, overrides = {}) => client.apply({
     id: randomUUID(), kind, revision, text: '补充', threadId: 'other', turnId: 'other', cwd: 'other',
     approval: client.view.approval?.id, ts: Date.now(), ...overrides,
   })
-  return { ...client, send, calls, turn, turns, thread, views, loaded, listed, resumes: () => resumed }
+  return { ...client, send, calls, turn, turns, thread, views, listed, resumes: () => resumed }
 }
 
-test('shared control only resumes a single active task already loaded in the approved directory', async () => {
-  for (const change of [{ cwd: 'elsewhere' }, { parentThreadId: 'p' }, { status: { type: 'idle' } }, { id: 'not-loaded' }]) {
+test('the chosen thread stays pinned across concurrent tasks, new turns and account changes', async () => {
+  for (const change of [{ cwd: 'elsewhere' }, { parentThreadId: 'p' }, { attachedToThreadId: 'p' },
+    { id: 'unlisted' }, { agentRole: 'tool' }, { archived: true }, { ephemeral: true }]) {
     const c = mock()
     Object.assign(c.thread, change)
-    await c.refresh()
+    await assert.rejects(c.refresh)
     assert.equal(c.resumes(), 0)
-    assert.equal(c.view.question, '')
-    assert.equal(c.view.state, 'waiting')
+    assert.equal(c.view.latest, null)
   }
   const c = mock()
   c.listed.push({ ...c.thread, id: 'another' })
-  c.loaded.push('another')
   await c.refresh()
-  assert.equal(c.resumes(), 0)
-  assert.equal(c.view.state, 'attention')
-  await c.send('start')
-  assert.deepEqual(c.calls, [])
-  c.listed.pop()
+  await c.send('stop')
+  assert.equal(c.calls.at(-1).params.threadId, 'local')
+  const previous = c.view.revision
+  c.turn.status = 'completed'
+  c.thread.status.type = 'idle'
   await c.refresh()
   assert.equal(c.resumes(), 1)
-  assert.equal(c.view.source, 'existing')
-  c.thread.cwd = 'elsewhere'
-  await c.refresh()
-  await c.send('stop')
-  assert.equal(c.view.question, '')
-  assert.deepEqual(c.calls, [])
+  assert.equal(c.view.thread, 'local')
+  c.observe({ method: 'account/updated' })
+  await assert.rejects(c.refresh)
+  await c.send('start', previous)
+  assert.equal(c.calls.length, 1)
+  assert.equal(c.view.latest, null)
 })
 
-test('new active work replaces a completed conversation and account changes clear its snapshot', async () => {
+test('an unloaded thread is read without acquiring a writer, and only resumed on explicit send', async () => {
   const c = mock()
+  c.turn.status = 'completed'
+  c.thread.status.type = 'notLoaded'
   await c.refresh()
+  assert.equal(c.resumes(), 0)
+  assert.equal(c.view.latest.items[0].text, '42\n[图片]')
+  await c.send('start')
+  assert.equal(c.resumes(), 1)
+  assert.deepEqual(c.calls, [{ method: 'turn/start', params: { threadId: 'local', input: [{ type: 'text', text: '补充' }] } }])
+})
+
+function viewer(work) {
+  const name = randomUUID(), messages = []
+  const send = data => messages.push(structuredClone(data))
+  const call = async (kind, fields = {}) => {
+    const index = messages.length
+    await work.dispatch(name, { kind, id: randomUUID(), ts: Date.now(), ...fields }, send)
+    return messages[index]
+  }
+  return { call, messages, leave: () => work.leave(name) }
+}
+
+test('windows search and page independently across providers, without listing agents or leaking paths', async () => {
+  const row = { id: 'main', cwd, preview: '工作记录', modelProvider: 'personal' }
+  const hidden = [{ parentThreadId: 'main' }, { agentRole: 'explorer' }, { ephemeral: true }, { archived: true }]
+  let archived = false
+  const work = workspace(cwd, async (method, params) => {
+    assert.equal(params.currentAccountOnly, true)
+    assert.equal(params.archived, false)
+    assert.equal(params.limit, 40)
+    if (method === 'thread/search') {
+      assert.equal(params.searchTerm, '早期记录')
+      return { data: [{ thread: row }] }
+    }
+    assert.equal(method, 'thread/list')
+    assert.deepEqual(params.modelProviders, [])
+    if (params.cursor === 'older') return { data: [{ ...row, id: 'old', modelProvider: 'phase' }] }
+    return { data: archived ? [] : [row, ...hidden.map(flag => ({ ...row, ...flag }))], nextCursor: 'older' }
+  })
+  const a = viewer(work), b = viewer(work)
+  const first = await a.call('list')
+  assert.deepEqual(first.rows.map(r => r.id), ['main'])
+  assert.equal(first.rows[0].cwd, undefined)
+  assert.ok(first.more)
+  assert.equal((await b.call('list', { text: '早期记录' })).query, '早期记录')
+  assert.equal((await a.call('more')).rows[0].id, 'old')
+  assert.equal((await b.call('more')).kind, 'error')
+  archived = true
+  work.observe({ method: 'thread/archived', params: { threadId: 'main' } })
+  await work.refresh()
+  assert.equal(a.messages.at(-1).mode, 'replace')
+  assert.deepEqual(a.messages.at(-1).rows, [])
+  assert.equal(b.messages.length, 2)
+})
+
+test('only the selected original thread can be resumed, and a busy writer never creates a substitute', async () => {
+  const row = { id: 'original', cwd, status: { type: 'notLoaded' } }
+  const calls = []
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'thread/list') return { data: params.includedThreadIds[0] === row.id ? [row] : [] }
+    if (method === 'thread/turns/list') {
+      assert.equal(params.threadId, row.id)
+      const turn = { id: params.cursor || 'now', status: 'completed', items: [] }
+      return { data: [turn], nextCursor: params.cursor ? null : 'past' }
+    }
+    calls.push([method, params.threadId])
+    throw Error('active writer')
+  })
+  const phone = viewer(work), browser = viewer(work)
+  assert.equal((await phone.call('open', { thread: 'private' })).kind, 'error')
+  const open = await phone.call('open', { thread: row.id })
+  const other = await browser.call('open', { thread: row.id })
+  const op = { selection: open.selection, revision: open.task.revision, text: '继续', cwd: 'elsewhere' }
+  assert.equal((await browser.call('start', op)).kind, 'error')
+  assert.equal((await phone.call('earlier', op)).history[0].id, 'past')
+  assert.equal((await phone.call('earlier', op)).kind, 'error')
+  assert.equal((await browser.call('earlier', { selection: other.selection })).history[0].id, 'past')
+  const result = await phone.call('start', op)
+  assert.equal(result.task.ok, false)
+  assert.match(result.task.note, /占用/)
+  assert.deepEqual(calls, [['thread/resume', 'original']])
+  phone.leave()
+  browser.leave()
+  await work.refresh()
+  assert.equal(work.idle, true)
+})
+
+test('desktop turns between refreshes replace the partial answer and include intermediate turns', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'active' } }
+  const turn = id => ({ id, status: 'completed', items: [{ type: 'agentMessage', text: id }] })
+  const data = [{ id: 'a', status: 'inProgress', items: [] }]
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/resume') return { thread, cwd }
+    assert.equal(method, 'thread/turns/list')
+    return { data: data.slice(0, p.limit), nextCursor: 'older' }
+  }, assert.fail, true)
+  const phone = viewer(work)
+  await phone.call('open', { thread: thread.id })
+  data.splice(0, 1, turn('c'), turn('b'), turn('a'))
+  work.observe({ method: 'turn/completed', params: { threadId: thread.id } })
+  await work.refresh()
+  const update = phone.messages.at(-1)
+  assert.deepEqual(update.history.map(t => t.items[0].text), ['a', 'b', 'c'])
+  assert.ok(update.more)
+})
+
+test('losing a folder still permits declining and stopping, never starting or steering', async () => {
+  const c = mock({ folder: join(cwd, randomUUID()) })
+  await c.refresh()
+  await c.send('steer')
+  assert.equal(c.view.ok, false)
+  c.observe({ method: 'item/commandExecution/requestApproval', id: 7,
+    params: { threadId: 'local', turnId: 'current' } })
+  await c.send('decline')
+  await c.send('stop')
+  assert.deepEqual(c.calls, [
+    { id: 7, result: { decision: 'decline' } },
+    { method: 'turn/interrupt', params: { threadId: 'local', turnId: 'current' } },
+  ])
   c.turn.status = 'completed'
   await c.refresh()
-  const previous = c.view.revision
-  c.thread.status.type = 'idle'
-  c.loaded.push('next')
-  c.listed.push({ ...c.thread, id: 'next', status: { type: 'active' } })
-  c.turn.id = 'second-turn'
-  c.turn.status = 'inProgress'
-  await c.refresh()
-  assert.equal(c.resumes(), 2)
-  assert.deepEqual(c.calls, [{ method: 'thread/unsubscribe', params: { threadId: 'local' } }])
-  await c.send('stop', previous)
-  assert.equal(c.calls.length, 1)
-  await c.send('stop')
-  assert.equal(c.calls.at(-1).params.threadId, 'next')
-  c.observe({ method: 'account/updated' })
-  assert.equal(c.view.source, 'waiting')
-  assert.equal(c.view.question + c.view.answer, '')
+  await c.send('start')
+  assert.equal(c.view.ok, false)
+  assert.equal(c.calls.length, 2)
+})
+
+test('long UTF-8 pages survive authenticated fragmentation, never crossing windows', async () => {
+  const device = { id: randomUUID(), key: secret() }
+  const viewer = randomBytes(16).toString('base64url')
+  const link = channel(device, viewer)
+  const payload = { kind: 'earlier', selection: 'x', history: [{ id: 'long', items: [{ role: 'user', text: '试验🙂'.repeat(30000) }] }] }
+  const pages = packets(payload).map(link.encode)
+  assert.ok(pages.length > 2)
+  const read = reader(device.key, device.id, viewer)
+  for (const piece of pages.slice(0, -1)) assert.equal(await read(piece), undefined)
+  assert.deepEqual(await read(pages.at(-1)), payload)
+  await assert.rejects(reader(device.key, device.id, viewer)(pages[1]))
+  await assert.rejects(reader(device.key, device.id, randomBytes(16).toString('base64url'))(pages[0]))
 })
 
 test('disconnect while preparing a new thread never sends the actual turn', async () => {
@@ -153,6 +271,7 @@ test('phone-initiated task takes no provider, workspace or approval overrides fr
   assert.equal(c.view.source, 'waiting')
   await c.send('start', c.view.revision, { modelProvider: 'someone', sandbox: 'danger-full-access' })
   assert.equal(c.view.source, 'new')
+  await new Promise(resolve => setTimeout(resolve, 510))
   await c.refresh()
   await c.send('start')
   assert.deepEqual(c.calls, [
@@ -176,7 +295,8 @@ test('reverting every turn clears the phone snapshot and invalidates old command
   await c.refresh()
   assert.equal(c.view.state, 'waiting')
   assert.equal(c.view.approvals, 0)
-  assert.equal(c.view.question + c.view.answer + c.view.turn, '')
+  assert.equal(c.view.latest, null)
+  assert.equal(c.view.turn, '')
   assert.equal(c.view.receipt, receipt)
   assert.notEqual(c.view.revision, revision)
   const waiting = c.view.revision
@@ -192,13 +312,9 @@ test('reverting every turn clears the phone snapshot and invalidates old command
 
 test('fresh local thread waits for the first message, exposes only text, pins the active turn', async () => {
   const c = mock()
-  c.thread.status.type = 'idle'
   await c.refresh()
-  assert.equal(c.view.state, 'waiting')
-  c.thread.status.type = 'active'
-  await c.refresh()
-  assert.equal(c.view.question, '42')
-  assert.equal(c.view.answer, '测量值')
+  assert.equal(c.view.latest.items[0].text, '42\n[图片]')
+  assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值')
   assert.ok(!JSON.stringify(c.view).includes('hidden'))
   const first = c.view.revision
   await c.send('steer')
@@ -249,13 +365,13 @@ test('in-flight answer and requests requiring local input remain visible without
   c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: { activeFlags: ['waitingOnUserInput'] } } })
   await c.refresh()
   assert.equal(c.view.state, 'attention')
-  assert.equal(c.view.answer, '测量值\n42 MPa')
+  assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值\n42 MPa')
   await c.send('steer')
   await c.send('decline')
   assert.deepEqual(c.calls, [])
   c.turn.id = 'next'
   await c.refresh()
-  assert.equal(c.view.answer, '测量值')
+  assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值')
 })
 
 test('each approval has a stable target and stale replies cannot decline the next one', async () => {
@@ -308,14 +424,15 @@ test('resume keeps the start of a streamed reply and idle polls omit items until
   c.observe({ method: 'item/started', params: { ...info, item: { type: 'agentMessage', id: 'a', text: '暂不' } } })
   c.observe({ method: 'item/agentMessage/delta', params: { ...info, itemId: 'a', delta: '通过' } })
   await c.refresh()
-  assert.equal(c.view.answer, '测量值\n暂不通过')
+  assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值\n暂不通过')
   const turn = c.view.turn
   c.turn.items.push({ type: 'agentMessage', id: 'a', text: '暂不通过' })
   c.turn.status = 'completed'
+  c.thread.status.type = 'idle'
   await c.refresh()
   await c.refresh()
   assert.equal(c.views.at(-1), 'notLoaded')
-  assert.equal(c.view.answer, '测量值\n暂不通过')
+  assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值\n暂不通过')
   assert.equal(c.view.turn, turn)
   c.turn.id = 'later'
   c.turn.status = 'inProgress'

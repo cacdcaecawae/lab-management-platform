@@ -7,7 +7,7 @@ import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { assistant, type Attachment, type Question } from './api'
-import AnswerText from './AnswerText.vue'
+import AnswerText from '@/components/AnswerText.vue'
 import { useChat } from './useChat'
 import ChatView from './views/ChatView.vue'
 

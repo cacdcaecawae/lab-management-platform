@@ -3,6 +3,7 @@ import json
 import secrets
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -244,36 +245,65 @@ def test_tickets_are_single_use_session_scoped_and_short_lived(owner, api, stude
     assert check(pc.id, [session]) == set()
 
 
-def test_loopback_private_live_relay(owner, student_a, api, settings, monkeypatch):
+@pytest.fixture
+def loopback(owner, api, settings):
     settings.ALLOWED_HOSTS = [*settings.ALLOWED_HOSTS, "127.0.0.1"]
     settings.DEBUG = False
     pc = device(owner, api)
-    phone = api(student_a)
-    offline, primary, later, duplicate = [connect_data(owner, pc) for _ in range(4)]
-    second = connect_data(phone, pc)
-    cookie_name = settings.SESSION_COOKIE_NAME
-    desktop_cookie = f"{cookie_name}={owner.session.session_key}"
-    phone_cookie = f"{cookie_name}={phone.session.session_key}"
+    cookie = f"{settings.SESSION_COOKIE_NAME}={owner.session.session_key}"
 
-    async def closed(ws, code):
-        await asyncio.wait_for(ws.wait_closed(), 3)
-        assert ws.close_code == code
-
-    async def receive(ws):
-        return json.loads(await asyncio.wait_for(ws.recv(), 3))
-
-    async def exercise():
+    @asynccontextmanager
+    async def run():
         async with relay.server("127.0.0.1", 0) as server:
             host = f"127.0.0.1:{server.sockets[0].getsockname()[1]}"
-            url = f"ws://{host}/ws/codex/{pc.id}/"
 
-            def open_socket(cookie=None, origin=None, scheme="https"):
+            def open_socket(cookie=None, origin=None, scheme="https", device=pc):
+                url = f"ws://{host}/ws/codex/{device.id}/"
                 headers = {"X-Forwarded-Proto": scheme}
                 if cookie:
                     headers["Cookie"] = cookie
                     origin = origin or "https://" + host
                 return connect(url, proxy=None, additional_headers=headers, origin=origin)
 
+            yield open_socket
+
+    return pc, cookie, run
+
+
+async def closed(ws, code):
+    await asyncio.wait_for(ws.wait_closed(), 3)
+    assert ws.close_code == code
+
+
+async def receive(ws):
+    return json.loads(await asyncio.wait_for(ws.recv(), 3))
+
+
+async def subscribe(ws, ticket):
+    await ws.send(json.dumps({"ticket": ticket}))
+    ready = await receive(ws)
+    assert ready == {"ready": True, "viewer": ready["viewer"]}
+    assert len(ready["viewer"]) == 22
+    return ready["viewer"]
+
+
+async def send_to(agent, viewer, size=160):
+    snapshot = {"snapshot": secrets.token_urlsafe(size)}
+    await agent.send(json.dumps({"viewer": viewer, **snapshot}))
+    return snapshot
+
+
+async def identify(agent, pc):
+    await agent.send(json.dumps({"desktop": pc.token}))
+    assert await receive(agent) == {"ready": True}
+
+
+def test_relay_handshake_and_frame_limits(owner, loopback, monkeypatch):
+    pc, desktop_cookie, run = loopback
+    offline, primary, duplicate, extra = [connect_data(owner, pc) for _ in range(4)]
+
+    async def exercise():
+        async with run() as open_socket:
             async with open_socket(desktop_cookie, "https://outside.invalid") as wrong:
                 await closed(wrong, 1008)
             async with open_socket(scheme="http") as wrong:
@@ -282,29 +312,64 @@ def test_loopback_private_live_relay(owner, student_a, api, settings, monkeypatc
                 patch.setattr(relay, "AUTH_TIMEOUT", 0.1)
                 async with open_socket() as late:
                     await closed(late, 1013)
-            async with open_socket() as malformed:
-                await malformed.send(json.dumps({"token": pc.token}))
-                assert await receive(malformed) == {"ready": True}
-                await malformed.send("bad-json")
-                await closed(malformed, 1008)
+            async with open_socket() as legacy:
+                await legacy.send(json.dumps({"token": pc.token}))
+                await closed(legacy, 1008)
+            snapshot = secrets.token_urlsafe(160)
+            for frame in ["bad-json", json.dumps({"snapshot": snapshot}),
+                          json.dumps({"snapshot": snapshot, "viewer": "A" * 21 + "+"})]:
+                async with open_socket() as malformed:
+                    await identify(malformed, pc)
+                    await malformed.send(frame)
+                    await closed(malformed, 1008)
             async with open_socket() as wrong:
-                await wrong.send(json.dumps({"token": pc.secret}))
+                await wrong.send(json.dumps({"desktop": pc.secret}))
                 await closed(wrong, 4403)
             async with open_socket(desktop_cookie) as absent:
                 await absent.send(json.dumps({"ticket": offline}))
                 await closed(absent, 4404)
 
             async with open_socket() as agent, open_socket(desktop_cookie) as desktop:
-                await agent.send(json.dumps({"token": pc.token}))
-                assert await receive(agent) == {"ready": True}
-                await desktop.send(json.dumps({"ticket": primary}))
-                assert await receive(desktop) == {"ready": True}
+                await identify(agent, pc)
+                first = await subscribe(desktop, primary)
+                command = {"command": secrets.token_urlsafe(65)}
+                async with open_socket(desktop_cookie) as impersonator:
+                    tab = await subscribe(impersonator, duplicate)
+                    assert tab != first
+                    await impersonator.send(json.dumps({"viewer": first, **command}))
+                    await closed(impersonator, 1008)
+                    assert await receive(agent) == {"left": tab}
+                async with open_socket(desktop_cookie) as oversized:
+                    oversized_id = await subscribe(oversized, extra)
+                    await oversized.send(json.dumps({"command": "A" * (12 * 1024 + 4)}))
+                    await closed(oversized, 1008)
+                    assert await receive(agent) == {"left": oversized_id}
+                large = await send_to(agent, first, size=73000)
+                assert await receive(desktop) == large
+                await send_to(agent, first, size=74000)
+                await closed(agent, 1009)
+                await closed(desktop, 4404)
+
+    async_to_sync(exercise)()
+
+
+def test_loopback_private_live_relay(owner, student_a, api, settings, loopback, monkeypatch):
+    pc, desktop_cookie, run = loopback
+    phone = api(student_a)
+    phone_cookie = f"{settings.SESSION_COOKIE_NAME}={phone.session.session_key}"
+    primary = connect_data(owner, pc)
+    second = connect_data(phone, pc)
+
+    async def exercise():
+        async with run() as open_socket:
+            async with open_socket() as agent, open_socket(desktop_cookie) as desktop:
+                await identify(agent, pc)
+                first = await subscribe(desktop, primary)
                 assert (await sync_to_async(owner.get)(BASE, secure=True)).data[0]["online"]
                 async with open_socket(desktop_cookie) as replay:
                     await replay.send(json.dumps({"ticket": primary}))
                     await closed(replay, 4403)
-                snapshot = {"snapshot": secrets.token_urlsafe(160)}
-                await agent.send(json.dumps(snapshot))
+                snapshot = await send_to(agent, first)
                 assert await receive(desktop) == snapshot
                 # A phone connects after the relay started checking this update's viewers.
                 checking, resume = asyncio.Event(), asyncio.Event()
@@ -318,45 +383,80 @@ def test_loopback_private_live_relay(owner, student_a, api, settings, monkeypatc
                     return valid
 
                 monkeypatch.setattr(relay, "authorize", delay_agent)
-                final = {"snapshot": secrets.token_urlsafe(160)}
-                await agent.send(json.dumps(final))
+                final = await send_to(agent, first)
                 await asyncio.wait_for(checking.wait(), 3)
                 async with open_socket(phone_cookie) as mobile:
-                    await mobile.send(json.dumps({"ticket": second}))
-                    assert await receive(mobile) == {"ready": True}
-                    assert await receive(mobile) == snapshot
+                    phone_id = await subscribe(mobile, second)
+                    assert phone_id != first
                     resume.set()
                     assert await receive(desktop) == final
-                    assert await receive(mobile) == final
                     command = {"command": secrets.token_urlsafe(65)}
                     await mobile.send(json.dumps(command))
-                    assert await receive(agent) == command
+                    assert await receive(agent) == {"viewer": phone_id, **command}
+                    # No cached or broadcast snapshot may arrive before the phone's own reply.
+                    mobile_view = await send_to(agent, phone_id)
+                    assert await receive(mobile) == mobile_view
                     await sync_to_async(phone.logout)()
                     await mobile.send(json.dumps(command))
                     await closed(mobile, 4403)
-                async with open_socket(desktop_cookie) as oversized:
-                    await oversized.send(json.dumps({"ticket": duplicate}))
-                    assert await receive(oversized) == {"ready": True}
-                    assert await receive(oversized) == final
-                    await oversized.send(json.dumps({"command": "A" * (12 * 1024 + 1)}))
-                    await closed(oversized, 1008)
+                    assert await receive(agent) == {"left": phone_id}
+                await send_to(agent, phone_id)
+                valid = await send_to(agent, first)
+                assert await receive(desktop) == valid
                 fresh = {"command": secrets.token_urlsafe(54)}
                 await desktop.send(json.dumps(fresh))
-                assert await receive(agent) == fresh
+                assert await receive(agent) == {"viewer": first, **fresh}
                 await agent.close()
                 await closed(desktop, 4404)
 
-            async with open_socket() as agent, open_socket(desktop_cookie) as desktop:
-                await agent.send(json.dumps({"token": pc.token}))
-                assert await receive(agent) == {"ready": True}
-                await desktop.send(json.dumps({"ticket": later}))
-                assert await receive(desktop) == {"ready": True}
-                new = {"snapshot": secrets.token_urlsafe(160)}
-                await agent.send(json.dumps(new))
+    async_to_sync(exercise)()
+
+
+def test_relay_drops_delayed_replies_from_other_devices_and_closed_tabs(owner, api, loopback):
+    pc, desktop_cookie, run = loopback
+    other = device(owner, api)
+    primary, later = connect_data(owner, pc), connect_data(owner, pc)
+    other_ticket = connect_data(owner, other)
+
+    async def exercise():
+        async with run() as open_socket, open_socket() as agent:
+            await identify(agent, pc)
+            async with open_socket(desktop_cookie) as desktop:
+                first = await subscribe(desktop, primary)
+                async with open_socket(device=other) as laptop, open_socket(desktop_cookie, device=other) as office:
+                    await identify(laptop, other)
+                    office_id = await subscribe(office, other_ticket)
+                    await send_to(laptop, first)
+                    valid = await send_to(laptop, office_id)
+                    assert await receive(office) == valid
+                local = await send_to(agent, first)
+                assert await receive(desktop) == local
+            assert await receive(agent) == {"left": first}
+            async with open_socket(desktop_cookie) as desktop:
+                current = await subscribe(desktop, later)
+                assert current != first
+                await send_to(agent, first)
+                new = await send_to(agent, current)
                 assert await receive(desktop) == new
                 assert (await sync_to_async(owner.delete)(pc.path, secure=True)).status_code == 204
-                await agent.send(json.dumps(new))
+                await send_to(agent, current)
                 await closed(desktop, 4403)
                 await closed(agent, 4403)
+
+    async_to_sync(exercise)()
+
+
+def test_idle_viewer_loses_access_on_logout(owner, loopback, monkeypatch):
+    pc, desktop_cookie, run = loopback
+    ticket = connect_data(owner, pc)
+
+    async def exercise():
+        async with run() as open_socket, open_socket() as agent, open_socket(desktop_cookie) as desktop:
+            monkeypatch.setattr(relay, "HEARTBEAT", 0.2)
+            await identify(agent, pc)
+            first = await subscribe(desktop, ticket)
+            await sync_to_async(owner.logout)()
+            await closed(desktop, 4403)
+            assert await receive(agent) == {"left": first}
 
     async_to_sync(exercise)()

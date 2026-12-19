@@ -9,7 +9,7 @@ issue #143 在 v0.5.0 的页面上记下四处不便。[Phase AI 回答](2026-12
 ## Decision
 
 - 回答仍只用 `h()` 生成一小组不可执行的元素，不用 `v-html`，不接收模型给的 HTML。围栏代码块上方一行写围栏后面的语言名，右边是「复制代码」图标按钮，复制块内原文。
-- `frontend/src/modules/assistant/highlight.ts` 是一个按正则扫描的分词器，只给注释、字符串、数字和关键字上色，覆盖 Python、MATLAB、JS/TS、C/C++、shell 和 JSON 及常见别名。其他语言和不写语言的块保持原色。没闭合的字符串或注释一直着色到代码末尾，生成中的代码也不会错位。MATLAB 紧跟在值后面的单引号按转置处理；shell 的 `#` 只在词首算注释。颜色取主题里已有的 `--lab-text-3`、`--el-color-success`、`--el-color-warning`、`--lab-reasoning`，在代码底色 `--lab-bg` 上对比度都不低于 4.5:1。
+- `frontend/src/utils/highlight.ts` 是一个按正则扫描的分词器，只给注释、字符串、数字和关键字上色，覆盖 Python、MATLAB、JS/TS、C/C++、shell 和 JSON 及常见别名。其他语言和不写语言的块保持原色。没闭合的字符串或注释一直着色到代码末尾，生成中的代码也不会错位。MATLAB 紧跟在值后面的单引号按转置处理；shell 的 `#` 只在词首算注释。颜色取主题里已有的 `--lab-text-3`、`--el-color-success`、`--el-color-warning`、`--lab-reasoning`，在代码底色 `--lab-bg` 上对比度都不低于 4.5:1。
 - 回答状态为 running 或 stopping 时，`AnswerText` 只调整最后一行：补上已打开、有内容的 `**` 或反引号，去掉只打了一半的标记；末尾全是以 `|` 开头的行时先不显示，等表头分隔行和整行到齐。生成结束后按原文渲染，规则与之前相同。
 - 复制回答和复制代码共用 `frontend/src/utils/clipboard.ts`，在没有剪贴板接口的 HTTP 页面上借隐藏输入框复制原文，并把焦点还给按钮。
 - 模型按钮打开的弹层同时列出模型和思考深度。模型一行一个，点一下即换，焦点落在当前模型上。思考深度是带名称的分段按钮（`el-radio-button`），只列该模型提供的档位，方向键切换。档位多到一行放不下时换行，不溢出手机屏幕。去掉「恢复默认档位」按钮，换模型时仍按原规则选默认档。思考深度后来改回滑条，见[思考深度滑条](2026-12-18-effort-slider.md)。
@@ -29,4 +29,4 @@ issue #143 在 v0.5.0 的页面上记下四处不便。[Phase AI 回答](2026-12
 
 ## Verification
 
-`frontend/src/modules/assistant/highlight.test.ts` 按语言核对每类记号、转置、shell 的 `#`、未闭合的字符串和注释，以及未知语言保持原文。`answer-text.test.ts` 核对语言标签、着色、复制原文、生成中补齐标记和隐藏半行表格，结束后按原文显示。`chat-tab.test.ts` 用滑条选 Max 并发送，换到无档位模型后没有思考深度。`MyUsageView.test.ts` 和 `UsageView.test.ts` 核对目录名称、同名时显示完整编号、刷新不再读目录。浏览器里的 390 像素布局和键盘焦点由 verify-lab 的 `features/ai.md` 覆盖。
+`frontend/src/utils/highlight.test.ts` 按语言核对每类记号、转置、shell 的 `#`、未闭合的字符串和注释，以及未知语言保持原文。`answer-text.test.ts` 核对语言标签、着色、复制原文、生成中补齐标记和隐藏半行表格，结束后按原文显示。`chat-tab.test.ts` 用滑条选 Max 并发送，换到无档位模型后没有思考深度。`MyUsageView.test.ts` 和 `UsageView.test.ts` 核对目录名称、同名时显示完整编号、刷新不再读目录。浏览器里的 390 像素布局和键盘焦点由 verify-lab 的 `features/ai.md` 覆盖。

@@ -1,0 +1,129 @@
+import { shallowReactive } from 'vue'
+import { ApiError } from '@/api/client'
+import { devices } from './api'
+import { command, reader, type Operation, type Packet, type Thread } from './handoff'
+
+type Socket = { ws: WebSocket; key: string; viewer: string }
+export type Computer = ReturnType<typeof connectComputer>
+
+export function connectComputer(id: string, receive: (packet: Packet) => void, offline: (reason: string) => void) {
+  let stopped = false, timer: number | undefined, listTimer: number | undefined
+  let req: AbortController | undefined, socket: Socket | undefined, request = ''
+  const state = shallowReactive({
+    ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
+  })
+
+  function close() {
+    clearTimeout(timer)
+    clearTimeout(listTimer)
+    req?.abort()
+    socket?.ws.close()
+    socket = undefined
+    state.ready = false
+    state.rows = []
+    state.recent = []
+    state.more = false
+    state.loading = false
+  }
+
+  function lost(invalid = false) {
+    close()
+    state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : '连接中断，正在重连…'
+    offline(state.problem)
+    if (!invalid && !stopped) timer = window.setTimeout(connect, 4000)
+  }
+
+  async function send(op: Operation, valid = () => true) {
+    const current = socket
+    if (!current?.viewer) throw new Error('电脑还未连接')
+    const encrypted = await command(current.key, id, current.viewer, op)
+    if (current !== socket || current.ws.readyState !== WebSocket.OPEN || encrypted.length > 12288 || !valid())
+      throw new Error('状态已变化')
+    current.ws.send(JSON.stringify({ command: encrypted }))
+  }
+
+  function list(query = state.query, more = false) {
+    if (!more && state.query !== query) {
+      state.query = query
+      state.rows = []
+      state.more = false
+    }
+    if (!state.ready) return
+    clearTimeout(listTimer)
+    state.loading = true
+    state.problem = ''
+    const key = request = crypto.randomUUID()
+    listTimer = window.setTimeout(() => lost(), 18000)
+    void send({ id: key, kind: more ? 'more' : 'list', text: query }).catch(() => {
+      if (!stopped && request === key && state.ready) lost()
+    })
+  }
+
+  function incoming(packet: Packet) {
+    if (packet.kind === 'catalog') {
+      if (!packet.query && packet.mode === 'replace') state.recent = packet.rows
+      if (packet.query !== state.query) return
+      if (packet.mode !== 'update') {
+        clearTimeout(listTimer)
+        state.loading = false
+        state.problem = ''
+      }
+      const rows = new Map((packet.mode === 'replace' ? [] : state.rows).map(row => [row.id, row]))
+      for (const row of packet.rows) rows.set(row.id, row)
+      state.rows = [...rows.values()]
+      if (!packet.query) state.recent = state.rows
+      state.more = packet.more
+    } else if (packet.kind === 'error' && packet.request === request) {
+      clearTimeout(listTimer)
+      state.loading = false
+      state.problem = packet.note
+    } else receive(packet)
+  }
+
+  async function connect() {
+    close()
+    if (stopped) return
+    state.problem = ''
+    state.loading = true
+    const current = req = new AbortController()
+    timer = window.setTimeout(() => lost(), 15000)
+    try {
+      const { key, ticket } = await devices.connect(id, current.signal)
+      if (current.signal.aborted) return
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
+      const ws = new WebSocket(protocol + '//' + location.host + '/ws/codex/' + id + '/')
+      const link = socket = { key, ws, viewer: '' }
+      ws.onopen = () => { if (!current.signal.aborted) ws.send(JSON.stringify({ ticket })) }
+      ws.onclose = e => { if (!current.signal.aborted) lost(e.code === 4403) }
+      let decode: ReturnType<typeof reader> | undefined
+      let queue = Promise.resolve()
+      // Decrypt in wire order. Never let a late approval overwrite a newer decision.
+      ws.onmessage = e => {
+        queue = queue.then(async () => {
+          if (current.signal.aborted) return
+          if (typeof e.data !== 'string' || e.data.length > 96 * 1024) throw new Error()
+          const data = JSON.parse(e.data)
+          if (!decode) {
+            if (data.ready !== true) throw new Error()
+            link.viewer = data.viewer
+            decode = reader(key, id, link.viewer)
+            clearTimeout(timer)
+            state.ready = true
+            // Restore device/folder matches when reconnecting with a full-text search open.
+            if (state.query) await send({ id: crypto.randomUUID(), kind: 'list', text: '' })
+            if (current.signal.aborted) return
+            list()
+            return
+          }
+          if (typeof data.snapshot !== 'string') throw new Error()
+          const packet = await decode(data.snapshot)
+          if (packet && !current.signal.aborted) incoming(packet)
+        }).catch(() => { if (!current.signal.aborted) lost(true) })
+      }
+    } catch (err) {
+      if (!current.signal.aborted) lost(err instanceof ApiError && [401, 403, 404].includes(err.status))
+    }
+  }
+  void connect()
+  return { state, send, list, connect, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
+}
