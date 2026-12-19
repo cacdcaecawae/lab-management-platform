@@ -94,7 +94,7 @@ function toggle(name: string) {
     <div class="scroll">
       <template v-for="pc in showing" :key="'problem-' + pc.id">
         <div v-if="links.get(pc.id)?.state.problem" class="bar issue">
-          <span class="grow">{{ showing.length > 1 ? pc.label + ' · ' : '' }}{{ links.get(pc.id)?.state.problem }}</span>
+          <span class="grow" role="status">{{ showing.length > 1 ? pc.label + ' · ' : '' }}{{ links.get(pc.id)?.state.problem }}</span>
           <IconButton label="重新连接" :icon="Refresh" @click="links.get(pc.id)?.retry()" />
         </div>
       </template>
