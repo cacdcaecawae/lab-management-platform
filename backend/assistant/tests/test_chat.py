@@ -70,9 +70,10 @@ def provider(monkeypatch, settings):
     calls = []
 
     @contextmanager
-    def fake(url, data, content_type, key, managed):
+    def fake(url, data, content_type, key, managed, *, session):
         assert url == URL + "/responses"
         assert key == MEMBER_KEY
+        assert session.startswith("phase-web-") and session[10:].isdigit()  # 我的用量 marks it as web
         calls.append(json.loads(data))
         final = {
             "usage": {"input_tokens": 103, "input_tokens_details": {"cached_tokens": 30}, "output_tokens": 18},
@@ -180,7 +181,8 @@ def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkey
             writer, _ = server.accept()
             with writer:
                 writer.settimeout(3)
-                assert writer.recv(1024).startswith(b"POST ")
+                request = writer.recv(1024)
+                assert request.startswith(b"POST ") and b"X-Magpie-Session: phase-web-7" in request
                 writer.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {")
                 for _ in range(60):
                     if stop.wait(.05):
@@ -194,7 +196,8 @@ def test_gateway_breaks_an_unfinished_line_even_while_bytes_keep_arriving(monkey
         with ThreadPoolExecutor(max_workers=1) as pool:
             task = pool.submit(trickle)
             try:
-                with gateway.exchange(f"http://127.0.0.1:{server.getsockname()[1]}/responses", b"{}", "application/json") as response:
+                with gateway.exchange(f"http://127.0.0.1:{server.getsockname()[1]}/responses", b"{}", "application/json",
+                                      session="phase-web-7") as response:
                     with pytest.raises((gateway.Unavailable, ValueError, OSError)):
                         list(gateway.events(response))
             finally:
@@ -527,7 +530,7 @@ def test_attachment_cleanup_survives_rollback_and_offline_storage(api, grant, st
 
 def test_failure_no_leak_or_retry(api, grant, student_a, monkeypatch):
     @contextmanager
-    def fake(*args):
+    def fake(*args, **kwargs):
         stream = BytesIO(event("response.output_text.delta", delta="已收到") + b"data: bad secret\n\n")
         stream.status = 200
         yield stream
@@ -613,7 +616,7 @@ def test_recovery_and_budget(api, student_a, student_b, grant, advisor, provider
 
 def test_unmetered_and_non_xml_text(api, grant, student_a, monkeypatch):
     @contextmanager
-    def fake(*args):
+    def fake(*args, **kwargs):
         stream = BytesIO(event("response.output_text.delta", delta="\x00数\udc10值\uffff")
                          + event("response.completed", response={}))
         stream.status = 200

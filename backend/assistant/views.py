@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 
 from codex_access import magpie, shared
 from core import ai_service
+from core.ai_gateway import WEB_SESSION
 from core.exceptions import Conflict
 from core.files import FileTooLarge, download
 from core.filters import Search
@@ -134,7 +135,8 @@ def stream(turn, data, service):
         yield line(conversation=ConversationInfo(turn.conversation).data, turn=TurnInfo(turn).data)
         running = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING)
         next_check = time.monotonic() + 0.5
-        events = gateway.generate(data, service) if running.exists() else ()
+        session = WEB_SESSION + str(turn.conversation_id)
+        events = gateway.generate(data, service, session) if running.exists() else ()
         for event in events:
             if "delta" in event:
                 if time.monotonic() >= next_check:
