@@ -90,7 +90,7 @@ class RestoreDrillTests(unittest.TestCase):
 
     def test_restore_drill(self):
         for mode in ("ok", "missing", "corrupt", "cleanup", "collision", "right-id", "wrong-id", "missing-id", "missing-mount",
-                     "record-fails", "no-site"):
+                     "record-fails", "no-site", "no-temp"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 self.run_case(mode, Path(directory))
 
@@ -116,7 +116,8 @@ class RestoreDrillTests(unittest.TestCase):
         result = subprocess.run(["bash", "scripts/restore-drill.sh", "v0.1.0"], cwd=ROOT,
                                 env=dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}",
                                          BACKUP_REPO="/other-repository", BACKUP_PASSWORD="other",
-                                         ENV_FILE=str(env_file), MODE=mode, DOCKER_LOG=str(log), TMPDIR=str(tmp_path)),
+                                         ENV_FILE=str(env_file), MODE=mode, DOCKER_LOG=str(log),
+                                         TMPDIR=str(tmp_path / "absent" if mode == "no-temp" else tmp_path)),
                                 text=True, capture_output=True)
         if mode in ("missing-id", "missing-mount"):
             assert result.returncode != 0
@@ -125,8 +126,10 @@ class RestoreDrillTests(unittest.TestCase):
             return
         calls = log.read_text()
         assert not list(tmp_path.glob("labdrill.*"))
-        assert ("down --volumes --remove-orphans" in calls) == (mode != "collision")
-        assert ("dump " in calls) == (mode not in ("collision", "wrong-id"))
+        assert ("down --volumes --remove-orphans" in calls) == (mode not in ("collision", "no-temp"))
+        assert ("dump " in calls) == (mode not in ("collision", "wrong-id", "no-temp"))
+        if mode == "no-temp":
+            assert "compose --project-name" not in calls
         passed = mode in ("ok", "right-id", "record-fails", "no-site")
         assert (result.returncode == 0) == passed, (result.stdout, result.stderr)
         assert ("演练通过" in result.stdout) == passed

@@ -38,12 +38,9 @@ limit=${3:-20}
   exit 1
 }
 umask 077
-DRILL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/labdrill.XXXXXXXXXX")
 export DRILL_APP_VERSION=$version DRILL_SCRIPT=$PWD/scripts/restore-drill-verify.py
 export COMPOSE_PROFILES=
-project=labdrill-${DRILL_DIR##*.}
-project=${project,,}
-started=no id= summary=
+DRILL_DIR= project=未启动 started=no id= summary=
 dc() { docker compose --project-name "$project" --file infra/docker-compose.drill.yml --env-file "$env_file" "$@"; }
 cleanup() {
   local rc=$?
@@ -52,7 +49,7 @@ cleanup() {
     echo "演练清理失败：项目 $project，请核对项目后手动清理" >&2
     rc=1
   fi
-  rm -rf -- "$DRILL_DIR" || rc=1
+  if [[ -n "$DRILL_DIR" ]]; then rm -rf -- "$DRILL_DIR" || rc=1; fi
   local result=ok
   if [[ $rc != 0 ]]; then
     echo "演练失败（项目 $project，退出码 $rc，见上方日志）" >&2
@@ -71,6 +68,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+DRILL_DIR=$(mktemp -d "${TMPDIR:-/tmp}/labdrill.XXXXXXXXXX")
+project=labdrill-${DRILL_DIR##*.}
+project=${project,,}
 # A unique label plus a preflight prevents cleanup from claiming an existing project.
 for listing in "container ls -aq" "volume ls -q" "network ls -q"; do
   read -r -a words <<< "$listing"

@@ -4,6 +4,9 @@ import pytest
 from django.core.management import CommandError, call_command
 from django.utils import timezone
 
+from accounts.models import User
+from conftest import enable_mail
+from core.models import SiteSettings
 from system.models import OpsRun
 
 URL = "/api/system/storage-status/"
@@ -83,3 +86,62 @@ def test_command_validates_and_keeps_the_newest_per_kind(settings):
 
 def test_only_ops_can_read(api, manager):
     assert api(manager).get(URL).status_code == 403
+
+
+def test_failure_alerts_are_private_and_separate_for_backup_and_drill(ops, manager, mailoutbox, monkeypatch):
+    enable_mail()
+    monkeypatch.setenv("SITE_URL", "https://lab.example.test")
+    User.objects.filter(pk=ops.pk).update(email="first@example.test")
+    User.objects.filter(pk=manager.pk).update(email="group@example.test")
+    for name, active, initial in [("second", True, False), ("inactive", False, False), ("new", True, True)]:
+        User.objects.create(username=name, email=f"{name}@example.test", is_active=active,
+                            must_change_password=initial, is_superuser=True)
+    for kind in ("backup", "drill"):
+        run = record(kind, "failed", detail="private tag", snapshot="deadbeef")
+        record(kind, "failed")
+        message = mailoutbox[-1]
+        assert message.subject == f"[Phase] {run.get_kind_display()}失败"
+        assert message.to == [] and sorted(message.bcc) == ["first@example.test", "second@example.test"]
+        assert "Bcc" not in message.message()
+        assert "https://lab.example.test/system/storage" in message.body
+        assert timezone.localtime(run.finished_at).strftime("%Y-%m-%d %H:%M") in message.body
+        for part in (message.body, message.alternatives[0][0]):
+            assert "private tag" not in part and "deadbeef" not in part
+    assert len(mailoutbox) == 2 and OpsRun.objects.count() == 4
+    record("backup", "ok")
+    assert len(mailoutbox) == 2
+    record("backup", "failed")
+    assert len(mailoutbox) == 3
+    later = timezone.now() + timedelta(minutes=61)
+    monkeypatch.setattr("django.core.cache.backends.db.tz_now", lambda: later)
+    record("drill", "failed")
+    assert len(mailoutbox) == 4
+
+
+def test_missing_mail_config_or_recipients_do_not_consume_the_alert(ops, mailoutbox):
+    User.objects.filter(pk=ops.pk).update(email="first@example.test")
+    record("backup", "failed")
+    enable_mail()
+    User.objects.filter(pk=ops.pk).update(email="")
+    record("backup", "failed")
+    assert not mailoutbox
+    User.objects.filter(pk=ops.pk).update(email="first@example.test")
+    record("backup", "failed")
+    assert len(mailoutbox) == 1 and OpsRun.objects.count() == 3
+
+
+def test_smtp_timeout_keeps_the_result_and_limits_retries(ops, monkeypatch):
+    enable_mail()
+    User.objects.filter(pk=ops.pk).update(email="first@example.test")
+    attempts = []
+
+    def timeout(*args, **kwargs):
+        attempts.append(OpsRun.objects.filter(ok=False).count())
+        raise TimeoutError()
+
+    monkeypatch.setattr("django.core.mail.EmailMultiAlternatives.send", timeout)
+    record("drill", "failed")
+    record("drill", "failed")
+    assert attempts == [1]
+    assert OpsRun.objects.filter(kind="drill", ok=False).count() == 2
+    assert SiteSettings.load().last_mail_error_at
