@@ -22,12 +22,15 @@ def check(url, key, parse, data=None):
     start = time.perf_counter()
     seconds = 30 if data else 5
     try:
-        with gateway.exchange(url, data, "application/json", key, True, seconds) as response:
-            if response.status == 200:
-                status = parse(response)
-            else:
-                status = {401: "unauthorized", 403: "unauthorized", 404: "not_found", 429: "limited"}.get(
-                    response.status, "upstream" if response.status >= 500 else "rejected")
+        try:
+            with gateway.exchange(url, data, "application/json", key, True, seconds) as response:
+                if response.status == 200:
+                    status = parse(response)
+                else:
+                    status = {401: "unauthorized", 403: "unauthorized", 404: "not_found", 429: "limited"}.get(
+                        response.status, "upstream" if response.status >= 500 else "rejected")
+        except gateway.NotSent as exc:
+            raise exc.__cause__ or exc  # the failed connection itself says what to fix (certificate, timeout...)
     except ssl.SSLCertVerificationError:
         status = "certificate"
     except TimeoutError:

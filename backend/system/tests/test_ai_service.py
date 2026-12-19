@@ -5,6 +5,7 @@ import ssl
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
+from http.client import HTTPSConnection
 from io import BytesIO
 from threading import Barrier
 
@@ -256,6 +257,17 @@ def test_diagnostics_are_bounded_and_sanitized(monkeypatch, http, body, expected
     monkeypatch.setattr(ai_gateway, "exchange", exchange)
     result = ai_checks.check(REMOTE, secrets.token_hex(), ai_checks.completion)
     assert result["status"] == expected and "private-account" not in str(result)
+
+
+@pytest.mark.parametrize(("failure", "expected"), [
+    (ssl.SSLCertVerificationError(), "certificate"), (TimeoutError(), "timeout"), (ConnectionRefusedError(), "unreachable"),
+])
+def test_diagnostics_name_a_failed_connection(monkeypatch, failure, expected):
+    def connect(self):
+        raise failure
+
+    monkeypatch.setattr(HTTPSConnection, "connect", connect)  # through the real exchange
+    assert ai_checks.check(REMOTE, secrets.token_hex(), ai_checks.completion)["status"] == expected
 
 
 def test_monitor_disabled_until_confirmed_and_stops_on_key_change(api, ops, config, gateway):
