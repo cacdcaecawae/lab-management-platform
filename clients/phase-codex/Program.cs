@@ -153,7 +153,24 @@ namespace PhaseCodex
             form.PreviewKeyDown += (sender, args) => {
                 if (args.Key == Key.Escape && form.IsEnabled) form.Close();
             };
-            form.Closing += (sender, args) => { if (!form.IsEnabled) args.Cancel = true; };
+            // Two steps: the local provider, then the optional remote connection. The restart is offered once the
+            // member leaves the second step (Done, the tray button, closing the window) or finishes without it.
+            bool pending = false;
+            Action offerRestart = () => {
+                pending = false;
+                local.IsChecked = true;
+                ((TextBlock)form.FindName("Result")).Text = "设置完成";
+                hint.Text = "重启后新密钥生效。重启可能中断当前任务，请先保存工作。";
+                cancel.Content = "稍后重启";
+                confirm.Content = "重启 ChatGPT";
+                confirm.IsDefault = false;
+                cancel.IsDefault = true;
+                cancel.Focus();
+            };
+            form.Closing += (sender, args) => {
+                if (!form.IsEnabled) args.Cancel = true;
+                else if (pending && form.IsVisible) { args.Cancel = true; offerRestart(); }
+            };
 
             pasteSite.Click += (sender, args) => { site.Focus(); site.SelectAll(); site.Paste(); };
             ((Button)form.FindName("PasteKey")).Click += (sender, args) => {
@@ -170,6 +187,7 @@ namespace PhaseCodex
             cancel.Click += (sender, args) => form.Close();
 
             Action edit = () => {
+                pending = false;
                 saved.Visibility = Visibility.Collapsed;
                 fields.Visibility = confirm.Visibility = Visibility.Visible;
                 confirm.IsDefault = true;
@@ -199,6 +217,11 @@ namespace PhaseCodex
             local.Unchecked += (sender, args) => show(false);
             confirm.Click += async (sender, args) => {
                 show(false);
+                if (pending)
+                {
+                    ((RadioButton)form.FindName("Remote")).IsChecked = true;
+                    return;
+                }
                 form.IsEnabled = false;
                 if (saved.Visibility == Visibility.Visible)
                 {
@@ -226,11 +249,10 @@ namespace PhaseCodex
                     fields.Visibility = Visibility.Collapsed;
                     saved.Visibility = Visibility.Visible;
                     ((TextBlock)form.FindName("Result")).Text = "配置已保存";
-                    hint.Text = "重启后新密钥生效。重启可能中断当前任务，请先保存工作。";
-                    cancel.Content = "稍后重启";
-                    confirm.Content = "重启 ChatGPT";
-                    confirm.IsDefault = false;
-                    cancel.IsDefault = true;
+                    hint.Text = "远程连接用于在手机或网页上接续本机的 Codex 任务，不需要可以直接完成。";
+                    cancel.Content = "完成";
+                    confirm.Content = "设置远程连接";
+                    pending = true;
                 }
                 catch (Exception ex)
                 {
@@ -240,7 +262,7 @@ namespace PhaseCodex
                     confirm.Content = site.IsReadOnly ? "更新密钥" : "保存配置";
                 }
                 form.IsEnabled = true;
-                if (saved.Visibility == Visibility.Visible) cancel.Focus();
+                if (saved.Visibility == Visibility.Visible) confirm.Focus();
                 else key.Focus();
             };
             return form;

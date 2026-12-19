@@ -253,8 +253,18 @@ namespace PhaseCodex
                             Check(masked.IsVisible && masked.Password == sample && !plain.IsVisible, "lost masking");
                             Click(save);
                             await WaitFor(() => save.IsEnabled);
-                            Check(saved == 1 && restarted == 0 && masked.Password == "" && cancel.IsDefault &&
-                                (string)save.Content == "重启 ChatGPT" && !save.IsDefault, "restart must be explicit");
+                            Check(saved == 1 && restarted == 0 && masked.Password == "" && save.IsDefault &&
+                                (string)save.Content == "设置远程连接" && (string)cancel.Content == "完成", "remote is the next step");
+                            if (accept)
+                            {
+                                Click(save);
+                                Check(other.IsChecked == true && dialog.IsVisible && restarted == 0, "next step is remote");
+                                Click((Button)dialog.FindName("Done"));
+                            }
+                            else Click(cancel);
+                            // Leaving the second step, or finishing without it, offers the restart instead of closing.
+                            Check(dialog.IsVisible && local.IsChecked == true && restarted == 0 && cancel.IsDefault &&
+                                (string)save.Content == "重启 ChatGPT" && !save.IsDefault, "restart must be explicit and last");
                             if (accept)
                             {
                                 Click(save);
