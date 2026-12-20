@@ -11,8 +11,9 @@ import QuotaMeter from '@/components/QuotaMeter.vue'
 import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
-import { formatTime, formatUSD } from '@/utils/format'
-import { effortNames, modelLabel as label, modelNames } from '@/modules/assistant/api'
+import { effortNames, formatTime, formatUSD } from '@/utils/format'
+import { modelLabel as label, modelNames } from '@/modules/assistant/api'
+import FastBolt from '../FastBolt.vue'
 import { codex, type MyUsage } from '../api'
 
 const auth = useAuthStore()
@@ -121,7 +122,9 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
             <summary>
               <span class="time"><small>时间</small>{{ dayjs(row.time).format('MM/DD HH:mm:ss') }}</span>
               <span class="source"><small>来源</small>{{ row.web ? '网页' : '本地' }}</span>
-              <b class="model" :title="row.model"><span v-if="!row.ok" class="failed">失败 </span>{{ modelLabel(row.model) }}</b>
+              <b class="model" :title="row.model"><span v-if="!row.ok" class="failed">失败 </span>{{ modelLabel(row.model) }}
+                <FastBolt v-if="row.fast" class="fast" role="img" aria-label="Fast 加速" />
+              </b>
               <span class="effort"><small>思考深度</small>{{ row.effort ? effortNames[row.effort] ?? row.effort : '—' }}</span>
               <span class="first"><small>首响</small>{{ duration(row.first) }}</span>
               <span class="duration"><small>总耗时</small>{{ duration(row.duration) }}</span>
@@ -159,6 +162,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 .tools .el-select { width: 192px; max-width: 100%; }
 .totals { padding: 16px 0; gap: 8px 20px; }
 .unpriced { color: var(--el-color-warning); }
+.fast { width: 1em; vertical-align: middle; color: var(--lab-selected-fg); }
 .failed { color: var(--el-color-danger); }
 .trend { margin: 0 0 16px; }
 .entries { container-type: inline-size; scroll-margin: 12px; color: var(--lab-text); }

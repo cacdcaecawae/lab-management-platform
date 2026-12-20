@@ -87,7 +87,7 @@ function review(cwd, kind, p, changes) {
 }
 
 // Only current-account, interactive parent threads. An empty provider filter includes
-// Phase and the user's other providers. Never accept a path, a model or an RPC from the web.
+// Phase and the user's other providers. Never accept a path, a provider or an RPC from the web.
 const scope = { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'updated_at' }
 function visible(t) {
   return !!t?.id && typeof t.cwd === 'string' && isAbsolute(t.cwd) && !t.parentThreadId && !t.attachedToThreadId &&
@@ -205,6 +205,27 @@ function turns(rpc, threadId, cursor, limit, itemsView = 'full') {
   return rpc('thread/turns/list', { threadId, cursor, limit, itemsView, deferImages: true, sortDirection: 'desc' })
 }
 
+// Only advertise the active provider's visible models. Never forward config, credentials or plugin metadata.
+async function modelList(rpc, modelProvider) {
+  const models = []
+  let cursor
+  const seen = new Set()
+  do {
+    seen.add(cursor)
+    const page = await rpc('model/list', { modelProvider, includeHidden: false, cursor, limit: 100 })
+    for (const m of page.data) {
+      if (m.hidden || !m.model || typeof m.model !== 'string' || m.model.length > 200) continue
+      const efforts = (m.supportedReasoningEfforts ?? []).map(e => e.reasoningEffort)
+        .filter(v => typeof v === 'string' && /^[a-z_]{1,24}$/.test(v))
+      models.push({ id: m.model, name: m.displayName?.slice(0, 100) || m.model, efforts,
+        defaultEffort: efforts.includes(m.defaultReasoningEffort) ? m.defaultReasoningEffort : efforts[0],
+        fast: !!m.serviceTiers?.some(t => t.id === 'priority'), isDefault: !!m.isDefault })
+    }
+    cursor = page.nextCursor
+  } while (cursor && !seen.has(cursor))
+  return models
+}
+
 const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
 const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
 
@@ -215,6 +236,50 @@ export function task(cwd, rpc, reply, target = '') {
   const patches = new Map()
   let startingUntil = 0, pollAfter = 0
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
+  let models = []
+  function settings(model, effort, tier) {
+    const item = models.find(m => m.id === model)
+    if (!item) return { model: '', effort: '', serviceTier: null }
+    return { model: item.id, effort: item.efforts.includes(effort) ? effort : item.defaultEffort ?? '',
+      serviceTier: item.fast && tier === 'priority' ? 'priority' : null }
+  }
+  async function loadModels(thread) {
+    try {
+      // The default provider may differ from the one that owns an existing conversation.
+      if (thread && !thread.modelProvider) return
+      const config = thread ? null : (await rpc('config/read', { cwd, includeLayers: false })).config
+      const next = await modelList(rpc, thread ? thread.modelProvider : config.model_provider)
+      if (JSON.stringify(next) === JSON.stringify(models) && (!thread || attached || view.settings?.model === thread.model)) return
+      models = next
+      invalidate()
+      if (!models.length) {
+        view.settings = undefined
+        return
+      }
+      if (attached && view.settings) {
+        const { model, effort, serviceTier } = view.settings
+        view.settings = settings(model, effort, serviceTier)
+        return
+      }
+      view.settings = thread
+        ? settings(thread.model, thread.reasoningEffort, thread.serviceTier)
+        : settings(config.model || models.find(m => m.isDefault)?.id, config.model_reasoning_effort, config.service_tier)
+      if (thread && thread.serviceTier === undefined) delete view.settings.serviceTier
+    } catch {
+      // A failed refresh must not block history or silently turn on Fast.
+      if (models.length) invalidate()
+      models = []
+      view.settings = undefined
+    }
+  }
+  function selection(action) {
+    const { model, effort, serviceTier } = action
+    if (model === undefined && effort === undefined && (serviceTier === null || serviceTier === undefined)) return { serviceTier: null }
+    if (serviceTier !== null && serviceTier !== 'priority') return
+    const item = models.find(m => m.id === model)
+    if (!item || (serviceTier && !item.fast) || (item.efforts.length ? !item.efforts.includes(effort) : effort !== undefined)) return
+    return { model: item.id, effort, serviceTier }
+  }
   function invalidate() { view.revision = nonce() }
   function change(state) {
     if (state !== view.state) invalidate()
@@ -255,6 +320,16 @@ export function task(cwd, rpc, reply, target = '') {
       return reset()
     }
     if ((method === 'turn/started' && p.turn?.id !== turnId) || method === 'turn/completed') invalidate()
+    if (method === 'thread/settings/updated' && view.settings && p.threadSettings) {
+      const { model, effort, serviceTier } = p.threadSettings
+      const next = settings(model, effort, serviceTier)
+      // A matching notification can arrive after the update receipt. Keep the send button's revision valid.
+      if (next.model !== view.settings.model || next.effort !== view.settings.effort ||
+          next.serviceTier !== view.settings.serviceTier) {
+        view.settings = next
+        invalidate()
+      }
+    }
     if (method === 'thread/status/changed') {
       needsInput = !!p.status.activeFlags?.some(f => f === 'waitingOnApproval' || f === 'waitingOnUserInput')
       if (turnId && !idle(view.state)) running()
@@ -295,6 +370,7 @@ export function task(cwd, rpc, reply, target = '') {
     const session = await rpc('thread/resume', { threadId, excludeTurns: true })
     if (invalid || session.cwd !== cwd || !visible(session.thread) || session.thread.cwd !== cwd ||
         session.thread.id !== threadId) throw Error('任务已变化')
+    if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
     attached = true
     needsInput = !!session.thread.status?.activeFlags?.length
   }
@@ -307,7 +383,7 @@ export function task(cwd, rpc, reply, target = '') {
     const thread = await check()
     const live = thread.status?.type === 'active'
     // Reading unloaded history must never acquire the desktop client's writer lock.
-    if (live && !attached) await attach()
+    if (!attached && (live || (view.settings && thread.status?.type === 'idle'))) await attach()
     pollAfter = live ? 0 : Date.now() + 4000
     if (turnId && idle(view.state) && !live) {
       const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
@@ -364,11 +440,18 @@ export function task(cwd, rpc, reply, target = '') {
     const text = typeof action.text === 'string' && action.text.length <= 800 ? action.text.trim() : ''
     const input = [{ type: 'text', text }]
     view.note = '操作未确认，请核对电脑'
-    if (action.kind === 'start' && idle(view.state) && text) {
+    const updating = action.kind === 'settings' && threadId && (idle(view.state) || view.state === 'running')
+    if (updating || (action.kind === 'start' && idle(view.state) && text)) {
+      const options = selection(action)
+      if (!options || (updating && !options.model)) {
+        view.note = '模型、思考深度或 Fast 不可用，请刷新后重试'
+        return
+      }
       if (!threadId) {
-        const session = await rpc('thread/start', { cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
+        const session = await rpc('thread/start', { cwd, ...options, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
         if (invalid || !validAction(action, connection) || session.cwd !== cwd || !visible(session.thread) ||
             session.thread.cwd !== cwd || session.sandbox.type !== 'readOnly') return
+        if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
         view.thread = threadId = session.thread.id
         view.source = 'new'
         attached = true
@@ -389,8 +472,30 @@ export function task(cwd, rpc, reply, target = '') {
           view.note = '电脑上的对话已变化，请重新核对'
           return
         }
+        // Dormant history has no tier until resume. Never accept a surprise upgrade on the first send.
+        if (view.settings?.serviceTier === 'priority' && options.serviceTier === null &&
+            view.settings.model === options.model && action.tierChosen !== true) {
+          view.note = '这条对话开着 Fast，请核对闪电开关后再继续'
+          return
+        }
       }
-      const result = await rpc('turn/start', { threadId, input })
+      const prior = view.settings
+      if (updating) {
+        try {
+          await rpc('thread/settings/update', { threadId, ...options })
+        } catch {
+          view.note = '电脑未确认设置，请刷新对话后重试'
+          return
+        }
+        if (view.settings === prior) view.settings = settings(options.model, options.effort, options.serviceTier)
+        view.ok = true
+        view.note = '已同步到电脑'
+        return
+      }
+      const result = await rpc('turn/start', { threadId, input, ...options })
+      if (prior && view.settings === prior) {
+        view.settings = settings(options.model ?? prior.model, options.effort ?? prior.effort, options.serviceTier)
+      }
       // An immediate interrupt or steer must target the new turn before it is indexed.
       turnId = result?.turn?.id
       view.turn = nonce()
@@ -423,7 +528,7 @@ export function task(cwd, rpc, reply, target = '') {
     } else return
     view.ok = true
   }
-  return { view, observe, refresh, apply, history, release, invalidate }
+  return { view, observe, refresh, apply, history, release, invalidate, loadModels, get models() { return models } }
 }
 
 function validAction(action, connection) {
@@ -554,8 +659,10 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
     if (page) peer.older = page.cursor
     peer.tail = view.latest?.id
     peer.last = current
+    const models = peer.work.models
     peer.send({ kind: 'view', selection: peer.selection, task: view,
-      history: page?.history, more: !!peer.older })
+      models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!peer.older })
+    peer.models = models
   }
   function leave(viewer) {
     peers.delete(viewer)
@@ -598,6 +705,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
           work = task(original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id)
           tasks.add(work)
         }
+        await work.loadModels(fresh ? null : original)
         const page = fresh ? { history: [] } : await work.history()
         await work.refresh()
         if (changedAccount || signal?.aborted) return
@@ -614,7 +722,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         peer.send({ kind: 'earlier', selection: peer.selection, history: page.history, more: !!peer.older })
         return
       }
-      if (!['start', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
+      if (!['start', 'settings', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
       await work.refresh()
       if (signal?.aborted || changedAccount) return
       try {

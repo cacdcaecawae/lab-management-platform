@@ -24,6 +24,10 @@ export const roleText = (u: { role: string; is_manager?: boolean; is_approver?: 
 export function renamedMessage(before: string | undefined, after: string): string {
   return before !== undefined && before !== after ? `已保存。学号 / 工号改成了 ${after}，下次登录要用新的` : '已保存'
 }
+export const effortNames: Record<string, string> = {
+  none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max',
+  ultra: 'Ultra', persistent: 'Persistent',
+}
 export const KIND_LABELS: Record<string, string> = { raw: '原始数据', script: '脚本', result: '处理结果', other: '其他' }
 export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
 export const STATUS: Record<string, { label: string; type: TagType }> = {

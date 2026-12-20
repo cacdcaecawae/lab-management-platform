@@ -184,7 +184,7 @@ test('an unloaded thread is read without acquiring a writer, and only resumed on
   assert.equal(c.view.latest.items[0].text, '42\n[图片]')
   await c.send('start')
   assert.equal(c.resumes(), 1)
-  assert.deepEqual(c.calls, [{ method: 'turn/start', params: { threadId: 'local', input: [{ type: 'text', text: '补充' }] } }])
+  assert.deepEqual(c.calls, [{ method: 'turn/start', params: { threadId: 'local', serviceTier: null, input: [{ type: 'text', text: '补充' }] } }])
 })
 
 function viewer(work) {
@@ -197,6 +197,105 @@ function viewer(work) {
   }
   return { call, messages, leave: () => work.leave(name) }
 }
+
+test('local catalog, budget tier and depth are bound to the provider and validated before the first turn', async () => {
+  const calls = []
+  const thread = { id: 'main', cwd, status: { type: 'idle' } }
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'config/read') return { config: { model: 'sample', model_provider: 'pc', service_tier: 'priority',
+      model_reasoning_effort: 'high', experimental_bearer_token: 'private' } }
+    if (method === 'model/list') {
+      assert.equal(params.modelProvider, 'pc')
+      assert.equal(params.includeHidden, false)
+      return params.cursor ? { data: [{ model: 'standard' }] } : {
+        data: [{ model: 'sample', displayName: 'Local', defaultReasoningEffort: 'low',
+          supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
+          serviceTiers: [{ id: 'priority', description: 'private' }] }, { model: 'hidden', hidden: true }],
+        nextCursor: 'more',
+      }
+    }
+    calls.push({ method, params })
+    if (method === 'thread/start') return { cwd, thread, model: 'sample', reasoningEffort: 'low', serviceTier: null,
+      sandbox: { type: 'readOnly' } }
+    if (method === 'turn/start') return { turn: { id: 'turn' } }
+  }, assert.fail)
+  const web = viewer(work)
+  let page = await web.call('new')
+  assert.deepEqual(page.task.settings, { model: 'sample', effort: 'high', serviceTier: 'priority' })
+  assert.deepEqual(page.models.map(m => [m.id, m.fast]), [['sample', true], ['standard', false]])
+  assert.ok(!JSON.stringify(page).includes('private'))
+  const options = { model: 'sample', effort: 'low', serviceTier: null }
+  const start = extra => web.call('start', { selection: page.selection, revision: page.task.revision,
+    text: '使用普通速度', ...options, ...extra })
+  for (const extra of [{ serviceTier: true }, { serviceTier: 'default' }, { serviceTier: 'fast' },
+    { serviceTier: ['priority'] }, { model: 'hidden' }, { model: 'standard', effort: undefined, serviceTier: 'priority' },
+    { model: 'other' }, { effort: 'ultra' }]) {
+    page = await start(extra)
+    assert.equal(page.task.ok, false)
+    assert.equal(calls.length, 0)
+  }
+  page = await start({ modelProvider: 'other', sandbox: 'danger-full-access' })
+  assert.equal(page.task.ok, true)
+  assert.deepEqual(calls, [
+    { method: 'thread/start', params: { cwd, ...options, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' } },
+    { method: 'turn/start', params: { threadId: 'main', input: [{ type: 'text', text: '使用普通速度' }], ...options } },
+  ])
+  assert.deepEqual(page.task.settings, options)
+  assert.equal(page.models, undefined)
+})
+
+test('a sleeping chat stays read-only until asked, and a stored Fast tier never causes an unexpected charge', async () => {
+  const thread = { id: 'old', cwd, status: { type: 'notLoaded' }, modelProvider: 'here', model: 'local', reasoningEffort: 'low' }
+  const calls = []
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+    if (method === 'model/list') {
+      assert.equal(params.modelProvider, 'here')
+      return { data: [{ model: 'local', serviceTiers: [{ id: 'priority' }],
+        supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }] }
+    }
+    calls.push({ method, params })
+    if (method === 'thread/resume') return { cwd, thread, model: 'local', reasoningEffort: 'low', serviceTier: 'priority' }
+    if (method === 'turn/start') return { turn: { id: 'two' } }
+  }, assert.fail)
+  const web = viewer(work)
+  let page = await web.call('open', { thread: 'old' })
+  assert.equal(page.task.settings.serviceTier, undefined)
+  assert.equal(calls.length, 0)
+  const act = (kind, extra) => web.call(kind, { selection: page.selection, revision: page.task.revision,
+    model: 'local', effort: 'low', serviceTier: null, ...extra })
+  page = await act('start', { text: '继续' })
+  assert.equal(page.task.ok, false)
+  assert.equal(page.task.settings.serviceTier, 'priority')
+  assert.deepEqual(calls.map(c => c.method), ['thread/resume'])
+  page = await act('settings', { effort: 'high', cwd: 'elsewhere', permissions: 'all', tierChosen: true })
+  assert.deepEqual(calls[1], { method: 'thread/settings/update',
+    params: { threadId: 'old', model: 'local', effort: 'high', serviceTier: null } })
+  const last = page.task.revision
+  work.observe({ method: 'thread/settings/updated', params: { threadId: 'old',
+    threadSettings: { model: 'local', effort: 'high', serviceTier: 'default' } } })
+  await work.refresh()
+  assert.equal(web.messages.at(-1).task.revision, last)
+  work.observe({ method: 'thread/settings/updated', params: { threadId: 'old',
+    threadSettings: { model: 'local', effort: 'low', serviceTier: 'priority', sandboxPolicy: 'private' } } })
+  await work.refresh()
+  page = web.messages.at(-1)
+  assert.notEqual(page.task.revision, last)
+  assert.deepEqual(page.task.settings, { model: 'local', effort: 'low', serviceTier: 'priority' })
+  page = await act('settings', { revision: last })
+  assert.equal(page.task.ok, false)
+  assert.equal(calls.length, 2)
+  page = await act('start', { text: '继续', serviceTier: 'priority' })
+  assert.equal(calls[2].method, 'turn/start')
+  assert.equal(calls[2].params.serviceTier, 'priority')
+  page = await act('settings', { effort: 'high' })
+  assert.equal(calls[3].method, 'thread/settings/update')
+  assert.equal(page.task.state, 'running')
+  await act('steer', { text: '补充', serviceTier: 'priority' })
+  assert.deepEqual(calls[4], { method: 'turn/steer',
+    params: { threadId: 'old', expectedTurnId: 'two', input: [{ type: 'text', text: '补充' }] } })
+})
 
 test('windows search and page independently across providers, without listing agents or leaking paths', async () => {
   const row = { id: 'main', cwd, preview: '工作记录', modelProvider: 'personal' }
@@ -410,8 +509,8 @@ test('phone-initiated task takes no provider, workspace or approval overrides fr
   await c.refresh()
   await c.send('start')
   assert.deepEqual(c.calls, [
-    { method: 'thread/start', params: { cwd, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' } },
-    { method: 'turn/start', params: { threadId: 'local', input: [{ type: 'text', text: '补充' }] } },
+    { method: 'thread/start', params: { cwd, serviceTier: null, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' } },
+    { method: 'turn/start', params: { threadId: 'local', serviceTier: null, input: [{ type: 'text', text: '补充' }] } },
   ])
   c.turn.status = 'completed'
   await c.refresh()
