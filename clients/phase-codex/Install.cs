@@ -135,10 +135,12 @@ namespace PhaseCodex
             return url.GetLeftPart(UriPartial.Authority);
         }
 
-        public static string ConfiguredUrl(string home)
+        public static string ConfiguredUrl(string home, out bool desktopLogin)
         {
+            desktopLogin = false;
             if (!Directory.Exists(home)) return "";
             var provider = Section(Section(Parse(Text(new Edit(home, "config.toml"))), "model_providers"), "phase");
+            desktopLogin = Matches(provider, "requires_openai_auth", true);
             object url;
             return Matches(provider, "env_key", KeyName) && provider.TryGetValue("base_url", out url) && url is string
                 ? Origin((string)url) + "/codex/v1" : "";
@@ -179,7 +181,7 @@ namespace PhaseCodex
             throw new InvalidDataException("已有配置格式不兼容，请先检查系统和个人的 Codex 配置。");
         }
 
-        static bool Matches(Table table, string key, string expected)
+        static bool Matches(Table table, string key, object expected)
         {
             object value;
             return table.TryGetValue(key, out value) && expected.Equals(value);
@@ -218,7 +220,30 @@ namespace PhaseCodex
                     throw new InvalidDataException("另一个提供商已引用 PHASE_CODEX_KEY，请先核对原有配置。");
         }
 
-        static void SetProvider(Edit config, string url)
+        // Change only a conventional Phase table. Reparse so a match in a comment or multiline string cannot pass.
+        static string SetDesktopLogin(string text, bool present, bool enabled)
+        {
+            const string field = "requires_openai_auth";
+            var header = Regex.Matches(text, @"(?m)^[\uFEFF \t]*\[model_providers\.phase\][ \t]*(?:#[^\r\n]*)?\r?\n");
+            if (header.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 requires_openai_auth。");
+            var start = header[0].Index + header[0].Length;
+            var flag = enabled ? "true" : "false";
+            if (present)
+            {
+                var next = new Regex(@"(?m)^[ \t]*\[").Match(text, start);
+                var table = text.Substring(start, (next.Success ? next.Index : text.Length) - start);
+                var found = Regex.Matches(table, @"(?m)^[ \t]*requires_openai_auth[ \t]*=[ \t]*(true|false)(?=[ \t]*(?:#.*)?\r?$)");
+                if (found.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 requires_openai_auth。");
+                var value = found[0].Groups[1];
+                text = text.Remove(start + value.Index, value.Length).Insert(start + value.Index, flag);
+            }
+            else text = text.Insert(start, field + " = " + flag + (header[0].Value.EndsWith("\r\n") ? "\r\n" : "\n"));
+            var provider = Section(Section(Parse(text), "model_providers"), "phase");
+            if (!Matches(provider, field, enabled)) throw new InvalidDataException("未能核对 Phase 的登录设置。");
+            return text;
+        }
+
+        static void SetProvider(Edit config, string url, bool? desktopLogin, bool keepKey)
         {
             var original = Text(config);
             foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(config.Path), "*.config.toml"))
@@ -227,6 +252,7 @@ namespace PhaseCodex
             CheckVariable(providers);
             if (!providers.ContainsKey("phase"))
             {
+                if (keepKey) throw new InvalidDataException("请先配置 Phase 个人密钥。");
                 string block = "[model_providers.phase]\nname = \"Phase\"\nbase_url = \"" + url + "\"\n" +
                     "wire_api = \"responses\"\nenv_key = \"" + KeyName + "\"\n";
                 var line = original.Contains("\r\n") ? "\r\n" : "\n";
@@ -234,11 +260,15 @@ namespace PhaseCodex
                 providers = Section(Parse(original), "model_providers");
             }
             var provider = Section(providers, "phase");
-            if (provider.Count != 4 || !Matches(provider, "name", "Phase") ||
+            var hasLogin = provider.ContainsKey("requires_openai_auth");
+            if (provider.Count != (hasLogin ? 5 : 4) || (hasLogin && !(provider["requires_openai_auth"] is bool)) ||
+                !Matches(provider, "name", "Phase") ||
                 !Matches(provider, "base_url", url) || !Matches(provider, "wire_api", "responses") ||
                 !Matches(provider, "env_key", KeyName))
                 throw new InvalidDataException("已有同名提供商的设置不同，请核对 .codex/config.toml 中的 Phase。");
-            config.After = Utf8.GetBytes(SetDefault(original));
+            if (desktopLogin.HasValue && desktopLogin.Value != Matches(provider, "requires_openai_auth", true))
+                original = SetDesktopLogin(original, hasLogin, desktopLogin.Value);
+            config.After = Utf8.GetBytes(keepKey ? original : SetDefault(original));
         }
 
         // New conversations start on Phase. ChatGPT keeps each existing conversation on the provider it began with.
@@ -262,10 +292,11 @@ namespace PhaseCodex
             return result;
         }
 
-        public static void Apply(string home, string site, string key, Func<string> read, Action<string> write)
+        public static void Apply(string home, string site, string key, Func<string> read, Action<string> write, bool? desktopLogin = null)
         {
             var url = Origin(site) + "/codex/v1";
-            if (!Regex.IsMatch(key ?? "", @"\A[a-zA-Z0-9_-]{43}\z"))
+            var keepKey = desktopLogin.HasValue && key == "";
+            if (!Regex.IsMatch((keepKey ? read() : key) ?? "", @"\A[a-zA-Z0-9_-]{43}\z"))
                 throw new InvalidDataException("请粘贴「本地 Codex」中完整的个人密钥。");
             Directory.CreateDirectory(home);
             if ((File.GetAttributes(home) & FileAttributes.ReparsePoint) != 0)
@@ -274,10 +305,10 @@ namespace PhaseCodex
                 FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
             {
                 var config = new Edit(home, "config.toml");
-                SetProvider(config, url);
+                SetProvider(config, url, desktopLogin, keepKey);
                 var previous = read();
                 config.Write(config.Before, config.After, true);
-                if (previous == key) return;
+                if (keepKey || previous == key) return;
                 try
                 {
                     write(key);

@@ -4,7 +4,6 @@
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI, Segoe UI"
         FontSize="14" Foreground="#1D1D1F" Background="White" UseLayoutRounding="True">
   <Window.Resources>
-    <BooleanToVisibilityConverter x:Key="Shown" />
     <SolidColorBrush x:Key="Blue" Color="#0066CC" />
     <SolidColorBrush x:Key="Detail" Color="#536077" />
     <SolidColorBrush x:Key="Soft" Color="#F6F7F9" />
@@ -74,32 +73,6 @@
       <Setter Property="Width" Value="36" />
       <Setter Property="Height" Value="36" />
     </Style>
-    <Style TargetType="RadioButton">
-      <Setter Property="Cursor" Value="Hand" />
-      <Setter Property="Foreground" Value="{StaticResource Detail}" />
-      <Setter Property="Template">
-        <Setter.Value>
-          <ControlTemplate TargetType="RadioButton">
-            <Border x:Name="Segment" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="10">
-              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-            <ControlTemplate.Triggers>
-              <Trigger Property="IsMouseOver" Value="True">
-                <Setter Property="Foreground" Value="{StaticResource Blue}" />
-              </Trigger>
-              <Trigger Property="IsChecked" Value="True">
-                <Setter TargetName="Segment" Property="Background" Value="White" />
-                <Setter Property="FontWeight" Value="Bold" />
-                <Setter Property="Foreground" Value="{StaticResource Blue}" />
-              </Trigger>
-              <Trigger Property="IsKeyboardFocused" Value="True">
-                <Setter TargetName="Segment" Property="BorderBrush" Value="{StaticResource Blue}" />
-              </Trigger>
-            </ControlTemplate.Triggers>
-          </ControlTemplate>
-        </Setter.Value>
-      </Setter>
-    </Style>
     <Style TargetType="CheckBox">
       <Setter Property="Cursor" Value="Hand" />
       <Setter Property="VerticalAlignment" Value="Center" />
@@ -157,23 +130,7 @@
   </Window.Resources>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
     <StackPanel Margin="30,20,30,22">
-      <Border Background="#ECEFF3" Padding="4" CornerRadius="14" Height="44" Margin="0,0,0,20">
-        <UniformGrid Rows="1">
-          <RadioButton Name="Local" IsChecked="True" AutomationProperties.Name="本地 Codex">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Style="{StaticResource Symbol}" Text="&#xE7F4;" />
-              <TextBlock Text="本地 Codex" />
-            </StackPanel>
-          </RadioButton>
-          <RadioButton Name="Remote" AutomationProperties.Name="远程连接">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Style="{StaticResource Symbol}" Text="&#xE772;" />
-              <TextBlock Text="远程连接" />
-            </StackPanel>
-          </RadioButton>
-        </UniformGrid>
-      </Border>
-      <StackPanel Visibility="{Binding IsChecked, ElementName=Local, Converter={StaticResource Shown}}">
+      <StackPanel Name="Local">
         <StackPanel Name="Fields">
           <DockPanel Margin="0,0,0,16">
             <Button DockPanel.Dock="Right" Name="GetKey" AutomationProperties.LabeledBy="{Binding ElementName=GetKeyLabel}"
@@ -218,6 +175,14 @@
             <TextBlock Style="{StaticResource Symbol}" Text="&#xE72E;" Foreground="{StaticResource Detail}" />
             <TextBlock Style="{StaticResource DetailText}" Text="密钥保存在当前 Windows 用户的环境变量中，同一用户下的程序可以读取。" />
           </DockPanel>
+          <DockPanel Margin="0,16,0,0">
+            <CheckBox Name="DesktopFast" DockPanel.Dock="Right" AutomationProperties.Name="显示桌面版 Fast 按钮"
+                      AutomationProperties.HelpText="开启后需要登录 ChatGPT，是否加速由每条对话单独选择。" />
+            <StackPanel>
+              <TextBlock FontWeight="Bold" Text="显示桌面版 Fast 按钮" />
+              <TextBlock Style="{StaticResource DetailText}" Text="需登录 ChatGPT。开启后仍按对话选择是否加速。" />
+            </StackPanel>
+          </DockPanel>
           <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
         </StackPanel>
         <StackPanel Name="Saved" Visibility="Collapsed" Margin="0,16,0,8">
@@ -227,12 +192,12 @@
           </Border>
           <TextBlock Name="Result" Text="配置已保存" Style="{StaticResource Heading}"
                      Margin="0,16,0,12" TextAlignment="Center" />
-          <TextBlock Style="{StaticResource DetailText}" TextAlignment="Center" FontSize="14" LineHeight="24"
+          <TextBlock Name="LocalResult" Style="{StaticResource DetailText}" TextAlignment="Center" FontSize="14" LineHeight="24"
                      Text="重启 ChatGPT 后，新对话默认使用 Phase，之前的对话仍用原来的账号。&#10;使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI。" />
           <TextBlock Name="RestartHint" TextAlignment="Center" Style="{StaticResource DetailText}" Margin="0,16,0,0" />
         </StackPanel>
       </StackPanel>
-      <StackPanel Visibility="{Binding IsChecked, ElementName=Remote, Converter={StaticResource Shown}}">
+      <StackPanel Name="Remote" Visibility="Collapsed">
         <DockPanel Height="38" Margin="0,0,0,16">
           <CheckBox Name="Connect" DockPanel.Dock="Right" AutomationProperties.Name="允许远程连接" />
           <TextBlock Style="{StaticResource Heading}" Text="允许远程连接" />
@@ -284,14 +249,15 @@
             </StackPanel>
           </Button>
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"
-                      Visibility="{Binding IsChecked, ElementName=Local, Converter={StaticResource Shown}}">
+                      Visibility="{Binding Visibility, ElementName=Local}">
             <Button Name="Cancel" Content="取消" Foreground="#1D1D1F" FontWeight="Bold" />
-            <Button Name="Save" Content="保存配置" Style="{StaticResource Primary}" IsDefault="True" />
+            <Button Name="Save" Content="下一步" Style="{StaticResource Primary}" IsDefault="True" />
           </StackPanel>
           <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"
-                      Visibility="{Binding IsChecked, ElementName=Remote, Converter={StaticResource Shown}}">
-            <Button Name="OpenSite" Content="打开对话" Visibility="Collapsed" Style="{StaticResource Primary}" />
-            <Button Name="Done" Content="关闭" Foreground="#1D1D1F" FontWeight="Bold" Margin="12,0,0,0" />
+                      Visibility="{Binding Visibility, ElementName=Remote}">
+            <Button Name="Back" Content="上一步" FontWeight="Bold" />
+            <Button Name="OpenSite" Content="打开对话" Visibility="Collapsed" />
+            <Button Name="Done" Content="完成" Style="{StaticResource Primary}" />
           </StackPanel>
         </DockPanel>
       </Border>
