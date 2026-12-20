@@ -5,10 +5,16 @@ import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { authApi } from '@/api/auth'
 import icon from '@/assets/phase-icon.png'
+import type { Identity } from '@/api/types'
+import { identitiesOf } from '@/utils/format'
 
 // The code in the group's link decides which group the application goes to.
 const code = String(useRoute().query.code ?? '')
-const form = reactive({ username: '', name: '', email: '', email_code: '', password: '', confirm: '' })
+const form = reactive({
+  username: '', name: '', identity: '' as Identity | '', enrollment_year: null as number | null, email: '', email_code: '',
+  password: '', confirm: '',
+})
+const identities = identitiesOf('student') // an application is always a student's
 const errors = ref<string[]>([])
 const loading = ref(false)
 const done = ref(false)
@@ -141,6 +147,16 @@ async function submit() {
         <el-form-item label="确认密码" required>
           <el-input v-model="form.confirm" type="password" show-password autocomplete="new-password" />
         </el-form-item>
+        <div class="form-grid">
+          <el-form-item label="身份">
+            <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
+              <el-option v-for="(label, value) in identities" :key="value" :label="label" :value="value" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="入学年份">
+            <el-input-number v-model="form.enrollment_year" :min="1950" :max="2100" :controls="false" placeholder="如 2024" />
+          </el-form-item>
+        </div>
         <el-alert v-for="msg in errors" :key="msg" :title="msg" type="error" :closable="false" class="auth-alert" />
         <el-button type="primary" native-type="submit" :loading="loading" class="auth-submit">提交申请</el-button>
       </el-form>

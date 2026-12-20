@@ -19,7 +19,7 @@ const me: Me = {
   id: 1, username: '2026017', name: '学生甲', role: 'student', is_manager: false,
   is_approver: false,
   is_supervisor: false, is_superuser: false,
-  group: { id: 1, name: '超声组' }, email: '', phone: '', wechat: '', research_direction: '', must_change_password: false,
+  group: { id: 1, name: '超声组' }, email: '', phone: '', wechat: '', research_direction: '', identity: '', enrollment_year: null, must_change_password: false,
   avatar_url: null,
 }
 
@@ -60,8 +60,23 @@ it('shows who you are and saves only your own contact details', async () => {
   await flushPromises()
   const patch = calls.find((c) => c.method === 'PATCH')!
   expect(patch.url).toBe('/api/auth/me/')
-  expect(patch.body).toEqual({ email: 'a@example.edu', phone: '', wechat: '', research_direction: '' }) // nothing else is sent
+  expect(patch.body).toEqual({ email: 'a@example.edu', phone: '', wechat: '', research_direction: '', identity: '', enrollment_year: null }) // nothing else is sent
   expect(auth.user?.email).toBe('a@example.edu') // the sidebar and the next open see the saved values
+  wrapper.unmount()
+})
+
+it("fills in one's own identity, from those of one's base role, and year", async () => {
+  const { calls, auth, wrapper } = setup()
+  await flushPromises()
+  const select = wrapper.getComponent({ name: 'ElSelect' })
+  expect(select.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label'))).not.toContain('教师')
+  select.vm.$emit('update:modelValue', 'phd')
+  wrapper.getComponent({ name: 'ElInputNumber' }).vm.$emit('update:modelValue', 2024)
+  await flushPromises()
+  ;(Array.from(document.querySelectorAll('.el-dialog button')).find((b) => b.textContent?.trim() === '保存') as HTMLButtonElement).click()
+  await flushPromises()
+  expect(calls.find((c) => c.method === 'PATCH')!.body).toMatchObject({ identity: 'phd', enrollment_year: 2024 })
+  expect([auth.user?.identity, auth.user?.enrollment_year]).toEqual(['phd', 2024]) // the members list shows 2024级
   wrapper.unmount()
 })
 

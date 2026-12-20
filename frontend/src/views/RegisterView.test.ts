@@ -62,8 +62,21 @@ describe('RegisterView', () => {
     expect(authApi.csrf).toHaveBeenCalled()
     expect(authApi.register).toHaveBeenCalledWith({
       code: 'abc123def456', username: '2026001', name: '新同学', email: 'new@example.edu', password: 'Signup-2026!',
+      identity: '', enrollment_year: null, // optional, left empty
     })
     expect(wrapper.text()).toContain('已提交，等待课题组管理员审核')
+  })
+
+  it("sends the identity and year when given, offering only a student's identities", async () => {
+    vi.mocked(authApi.register).mockResolvedValue(undefined)
+    const wrapper = show('abc123def456')
+    await flushPromises()
+    const select = wrapper.getComponent({ name: 'ElSelect' })
+    expect(select.findAllComponents({ name: 'ElOption' }).map((o) => o.props('label'))).toEqual(['博士后', '博士生', '硕士生', '本科生', '科研助理'])
+    select.vm.$emit('update:modelValue', 'master')
+    wrapper.getComponent({ name: 'ElInputNumber' }).vm.$emit('update:modelValue', 2025)
+    await fill(wrapper)
+    expect(authApi.register).toHaveBeenCalledWith(expect.objectContaining({ identity: 'master', enrollment_year: 2025 }))
   })
 
   it('keeps the form on network errors and distinguishes a missing receipt from an unsent request', async () => {
@@ -105,7 +118,7 @@ describe('RegisterView', () => {
     await flushPromises()
     const inputs = () => wrapper.findAll('input')
     const button = (text: string) => wrapper.findAll('button').find((b) => b.text() === text)
-    expect(inputs()).toHaveLength(6) // the code's field joined the five
+    expect(inputs()).toHaveLength(8) // the code's field joined the seven (the last two optional)
     for (const unfinished of ['', 'new@', 'new@example']) {
       await inputs()[2].setValue(unfinished)
       expect(button('发送验证码')!.attributes('disabled')).toBe('')
@@ -123,6 +136,7 @@ describe('RegisterView', () => {
     await flushPromises()
     expect(authApi.register).toHaveBeenCalledWith({
       code: 'abc123def456', username: '2026001', name: '新同学', email: 'new@example.edu', email_code: '123456', password: 'Signup-2026!',
+      identity: '', enrollment_year: null,
     })
     wrapper.unmount()
   })
@@ -135,7 +149,7 @@ describe('RegisterView', () => {
     )
     const wrapper = show('abc123def456')
     await fill(wrapper)
-    expect(wrapper.findAll('input')).toHaveLength(6)
+    expect(wrapper.findAll('input')).toHaveLength(8)
     // Element Plus shows a field's error a moment (100 ms) after it is set
     const underField = async () => {
       await new Promise((resolve) => setTimeout(resolve, 150))

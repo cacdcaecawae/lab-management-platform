@@ -27,12 +27,14 @@ export interface Me {
   phone: string
   wechat: string
   research_direction: string
+  identity: Identity | ''
+  enrollment_year: number | null
   must_change_password: boolean
   avatar_url: string | null // the person's own picture (changes with every upload); null: the name's first character
 }
 
 // 个人信息: what a person changes about themselves; name, login name and role are set by managers / ops.
-export type MeUpdate = Partial<Pick<Me, 'email' | 'phone' | 'wechat' | 'research_direction'>>
+export type MeUpdate = Partial<Pick<Me, 'email' | 'phone' | 'wechat' | 'research_direction' | 'identity' | 'enrollment_year'>>
 
 // Same shape as the (unexported) Query in client.ts.
 export type { Query as ListQuery } from './client'
@@ -99,6 +101,8 @@ export interface Registration {
   username: string
   name: string
   email: string
+  identity?: Identity | ''
+  enrollment_year?: number | null
   // the code mailed to `email`, while the site's mail is on (authApi.registration)
   email_code?: string
   password: string
