@@ -36,6 +36,7 @@
 - 重启时助手按当前 Windows 用户的应用包定位 ChatGPT，先请求窗口正常关闭。窗口都已隐藏而进程仍在时，2 秒后结束进程；窗口仍可见时最多等 15 秒。仍结束不了或找不到应用时提示手动操作。
 
 - 远程仅从当前用户注册的官方桌面包启动随包的 Node 和 Codex。需要含 Node.js 24 或更新版本的桌面包和已开放远程连接的站点。连接脚本随助手嵌入，临时脚本在进程结束后删除。工作目录和设备凭证通过管道传递。设备凭证使用 Windows DPAPI 按当前登录用户加密，保存在 `%LOCALAPPDATA%\Phase\Remote\device.dat`。启用自动连接时在当前用户的 `Run` 项写入 `PhaseCodexRemote`，仅含带引号的助手路径和 `--remote`。
+- 网页调整[对话权限](../../docs/codex-handoff.md#对话权限)需要电脑端同意，包括允许选择完全访问。已有绑定可在手动开启远程时确认，拒绝后按原范围连接。自动连接和更新密钥不会扩大权限。助手按本机策略提供选项，只更新当前对话，不改全局配置。
 - 助手通过 `project/list`、`project/create` 读写本机 Codex 项目，创建后回读。没有目录的项目使用设备默认位置。桌面侧栏独有的项目还从 `%USERPROFILE%\.codex\.codex-global-state.sqlite` 只读获取名称和目录。网页的置顶只存对话编号，保存在 `%LOCALAPPDATA%\Phase\Remote\pins.json`。归档和删除使用 Codex 自带的功能，运行中的对话不处理。
 - 助手在站点确认授权后启动一个带鉴权的本机 App Server。只有经确认启动的桌面进程会收到临时 `CODEX_APP_SERVER_WS_URL`。这个启动方式依赖桌面版本，见[共享服务决策](../../.agents/notes/implemented/bug-fix/2026-12-19-codex-shared-desktop.md)。两条本机连接都仅监听回环地址，不能通过反向代理对外开放。
 

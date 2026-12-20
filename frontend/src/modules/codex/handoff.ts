@@ -50,7 +50,10 @@ export type Turn = {
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean }
 export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean }
 type Settings = { model: string; effort: string; serviceTier?: 'priority' | null }
+export type Access = 'read' | 'ask' | 'review' | 'full'
+export type AccessMenu = { current: Access | 'unknown' | 'custom'; options: Access[]; reason: '' | 'sandbox' | 'consent' | 'unavailable' }
 export type Task = {
+  access?: AccessMenu
   settings?: Settings
   project?: string
   thread: string; source: 'existing' | 'new' | 'waiting'; state: keyof typeof states; cwd: string
@@ -58,10 +61,11 @@ export type Task = {
   approvals: number; approval?: Approval; receipt: string; note: string; ok: boolean
   receipts?: { id: string; note: string; ok: boolean }[]
 }
-export type Action = 'start' | 'settings' | 'steer' | 'stop' | 'decline' | 'accept'
+export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
   id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject'
   project?: string; folder?: string
+  access?: Access; confirmed?: boolean
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
 }

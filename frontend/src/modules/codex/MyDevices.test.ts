@@ -191,6 +191,41 @@ it('syncs the next turn to the PC without a prompt and follows local changes, ev
   expect(await peer.waitFor('start')).toMatchObject({ model: 'n', effort: 'medium', serviceTier: null, text: '重新开始' })
 })
 
+it('confirms full access for the selected draft, then follows the computer without reapplying it', async () => {
+  await visit()
+  const peer = await select()
+  const access: Task['access'] = { current: 'read', reason: '', options: ['read', 'ask', 'review', 'full'] }
+  const choose = (name: string) => page.getComponent({ name: 'AccessPicker' }).vm.$emit('choose', name)
+  await peer.show({ access })
+  await vi.waitFor(() => expect(byIcon('对话权限 · 只读').attributes('disabled')).toBeDefined())
+  await peer.show({ state: 'done', access })
+  await byText('新对话').trigger('click')
+  await peer.waitFor('new')
+  await peer.show({ source: 'waiting', state: 'waiting', latest: null, turn: '', access })
+  await vi.waitFor(() => expect(byIcon('对话权限 · 只读').attributes('disabled')).toBeUndefined())
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  choose('full')
+  await flushPromises()
+  expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('实验室'), '允许完全访问？',
+    expect.objectContaining({ autofocus: false, confirmButtonType: 'danger' }))
+  expect(byIcon('对话权限 · 只读').text()).toBe('只读')
+  choose('full')
+  await vi.waitFor(() => expect(byIcon('对话权限 · 完全访问').text()).toBe('完全访问'))
+  expect((await peer.actions()).some(op => ['access', 'start'].includes(op.kind))).toBe(false)
+  await input().setValue('测试')
+  await byIcon('发送问题').trigger('click')
+  const start = await peer.waitFor('start')
+  expect(start).toMatchObject({ confirmed: true, access: 'full', text: '测试' })
+  peer.thread = 't2'
+  await peer.show({ access, state: 'done', revision: 'v2', receipt: start.id, ok: true })
+  await vi.waitFor(() => expect(byIcon('对话权限 · 只读').attributes('disabled')).toBeUndefined())
+  choose('ask')
+  const update = await peer.waitFor('access')
+  expect(update).toMatchObject({ access: 'ask', text: '', revision: 'v2' })
+  expect(update).not.toHaveProperty('confirmed')
+  expect(update).not.toHaveProperty('serviceTier')
+})
+
 it('does not reuse a previous chat’s Fast switch or publish slider edits after changing selection', async () => {
   await visit()
   const peer = await select()

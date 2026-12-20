@@ -284,6 +284,16 @@ namespace PhaseCodex
                     device = null;
                 }
                 if (automatic && (device == null || !store.Login)) return;
+                // Existing grants keep their original scope on login, reconnect and key refresh.
+                if (!automatic && !renewing && device != null && !device.permissionChanges &&
+                    MessageBox.Show(form, device.member + " · " + device.label + "\n" + origin + "\n\n" +
+                        BridgeMessage.PermissionScope + "\n\n选择“否”仍按原授权连接。", "允许网页调整对话权限？",
+                        MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+                {
+                    device.permissionChanges = true;
+                    try { store.Save(device, store.Login); }
+                    catch { device.permissionChanges = false; throw; }
+                }
                 // Only new chats without a previous project need a default directory.
                 var cwd = device == null ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : device.cwd;
                 if (device == null && !Directory.Exists(cwd)) cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

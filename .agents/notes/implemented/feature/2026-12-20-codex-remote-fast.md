@@ -21,6 +21,8 @@ Status: implemented
 
 ## Consequences
 
+独立的[对话权限](2026-12-20-codex-thread-permissions.md)操作需要电脑端同意，模型和 Fast 操作仍不传权限。
+
 新版助手和支持设置通知的本机 Codex 才能同步。桌面上未接入同一服务、客户端隐藏 Fast 或只读历史时，不能保证两边都显示相同的控件。切换设置本身不会调用模型。助手不保存配置副本，网站不记录远程消息。
 
 ## Verification
