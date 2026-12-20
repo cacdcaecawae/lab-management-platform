@@ -337,11 +337,32 @@ test('new permissions require local consent, current policy and an exact match b
   assert.equal(calls.length, 2)
 })
 
+test('no first turn, even with confirmed permissions, if Codex silently omits the chosen project', async () => {
+  const calls = []
+  const client = task(cwd, async (method, params) => {
+    const result = accessCatalog(method)
+    if (result) return result
+    calls.push(method)
+    if (method === 'thread/start') {
+      assert.equal(params.projectId, 'chosen')
+      return { cwd, thread: { id: 'new', cwd, projectId: null }, sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never' }
+    }
+  }, assert.fail, '', { id: 'chosen', key: 'key' }, true)
+  await client.loadModels()
+  await client.apply({ id: randomUUID(), kind: 'start', revision: client.view.revision, ts: Date.now(),
+    access: 'full', confirmed: true, text: '测试' })
+  assert.deepEqual(calls, ['thread/start', 'thread/unsubscribe'])
+  assert.equal(client.view.ok, false)
+  assert.equal(client.view.thread, '')
+})
+
 test('a sleeping thread checks full access on resume, updates only while idle and follows desktop changes', async () => {
   const thread = { id: 'old', cwd, status: { type: 'notLoaded' } }
   const calls = []
+  let available = false
   let policy = { sandbox: { type: 'dangerFullAccess' }, approvalPolicy: 'never', approvalsReviewer: 'user' }
   const work = workspace(cwd, async (method, params) => {
+    if (!available && method === 'permissionProfile/list') throw Error('temporary failure')
     if (method === 'thread/list') return { data: [thread] }
     if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
     if (method === 'thread/resume') return { thread, cwd, ...policy }
@@ -360,6 +381,13 @@ test('a sleeping thread checks full access on resume, updates only while idle an
   assert.equal(page.task.ok, false)
   assert.equal(page.task.access.current, 'full')
   assert.equal(calls.length, 0)
+  assert.equal(page.task.access.reason, 'unavailable')
+  available = true
+  const oldRevision = page.task.revision
+  page = await web.call('open', { thread: 'old' })
+  assert.equal(page.task.access.current, 'full')
+  assert.ok(page.task.access.options.includes('read'))
+  assert.notEqual(page.task.revision, oldRevision)
   page = await act('access', { access: 'review' })
   assert.equal(page.task.ok, true)
   assert.deepEqual(calls, [{ threadId: 'old', permissions: ':workspace', approvalsReviewer: 'auto_review', approvalPolicy: 'on-request' }])

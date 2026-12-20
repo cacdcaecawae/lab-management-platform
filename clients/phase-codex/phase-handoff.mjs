@@ -337,10 +337,12 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       serviceTier: item.fast && tier === 'priority' ? 'priority' : null }
   }
   async function loadModels(thread) {
-    if (!view.access) {
-      const menu = permissionChanges ? await accessOptions(rpc, cwd) : { options: [], reason: 'consent' }
-      view.access = { ...menu, current: thread ? 'unknown' : 'read' }
-    }
+    // Reopening a thread reuses this task. Retry a failed lookup without polling on every snapshot.
+    const menu = permissionChanges ? await accessOptions(rpc, cwd) : { options: [], reason: 'consent' }
+    const access = { ...menu, current: view.access?.current ?? (thread ? 'unknown' : 'read') }
+    if (view.access && JSON.stringify(view.access) !== JSON.stringify(access)) invalidate()
+    view.access = access
+    if (attached && access.current === 'unknown' && !access.reason) await attach()
     try {
       // The default provider may differ from the one that owns an existing conversation.
       if (thread && !thread.modelProvider) return
@@ -573,11 +575,10 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       if (!threadId) {
         const session = await rpc('thread/start', { cwd, ...options, ...(project?.id && { projectId: project.id }),
           ...(preset ?? { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' }) })
-        if (invalid || !validAction(action, connection) || session.cwd !== cwd || !visible(session.thread) ||
-            session.thread.cwd !== cwd ||
-            (session.thread.projectId && session.thread.projectId !== project?.id)) return
-        if (effectiveAccess(session) !== (action.access ?? 'read')) {
-          view.note = '电脑未应用所选权限，问题未发送'
+        if (invalid || !validAction(action, connection) || !visible(session.thread)) return
+        if (session.cwd !== cwd || session.thread.cwd !== cwd || (session.thread.projectId ?? null) !== (project?.id ?? null) ||
+            effectiveAccess(session) !== (action.access ?? 'read')) {
+          view.note = '电脑未确认项目、目录或权限，问题未发送'
           await rpc('thread/unsubscribe', { threadId: session.thread.id })
           return
         }
