@@ -2,7 +2,7 @@ import { shallowReactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { devices } from './api'
-import { command, reader, type Manage, type Operation, type Packet, type Thread } from './handoff'
+import { command, reader, type Manage, type Operation, type Packet, type ProjectSpace, type Thread } from './handoff'
 
 type Socket = { ws: WebSocket; key: string; viewer: string }
 export type Computer = ReturnType<typeof connectComputer>
@@ -17,12 +17,14 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   let localFailures = 0, nextAccountRetry = 0
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
   const managing = new Set<string>()
+  let creating: { id: string; finish: (project?: string, message?: string) => void } | undefined
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
-    manage: false,
+    manage: false, space: undefined as ProjectSpace | undefined,
   })
 
   function close(forget = false) {
+    creating?.finish()
     clearTimeout(timer)
     timer = undefined
     clearTimeout(listTimer)
@@ -33,6 +35,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     if (forget) {
       state.rows = []
       state.recent = []
+      state.space = undefined
     }
     state.more = false
     state.manage = false
@@ -86,11 +89,29 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     state.recent = apply(state.recent)
   }
 
+  function createProject(id: string, text: string, folder?: string, thread?: string) {
+    return new Promise<string>((resolve, reject) => {
+      if (!state.ready || !state.space?.create || creating) return reject(new Error('请重新连接电脑'))
+      const timer = window.setTimeout(() => finish(), 21000)
+      function finish(project?: string, message?: string) {
+        if (creating?.finish !== finish) return
+        creating = undefined
+        clearTimeout(timer)
+        if (project) resolve(project)
+        else reject(new Error(message || '电脑尚未确认，请核对项目列表后重试'))
+      }
+      creating = { id, finish }
+      void send({ id, kind: 'createProject', text, folder, thread }).catch(() => finish())
+    })
+  }
+
   function incoming(packet: Packet) {
     if (packet.kind === 'catalog') {
       // The site handshake can succeed while the local Codex is still unreachable.
       localFailures = 0
       state.manage = packet.manage === true
+      state.space = packet.space
+      if (packet.created && creating?.id === packet.created.request) creating.finish(packet.created.project)
       if (!packet.query && packet.mode === 'replace') state.recent = packet.rows
       if (packet.query !== state.query) return
       if (packet.mode !== 'update') {
@@ -103,6 +124,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
       state.rows = [...rows.values()]
       if (!packet.query) state.recent = state.rows
       state.more = packet.more
+    } else if (packet.kind === 'error' && packet.request === creating?.id) {
+      creating.finish(undefined, packet.note)
     } else if (packet.kind === 'error' && packet.request === request) {
       clearTimeout(listTimer)
       state.loading = false
@@ -179,7 +202,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     }
   }
   void connect()
-  return { state, send, list, manage, connect, get viewer() { return socket?.viewer },
+  return { state, send, list, manage, createProject, connect, get viewer() { return socket?.viewer },
     retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
     // A device-list refresh also calls wake. Only a suspended link has no retry scheduled.
     suspend: () => close(),

@@ -647,7 +647,8 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - 浏览器发 `{command}`，中继补上 `viewer` 再转发。电脑发 `{viewer, snapshot}`，中继只向对应窗口发 `{snapshot}`。窗口断开后中继通知电脑 `{left: viewer}`，不缓存历史或重放指令。
 - 本机账号变化或本机订阅断开时，助手保留设备连接，向对应窗口发送内容为 `{kind: "reconnect", retry}` 的加密快照并拒绝旧窗口指令。同一账号收到 `account/updated` 且原因为 `workspaceRoutingReady` 时保留本机订阅。其他账号通知立即清空原内容，首次立即续接，连续自动续接至少间隔 4 秒。本机连接异常时 `retry` 为真，网页等 4 秒再试。重连用新票据，只恢复列表和原选择，不重发操作。站点撤权仍按 4403 处理。
 - 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
-- 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。`new` 明确新建，位置来自本机默认目录或所选历史。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
+- 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
+- 列表的 `space` 含这台电脑的项目、默认文件夹标识和创建能力。全局 `new` 使用设备默认位置。项目内新建另传 `project`，助手在选择和首次发送时核对项目和目录。`createProject` 用本次请求编号作为幂等键，可传名称、目录标识和作为来源的历史对话编号。验证归属并从 Codex 回读成功后，列表的 `created` 返回请求编号和项目标识。设备断开不重发。
 - 支持选模型的助手随首屏及清单变化发送 `models`，每项包含 id、name、efforts、defaultEffort、fast 和 isDefault。快照的 `task.settings` 给出当前 model、effort 和 serviceTier。未加载的历史可能暂缺 serviceTier。只展示电脑返回的可见模型，不转发原始配置。
 - 已有对话用 `settings` 改下一轮的模型、强度和 Fast。正式发送 `start` 带相同字段，`serviceTier` 只允许 `"priority"` 或 `null`。助手按本机模型清单复核。没有可用清单时不覆盖模型，发送普通档。旧记录首次接续才读到 Fast 时，若用户没有明确切换过档位（`tierChosen`），先返回真实状态让用户核对。运行中的补充指令不带这些参数。
 

@@ -58,7 +58,7 @@ it('keeps pinned chats on top, groups by ChatGPT project with loose chats last, 
   expect(list.findAll('.section').map(h => h.text())).toEqual(['置顶', '进行中', '最近'])
   expect(list.get('.entry').text()).toContain('老的')
   await list.get('[aria-label="按项目分组"]').trigger('click')
-  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '论文', '周报', '对话'])
+  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '项目', '论文', '周报', '对话'])
   expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['老的', '第一章', '跑着', '新聊天'])
   const menus = list.findAllComponents({ name: 'ElDropdown' })
   expect(menus).toHaveLength(4)

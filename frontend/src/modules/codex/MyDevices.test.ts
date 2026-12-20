@@ -340,9 +340,9 @@ it('opens history directly from the helper, searches, groups, and starts a new t
   await peer.list(['t3'], '旧问题')
   await vi.waitFor(() => expect(page.findAll('.entry')).toHaveLength(1))
   await byText('新对话').trigger('click')
-  expect((await peer.waitFor('new')).thread).toBe('t1')
+  expect((await peer.waitFor('new')).thread).toBe('')
   await peer.show({ source: 'waiting', state: 'waiting', latest: null, turn: '' })
-  await vi.waitFor(() => expect(page.text()).toContain('开始新对话'))
+  await vi.waitFor(() => expect(page.text()).toContain('今天想研究什么？'))
   expect((await peer.actions()).some(op => op.kind === 'start')).toBe(false)
 })
 
@@ -550,25 +550,58 @@ it('suggests checking the PC after three local failures and keeps retrying until
   } finally { vi.useRealTimers() }
 })
 
+it('keeps new drafts on their own computer and never carries a project onto another computer', async () => {
+  await visit([first, { ...second, online: true }])
+  await byIcon('打开实验室的 Codex 对话').trigger('click')
+  await flushPromises()
+  const [a, b] = Peer.all as [Peer, Peer]
+  for (const peer of [a, b]) {
+    await peer.ready()
+    await peer.publish({ kind: 'catalog', mode: 'replace', query: '', more: false, rows: [],
+      space: { create: true, projects: [{ key: peer.pc, name: '论文', hint: '' }] } })
+  }
+  await vi.waitFor(() => expect(page.find('.folder').exists()).toBe(true))
+  await page.get('.folder').trigger('click')
+  expect((await a.waitFor('new')).project).toBe('first')
+  const fresh = { source: 'waiting', state: 'waiting', latest: null, turn: '' } as const
+  await a.show({ ...fresh, project: 'first' })
+  await vi.waitFor(() => expect(page.find('textarea').exists()).toBe(true))
+  await input().setValue('电脑一')
+  const change = (id: string) => page.get('select[aria-label="选择工作电脑"]').setValue(id)
+  await change('second')
+  expect((await b.waitFor('new')).project).toBeUndefined()
+  await b.show(fresh)
+  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  await input().setValue('电脑二')
+  await change('first')
+  expect((await a.waitFor('new', 2)).project).toBeUndefined()
+  await a.show(fresh)
+  await vi.waitFor(() => expect(input().element.value).toBe('电脑一'))
+  expect((await a.actions()).some(op => op.kind === 'start')).toBe(false)
+})
+
 it('keeps a new draft across a location change and a thread that failed on its first turn', async () => {
   await visit()
   const peer = await select()
   await peer.show({ state: 'done' })
+  await peer.publish({ kind: 'catalog', mode: 'replace', query: '', more: false, rows: [],
+    space: { create: true, projects: [{ key: 'paper', name: '论文', hint: '' }] } })
+  await vi.waitFor(() => expect(page.get('.folder').text()).toBe('论文'))
   await byText('新对话').trigger('click')
   await peer.waitFor('new')
   const fresh = { source: 'waiting', state: 'waiting', latest: null, turn: '' } as const
   await peer.show(fresh)
-  await vi.waitFor(() => expect(page.text()).toContain('开始新对话'))
+  await vi.waitFor(() => expect(page.text()).toContain('今天想研究什么？'))
   await input().setValue('核对试验记录')
-  page.getComponent({ name: 'ElSelect' }).vm.$emit('change', '')
-  expect((await peer.waitFor('new', 2)).thread).toBe('')
-  await peer.show({ ...fresh, cwd: 'other' })
+  await byIcon('在「论文」中新建对话').trigger('click')
+  expect(await peer.waitFor('new', 2)).toMatchObject({ thread: '', project: 'paper' })
+  await peer.show({ ...fresh, cwd: 'other', project: 'paper' })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   expect(input().element.value).toBe('核对试验记录')
   await byIcon('发送问题').trigger('click')
   const op = await peer.waitFor('start')
   expect(ElMessageBox.confirm).toHaveBeenCalled()
-  await peer.show({ ...fresh, source: 'new', thread: 'new-id', cwd: 'other', receipt: op.id, ok: false })
+  await peer.show({ ...fresh, source: 'new', thread: 'new-id', cwd: 'other', project: 'paper', receipt: op.id, ok: false })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   expect(input().element.value).toBe('核对试验记录')
 })

@@ -101,14 +101,48 @@ async function lookup(rpc, id) {
   return row
 }
 
-// ChatGPT puts a chat in the project whose folder holds it (the innermost one). Chats begun from 新聊天 have none.
-function projectOf(cwd, projects) {
-  let best = '', depth = -1
-  for (const { name, roots } of projects) {
+// Names can collide, and a project can move between selection and the first send.
+const locationKey = value => createHash('sha256').update(value).digest('base64url')
+const folderName = path => (basename(path) || path).slice(0, 180)
+async function projectCatalog(rpc, files) {
+  const items = []
+  let create = false
+  try {
+    let cursor
+    do {
+      const page = await rpc('project/list', { cursor, limit: 100 })
+      for (const p of page.data) {
+        if (!p.id || !p.name?.trim() || !p.roots.every(r => isAbsolute(r.path))) continue
+        items.push({ id: p.id, name: p.name.trim(), roots: p.roots.map(r => r.path) })
+      }
+      cursor = page.nextCursor
+    } while (cursor)
+    create = true
+  } catch {
+    // The project API is experimental. Do not present a partial list as an authoritative one.
+    items.length = 0
+  }
+  // Some desktop projects exist only in the desktop sidebar. Never write to its database.
+  for (const p of await files.projects()) {
+    if (!p.roots.length) continue
+    const match = items.find(i => i.roots.some(r => p.roots.includes(r)))
+    if (match) match.desktop = true
+    else items.push({ ...p, desktop: true })
+  }
+  const projects = items.map(p => ({ ...p, key: locationKey(JSON.stringify([p.id ?? p.name, p.roots])) }))
+  return { projects, create }
+}
+
+function projectOf({ projectId, cwd }, projects) {
+  if (projectId) return projects.find(p => p.id === projectId)
+  let best, depth = -1
+  for (const project of projects) {
+    if (!project.desktop) continue
+    const { roots } = project
     for (const root of roots) {
       const part = relative(root, cwd)
       if (isAbsolute(part) || part === '..' || part.startsWith('..' + sep) || root.length <= depth) continue
-      best = name
+      best = project
       depth = root.length
     }
   }
@@ -118,9 +152,11 @@ function projectOf(cwd, projects) {
 function summary(t, projects = [], pins = []) {
   const name = t.name?.trim() || t.preview?.trim() || '未命名对话'
   const active = t.status?.type === 'active'
+  const group = projectOf(t, projects)
   return {
-    id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: (basename(t.cwd) || t.cwd).slice(0, 180),
-    group: projectOf(t.cwd, projects).slice(0, 180), pinned: pins.includes(t.id),
+    id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: folderName(t.cwd),
+    folder: locationKey(t.cwd), parent: basename(dirname(t.cwd)).slice(0, 120),
+    group: group?.name.slice(0, 180) ?? '', groupKey: group?.key, pinned: pins.includes(t.id),
     updated: t.updatedAt || t.createdAt || 0,
     state: active ? (t.status.activeFlags?.length ? 'attention' : 'running') : 'idle',
   }
@@ -234,9 +270,10 @@ function accountChanged(method, params) {
 const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
 const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
 
-export function task(cwd, rpc, reply, target = '') {
+export function task(cwd, rpc, reply, target = '', project) {
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
+  if (project) view.project = project.key
   const requests = new Map()
   const patches = new Map()
   let startingUntil = 0, pollAfter = 0
@@ -367,7 +404,7 @@ export function task(cwd, rpc, reply, target = '') {
   }
   async function check() {
     const thread = await lookup(rpc, threadId)
-    if (invalid || thread.cwd !== cwd) throw Error('对话或目录已变化')
+    if (invalid || thread.cwd !== cwd || (project?.id && thread.projectId !== project.id)) throw Error('对话或目录已变化')
     return thread
   }
 
@@ -454,9 +491,11 @@ export function task(cwd, rpc, reply, target = '') {
         return
       }
       if (!threadId) {
-        const session = await rpc('thread/start', { cwd, ...options, approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
+        const session = await rpc('thread/start', { cwd, ...options, ...(project?.id && { projectId: project.id }),
+          approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
         if (invalid || !validAction(action, connection) || session.cwd !== cwd || !visible(session.thread) ||
-            session.thread.cwd !== cwd || session.sandbox.type !== 'readOnly') return
+            session.thread.cwd !== cwd || session.sandbox.type !== 'readOnly' ||
+            (session.thread.projectId && session.thread.projectId !== project?.id)) return
         if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
         view.thread = threadId = session.thread.id
         view.source = 'new'
@@ -577,16 +616,27 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
       }
     }
     if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived', 'thread/deleted',
-      'thread/status/changed', 'turn/completed'].includes(packet.method)) listDue = 0
+      'thread/status/changed', 'turn/completed', 'project/changed'].includes(packet.method)) listDue = 0
     for (const work of tasks) work.observe(packet)
   }
-  async function catalog(cursor, query = '') {
-    const projects = await files.projects(), pins = files.pins()
+  async function catalog(cursor, query = '', source) {
+    const { projects, create } = source ?? await projectCatalog(rpc, files)
+    const names = new Set(), duplicates = new Set()
+    for (const { name } of projects) {
+      if (names.has(name)) duplicates.add(name)
+      names.add(name)
+    }
+    const space = { create, home: folderName(cwd), folder: locationKey(cwd),
+      projects: projects.map(({ key, name, roots }) => ({
+        key, name: name.slice(0, 180), hint: !duplicates.has(name) ? ''
+          : roots.length ? [basename(dirname(roots[0])), folderName(roots[0])].join('/') : key.slice(0, 6),
+      })) }
+    const pins = files.pins()
     const row = t => summary(t, projects, pins)
     if (query) {
       const page = await rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'updated_at',
         cursor, limit: 40, searchTerm: query })
-      return { rows: page.data.map(item => item.thread).filter(visible).map(row), cursor: page.nextCursor }
+      return { rows: page.data.map(item => item.thread).filter(visible).map(row), cursor: page.nextCursor, space }
     }
     const page = await rpc('thread/list', { ...scope, cursor, limit: 40 })
     const rows = page.data.filter(visible).map(row)
@@ -596,7 +646,33 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
       const extra = await rpc('thread/list', { ...scope, includedThreadIds: missing, limit: missing.length })
       rows.unshift(...extra.data.filter(t => missing.includes(t.id) && visible(t)).map(row))
     }
-    return { rows, cursor: page.nextCursor }
+    return { rows, cursor: page.nextCursor, space }
+  }
+  async function resolveProject(key) {
+    const project = (await projectCatalog(rpc, files)).projects.find(p => p.key === key)
+    if (!project || !directory(project.roots[0] ?? cwd)) throw Error('项目或目录不可用')
+    return project
+  }
+  async function createProject(peer, op, signal) {
+    if (!uuid.test(op.id) || typeof op.text !== 'string' || op.text.length > 120 || /[\x00-\x1f]/u.test(op.text)) {
+      return error(peer, op, '请核对项目名称')
+    }
+    // Only the bound default or a visible conversation can supply the folder. Recheck even on retry.
+    let root
+    if (op.folder !== undefined) {
+      root = op.thread ? (await lookup(rpc, op.thread)).cwd : cwd
+      if (op.folder !== locationKey(root) || !directory(root)) return error(peer, op, '文件夹已变化，请重新选择')
+    }
+    const name = op.text.trim() || (root && basename(root))
+    if (!name || name.length > 120) return error(peer, op, '请填写项目名称')
+    if (changedAccount || !validAction(op, signal)) return
+    const { project } = await rpc('project/create', { name, roots: root ? [{ path: root }] : [], idempotencyKey: op.id })
+    if (changedAccount || signal?.aborted) return
+    const source = await projectCatalog(rpc, files)
+    const item = source.projects.find(p => p.id === project.id && p.roots[0] === root && p.name === name)
+    if (!item) return error(peer, op, '电脑尚未确认新项目，请刷新后核对')
+    listDue = 0
+    publishList(peer, await catalog(undefined, peer.query, source), 'replace', { request: op.id, project: item.key })
   }
   const verbs = { pin: '置顶', unpin: '取消置顶', archive: '归档', delete: '删除' }
   // Archive and delete are Codex's own (ChatGPT shows archived chats and can restore them). Never on a running chat.
@@ -639,8 +715,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
     listDue = 0
     publishList(peer, await catalog(undefined, peer.query), 'replace')
   }
-  function publishList(peer, page, mode) {
-    const rows = JSON.stringify(page.rows)
+  function publishList(peer, page, mode, created) {
+    const rows = JSON.stringify([page.rows, page.space])
     if (mode === 'update' && rows === peer.first) return
     if (mode === 'update' && (!peer.paged || !page.cursor)) mode = 'replace'
     if (mode !== 'append') peer.first = rows
@@ -649,7 +725,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
       peer.paged = mode === 'append'
     }
     // manage: this helper takes pin, unpin, archive and delete (an older one ignores them, so the page offers none).
-    peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next, manage: true })
+    peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next, manage: true,
+      space: page.space, created })
   }
   async function publish(peer, page) {
     const view = peer.work.view
@@ -699,16 +776,18 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         return
       }
       if (Object.hasOwn(verbs, op.kind)) return await manage(peer, op, signal)
+      if (op.kind === 'createProject') return await createProject(peer, op, signal)
       if (op.kind === 'open' || op.kind === 'new') {
         const fresh = op.kind === 'new'
         peer.work = undefined
         peer.selection = op.id
         peer.last = ''
-        const original = fresh && !op.thread ? null : await lookup(rpc, op.thread)
+        const project = fresh && op.project !== undefined ? await resolveProject(op.project) : null
+        const original = fresh && (project || !op.thread) ? null : await lookup(rpc, op.thread)
         if (signal?.aborted || changedAccount) return
         let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
         if (!work) {
-          work = task(original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id)
+          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project)
           tasks.add(work)
         }
         await work.loadModels(fresh ? null : original)
@@ -729,6 +808,9 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         return
       }
       if (!['start', 'settings', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
+      if (op.kind === 'start' && !work.view.thread && work.view.project) {
+        await resolveProject(work.view.project)
+      }
       await work.refresh()
       if (signal?.aborted || changedAccount) return
       try {
@@ -739,6 +821,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
       }
     } catch {
       error(peer, op, op.kind === 'list' || op.kind === 'more' ? '无法读取对话列表，请在电脑上检查 Codex'
+        : op.kind === 'createProject' ? '未能确认项目，请核对名称和文件夹后重试'
+        : op.kind === 'new' || (op.kind === 'start' && !peer.work?.view.thread) ? '项目或工作目录不可用，请重新选择'
         : Object.hasOwn(verbs, op.kind) ? '无法' + verbs[op.kind] + '这条对话，请在电脑上核对'
           : '无法访问原对话，请在电脑上核对账号、目录或占用状态')
     }
