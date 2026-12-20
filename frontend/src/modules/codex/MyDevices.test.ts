@@ -459,6 +459,42 @@ it('renews just the viewer on provider change and discards a delete confirmation
   expect((await next.waitFor('start')).text).toBe('保留草稿')
 })
 
+it('clears each account immediately but spaces out repeat connections even after a successful list', async () => {
+  await visit()
+  const first = await select()
+  await first.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('未发送')
+  vi.useFakeTimers()
+  try {
+    await first.publish({ kind: 'reconnect', retry: false })
+    await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+    const next = Peer.all[1]!
+    await next.ready()
+    await next.list()
+    await next.waitFor('open')
+    await next.show({ state: 'done' })
+    await vi.waitFor(() => expect(page.text()).toContain('运行中的回答'))
+    await next.publish({ kind: 'reconnect', retry: false })
+    await vi.waitFor(() => expect(next.readyState).toBe(3))
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(Peer.all).toHaveLength(2)
+    expect(page.text()).not.toContain('运行中的回答')
+    expect(page.text()).not.toContain('first-t1')
+    expect(input().element.value).toBe('未发送')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(Peer.all).toHaveLength(3)
+    const third = Peer.all[2]!
+    await third.ready()
+    await third.publish({ kind: 'catalog', query: '', mode: 'replace', more: false,
+      rows: [{ id: 't1', title: '当前可见的标题', project: '工作目录', updated: 2, state: 'idle' }] })
+    await third.waitFor('open')
+    await vi.waitFor(() => expect(page.get('.pane h2').text()).toBe('当前可见的标题'))
+    expect((await third.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
+  } finally { vi.useRealTimers() }
+})
+
 it('backs off on local Codex errors without dropping the online computer or replaying a pending approval', async () => {
   await visit()
   const peer = await select()
@@ -472,8 +508,10 @@ it('backs off on local Codex errors without dropping the online computer or repl
     await peer.publish({ kind: 'reconnect', retry: true })
     await vi.waitFor(() => expect(page.text()).toContain('正在重新连接电脑上的 Codex'))
     expect(page.text()).not.toContain('电脑已离线')
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(2000)
     expect(Peer.all).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(4000)
+    await vi.advanceTimersByTimeAsync(2000)
     expect(Peer.all).toHaveLength(2)
   } finally { vi.useRealTimers() }
   const next = Peer.all[1]!

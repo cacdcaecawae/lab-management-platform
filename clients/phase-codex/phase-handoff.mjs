@@ -226,6 +226,11 @@ async function modelList(rpc, modelProvider) {
   return models
 }
 
+// Routing discovery completes for the same owner. Unknown or absent reasons still invalidate old work.
+function accountChanged(method, params) {
+  return method === 'account/updated' && params?.reason !== 'workspaceRoutingReady'
+}
+
 const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
 const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
 
@@ -310,7 +315,7 @@ export function task(cwd, rpc, reply, target = '') {
     change(approval?.kind ?? (needsInput ? 'attention' : 'running'))
   }
   function observe({ method, params: p, id }) {
-    if (method === 'account/updated') {
+    if (accountChanged(method, p)) {
       invalid = true
       return reset()
     }
@@ -564,7 +569,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
   const tasks = new Set()
   let listDue = 0, changedAccount = false
   function observe(packet) {
-    if (packet.method === 'account/updated' && (peers.size || tasks.size)) changedAccount = true
+    if (accountChanged(packet.method, packet.params) && (peers.size || tasks.size)) changedAccount = true
     if (packet.method === 'thread/archived' || packet.method === 'thread/deleted') {
       for (const peer of peers.values()) {
         peer.paged = false
@@ -1043,7 +1048,7 @@ export function viewerSession(device, active, send, connect) {
       return commands.length > 0
     } catch {
       if (active.aborted) return
-      // Back off on local startup/read failures. Login changes can resubscribe immediately.
+      // On account changes the browser must also forget the old conversations.
       const retry = !work?.changedAccount
       work?.close()
       work = undefined

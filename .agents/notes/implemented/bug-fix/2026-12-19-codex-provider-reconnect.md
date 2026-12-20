@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-在[共享的 App Server](../../implemented/bug-fix/2026-12-19-codex-shared-desktop.md)上仅关闭助手的本机订阅，保持到站点的连接和心跳。通知每个受影响的窗口重新领一次性票据，拒绝原窗口排队和晚到的操作。只重新查询当前可见的列表与原对话，保留草稿，审批和删除等操作不得跨越连接。切后台保留暂停和恢复，只有设备清单确认离线才显示离线。
+在[共享的 App Server](../../implemented/bug-fix/2026-12-19-codex-shared-desktop.md)上仅关闭助手的本机订阅，保持到站点的连接和心跳。[同一账号的工作区就绪通知](2026-12-20-codex-routing-ready.md)保留订阅。账号变化时通知每个受影响的窗口重新领一次性票据，拒绝原窗口排队和晚到的操作。只重新查询当前可见的列表与原对话，保留草稿，审批和删除等操作不得跨越连接。切后台保留暂停和恢复，只有设备清单确认离线才显示离线。
 
 沿用[历史查询](../../implemented/feature/2026-12-19-codex-history.md)的账号和目录校验及[对话管理](../../implemented/feature/2026-12-19-remote-projects-pins.md)的删除确认。提供商配置、首次绑定、运维开关和撤销规则保持原状。
 

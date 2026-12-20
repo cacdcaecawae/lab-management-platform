@@ -13,7 +13,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   disconnect: (reason: string, forget: boolean) => void) {
   let stopped = false, broken = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
-  let localFailures = 0
+  const retryMs = 4000
+  let localFailures = 0, nextAccountRetry = 0
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
   const managing = new Set<string>()
   const state = shallowReactive({
@@ -23,6 +24,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
 
   function close(forget = false) {
     clearTimeout(timer)
+    timer = undefined
     clearTimeout(listTimer)
     req?.abort()
     socket?.ws.close()
@@ -43,7 +45,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     broken = invalid
     state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : reason
     disconnect(state.problem, invalid)
-    if (!invalid && !stopped) timer = window.setTimeout(connect, 4000)
+    if (!invalid && !stopped) timer = window.setTimeout(connect, retryMs)
   }
 
   async function send(op: Operation, valid = () => true) {
@@ -111,6 +113,11 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     } else receive(packet)
   }
 
+  function reconnectAccount() {
+    nextAccountRetry = performance.now() + retryMs
+    return connect()
+  }
+
   async function connect() {
     close()
     broken = false
@@ -158,7 +165,11 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
             localFailures = 0
             close(true)
             disconnect('', true)
-            return connect()
+            // An old helper may report another account change on every new connection, even after a list.
+            const wait = nextAccountRetry - performance.now()
+            if (wait <= 0) return reconnectAccount()
+            timer = window.setTimeout(reconnectAccount, Math.ceil(wait))
+            return
           }
           incoming(packet)
         }).catch(() => { if (!current.signal.aborted) lost(true) })
@@ -170,7 +181,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   void connect()
   return { state, send, list, manage, connect, get viewer() { return socket?.viewer },
     retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
-    // Long out of sight: let the computer go, keep the list. Back on screen: connect now, not after a retry wait.
+    // A device-list refresh also calls wake. Only a suspended link has no retry scheduled.
     suspend: () => close(),
-    wake() { if (!stopped && !broken && !state.ready && !state.loading) void connect() } }
+    wake() { if (!stopped && !broken && timer === undefined && !state.ready && !state.loading) void connect() } }
 }
