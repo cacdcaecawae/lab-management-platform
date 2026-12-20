@@ -1,3 +1,5 @@
+import type { GatewayModel } from '@/api/types'
+
 // Keep only the public challenge across the login redirect, outside the URL and tab history.
 let historyRequested = false
 export function takeHistoryRequest() {
@@ -44,20 +46,24 @@ export type Turn = {
   items: { role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string }[]
 }
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean }
+export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean }
+type Settings = { model: string; effort: string; serviceTier?: 'priority' | null }
 export type Task = {
+  settings?: Settings
   thread: string; source: 'existing' | 'new' | 'waiting'; state: keyof typeof states; cwd: string
   turn: string; revision: string; latest: Turn | null
   approvals: number; approval?: Approval; receipt: string; note: string; ok: boolean
   receipts?: { id: string; note: string; ok: boolean }[]
 }
-export type Action = 'start' | 'steer' | 'stop' | 'decline' | 'accept'
+export type Action = 'start' | 'settings' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
   id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave'
+  model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
 }
 export type Packet =
   | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean }
-  | { kind: 'view'; selection: string; task: Task; history?: Turn[]; more: boolean }
+  | { kind: 'view'; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
   | { kind: 'unavailable'; selection: string; note: string }
   | { kind: 'error'; selection?: string; request: string; note: string }

@@ -154,6 +154,67 @@ it('keeps offline computers visible, renames and revokes only the chosen device 
   expect(devices.connect).not.toHaveBeenCalled()
 })
 
+it('syncs the next turn to the PC without a prompt and follows local changes, even after a steer', async () => {
+  await visit()
+  const peer = await select()
+  const models = [
+    { id: 'm', name: 'Quick', efforts: ['low', 'high'], defaultEffort: 'low', fast: true },
+    { id: 'n', name: 'Standard', efforts: ['medium'], defaultEffort: 'medium', fast: false },
+  ]
+  const settings = { model: 'm', effort: 'high', serviceTier: 'priority' } as const
+  const task = { thread: 't1', cwd: 'work', state: 'running', turn: 'one', revision: 'v1', settings }
+  await peer.publish({ kind: 'view', selection: peer.selection, task, models })
+  const bolt = () => page.get('button.fast')
+  await vi.waitFor(() => expect(bolt().attributes('aria-pressed')).toBe('true'))
+  await input().setValue('保留补充')
+  await bolt().trigger('click')
+  const update = await peer.waitFor('settings')
+  expect(update).toMatchObject({ model: 'm', effort: 'high', serviceTier: null, revision: 'v1', text: '' })
+  expect((await peer.actions()).some(op => op.kind === 'start')).toBe(false)
+  await peer.show({ settings: { ...settings, serviceTier: null }, revision: 'v2', receipt: update.id, ok: true })
+  await vi.waitFor(() => expect(bolt().attributes('disabled')).toBeUndefined())
+  expect(bolt().attributes('aria-pressed')).toBe('false')
+  expect(input().element.value).toBe('保留补充')
+  await byIcon('发送补充').trigger('click')
+  const steer = await peer.waitFor('steer')
+  expect(steer).not.toHaveProperty('serviceTier')
+  expect(steer).not.toHaveProperty('model')
+  await peer.show({ state: 'done', settings, revision: 'v3', receipt: steer.id, ok: true })
+  await vi.waitFor(() => expect(bolt().attributes('aria-pressed')).toBe('true'))
+  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  const picker = page.getComponent({ name: 'ModelPicker' })
+  picker.vm.$emit('select', 'n')
+  await flushPromises()
+  expect(page.find('button.fast').exists()).toBe(false)
+  await input().setValue('重新开始')
+  await byIcon('发送问题').trigger('click')
+  expect(await peer.waitFor('start')).toMatchObject({ model: 'n', effort: 'medium', serviceTier: null, text: '重新开始' })
+})
+
+it('does not reuse a previous chat’s Fast switch or publish slider edits after changing selection', async () => {
+  await visit()
+  const peer = await select()
+  const settings = { model: 'm', effort: 'low' }
+  const models = [{ id: 'm', name: 'Local', efforts: ['low', 'high'], defaultEffort: 'low', fast: true }]
+  await peer.list(['t1', 't2'])
+  await peer.publish({ kind: 'view', selection: peer.selection, models,
+    task: { thread: 't1', cwd: 'work', state: 'done', revision: 'v1', settings } })
+  await vi.waitFor(() => expect(page.get('button.fast').attributes('aria-pressed')).toBe('mixed'))
+  const picker = page.getComponent({ name: 'ModelPicker' })
+  picker.vm.$emit('update:effort', 'high')
+  await page.findAll('button').find(b => b.text().includes('first-t2'))!.trigger('click')
+  await peer.waitFor('open', 2)
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(page.find('button.fast').exists()).toBe(false))
+  await new Promise(resolve => setTimeout(resolve, 280))
+  expect((await peer.actions()).some(op => op.kind === 'settings')).toBe(false)
+  await input().setValue('其他对话')
+  await byIcon('发送问题').trigger('click')
+  const start = await peer.waitFor('start')
+  expect(start.serviceTier).toBeNull()
+  expect(start).not.toHaveProperty('model')
+})
+
 it('waits for the matching receipt and preserves an unsent draft after rollback or a failed operation', async () => {
   await visit([first, second])
   const peer = await select()
@@ -325,20 +386,34 @@ it('retries a list error on the same connection, preserving the active task when
   expect((await peer.waitFor('start')).selection).toBe(peer.selection)
 })
 
-it('pauses a hidden tab without reporting the PC offline, and still shows an actual disconnect', async () => {
+it('stays connected through a short look away, after a long one shows what was read while reconnecting', async () => {
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   await visit()
   const peer = await select()
   await peer.show({ state: 'done' })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   await input().setValue('未发送')
-  hidden.mockReturnValue(true)
-  document.dispatchEvent(new Event('visibilitychange'))
-  await flushPromises()
-  expect(peer.readyState).toBe(3)
-  hidden.mockReturnValue(false)
-  document.dispatchEvent(new Event('visibilitychange'))
+  const away = async (ms: number) => {
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(ms)
+    if (ms > 60_000) expect(peer.readyState).toBe(3)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+  }
+  vi.useFakeTimers()
+  try {
+    await away(60_000)
+    expect(peer.readyState).toBe(1)
+    expect(Peer.all).toHaveLength(1)
+    await away(5 * 60_000)
+  } finally { vi.useRealTimers() }
+  // Back: connecting again at once, the last list and conversation still on screen.
   await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t1'])
+  expect(page.get('.pane').text()).toContain('运行中的回答')
+  expect(page.get('.pane .status-tag').text()).toBe('连接中')
   expect(page.text()).not.toContain('电脑已离线')
   const next = Peer.all[1]!
   await next.ready()

@@ -101,7 +101,8 @@ namespace PhaseCodex
             }
             Check(value == null, "stored key before validation");
             File.WriteAllBytes(config, original);
-            Check(Install.ConfiguredUrl(home) == "", "unconfigured site");
+            bool loginRequired;
+            Check(Install.ConfiguredUrl(home, out loginRequired) == "" && !loginRequired, "unconfigured site");
             install();
             var after = File.ReadAllText(config);
             Check(File.ReadAllBytes(config).Take(3).SequenceEqual(original.Take(3)) &&
@@ -112,7 +113,7 @@ namespace PhaseCodex
                 after.Contains("env_key = \"PHASE_CODEX_KEY\"") && after.Contains("wire_api = \"responses\"") &&
                 !after.Contains("auth]") && !after.Contains(key) && value == key, "wrong provider");
             Check(!File.Exists(Path.Combine(home, "phase.config.toml")) &&
-                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home) == site, "extra settings");
+                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired) == site && !loginRequired, "extra settings");
             after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n";
             File.WriteAllText(config, after);
             var previous = value;
@@ -125,6 +126,30 @@ namespace PhaseCodex
                 install();
             Check(value == key && File.ReadAllText(config) == after && Directory.GetFiles(home, "*.phase.bak").Length == 1,
                 "rotation not idempotent");
+            // The desktop login option never issues a new key or silently changes the user's active provider.
+            var switched = after.Replace("model_provider = \"phase\"", "model_provider = \"personal\"")
+                .Replace("[model_providers.personal]", "[model_providers.personal]\r\nrequires_openai_auth = false");
+            File.WriteAllText(config, switched);
+            Action<bool> toggle = login => Install.Apply(home, site, "", () => value,
+                next => { throw new Exception("wrote a key during login change"); }, login);
+            toggle(true);
+            var optedIn = switched.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nrequires_openai_auth = true\r\n");
+            Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired) == Site + "/codex/v1" &&
+                loginRequired && File.ReadAllText(personal) == "untouched", "wrong desktop login scope");
+            key = SampleKey();
+            install();
+            Check(value == key && File.ReadAllText(config).Contains("[model_providers.phase]\r\nrequires_openai_auth = true\r\n"),
+                "rotation forgot desktop login");
+            File.WriteAllText(config, optedIn.Replace("= true", "= true  # keep this"));
+            toggle(false);
+            Check(File.ReadAllText(config) == optedIn.Replace("= true", "= false  # keep this") &&
+                Install.ConfiguredUrl(home, out loginRequired) != "" && !loginRequired, "cannot disable desktop login");
+            var invalid = optedIn.Replace("= true", "= \"true\"");
+            File.WriteAllText(config, invalid);
+            Refused(install);
+            Refused(() => toggle(false));
+            Check(File.ReadAllText(config) == invalid, "overwrote a non-boolean setting");
+
             var fresh = Path.Combine(root, "new");
             var newConfig = Path.Combine(fresh, "config.toml");
             var failed = SampleKey();
@@ -202,9 +227,10 @@ namespace PhaseCodex
                 bool shared = false;
                 var sample = SampleKey();
                 var initial = accept ? Site + "/codex/v1" : "";
-                var dialog = Program.Dialog(initial, (site, key) => {
-                    if (key == "") throw new InvalidDataException("请填写个人密钥");
-                    Check(Install.Origin(site) == Site && key == sample, "wrong inputs");
+                var dialog = Program.Dialog(initial, (site, key, login) => {
+                    if (mode != "local" && key == "") throw new InvalidDataException("请填写个人密钥");
+                    Check(Install.Origin(site) == Site && key == (mode == "local" ? "" : sample) &&
+                        login == (accept ? true : (bool?)null), "wrong inputs");
                     saved++;
                 }, enabled => { restarted++; shared = enabled; return Task.FromResult(false); }, () => configured++);
                 using (var remote = new RemoteTab(dialog,
@@ -218,19 +244,25 @@ namespace PhaseCodex
                     dialog.ContentRendered += async (sender, args) => {
                         try
                         {
-                            var local = (RadioButton)dialog.FindName("Local");
-                            var other = (RadioButton)dialog.FindName("Remote");
+                            var fast = (CheckBox)dialog.FindName("DesktopFast");
+                            Check(fast.IsVisible && fast.IsChecked == false, "desktop login must be optional");
+                            if (accept) fast.IsChecked = true;
+                            var local = (FrameworkElement)dialog.FindName("Local");
+                            var other = (FrameworkElement)dialog.FindName("Remote");
                             var address = (TextBox)dialog.FindName("Site");
                             var masked = (PasswordBox)dialog.FindName("Key");
                             var plain = (TextBox)dialog.FindName("Plain");
                             var reveal = (Button)dialog.FindName("Reveal");
                             var save = (Button)dialog.FindName("Save");
                             var cancel = (Button)dialog.FindName("Cancel");
-                            Check(local.IsChecked == true && other.IsChecked == false, "wrong initial tab");
+                            Check(local.IsVisible && !other.IsVisible && (string)save.Content == "下一步", "wrong first step");
                             Check(address.IsReadOnly == accept && address.Text == initial && masked.Password == "" &&
                                 !reveal.IsVisible && plain.Text == "", "initial state");
                             if (!accept)
                             {
+                                Click(save);
+                                Check(other.IsVisible && saved == 0 && configured == 0, "personal remote needs no Phase key");
+                                Click((Button)dialog.FindName("Back"));
                                 address.Text = Site;
                                 Click(save);
                                 await WaitFor(() => save.IsEnabled);
@@ -244,9 +276,11 @@ namespace PhaseCodex
                             Click(reveal);
                             Check(plain.Text == "" && masked.IsVisible, "concealed text retained");
                             Click(reveal);
-                            other.IsChecked = true;
-                            Check(!save.IsVisible && plain.Text == "" && ((TextBox)dialog.FindName("Origin")).Text == Site,
-                                "switched tabs with cleartext or wrong site");
+                            if (mode == "local") masked.Clear();
+                            Click(save);
+                            await WaitFor(() => save.IsEnabled);
+                            Check(other.IsVisible && !save.IsVisible && plain.Text == "" && masked.Password == "" &&
+                                ((TextBox)dialog.FindName("Origin")).Text == Site, "wrong site or retained key");
                             var connect = (CheckBox)dialog.FindName("Connect");
                             var share = (Button)dialog.FindName("ShareDesktop");
                             Check(connect.IsChecked == false && !share.IsVisible &&
@@ -255,16 +289,14 @@ namespace PhaseCodex
                             var scope = (TextBlock)dialog.FindName("Scope");
                             Check(scope.IsVisible && scope.Text.Contains("全部 Codex 对话") && scope.Text.Contains("个人订阅") &&
                                 dialog.FindName("Folder") == null, "missing whole-device consent scope");
-                            local.IsChecked = true;
-                            Check(masked.IsVisible && masked.Password == sample && !plain.IsVisible, "lost masking");
+                            Check(saved == 1 && configured == 1 && restarted == 0, "unexpected restart or repeated configuration");
+                            Click((Button)dialog.FindName("Back"));
+                            Check(local.IsVisible && masked.IsVisible && masked.Password == "" && !plain.IsVisible &&
+                                address.IsReadOnly && (string)save.Content == "下一步" && fast.IsChecked == accept, "back to settings");
                             Click(save);
-                            await WaitFor(() => save.IsEnabled);
-                            Check(saved == 1 && configured == 1 && restarted == 0 && masked.Password == "" && save.IsDefault &&
-                                (string)save.Content == "设置远程连接" && (string)cancel.Content == "完成", "remote is the next step");
+                            Check(saved == 1 && configured == 1 && other.IsVisible && restarted == 0, "saved the same key twice");
                             if (accept)
                             {
-                                Click(save);
-                                Check(other.IsChecked == true && dialog.IsVisible && restarted == 0, "next step is remote");
                                 // Change the switch without firing Click. No real connection or desktop is used.
                                 connect.IsChecked = sharing;
                                 if (sharing) Check(!await remote.Restart(true), "unbound device could launch ChatGPT");
@@ -277,9 +309,9 @@ namespace PhaseCodex
                                 }
                                 else Click((Button)dialog.FindName("Done"));
                             }
-                            else Click(cancel);
+                            else Click((Button)dialog.FindName("Done"));
                             // Leaving the second step, or finishing without it, offers the restart instead of closing.
-                            Check(dialog.IsVisible && local.IsChecked == true && restarted == 0 && cancel.IsDefault &&
+                            Check(dialog.IsVisible && local.IsVisible && restarted == 0 && cancel.IsDefault &&
                                 (string)save.Content == (sharing ? "重启并连接" : "重启 ChatGPT") && !save.IsDefault,
                                 "restart must be explicit and last");
                             if (mode == "shared")
@@ -345,7 +377,7 @@ namespace PhaseCodex
             var store = new DeviceStore(Path.Combine(root, "shared"), enabled => { });
             var device = new Device { history = true, site = Site, cwd = root, label = "测试电脑", member = "本人" };
             store.Save(device, true);
-            var dialog = Program.Dialog(Site, (site, key) => { }, shared => Task.FromResult(false), () => { });
+            var dialog = Program.Dialog(Site, (site, key, login) => { }, shared => Task.FromResult(false), () => { });
             dialog.ShowInTaskbar = false;
             dialog.Opacity = 0;
             Exception failure = null;

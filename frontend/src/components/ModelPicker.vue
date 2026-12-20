@@ -2,7 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowLeft, ArrowRight, Check, Refresh, RefreshLeft } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
-import { effortNames as names, type GatewayModel } from './api'
+import type { GatewayModel } from '@/api/types'
+import { effortNames as names } from '@/utils/format'
 
 const props = defineProps<{ models: GatewayModel[]; model: string; disabled: boolean }>()
 const effort = defineModel<string>('effort', { required: true })
@@ -128,7 +129,7 @@ function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
               @pointerdown="keyed = false" @keydown="keyed = true"
               aria-label="选择模型和思考深度" :aria-description="[current?.name, names[effort]].join(' ')">
         <svg class="spark" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
-        <span>{{ current?.name }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
+        <span>{{ current?.name || '跟随电脑' }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
       </button>
     </template>
     <template #default="{ hide }">

@@ -11,8 +11,9 @@ import QuotaMeter from '@/components/QuotaMeter.vue'
 import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
-import { formatTime, formatUSD } from '@/utils/format'
-import { effortNames, modelColor, modelLabel as label, modelNames } from '@/modules/assistant/api'
+import { effortNames, formatTime, formatUSD } from '@/utils/format'
+import { modelColor, modelLabel as label, modelNames } from '@/modules/assistant/api'
+import FastBolt from '../FastBolt.vue'
 import { codex, type MyUsage } from '../api'
 
 const auth = useAuthStore()
@@ -138,6 +139,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
               </span>
               <b class="model" :title="row.model">
                 <span class="usage-chip" :style="{ '--usage-color': modelColor(row.model) }">{{ modelLabel(row.model) }}</span>
+                <FastBolt v-if="row.fast" class="fast" role="img" aria-label="Fast 加速" />
                 <el-tag v-if="!row.ok" class="status-tag" type="danger">失败</el-tag>
               </b>
               <span class="effort">
@@ -185,6 +187,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 .tools .el-select { width: 192px; max-width: 100%; }
 .totals { padding: 16px 0; gap: 8px 20px; }
 .unpriced { color: var(--el-color-warning); }
+.fast { width: 1em; flex-shrink: 0; color: var(--lab-selected-fg); }
 .model { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
 [data-effort="max"], [data-effort="persistent"] { --usage-color: var(--lab-chart-4); }
 [data-effort="xhigh"] { --usage-color: var(--lab-chart-5); }

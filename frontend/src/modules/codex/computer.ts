@@ -7,8 +7,11 @@ import { command, reader, type Manage, type Operation, type Packet, type Thread 
 type Socket = { ws: WebSocket; key: string; viewer: string }
 export type Computer = ReturnType<typeof connectComputer>
 
-export function connectComputer(id: string, receive: (packet: Packet) => void, disconnect: (reason: string) => void) {
-  let stopped = false, timer: number | undefined, listTimer: number | undefined
+// disconnect's forget: the list and what was read must go (another account on the computer, an invalid or revoked
+// device). Otherwise only the connection dropped, and the last list stays on screen until the computer answers again.
+export function connectComputer(id: string, receive: (packet: Packet) => void,
+  disconnect: (reason: string, forget: boolean) => void) {
+  let stopped = false, broken = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
   let localFailures = 0
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
@@ -18,15 +21,17 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
     manage: false,
   })
 
-  function close() {
+  function close(forget = false) {
     clearTimeout(timer)
     clearTimeout(listTimer)
     req?.abort()
     socket?.ws.close()
     socket = undefined
     state.ready = false
-    state.rows = []
-    state.recent = []
+    if (forget) {
+      state.rows = []
+      state.recent = []
+    }
     state.more = false
     state.manage = false
     state.loading = false
@@ -34,9 +39,10 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
   }
 
   function lost(invalid = false, reason = '连接中断，正在重连…') {
-    close()
+    close(invalid)
+    broken = invalid
     state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : reason
-    disconnect(state.problem)
+    disconnect(state.problem, invalid)
     if (!invalid && !stopped) timer = window.setTimeout(connect, 4000)
   }
 
@@ -107,6 +113,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
 
   async function connect() {
     close()
+    broken = false
     if (stopped) return
     state.problem = guidance()
     state.loading = true
@@ -149,7 +156,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
               return lost(false, guidance() || '正在重新连接电脑上的 Codex…')
             }
             localFailures = 0
-            disconnect('')
+            close(true)
+            disconnect('', true)
             return connect()
           }
           incoming(packet)
@@ -161,5 +169,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void, d
   }
   void connect()
   return { state, send, list, manage, connect, get viewer() { return socket?.viewer },
-    retry: () => state.ready ? list() : connect(), stop() { stopped = true; close() } }
+    retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
+    // Long out of sight: let the computer go, keep the list. Back on screen: connect now, not after a retry wait.
+    suspend: () => close(),
+    wake() { if (!stopped && !broken && !state.ready && !state.loading) void connect() } }
 }

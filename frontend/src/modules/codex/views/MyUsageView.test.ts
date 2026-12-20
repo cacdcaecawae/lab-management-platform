@@ -15,7 +15,7 @@ const usage: MyUsage = {
   trend: null,
   results: [{
     time: '2026-12-17T03:00:00Z', model: 'test/model', ok: true, first: 270, text: 450, duration: 2140,
-    input: 1392, output: 420, cache_read: 4608, cache_write: 0, cost: .01, effort: 'xhigh', web: true,
+    input: 1392, output: 420, cache_read: 4608, cache_write: 0, cost: .01, effort: 'xhigh', web: true, fast: true,
   }],
 }
 
@@ -85,6 +85,7 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     expect(wrapper.get('summary').text()).toContain('270 ms')
     expect(wrapper.get('.source').text()).toBe('来源网页')
     expect(wrapper.get('.effort').text()).toBe('思考深度Extra High')
+    expect(wrapper.find('[aria-label="Fast 加速"]').exists()).toBe(true)
     expect(wrapper.get('.extra').text()).toContain('6,000')
     expect(wrapper.get('.extra').text()).toContain('6,420')
     let finish!: (value: MyUsage) => void
@@ -93,7 +94,7 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     await flushPromises()
     const args = read.mock.lastCall!
     expect(args[2]).toBe(2)
-    read.mockResolvedValue({ ...usage, results: [{ ...usage.results[0]!, first: null, cache_read: null, effort: null, web: false }] })
+    read.mockResolvedValue({ ...usage, results: [{ ...usage.results[0]!, first: null, cache_read: null, effort: null, web: false, fast: false }] })
     await wrapper.get('input[type="radio"][value="today"]').setValue()
     await flushPromises()
     expect(read).toHaveBeenLastCalledWith('today', '', 1, expect.any(AbortSignal))
@@ -104,6 +105,7 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     expect(wrapper.get('.read').text()).toContain('—')
     expect(wrapper.get('.source').text()).toBe('来源本地')
     expect(wrapper.get('.effort').text()).toBe('思考深度—')
+    expect(wrapper.find('[aria-label="Fast 加速"]').exists()).toBe(false)
     expect(wrapper.get('.extra').text()).not.toContain('6,420')
     read.mockRejectedValueOnce(new Error('private'))
     await wrapper.get('[aria-label="刷新用量"]').trigger('click')
