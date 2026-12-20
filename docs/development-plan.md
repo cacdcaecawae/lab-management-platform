@@ -659,3 +659,19 @@ Issue #58 的 P4，[笔记](../.agents/notes/implemented/feature/2026-11-25-proj
   - 升级：没有数据库迁移，没有新的环境变量。电脑连接中继的握手字段改了，旧版助手连不上；用远程连接的成员要重新下载助手并重新授权，旧的目录授权不能沿用。本版之前的网页用量记录没有会话标记，显示为「本地」。
   - 验证：六个 PR 合在一起的完整检查通过（后端 879、前端 457、连接程序 22），合并后的 `main` 与检查的代码一致。#158 和 #160、#161 的冲突只在说明文字上：保留新界面，把「新对话默认使用 Phase、之前的对话仍用原来的账号」写进助手保存后的说明、手动重启提示、助手 README 和网页的手动配置步骤。各 PR 的浏览器和联调验证见各自说明。
   - 没验证：合并后的整套页面没有再走一遍浏览器；真实付费模型、实体手机、日常桌面客户端，以及在真实运行的 ChatGPT 上重启。
+- **v0.5.4**（2026-12-19，远程对话按项目分组并可置顶、归档和删除，手机版 Phase AI 整屏聊天，桌面版和远程共用一个 Codex 服务，新成员默认每月 10 美元 AI 额度，后台进程单独恢复，备份失败邮件提醒，邮件授权码加密，页面安全策略）
+  - Windows 助手（#164、#165，[界面笔记](../.agents/notes/implemented/feature/2026-12-19-windows-assistant-layout.md)、[共用服务笔记](../.agents/notes/implemented/bug-fix/2026-12-19-codex-shared-desktop.md)）：先配本地、再配远程，两步都走完才提示重启 ChatGPT。桌面版和远程共用助手启动的一个 Codex App Server，桌面空闲时网页能接着同一条对话。
+  - 远程对话（#166、#172、#174，[项目和置顶笔记](../.agents/notes/implemented/feature/2026-12-19-remote-projects-pins.md)、[切换提供商笔记](../.agents/notes/implemented/bug-fix/2026-12-19-codex-provider-reconnect.md)、[重连提示笔记](../.agents/notes/implemented/bug-fix/2026-12-19-codex-local-retry.md)）：设备名旁显示在线状态，按 ChatGPT 的项目分组，可置顶、归档和删除，删除会同时删掉电脑上的这条对话。电脑上换账号或换提供商时只让网页窗口重连，设备保持在线。本机 Codex 连续三次连不上时提示去电脑检查，仍自动重连。
+  - 手机版 Phase AI（#167，[笔记](../.agents/notes/implemented/feature/2026-12-16-phase-ai-chat.md)）：整屏聊天布局，回答生成时可以先写下一句。回答里带括号的网址能完整识别（#166）。
+  - AI 额度（#173、#176，[默认额度笔记](../.agents/notes/implemented/feature/2026-12-19-default-ai-budget.md)、[首次开通恢复笔记](../.agents/notes/implemented/bug-fix/2026-12-19-first-ai-recovery.md)）：开放 AI 的组里，没设置过额度的正式成员首次使用时自动得到每月 10 美元，网页和本地共用。首次开通时网关没确认，成员可以重试；仍不行时运维在「系统管理 → AI 服务」逐人核对。
+  - 异机网关（#175，[笔记](../.agents/notes/implemented/bug-fix/2026-12-19-codex-relay-capacity.md)）：本地 Codex 经站点转发时，每个进程最多同时 4 条，满了返回 429，给网页留出线程。同机部署不变。
+  - 运维（#168、#169、#170、#171，[备份提醒](../.agents/notes/implemented/feature/2026-12-19-backup-alerts.md)、[授权码加密](../.agents/notes/implemented/bug-fix/2026-12-19-mail-credentials-and-code-cache.md)、[响应头](../.agents/notes/implemented/process/2026-12-19-phase-web-headers.md)、[进程守护](../.agents/notes/implemented/bug-fix/2026-12-19-backend-supervision.md)）：备份或恢复演练失败时给运维密送邮件。邮件授权码改为加密保存，验证码缓存扩到 10,000 条。应用页面加内容安全策略，隐藏 Nginx 版本号。后端容器单独重启退出的 AI 检测和设备中继，并加了健康检查。
+  - 升级：
+    - 两个数据库迁移：`core.0007` 加密原有邮件授权码，`codex_access.0008` 记录首次开通阶段。没有新的环境变量。
+    - 恢复备份必须用原站点的 `DJANGO_SECRET_KEY`，否则要重新填邮件授权码。把 `.env` 另存到服务器以外。
+    - 从 v0.5.3 升级时运行的还是旧的更新脚本，只按网页响应验收。升级后确认 backend 容器显示 healthy。
+    - 开放 AI 的组，费用上限随人数增加，每人每月 10 美元。不想开通的成员，先在「成员密钥」停用。
+    - 要收备份失败提醒，运维先在「个人信息」填邮箱，并在「系统管理 → 邮件」启用发信。
+    - 用远程连接的成员要重新下载助手，原授权可以沿用。电脑重启或从原图标打开 ChatGPT 后，要在电脑上点一次「连接桌面版」。
+  - 验证：每批 PR 都合在一起跑完整检查，最后一批（#174–#176）后端 925、前端 478、连接程序 30，服务器脚本测试在 WSL 里 96 项通过。网页镜像在本机构建，检查了 HTTP 和 HTTPS 配置的响应头。后端用正式 Compose 文件从空库启动，杀掉设备中继后 2 秒内恢复。证据在 `backend/var/verify-evidence/` 下的 `2026-12-19-pr164-165-review`、`2026-12-19-pr166-167-review`、`2026-12-19-pr168-173-review`、`2026-12-19-main-audit` 和 `2026-12-19-pr174-176-review`。
+  - 没验证：合并后的整套页面没有再走一遍浏览器；Safari 和实体手机；真实付费模型、真实 SMTP；日常桌面客户端上的归档、删除和换账号；正式服务器上的升级。
