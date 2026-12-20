@@ -238,26 +238,48 @@ function loadOlder() {
   })
 }
 
-function disconnect(id: string, message: string) {
-  if (active.value?.pc === id) closeSelection(message)
-  // A fresh connection must check visibility before showing messages from the previous account.
-  for (const key of seen.keys()) if (key.startsWith(id + '/')) seen.delete(key)
+// A dropped connection keeps what was read on screen until the computer sends it again (the selection is released).
+// forget: another account on the computer, or an invalid or offline device, so nothing read before may show.
+function disconnect(id: string, message: string, forget: boolean) {
+  if (active.value?.pc === id) {
+    const shown = turns.value
+    closeSelection(forget ? message : '')
+    if (!forget) turns.value = shown
+  }
+  if (forget) for (const key of seen.keys()) if (key.startsWith(id + '/')) seen.delete(key)
 }
 
+// A look at another window (Chrome hides a covered one too) keeps the connection; after five minutes away it is let go.
+let away: number | undefined
 function reconcile() {
   for (const [id, link] of links) {
-    if (!document.hidden && online.value.some(d => d.id === id)) continue
+    if (online.value.some(d => d.id === id)) continue
     link.stop()
     links.delete(id)
-    disconnect(id, '')
+    disconnect(id, '', true)
   }
-  if (document.hidden || stopped) return
+  if (stopped) return
+  if (document.hidden) {
+    away ??= window.setTimeout(() => {
+      for (const [id, link] of links) {
+        link.suspend()
+        disconnect(id, '', false)
+      }
+    }, 5 * 60_000)
+    return
+  }
+  clearTimeout(away)
+  away = undefined
   if (active.value && !device.value?.online) problem.value = '电脑已离线'
   if (!online.value.some(d => d.id === filter.value)) filter.value = ''
   for (const { id } of online.value) {
-    if (links.has(id)) continue
-    const link = connectComputer(id, packet => receive(id, packet), message => {
-      disconnect(id, message)
+    const known = links.get(id)
+    if (known) {
+      known.wake()
+      continue
+    }
+    const link = connectComputer(id, packet => receive(id, packet), (message, forget) => {
+      disconnect(id, message, forget)
       emit('refresh')
     })
     links.set(id, link)
@@ -385,6 +407,7 @@ onBeforeUnmount(() => {
   clearTimeout(searching)
   clearTimeout(opening)
   clearTimeout(wait)
+  clearTimeout(away)
   for (const link of links.values()) link.stop()
 })
 </script>
@@ -403,6 +426,10 @@ onBeforeUnmount(() => {
         <el-tag v-if="task" class="status-tag" role="status"
           :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
           {{ states[task.state] }}
+        </el-tag>
+        <!-- what was read before stays on screen while the computer sends it again -->
+        <el-tag v-else-if="active && turns.length && !problem" class="status-tag" type="info" role="status">
+          {{ computer?.state.ready ? '正在读取' : '连接中' }}
         </el-tag>
         <div class="bar tools">
           <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />

@@ -325,20 +325,34 @@ it('retries a list error on the same connection, preserving the active task when
   expect((await peer.waitFor('start')).selection).toBe(peer.selection)
 })
 
-it('pauses a hidden tab without reporting the PC offline, and still shows an actual disconnect', async () => {
+it('stays connected through a short look away, after a long one shows what was read while reconnecting', async () => {
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
   await visit()
   const peer = await select()
   await peer.show({ state: 'done' })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   await input().setValue('未发送')
-  hidden.mockReturnValue(true)
-  document.dispatchEvent(new Event('visibilitychange'))
-  await flushPromises()
-  expect(peer.readyState).toBe(3)
-  hidden.mockReturnValue(false)
-  document.dispatchEvent(new Event('visibilitychange'))
+  const away = async (ms: number) => {
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(ms)
+    if (ms > 60_000) expect(peer.readyState).toBe(3)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await flushPromises()
+  }
+  vi.useFakeTimers()
+  try {
+    await away(60_000)
+    expect(peer.readyState).toBe(1)
+    expect(Peer.all).toHaveLength(1)
+    await away(5 * 60_000)
+  } finally { vi.useRealTimers() }
+  // Back: connecting again at once, the last list and conversation still on screen.
   await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t1'])
+  expect(page.get('.pane').text()).toContain('运行中的回答')
+  expect(page.get('.pane .status-tag').text()).toBe('连接中')
   expect(page.text()).not.toContain('电脑已离线')
   const next = Peer.all[1]!
   await next.ready()
