@@ -38,8 +38,10 @@ export const states = {
 // An older helper sends neither.
 export type Thread = {
   id: string; title: string; project: string; updated: number; state: 'idle' | 'running' | 'attention'
-  group?: string; pinned?: boolean
+  group?: string; groupKey?: string; pinned?: boolean; folder?: string; parent?: string
 }
+export type RemoteProject = { key: string; name: string; hint: string }
+export type ProjectSpace = { create: boolean; home: string; folder: string; projects: RemoteProject[] }
 export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
 export type Turn = {
   id: string; at: number
@@ -50,6 +52,7 @@ export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean
 type Settings = { model: string; effort: string; serviceTier?: 'priority' | null }
 export type Task = {
   settings?: Settings
+  project?: string
   thread: string; source: 'existing' | 'new' | 'waiting'; state: keyof typeof states; cwd: string
   turn: string; revision: string; latest: Turn | null
   approvals: number; approval?: Approval; receipt: string; note: string; ok: boolean
@@ -57,12 +60,14 @@ export type Task = {
 }
 export type Action = 'start' | 'settings' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
-  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave'
+  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject'
+  project?: string; folder?: string
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
 }
 export type Packet =
-  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean }
+  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean
+      space?: ProjectSpace; created?: { request: string; project: string } }
   | { kind: 'view'; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
   | { kind: 'unavailable'; selection: string; note: string }

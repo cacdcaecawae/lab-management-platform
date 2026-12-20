@@ -45,6 +45,18 @@ it('groups by folder with an older helper, the chats under it, and folds a folde
   expect(list.findAll('.entry')).toHaveLength(0)
 })
 
+it('collapses a same-named folder on just the chosen computer even without project IDs', async () => {
+  const other = { ...pc, id: 'two', label: '宿舍' }
+  const list = mountList([pc, other], [row('甲', 10), { ...row('乙', 20), pc: other }])
+  await list.get('[aria-label="按项目分组"]').trigger('click')
+  const folders = list.findAll('.folder')
+  expect(folders.map(f => f.text())).toEqual(['paper实验室电脑', 'paper宿舍'])
+  await folders[0]!.trigger('click')
+  expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['乙'])
+  expect(folders[1]!.attributes('aria-expanded')).toBe('true')
+  expect(list.findAll('.folder-line button')).toHaveLength(2)
+})
+
 it('tells several computers apart by name only when more than one is listed', () => {
   vi.useFakeTimers({ now: now * 1000 })
   const list = mountList([pc, { ...pc, id: 'two', label: '宿舍' }])
@@ -58,7 +70,7 @@ it('keeps pinned chats on top, groups by ChatGPT project with loose chats last, 
   expect(list.findAll('.section').map(h => h.text())).toEqual(['置顶', '进行中', '最近'])
   expect(list.get('.entry').text()).toContain('老的')
   await list.get('[aria-label="按项目分组"]').trigger('click')
-  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '论文', '周报', '对话'])
+  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '项目', '论文', '周报', '对话'])
   expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['老的', '第一章', '跑着', '新聊天'])
   const menus = list.findAllComponents({ name: 'ElDropdown' })
   expect(menus).toHaveLength(4)

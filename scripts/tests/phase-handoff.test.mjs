@@ -93,7 +93,7 @@ test('changing providers or losing the local subscription renews viewers without
   await viewers.poll()
   await check(fresh, 'catalog')
   assert.equal(connections, 3)
-  assert.deepEqual(calls, Array(5).fill('thread/list'))
+  assert.deepEqual(calls, Array(5).fill(['project/list', 'thread/list']).flat())
 })
 
 test('a temporary local client startup failure asks the tab to back off without disconnecting the site', async () => {
@@ -812,6 +812,74 @@ test('file approval needs the full matching patch, with all changes inside the a
   assert.equal(c.calls.length, 1)
 })
 
+test('the project picker includes empty projects, checks the selected root again and starts only on send', async () => {
+  const folder = join(cwd, 'frontend'), starts = []
+  const first = { id: 'a', name: '论文', roots: [{ path: folder }] }
+  const second = { id: 'b', name: '论文', roots: [] }
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'project/list') return p.cursor ? { data: [second] } : { data: [first], nextCursor: 'more' }
+    if (method === 'thread/list') return { data: [{ id: 'existing', cwd: folder, projectId: 'b' }] }
+    if (method === 'thread/start') {
+      starts.push(p)
+      return { cwd: p.cwd, thread: { id: 'started', cwd: p.cwd, projectId: p.projectId }, sandbox: { type: 'readOnly' } }
+    }
+    if (method === 'turn/start') return { turn: { id: 'turn' } }
+    throw Error(method)
+  }, assert.fail)
+  const web = viewer(work)
+  const { rows, space } = await web.call('list')
+  const [a, b] = space.projects
+  assert.notEqual(a.key, b.key)
+  assert.notEqual(a.hint, b.hint)
+  assert.equal(rows[0].groupKey, b.key)
+  assert.equal((await web.call('new', { project: folder })).kind, 'error')
+  assert.equal((await web.call('new')).task.cwd, cwd)
+  const open = await web.call('new', { project: a.key })
+  assert.equal(open.task.cwd, folder)
+  assert.equal(starts.length, 0)
+  first.roots = [{ path: cwd }]
+  assert.equal((await web.call('start', { selection: open.selection, revision: open.task.revision, text: 'draft' })).kind, 'error')
+  assert.equal(starts.length, 0)
+  const empty = await web.call('new', { project: b.key })
+  assert.equal(empty.task.cwd, cwd)
+  const sent = await web.call('start', { selection: empty.selection, revision: empty.task.revision, text: 'draft' })
+  assert.equal(sent.task.ok, true)
+  assert.equal(starts[0].projectId, 'b')
+  assert.equal(starts[0].cwd, cwd)
+})
+
+test('creates only at the default or a currently visible folder, verifies the result and handles missing project APIs', async () => {
+  const folder = join(cwd, 'frontend'), writes = []
+  let data = [], visible = true, ready = true
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'project/list' && ready) return { data }
+    if (method === 'thread/list') return { data: visible ? [{ id: 'old', cwd: folder }] : [] }
+    if (method === 'project/create') {
+      writes.push(params)
+      const project = { ...params, id: 'server-id' }
+      data = [project]
+      return { project }
+    }
+    throw Error(method)
+  }, assert.fail)
+  const web = viewer(work)
+  const { rows } = await web.call('list')
+  const op = { id: randomUUID(), folder: rows[0].folder, thread: 'old', text: '' }
+  assert.equal((await web.call('createProject', { ...op, folder })).kind, 'error')
+  visible = false
+  assert.equal((await web.call('createProject', op)).kind, 'error')
+  assert.equal(writes.length, 0)
+  visible = true
+  const result = await web.call('createProject', op)
+  assert.deepEqual(writes[0], { idempotencyKey: op.id, name: 'frontend', roots: [{ path: folder }] })
+  assert.deepEqual(result.created, { request: op.id, project: result.space.projects[0].key })
+  await web.call('createProject', { text: '独立项目' })
+  assert.deepEqual(writes.at(-1).roots, [])
+  ready = false
+  assert.equal((await web.call('list')).space.create, false)
+  assert.equal((await web.call('createProject', { text: '未能回读' })).kind, 'error')
+})
+
 test('lists chats under ChatGPT\'s projects, pins on this computer, and archives or deletes only an idle chat', async () => {
   const paper = join(cwd, 'paper')
   const threads = new Map([
@@ -823,6 +891,7 @@ test('lists chats under ChatGPT\'s projects, pins on this computer, and archives
   const changes = []
   const files = memoryFiles([{ name: '论文', roots: [paper] }, { name: '章节', roots: [join(paper, 'ch1')] }])
   const work = workspace(cwd, async (method, params) => {
+    if (method === 'project/list') return { data: [] }
     if (method === 'thread/list') {
       if (params.includedThreadIds) return { data: params.includedThreadIds.map(id => threads.get(id)).filter(Boolean) }
       return { data: [...threads.values()].filter(t => t.id !== 'old') }

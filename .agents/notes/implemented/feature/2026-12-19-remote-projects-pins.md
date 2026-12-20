@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[新对话与项目选择](2026-12-20-remote-new-projects.md)已增加 App Server 项目编号和空项目。下文的目录归属用于补充仅在桌面侧栏保存的项目。
+
 - 助手只读打开 ChatGPT 的 `.codex-global-state.sqlite`，只取 `local-projects` 和 `project-order` 两项，即项目名称和项目目录。对话目录在某个项目目录内（取最内层）即属于该项目，否则不属于任何项目。读不到时沿用上次结果，不改变 ChatGPT 的任何文件。对话列表仍从 App Server 读取。
 - 网页按「置顶 / 进行中 / 最近」排列。分组时依次显示置顶、各项目文件夹和不属于项目的「对话」。旧助手不发送项目，网页退回按目录分组。
 - 置顶由助手记在本机的 `%LOCALAPPDATA%\Phase\Remote\pins.json`，只存对话编号，最多 50 条。在 ChatGPT 里归档或删除的对话不再显示，到 50 条时先清掉这些再计数；取消置顶不要求对话还在。站点不保存对话编号。置顶的旧对话也排在第一页。

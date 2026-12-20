@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowUp, ArrowLeft, Close, FolderOpened, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
+import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, FolderOpened, Monitor, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -10,6 +10,7 @@ import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
 import { states, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type Turn } from './handoff'
 import FastBolt from './FastBolt.vue'
+import ProjectPicker from './ProjectPicker.vue'
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadList from './ThreadList.vue'
 
@@ -24,7 +25,10 @@ const seen = new Map<string, Turn[]>()
 const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
-const active = ref<{ pc: string; thread: string; title: string; anchor: string; selection: string }>()
+const collapsed = ref(false)
+const active = ref<{ pc: string; thread: string; title: string; project?: string; selection: string }>()
+const fresh = computed(() => active.value?.thread === '')
+const creating = ref(false)
 const device = computed(() => props.devices.find(d => d.id === active.value?.pc))
 const computer = computed(() => active.value && links.get(active.value.pc))
 const title = computed(() => active.value?.title ||
@@ -113,6 +117,7 @@ function remember() {
 }
 
 function closeSelection(message = '') {
+  creating.value = false
   clearTimeout(opening)
   clearTimeout(wait)
   remember()
@@ -157,6 +162,7 @@ function receive(pc: string, packet: Packet) {
   }
 
   const view = packet.task
+  if (!target.thread && target.project && view.project !== target.project) return closeSelection('电脑未确认项目，请重新选择')
   if (target.thread && target.thread !== view.thread) return closeSelection('对话已变化，请重新打开')
   if (!target.thread && view.thread) {
     const key = draftKey.value, saved = drafts.get(key)
@@ -211,17 +217,18 @@ function openCurrent() {
   problem.value = ''
   const fail = () => { if (active.value?.selection === id) closeSelection('无法打开这条对话，请重试') }
   opening = window.setTimeout(fail, 24000)
-  void link.send({ id, kind: current.thread ? 'open' : 'new', thread: current.thread || current.anchor }).catch(fail)
+  void link.send({ id, kind: current.thread ? 'open' : 'new', thread: current.thread,
+    project: current.thread ? undefined : current.project }).catch(fail)
 }
 
 // A computer still connecting is fine: the conversation opens once it is ready (see the watch below).
-function choose(pc: string, row?: Thread, anchor = '') {
+function choose(pc: string, row?: Thread, project?: string) {
   if (busy.value || !links.get(pc)) return
   if (active.value?.selection && active.value.pc !== pc) {
     void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: active.value.selection }).catch(() => {})
   }
   closeSelection()
-  active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', anchor, selection: '' }
+  active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', project, selection: '' }
   turns.value = (row && seen.get(pc + '/' + row.id)) || []
   listOpen.value = false
   openCurrent()
@@ -264,12 +271,13 @@ const rows = computed(() => {
   return result.sort((a, b) => b.row.updated - a.row.updated)
 })
 
-function newThread() {
-  const id = filter.value || (active.value && computer.value?.state.ready && active.value.pc)
+function newThread(pc?: string, project?: string, create = false) {
+  const id = pc || filter.value || (active.value && computer.value?.state.ready && active.value.pc)
     || rows.value[0]?.pc.id || online.value.find(d => links.get(d.id)?.state.ready)?.id
-  if (!id) return
-  const here = active.value?.pc === id ? active.value.thread || active.value.anchor : rows.value.find(t => t.pc.id === id)?.row.id
-  choose(id, undefined, here)
+  if (!id || busy.value) return
+  if (filter.value && pc) filter.value = pc
+  choose(id, undefined, project)
+  creating.value = create
 }
 
 function loadOlder() {
@@ -468,17 +476,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="workspace" :class="{ 'show-list': listOpen || !active }" aria-label="远程 Codex">
+  <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
     <ThreadList v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
-      @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" />
+      @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" aria-label="当前对话">
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
+        <IconButton v-else-if="collapsed" :icon="Expand" label="展开历史对话" @click="collapsed = false" />
         <div class="grow">
-          <h2 :title="title">{{ title }}</h2>
-          <div v-if="where" class="path">{{ where }}</div>
+          <h2 v-if="!fresh" :title="title">{{ title }}</h2>
+          <div v-if="!fresh && where" class="path">{{ where }}</div>
         </div>
-        <el-tag v-if="task" class="status-tag" role="status"
+        <el-tag v-if="task && !fresh" class="status-tag" role="status"
           :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
           {{ states[task.state] }}
         </el-tag>
@@ -488,11 +497,11 @@ onBeforeUnmount(() => {
         </el-tag>
         <div class="bar tools">
           <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />
-          <IconButton v-if="phone" :icon="Plus" label="新对话" :disabled="busy" @click="newThread" />
+          <IconButton v-if="phone && !fresh" :icon="Plus" label="新对话" :disabled="busy" @click="newThread()" />
           <IconButton :icon="Close" label="关闭远程视图" @click="emit('close')" />
         </div>
       </header>
-      <div ref="chat" class="history" tabindex="0" aria-label="对话记录">
+      <div ref="chat" class="history" :class="{ welcome: fresh && !problem }" tabindex="0" aria-label="对话记录">
         <div v-if="problem" class="blank">
           <p role="status">{{ problem }}</p>
           <el-button v-if="computer" @click="reload">重新连接</el-button>
@@ -500,7 +509,7 @@ onBeforeUnmount(() => {
         <div v-else-if="!active" class="blank">
           <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
           <p>{{ rows.length ? '选择一条对话' : '在电脑上使用 Codex' }}</p>
-          <el-button type="primary" :disabled="!online.length" @click="newThread">新对话</el-button>
+          <el-button type="primary" :disabled="!online.length" @click="newThread()">新对话</el-button>
         </div>
         <div v-else-if="!task && !turns.length" class="blank" role="status">正在读取对话…</div>
         <div v-else class="conversation">
@@ -510,8 +519,7 @@ onBeforeUnmount(() => {
           <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
-            <h2>{{ task?.thread ? '暂无消息' : '在这台电脑上开始新对话' }}</h2>
-            <div class="path">{{ device?.label }} · {{ task?.cwd }}</div>
+            <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
           </div>
           <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
             <div class="bar">
@@ -531,22 +539,34 @@ onBeforeUnmount(() => {
           <el-alert v-else-if="task?.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
         </div>
       </div>
-      <div v-if="task || draft" class="foot">
+      <div v-if="task || draft || fresh" class="foot">
+        <div v-if="fresh && active && device" class="location bar">
+          <label class="device" :title="device.label">
+            <el-icon><Monitor /></el-icon><span>{{ device.label }}</span>
+            <template v-if="online.length > 1 || !device.online">
+              <el-icon><ArrowDown /></el-icon>
+              <select aria-label="选择工作电脑" :value="active.pc" :disabled="busy"
+                @change="newThread(($event.target as HTMLSelectElement).value)">
+                <option v-if="!device.online" disabled :value="device.id">{{ device.label }}</option>
+                <option v-for="pc in online" :key="pc.id" :value="pc.id">{{ pc.label }}</option>
+              </select>
+            </template>
+          </label>
+          <ProjectPicker v-if="computer?.state.space && computer.state.ready" :key="active.pc" v-model:creating="creating"
+            :link="computer" :device="device.label" :selected="active.project" :disabled="busy"
+            @choose="key => newThread(device!.id, key)" />
+        </div>
         <div class="composer">
           <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 2, maxRows: 6 }"
             :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
-            :placeholder="mode === 'steer' ? '给当前任务补充要求…' : task?.source === 'waiting' ? '输入新任务…' : '继续这条对话…'"
+            :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
-            <details v-if="task" class="grow">
+            <details v-if="task && !fresh" class="grow">
               <summary :title="task.cwd" :aria-label="'工作目录 ' + task.cwd"><el-icon><FolderOpened /></el-icon><span>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</span></summary>
               <code>{{ task.cwd }}</code>
-              <el-select v-if="!task.thread && computer?.state.rows.length" :model-value="active?.anchor" aria-label="新对话工作位置"
-                :disabled="busy" @change="(id: string) => choose(active!.pc, undefined, id)">
-                <el-option label="默认位置" value="" />
-                <el-option v-for="row in computer.state.rows" :key="row.id" :value="row.id" :label="row.project + ' · ' + row.title" />
-              </el-select>
             </details>
+            <span v-else class="grow" />
             <template v-if="task?.settings && models.length && mode">
               <ModelPicker v-model:effort="effort" :models="models" :model="model" :disabled="busy"
                 @select="selectModel" @reload="reload" />
@@ -570,6 +590,8 @@ onBeforeUnmount(() => {
 .workspace { height: 100%; display: grid; grid-template-columns: clamp(240px, 22vw, 300px) minmax(0, 1fr);
   background: var(--lab-bg-card); box-sizing: border-box; color: var(--lab-text); }
 .workspace > :first-child { background: var(--lab-bg-subtle); border-right: 1px solid var(--lab-border); }
+.workspace.collapsed { grid-template-columns: minmax(0, 1fr); }
+.workspace.collapsed > :first-child { display: none; }
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
@@ -582,6 +604,24 @@ header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-o
 .conversation, .composer { max-width: 860px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
+.welcome { display: grid; align-items: center; }
+.welcome .blank { margin: 0; gap: 20px; padding: 12px; }
+.welcome h2 { font-size: var(--lab-display); font-weight: 500; letter-spacing: -.025em; }
+@media (min-width: 769px) {
+  .pane:has(.project[aria-expanded=true]) .welcome .blank { transform: translateY(-20dvh); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .welcome .blank { transition: transform .18s ease; }
+}
+.location { margin: auto; max-width: 860px; box-sizing: border-box; padding: 6px 10px 18px;
+  border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 0 0; background: var(--lab-bg); color: var(--lab-text); }
+.device { position: relative; display: flex; gap: 6px; align-items: center; padding: 6px 8px; min-width: 0;
+  max-width: 48%; border-radius: var(--lab-radius); }
+.device span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.device select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.device:has(select):hover { background: var(--lab-bg-hover); }
+.device:focus-within { outline: 2px solid var(--el-color-primary); }
+.location + .composer { position: relative; margin-top: -14px; background: var(--lab-bg-card); }
 .review, .blank, details { overflow-wrap: anywhere; }
 .review { padding: 16px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); display: grid;
   gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
