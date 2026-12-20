@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { Check, Lock, Pointer, Unlock, CircleCheck } from '@element-plus/icons-vue'
 import type { Access, AccessMenu } from './handoff'
 
 const props = defineProps<{ menu: AccessMenu; selected?: Access; disabled: boolean }>()
 const emit = defineEmits<{ choose: [value: Access] }>()
+const trigger = ref<HTMLButtonElement>()
+const panel = ref<HTMLElement>()
+watch(panel, el => el?.focus({ preventScroll: true }))
 const rows = {
   ask: { icon: Pointer, name: '请求批准', hint: '需要额外权限时，由你决定。' },
   review: { icon: CircleCheck, name: '帮我批准', hint: '由 AI 审核可自动处理的请求。' },
@@ -25,16 +28,16 @@ const help = computed(() => {
 
 <template>
   <el-popover trigger="click" role="dialog" placement="top-start" :width="'min(286px, calc(100vw - 24px))'"
-    :disabled="disabled" :show-arrow="false" :persistent="false"
+    :disabled="disabled" :show-arrow="false" :persistent="false" :trigger-keys="[]"
     :popper-style="{ borderRadius: '18px', padding: '8px', boxShadow: 'var(--lab-composer-shadow)' }">
     <template #reference>
-      <button class="access" type="button" :class="{ full: current === 'full' }" :disabled="disabled"
+      <button ref="trigger" class="access" type="button" :class="{ full: current === 'full' }" :disabled="disabled"
         :aria-label="'对话权限 · ' + label" :title="label">
         <el-icon><component :is="selected?.icon ?? Lock" /></el-icon><span>{{ label }}</span>
       </button>
     </template>
     <template #default="{ hide }">
-      <div class="options" @keydown.esc.stop="hide">
+      <div ref="panel" tabindex="-1" class="options" @keydown.esc.stop.prevent="hide(); trigger?.focus()">
         <div class="label">对话权限</div>
         <template v-for="(row, key) in rows" :key="key">
           <button v-if="menu.options.includes(key) && (key !== 'read' || current !== 'read' || help)"

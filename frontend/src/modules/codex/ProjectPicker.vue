@@ -8,6 +8,9 @@ import type { Computer } from './computer'
 
 const props = defineProps<{ link: Computer; device: string; selected?: string; disabled: boolean }>()
 const emit = defineEmits<{ choose: [key?: string] }>()
+const trigger = ref<HTMLButtonElement>()
+const panel = ref<HTMLElement>()
+watch(panel, el => el?.focus({ preventScroll: true }))
 const creating = defineModel<boolean>('creating', { required: true })
 const search = ref('')
 const space = computed(() => props.link.state.space)
@@ -61,18 +64,18 @@ async function create() {
 </script>
 
 <template>
-  <el-popover trigger="click" role="dialog" placement="top-start" :show-arrow="false" :persistent="false"
+  <el-popover trigger="click" role="dialog" placement="top-start" :show-arrow="false" :persistent="false" :trigger-keys="[]"
     :disabled="disabled" :width="phone ? 'calc(100vw - 16px)' : 280" popper-class="remote-projects"
     :popper-style="{ borderRadius: '18px', padding: '6px', boxShadow: 'var(--lab-composer-shadow)' }"
     @before-enter="search = ''">
     <template #reference>
-      <button class="project" type="button" :disabled="disabled" aria-label="选择项目">
+      <button ref="trigger" class="project" type="button" :disabled="disabled" aria-label="选择项目">
         <el-icon><Folder /></el-icon><span>{{ selected?.name ?? (props.selected ? '项目不可用' : '选择项目') }}</span>
         <el-icon><ArrowDown /></el-icon>
       </button>
     </template>
     <template #default="{ hide }">
-      <div class="choices" @keydown.esc.stop="hide">
+      <div ref="panel" tabindex="-1" class="choices" @keydown.esc.stop.prevent="hide(); trigger?.focus()">
         <el-input v-model="search" :prefix-icon="Search" aria-label="搜索项目" placeholder="搜索项目" clearable />
         <div class="projects">
           <button v-for="item in matches" :key="item.key" type="button" :aria-pressed="item.key === props.selected"
