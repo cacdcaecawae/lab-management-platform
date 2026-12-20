@@ -8,7 +8,8 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import { states, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type Turn } from './handoff'
+import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type Turn } from './handoff'
+import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import ThreadTurns from './ThreadTurns.vue'
@@ -34,6 +35,7 @@ const computer = computed(() => active.value && links.get(active.value.pc))
 const title = computed(() => active.value?.title ||
   computer.value?.state.rows.find(row => row.id === active.value?.thread)?.title || '远程对话')
 const task = shallowRef<Task>()
+const access = ref<Access>()
 const models = shallowRef<RemoteModel[]>([])
 // Edits apply to the next full turn. Streaming snapshots and a steer leave them alone.
 const choice = ref<Partial<Task['settings']>>()
@@ -85,7 +87,7 @@ watch([choice, busy, mode], ([value, saving, action], _, cleanup) => {
   const timer = window.setTimeout(() => void act('settings'), 240)
   cleanup(() => clearTimeout(timer))
 })
-const scope = computed(() => [task.value?.thread, task.value?.cwd, mode.value, task.value?.turn].join('/'))
+const scope = computed(() => [task.value?.thread, task.value?.cwd, active.value?.project, mode.value, task.value?.turn].join('/'))
 const draft = computed({
   get: () => drafts.get(draftKey.value)?.text || '',
   set(text: string) {
@@ -124,6 +126,7 @@ function closeSelection(message = '') {
   if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
   pending.value = undefined
   task.value = undefined
+  access.value = undefined
   models.value = []
   choice.value = undefined
   turns.value = []
@@ -162,6 +165,7 @@ function receive(pc: string, packet: Packet) {
   }
 
   const view = packet.task
+  if (view.thread || (access.value && !view.access?.options.includes(access.value))) access.value = undefined
   if (!target.thread && target.project && view.project !== target.project) return closeSelection('电脑未确认项目，请重新选择')
   if (target.thread && target.thread !== view.thread) return closeSelection('对话已变化，请重新打开')
   if (!target.thread && view.thread) {
@@ -383,9 +387,10 @@ function reload() {
   openCurrent()
 }
 
-function confirm(message: string, title: string, action: string) {
+function confirm(message: string, title: string, action: string, danger = false) {
   return ElMessageBox.confirm(message, title, {
     type: 'warning', confirmButtonText: action, cancelButtonText: '取消',
+    confirmButtonType: danger ? 'danger' : 'primary', autofocus: !danger,
   }).then(() => true, () => false)
 }
 
@@ -410,7 +415,21 @@ async function manage(pc: string, row: Thread, kind: Manage) {
   }
 }
 
-async function act(kind: Action) {
+async function setAccess(value: Access) {
+  const view = task.value, target = active.value, selection = target?.selection
+  if (busy.value || !view?.access?.options.includes(value) || mode.value !== 'start' || !selection) return
+  if (value === 'full') {
+    confirming.value = true
+    const ok = await confirm('这条对话可以在「' + device.value?.label +
+      '」上执行命令、读写工作区以外的文件和访问网络，无需逐次批准。', '允许完全访问？', '允许完全访问', true)
+    confirming.value = false
+    if (!ok || stopped || active.value?.selection !== selection || task.value?.revision !== view.revision) return
+  }
+  if (view.thread) await act('access', value)
+  else access.value = value
+}
+
+async function act(kind: Action, permission?: Access) {
   const link = computer.value, target = active.value, view = task.value, review = approval.value
   const text = kind === 'start' || kind === 'steer' ? draft.value.trim() : ''
   if (!link?.state.ready || !view || !target?.selection || busy.value ||
@@ -429,6 +448,12 @@ async function act(kind: Action) {
     }
     const op: Operation = { id: crypto.randomUUID(), kind, selection, revision: view.revision, text,
       approval: kind === 'accept' || kind === 'decline' ? review?.id : undefined }
+    if (kind === 'access') op.access = permission
+    if (kind === 'start' && !view.thread) {
+      const initial = view.access?.current
+      op.access = access.value ?? (initial === 'ask' || initial === 'review' ? initial : undefined)
+    }
+    if (op.access === 'full') op.confirmed = true
     if (kind === 'start' || kind === 'settings') {
       op.serviceTier = fast.value ? 'priority' : null
       if (current.value) {
@@ -562,11 +587,13 @@ onBeforeUnmount(() => {
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
-            <details v-if="task && !fresh" class="grow">
+            <details v-if="task && !fresh" :class="{ grow: !task.access }">
               <summary :title="task.cwd" :aria-label="'工作目录 ' + task.cwd"><el-icon><FolderOpened /></el-icon><span>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</span></summary>
               <code>{{ task.cwd }}</code>
             </details>
-            <span v-else class="grow" />
+            <AccessPicker v-if="task?.access" :menu="task.access" :selected="access"
+              :disabled="busy || mode !== 'start'" @choose="setAccess" />
+            <span v-else-if="fresh" class="grow" />
             <template v-if="task?.settings && models.length && mode">
               <ModelPicker v-model:effort="effort" :models="models" :model="model" :disabled="busy"
                 @select="selectModel" @reload="reload" />
@@ -633,6 +660,8 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 .composer:focus-within { border-color: var(--el-color-primary-light-5); }
 .composer :deep(.el-textarea__inner) { padding: 0; box-shadow: none; resize: none; line-height: 1.65; }
 .composer .bar { margin-top: 4px; flex-wrap: wrap; }
+.composer .bar:has(.access) details:not([open]) { max-width: 25%; }
+.composer .bar:has(.access) .model-button { flex: 0 1 auto; min-width: 0; }
 .composer :deep(.fast:not([aria-pressed="true"]) svg) { fill: none; }
 .composer :deep(.fast[aria-pressed="mixed"]) { outline: 1px dashed var(--lab-border); }
 .composer :deep(.fast[aria-pressed="true"]) { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
@@ -653,6 +682,10 @@ details code { display: block; padding: 8px 0; }
 }
 @media (max-width: 480px) {
   .composer .bar { gap: 4px; }
+  .composer .bar:has(.access) { flex-wrap: nowrap; }
+  .composer .bar:has(details[open]) { flex-wrap: wrap; }
+  .composer .bar:has(.access) :deep(.model-button) { min-width: 0; flex-shrink: 1; }
+  .composer .bar:has(.access) :deep(.icon-only), .composer .bar > .el-button { flex-shrink: 0; }
   .composer :deep(.model-button) { max-width: 60%; padding-inline: 8px; }
   .composer .bar:has(.model-button) details:not([open]) summary { display: grid; place-items: center; width: 32px; height: 32px; }
   .composer details:not([open]) summary .el-icon { margin-right: 0; }

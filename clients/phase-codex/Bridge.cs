@@ -13,6 +13,7 @@ namespace PhaseCodex
     sealed class Device
     {
         public bool history { get; set; }
+        public bool permissionChanges { get; set; }
         public string site { get; set; }
         public string cwd { get; set; }
         public string id { get; set; }
@@ -24,6 +25,7 @@ namespace PhaseCodex
 
     sealed class BridgeMessage
     {
+        public const string PermissionScope = "允许此账号从网页更改每条对话的权限，包括选择完全访问。完全访问可执行命令、读写本机文件和访问网络，无需逐次批准。";
         public string type { get; set; }
         public string state { get; set; }
         public string url { get; set; }
@@ -55,6 +57,7 @@ namespace PhaseCodex
             return "站点　" + site + "\n账号　" + member + "\n设备　" + label + "\n新对话默认位置　" + cwd +
                 "\n\n该账号可以查看和继续本机当前用户的全部 Codex 对话，包括个人订阅的历史，还能新建对话和审批操作。" +
                 "已有任务沿用本机权限，可能执行命令、修改文件。单次批准的命令可能在沙箱外运行。" +
+                "\n" + PermissionScope +
                 "\n\n请核对账号。允许远程连接吗？";
         }
 

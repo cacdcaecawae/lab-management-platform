@@ -270,7 +270,49 @@ function accountChanged(method, params) {
 const finished = { completed: 'done', interrupted: 'stopped', failed: 'failed' }
 const idle = state => ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)
 
-export function task(cwd, rpc, reply, target = '', project) {
+// Only Codex's own built-ins. The browser cannot supply roots, a policy or a profile name.
+const permissions = {
+  read: { permissions: ':read-only', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+  ask: { permissions: ':workspace', approvalPolicy: 'on-request', approvalsReviewer: 'user' },
+  review: { permissions: ':workspace', approvalPolicy: 'on-request', approvalsReviewer: 'auto_review' },
+  full: { permissions: ':danger-full-access', approvalPolicy: 'never', approvalsReviewer: 'user' },
+}
+const sandboxes = { read: 'read-only', ask: 'workspace-write', review: 'workspace-write', full: 'danger-full-access' }
+
+function effectiveAccess(session) {
+  const sandbox = session.sandbox ?? session.sandboxPolicy
+  if (!sandbox) return 'unknown'
+  const profile = session.activePermissionProfile?.id
+  if (profile && !Object.values(permissions).some(p => p.permissions === profile)) return 'custom'
+  if (sandbox.type === 'dangerFullAccess') return session.approvalPolicy === 'never' ? 'full' : 'custom'
+  if (sandbox.networkAccess || sandbox.writableRoots?.length ||
+      (session.approvalPolicy && session.approvalPolicy !== 'on-request')) return 'custom'
+  if (sandbox.type === 'readOnly') return 'read'
+  if (sandbox.type !== 'workspaceWrite' || session.approvalPolicy !== 'on-request') return 'custom'
+  if (session.approvalsReviewer === 'user') return 'ask'
+  return ['auto_review', 'guardian_subagent'].includes(session.approvalsReviewer) ? 'review' : 'custom'
+}
+
+async function accessOptions(rpc, cwd) {
+  try {
+    const [profiles, { requirements }, windows] = await Promise.all([
+      rpc('permissionProfile/list', { cwd }), rpc('configRequirements/read', {}), rpc('windowsSandbox/readiness', {}),
+    ])
+    const allowed = (values, value) => values == null || values.includes(value)
+    const options = Object.keys(permissions).filter(key => {
+      const preset = permissions[key]
+      return requirements?.allowRemoteControl !== false &&
+        (preset.permissions !== ':workspace' || windows.status === 'ready') &&
+        profiles.data.some(p => p.allowed === true && p.id === preset.permissions) &&
+        allowed(requirements?.allowedSandboxModes, sandboxes[key]) &&
+        allowed(requirements?.allowedApprovalPolicies, preset.approvalPolicy) &&
+        allowed(requirements?.allowedApprovalsReviewers, preset.approvalsReviewer)
+    })
+    return { options, reason: windows.status === 'ready' ? '' : 'sandbox' }
+  } catch { return { options: [], reason: 'unavailable' } }
+}
+
+export function task(cwd, rpc, reply, target = '', project, permissionChanges = false) {
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   if (project) view.project = project.key
@@ -279,6 +321,15 @@ export function task(cwd, rpc, reply, target = '', project) {
   let startingUntil = 0, pollAfter = 0
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
   let models = []
+  function reportAccess(session, initial = false) {
+    if (!view.access) return
+    let current = effectiveAccess(session)
+    if (view.access.reason === 'sandbox' && ['ask', 'review'].includes(current)) current = 'unknown'
+    if (view.access.current !== current) {
+      view.access.current = current
+      if (!initial) invalidate()
+    }
+  }
   function settings(model, effort, tier) {
     const item = models.find(m => m.id === model)
     if (!item) return { model: '', effort: '', serviceTier: null }
@@ -286,10 +337,21 @@ export function task(cwd, rpc, reply, target = '', project) {
       serviceTier: item.fast && tier === 'priority' ? 'priority' : null }
   }
   async function loadModels(thread) {
+    // Reopening a thread reuses this task. Retry a failed lookup without polling on every snapshot.
+    const menu = permissionChanges ? await accessOptions(rpc, cwd) : { options: [], reason: 'consent' }
+    const access = { ...menu, current: view.access?.current ?? (thread ? 'unknown' : 'read') }
+    if (view.access && JSON.stringify(view.access) !== JSON.stringify(access)) invalidate()
+    view.access = access
+    if (attached && access.current === 'unknown' && !access.reason) await attach()
     try {
       // The default provider may differ from the one that owns an existing conversation.
       if (thread && !thread.modelProvider) return
       const config = thread ? null : (await rpc('config/read', { cwd, includeLayers: false })).config
+      if (config && (config.sandbox_mode === 'workspace-write' || config.default_permissions === ':workspace') &&
+          (!config.approval_policy || config.approval_policy === 'on-request')) {
+        const preset = ['auto_review', 'guardian_subagent'].includes(config.approvals_reviewer) ? 'review' : 'ask'
+        if (view.access.options.includes(preset)) view.access.current = preset
+      }
       const next = await modelList(rpc, thread ? thread.modelProvider : config.model_provider)
       if (JSON.stringify(next) === JSON.stringify(models) && (!thread || attached || view.settings?.model === thread.model)) return
       models = next
@@ -363,7 +425,9 @@ export function task(cwd, rpc, reply, target = '', project) {
       return reset()
     }
     if ((method === 'turn/started' && p.turn?.id !== turnId) || method === 'turn/completed') invalidate()
-    if (method === 'thread/settings/updated' && view.settings && p.threadSettings) {
+    if (method === 'thread/settings/updated' && p.threadSettings) {
+      reportAccess(p.threadSettings)
+      if (!view.settings) return
       const { model, effort, serviceTier } = p.threadSettings
       const next = settings(model, effort, serviceTier)
       // A matching notification can arrive after the update receipt. Keep the send button's revision valid.
@@ -408,12 +472,12 @@ export function task(cwd, rpc, reply, target = '', project) {
     return thread
   }
 
-  async function attach() {
-    if (attached) return
+  async function attach(initialAction = false) {
     const session = await rpc('thread/resume', { threadId, excludeTurns: true })
     if (invalid || session.cwd !== cwd || !visible(session.thread) || session.thread.cwd !== cwd ||
         session.thread.id !== threadId) throw Error('任务已变化')
     if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
+    reportAccess(session, initialAction)
     attached = true
     needsInput = !!session.thread.status?.activeFlags?.length
   }
@@ -483,8 +547,26 @@ export function task(cwd, rpc, reply, target = '', project) {
     const text = typeof action.text === 'string' && action.text.length <= 800 ? action.text.trim() : ''
     const input = [{ type: 'text', text }]
     view.note = '操作未确认，请核对电脑'
+    const changing = action.kind === 'access' && threadId && idle(view.state)
     const updating = action.kind === 'settings' && threadId && (idle(view.state) || view.state === 'running')
-    if (updating || (action.kind === 'start' && idle(view.state) && text)) {
+    if (changing || updating || (action.kind === 'start' && idle(view.state) && text)) {
+      let preset
+      if (changing || (!threadId && action.access !== undefined)) {
+        const access = action.access
+        if (!permissionChanges || !view.access?.options.includes(access) || (access === 'full' && action.confirmed !== true)) {
+          view.note = '请在电脑上核对远程授权和可用权限'
+          return
+        }
+        const before = view.revision
+        const menu = await accessOptions(rpc, cwd)
+        if (invalid || !validAction(action, connection) || before !== view.revision) return
+        view.access = { ...menu, current: !threadId && !menu.options.includes(view.access.current) ? 'read' : view.access.current }
+        if (!menu.options.includes(access)) {
+          view.note = '电脑上的权限已变化，请重新选择'
+          return
+        }
+        preset = permissions[access]
+      }
       const options = selection(action)
       if (!options || (updating && !options.model)) {
         view.note = '模型、思考深度或 Fast 不可用，请刷新后重试'
@@ -492,10 +574,15 @@ export function task(cwd, rpc, reply, target = '', project) {
       }
       if (!threadId) {
         const session = await rpc('thread/start', { cwd, ...options, ...(project?.id && { projectId: project.id }),
-          approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' })
-        if (invalid || !validAction(action, connection) || session.cwd !== cwd || !visible(session.thread) ||
-            session.thread.cwd !== cwd || session.sandbox.type !== 'readOnly' ||
-            (session.thread.projectId && session.thread.projectId !== project?.id)) return
+          ...(preset ?? { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' }) })
+        if (invalid || !validAction(action, connection) || !visible(session.thread)) return
+        if (session.cwd !== cwd || session.thread.cwd !== cwd || (session.thread.projectId ?? null) !== (project?.id ?? null) ||
+            effectiveAccess(session) !== (action.access ?? 'read')) {
+          view.note = '电脑未确认项目、目录或权限，问题未发送'
+          await rpc('thread/unsubscribe', { threadId: session.thread.id })
+          return
+        }
+        reportAccess(session)
         if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
         view.thread = threadId = session.thread.id
         view.source = 'new'
@@ -503,7 +590,7 @@ export function task(cwd, rpc, reply, target = '', project) {
       } else if (!attached) {
         const before = view.revision
         try {
-          await attach()
+          await attach(true)
         } catch (error) {
           view.note = error.message === 'active writer'
             ? '对话仍被其他进程占用。请在电脑助手的「远程连接」中点「连接桌面版」，或退出占用对话的客户端后重试。'
@@ -517,12 +604,27 @@ export function task(cwd, rpc, reply, target = '', project) {
           view.note = '电脑上的对话已变化，请重新核对'
           return
         }
+        if (action.kind === 'start' && ['full', 'custom'].includes(view.access?.current)) {
+          view.note = '这条对话有完全访问或自定义权限，请核对后再继续'
+          return
+        }
         // Dormant history has no tier until resume. Never accept a surprise upgrade on the first send.
-        if (view.settings?.serviceTier === 'priority' && options.serviceTier === null &&
+        if (!changing && view.settings?.serviceTier === 'priority' && options.serviceTier === null &&
             view.settings.model === options.model && action.tierChosen !== true) {
           view.note = '这条对话开着 Fast，请核对闪电开关后再继续'
           return
         }
+      }
+      if (changing) {
+        try {
+          await rpc('thread/settings/update', { threadId, ...preset })
+          if (invalid || !validAction(action, connection)) return
+          // The update response is empty. Read the applied policy, not the requested value.
+          await attach()
+          view.ok = !invalid && view.access.current === action.access
+        } catch { view.access.current = 'unknown' }
+        view.note = view.ok ? '已更新对话权限' : '电脑未确认所选权限，请刷新核对'
+        return
       }
       const prior = view.settings
       if (updating) {
@@ -603,7 +705,7 @@ export function packets(payload) {
 
 // One local App Server client. Browsers have independent page cursors and selections,
 // but observing the same thread shares its live approval and single-use revision.
-export function workspace(cwd, rpc, reply, files = memoryFiles()) {
+export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChanges = false) {
   const peers = new Map()
   const tasks = new Set()
   let listDue = 0, changedAccount = false
@@ -787,7 +889,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         if (signal?.aborted || changedAccount) return
         let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
         if (!work) {
-          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project)
+          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project, permissionChanges)
           tasks.add(work)
         }
         await work.loadModels(fresh ? null : original)
@@ -807,7 +909,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles()) {
         peer.send({ kind: 'earlier', selection: peer.selection, history: page.history, more: !!peer.older })
         return
       }
-      if (!['start', 'settings', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
+      if (!['start', 'settings', 'access', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
       if (op.kind === 'start' && !work.view.thread && work.view.project) {
         await resolveProject(work.view.project)
       }
@@ -926,9 +1028,9 @@ async function runtime(endpoint, signal, observe) {
   }
 }
 
-async function local(cwd, endpoint, signal) {
+async function local(cwd, endpoint, signal, permissionChanges) {
   let client
-  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles())
+  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles(), permissionChanges)
   client = await runtime(endpoint, signal, packet => {
     work.observe(packet)
     if (work.changedAccount) client?.close()
@@ -1081,7 +1183,7 @@ async function bind(site, cwd, read, signal) {
     if (response.status === 202) { await response.body?.cancel(); continue }
     if (response.status !== 200) throw Error('设备授权失败')
     const { id, token, key, member, label } = await response.json()
-    device = checkDevice({ site, cwd, id, token, key, member, label, history: true }, site, cwd)
+    device = checkDevice({ site, cwd, id, token, key, member, label, history: true, permissionChanges: true }, site, cwd)
   }
   try {
     output({ type: 'confirm', cwd, member: device.member, label: device.label })
@@ -1173,7 +1275,7 @@ async function run(device, codex, stop) {
       if (event.data.length > 128 || JSON.parse(event.data).ready !== true) throw Error('未授权')
       const viewers = viewerSession(device, active, frame => {
         if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
-      }, () => local(cwd, endpoint, active))
+      }, () => local(cwd, endpoint, active, device.permissionChanges === true))
       ws.onmessage = e => {
         try {
           if (e.data.length > 13312) return close()

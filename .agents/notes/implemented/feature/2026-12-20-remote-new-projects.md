@@ -18,7 +18,7 @@ Status: implemented
 
 ## Consequences
 
-项目由本机管理，沿用设备加密通道。新界面需要更新网站，管理项目还需要新版助手及支持项目接口的 Codex。项目和 Phase 科研项目各自独立。
+项目由本机管理，沿用设备加密通道。新界面需要更新网站，管理项目还需要新版助手及支持项目接口的 Codex。项目和 Phase 科研项目各自独立。新对话的[权限选择](2026-12-20-codex-thread-permissions.md)只对当前电脑和项目有效。
 
 ## Verification
 

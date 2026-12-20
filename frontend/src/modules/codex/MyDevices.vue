@@ -225,7 +225,7 @@ onBeforeUnmount(() => {
     :confirm-text="rename ? '保存' : '授权连接'" :loading="saving" :disabled="!name.trim()" @submit="save">
     <template v-if="!rename" #before>
       <p><strong>{{ owner.name }}（{{ owner.username }}）</strong> · {{ owner.group?.name }}</p>
-      <p>仅在你刚开启远程连接时授权。此账号可查看和继续这台电脑上当前用户的全部 Codex 对话，包括个人订阅的历史。已有对话沿用本机权限，可发起任务、审批命令和文件修改。</p>
+      <p>仅在你刚开启远程连接时授权。此账号可查看和继续这台电脑上当前用户的全部 Codex 对话，包括个人订阅的历史。已有对话沿用本机权限，可发起任务、审批命令和文件修改。电脑端允许后，还可为单条对话选择完全访问，读写文件、执行命令无需逐次批准。</p>
     </template>
     <el-form-item label="设备名称" required>
       <el-input v-model="name" maxlength="32" clearable placeholder="例如，实验室电脑" :disabled="saving" />
