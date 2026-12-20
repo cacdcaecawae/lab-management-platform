@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { CircleCheck, CircleClose, EditPen, RefreshRight } from '@element-plus/icons-vue'
+import { CircleCheck, CircleClose, Clock, EditPen, RefreshRight } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
@@ -178,9 +178,15 @@ function submit() {
           <QuotaMeter v-if="row.quota?.amount" :quota="row.quota" />
           <span v-else>—</span>
         </td>
-        <td class="period">{{ row.quota?.amount ? row.quota.period === 'week' ? '每周' : '每月' : '—' }}</td>
+        <td class="period">
+          <span v-if="row.quota?.amount" class="usage-chip" :class="row.quota.period">{{ row.quota.period === 'week' ? '每周' : '每月' }}</span>
+          <span v-else>—</span>
+        </td>
         <td class="reset">
-          <span v-if="row.quota?.reset"><span class="mobile">刷新 </span>{{ formatTime(row.quota.reset) }}</span>
+          <span v-if="row.quota?.reset" class="refresh">
+            <el-icon aria-hidden="true"><Clock /></el-icon>
+            <span><span class="mobile">刷新 </span>{{ formatTime(row.quota.reset) }}</span>
+          </span>
           <span v-else>—</span>
         </td>
         <!-- one entry per action: the switch turns AI on (开通) and off, the button adjusts or rebuilds -->
@@ -225,6 +231,12 @@ function submit() {
 .batch .el-checkbox { margin-right: auto; }
 .keys .el-checkbox { max-width: 100%; height: auto; white-space: normal; color: inherit; }
 .keys :deep(.el-checkbox__label) { min-width: 0; overflow-wrap: anywhere; }
+.keys .status-tag.el-tag--info { color: var(--el-color-info-dark-2); }
+.keys .meter { font-size: var(--lab-caption); color: var(--lab-text-2); }
+.meter :deep(.quota b) { font-size: var(--el-font-size-base); color: var(--lab-text); }
+.week { --usage-color: var(--lab-chart-3); }
+.refresh { display: inline-flex; align-items: center; gap: 4px; font-size: var(--lab-caption); }
+.refresh .el-icon { color: var(--lab-chart-3); }
 .names { max-height: 20vh; overflow: auto; overflow-wrap: anywhere; }
 .failed { color: var(--el-color-danger); font-size: var(--lab-caption); margin-top: 4px; }
 @media (max-width: 900px) { .batch { padding-inline: 0; } }

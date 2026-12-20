@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowRight, Refresh } from '@element-plus/icons-vue'
+import { ArrowRight, Clock, Histogram, Refresh, Wallet } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import type { UsageMetric, UsagePeriod } from '@/api/types'
 import IconButton from '@/components/IconButton.vue'
@@ -12,7 +12,7 @@ import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
 import { effortNames, formatTime, formatUSD } from '@/utils/format'
-import { modelLabel as label, modelNames } from '@/modules/assistant/api'
+import { modelColor, modelLabel as label, modelNames } from '@/modules/assistant/api'
 import FastBolt from '../FastBolt.vue'
 import { codex, type MyUsage } from '../api'
 
@@ -29,7 +29,7 @@ const failure = ref('')
 const data = ref<MyUsage>()
 const quota = computed(() => data.value?.quota)
 const lines = computed(() => [{
-  name: metric.value === 'cost' ? '估算费用' : 'Token', color: 'var(--lab-chart-1)',
+  name: metric.value === 'cost' ? '估算费用' : 'Token', color: model.value ? modelColor(model.value) : 'var(--lab-chart-1)',
   values: data.value?.trend?.points.map(point => point[metric.value]) ?? [],
 }])
 const entries = ref<HTMLElement>()
@@ -80,9 +80,21 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
         <template #extra><el-button @click="model = ''; refresh++">重试</el-button></template>
       </el-result>
       <div v-if="quota" class="budget">
-        <div><span>{{ quota.period === 'week' ? '本周' : '本月' }}已用</span><QuotaMeter :quota="quota" /></div>
-        <div><span>剩余额度</span><b>{{ formatUSD(quota.used == null ? null : Math.max(0, quota.amount - quota.used)) }}</b></div>
-        <div><span>下次重置</span><b>{{ formatTime(quota.reset).slice(5) || '—' }}</b></div>
+        <div>
+          <el-icon class="usage-icon" aria-hidden="true"><Histogram /></el-icon>
+          <span>{{ quota.period === 'week' ? '本周' : '本月' }}已用</span>
+          <QuotaMeter :quota="quota" />
+        </div>
+        <div>
+          <el-icon class="usage-icon balance" aria-hidden="true"><Wallet /></el-icon>
+          <span>剩余额度</span>
+          <b>{{ formatUSD(quota.used == null ? null : Math.max(0, quota.amount - quota.used)) }}</b>
+        </div>
+        <div>
+          <el-icon class="usage-icon reset" aria-hidden="true"><Clock /></el-icon>
+          <span>下次重置</span>
+          <b>{{ formatTime(quota.reset).slice(5) || '—' }}</b>
+        </div>
       </div>
     </el-card>
     <el-card v-if="!failure" shadow="never">
@@ -121,11 +133,20 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
           <details v-for="(row, i) in data.results" :key="i">
             <summary>
               <span class="time"><small>时间</small>{{ dayjs(row.time).format('MM/DD HH:mm:ss') }}</span>
-              <span class="source"><small>来源</small>{{ row.web ? '网页' : '本地' }}</span>
-              <b class="model" :title="row.model"><span v-if="!row.ok" class="failed">失败 </span>{{ modelLabel(row.model) }}
+              <span class="source">
+                <small>来源</small>
+                <span class="usage-chip" :class="row.web ? 'web' : 'local'">{{ row.web ? '网页' : '本地' }}</span>
+              </span>
+              <b class="model" :title="row.model">
+                <span class="usage-chip" :style="{ '--usage-color': modelColor(row.model) }">{{ modelLabel(row.model) }}</span>
                 <FastBolt v-if="row.fast" class="fast" role="img" aria-label="Fast 加速" />
+                <el-tag v-if="!row.ok" class="status-tag" type="danger">失败</el-tag>
               </b>
-              <span class="effort"><small>思考深度</small>{{ row.effort ? effortNames[row.effort] ?? row.effort : '—' }}</span>
+              <span class="effort">
+                <small>思考深度</small>
+                <span v-if="row.effort" class="usage-chip" :data-effort="row.effort">{{ effortNames[row.effort] ?? row.effort }}</span>
+                <template v-else>—</template>
+              </span>
               <span class="first"><small>首响</small>{{ duration(row.first) }}</span>
               <span class="duration"><small>总耗时</small>{{ duration(row.duration) }}</span>
               <span class="input"><small>输入</small>{{ local(row.input) }}</span>
@@ -153,22 +174,31 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 <style scoped>
 .personal-usage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; font-variant-numeric: tabular-nums; }
 .budget { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 20px; }
-.budget > div { display: grid; gap: 8px; align-content: start; overflow-wrap: anywhere; }
+.budget > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-content: start; overflow-wrap: anywhere; }
+.budget > div > span { color: var(--lab-text-2); font-size: var(--lab-caption); }
+.budget .usage-icon { grid-row: span 2; }
 .budget > div + div { border-left: 1px solid var(--lab-border); padding-left: 20px; }
-.budget :deep(b) { font-size: var(--lab-heading); }
+.budget :deep(b) { font-size: var(--lab-usage-value); }
+.balance, .web { --usage-color: var(--lab-chart-2); }
+.reset, .local { --usage-color: var(--lab-chart-3); }
 .tools, .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .tools h2 { font-size: var(--lab-heading); margin: 0 auto 0 0; }
 .tools :deep(.page-toolbar) { margin: 0; }
 .tools .el-select { width: 192px; max-width: 100%; }
 .totals { padding: 16px 0; gap: 8px 20px; }
 .unpriced { color: var(--el-color-warning); }
-.fast { width: 1em; vertical-align: middle; color: var(--lab-selected-fg); }
-.failed { color: var(--el-color-danger); }
+.fast { width: 1em; flex-shrink: 0; color: var(--lab-selected-fg); }
+.model { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 0; }
+[data-effort="max"], [data-effort="persistent"] { --usage-color: var(--lab-chart-4); }
+[data-effort="xhigh"] { --usage-color: var(--lab-chart-5); }
+[data-effort="high"] { --usage-color: var(--lab-chart-3); }
+[data-effort="low"] { --usage-color: var(--lab-chart-6); }
+[data-effort="minimal"], [data-effort="none"] { --usage-color: var(--lab-chart-8); }
 .trend { margin: 0 0 16px; }
 .entries { container-type: inline-size; scroll-margin: 12px; color: var(--lab-text); }
 .head, summary {
   /* px, not em: the header's smaller text must not shift the columns */
-  display: grid; grid-template-columns: 120px 40px minmax(110px, 1fr) minmax(88px, .7fr) repeat(6, minmax(72px, .8fr)) minmax(100px, 1fr) 16px;
+  display: grid; grid-template-columns: 96px 48px minmax(164px, 1.25fr) minmax(88px, .7fr) repeat(6, minmax(56px, .8fr)) minmax(88px, 1fr) 16px;
   gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;
 }
 /* Plain header over the records, as in a native list: a rule, not a grey band. */
@@ -202,6 +232,10 @@ details[open] .el-icon { transform: rotate(90deg); }
   .read { grid-area: 4 / 1; }
   .write { grid-area: 4 / 2; }
   .extra { grid-template-columns: repeat(2, minmax(0,1fr)); padding-inline: 0; }
+}
+@media (max-width: 960px) {
+  .budget > div:not(:first-child) { grid-template-columns: minmax(0, 1fr); }
+  .budget > div:not(:first-child) .usage-icon { grid-row: auto; }
 }
 @media (max-width: 768px) {
   .budget { grid-template-columns: 1fr 1fr; gap: 16px 8px; }

@@ -82,6 +82,13 @@ export function modelLabel(id: string, names: Map<string, string>, shown: string
   return shown.some(m => m !== id && label(m) === label(id)) ? id : label(id)
 }
 
+// The two usage pages can see different catalogs. Neither display name nor rank identifies a series.
+export function modelColor(id: string) {
+  let index = 0
+  for (const ch of id) index = (31 * index + ch.charCodeAt(0)) % 8
+  return 'var(--lab-chart-' + (index + 1) + ')'
+}
+
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
   catalog: (options: { existing_only?: true } = {}) => api.post<GatewayModel[]>(base + 'catalog/', options),

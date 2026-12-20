@@ -90,7 +90,7 @@ watch([tab, reload], async (_, __, cleanup) => {
 .admin-head .el-tabs { min-width: 0; }
 .admin-tools { display: flex; }
 .status { width: 140px; }
-.content { min-height: 164px; font-variant-numeric: tabular-nums; }
+.content { min-height: 164px; font-variant-numeric: tabular-nums; container-type: inline-size; }
 .content > .el-alert { margin: 12px 0; }
 @media (max-width: 480px) {
   .ai-admin :deep(.el-tabs--top > .el-tabs__header .el-tabs__item) { padding-inline: 8px !important; }
@@ -107,10 +107,10 @@ watch([tab, reload], async (_, __, cleanup) => {
 .ai-admin .members .mobile { display: none; }
 .ai-admin .members .action { text-align: right; }
 .ai-admin .members thead .state { width: 128px; }
-.ai-admin .members thead .period { width: 80px; }
+.ai-admin .members thead .period { width: 60px; }
 .ai-admin .members thead .reset { width: 152px; }
-.ai-admin .members thead :is(.switch, .action) { width: 72px; }
-@media (max-width: 960px) {
+.ai-admin .members thead :is(.switch, .action) { width: 56px; }
+@container (max-width: 880px) {
   .ai-admin .members, .ai-admin .members tbody { display: block; }
   .ai-admin .members thead { display: none; }
   .ai-admin .members tr { display: grid; gap: 12px 8px; align-items: center; padding: 16px 0; border-top: 1px solid var(--lab-border); }
