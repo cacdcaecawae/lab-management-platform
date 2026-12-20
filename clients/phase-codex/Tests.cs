@@ -353,6 +353,25 @@ namespace PhaseCodex
                     "forced a quit after the shared service became unavailable");
                 Check(Desktop.Stop(new[] { tray }, 100) && tray.HasExited, "left a running client");
             }
+            // ChatGPT's close button hides it in the tray: end it shortly after, not after the full patience.
+            var hide = "Add-Type -AssemblyName System.Windows.Forms; $f = New-Object Windows.Forms.Form; $f.Opacity = 0; " +
+                "$f.add_FormClosing({ param($s, $e) $e.Cancel = $true; $s.Hide() }); [Windows.Forms.Application]::Run($f)";
+            using (var tray = Process.Start(new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -EncodedCommand " +
+                Convert.ToBase64String(Encoding.Unicode.GetBytes(hide))) {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }))
+            {
+                var shown = Stopwatch.StartNew();
+                while (tray.MainWindowHandle == IntPtr.Zero && !tray.HasExited && shown.ElapsedMilliseconds < 20000)
+                {
+                    System.Threading.Thread.Sleep(100);
+                    tray.Refresh();
+                }
+                Check(tray.MainWindowHandle != IntPtr.Zero, "test window did not open");
+                var wait = Stopwatch.StartNew();
+                Check(Desktop.Stop(new[] { tray }, 15000) && tray.HasExited, "left a client hidden in the tray");
+                Check(wait.ElapsedMilliseconds >= 1500 && wait.ElapsedMilliseconds < 8000,
+                    "waited " + wait.ElapsedMilliseconds + " ms for a client hidden in the tray");
+            }
         }
 
         sealed class TestBridge : IBridge

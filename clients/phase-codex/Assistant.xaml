@@ -177,10 +177,14 @@
           </DockPanel>
           <DockPanel Margin="0,16,0,0">
             <CheckBox Name="DesktopFast" DockPanel.Dock="Right" AutomationProperties.Name="显示桌面版 Fast 按钮"
-                      AutomationProperties.HelpText="开启后需要登录 ChatGPT，是否加速由每条对话单独选择。" />
+                      AutomationProperties.HelpText="需登录 ChatGPT，否则桌面版会停在登录页，无法使用请关闭。开启后仍按对话选择是否加速。" />
             <StackPanel>
               <TextBlock FontWeight="Bold" Text="显示桌面版 Fast 按钮" />
-              <TextBlock Style="{StaticResource DetailText}" Text="需登录 ChatGPT。开启后仍按对话选择是否加速。" />
+              <DockPanel Margin="0,2,0,0">
+                <TextBlock Style="{StaticResource Symbol}" Text="&#xE7BA;" Foreground="#9A5B00" Margin="0,0,6,0" />
+                <TextBlock Style="{StaticResource DetailText}" Foreground="#9A5B00" Text="需登录 ChatGPT，否则桌面版会停在登录页，无法使用请关闭。" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource DetailText}" Text="开启后仍按对话选择是否加速。" />
             </StackPanel>
           </DockPanel>
           <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
