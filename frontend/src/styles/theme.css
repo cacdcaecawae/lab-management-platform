@@ -139,6 +139,11 @@ body {
   font-size: 14px;
   -webkit-font-smoothing: antialiased;
 }
+/* Decorative pictures (logos, thumbnails) stay put: Chrome and Safari drop a dragged picture as a file, so the logo
+   ended up attached in Phase AI's composer. */
+img[alt=''] {
+  -webkit-user-drag: none;
+}
 
 a {
   color: var(--lab-link);
