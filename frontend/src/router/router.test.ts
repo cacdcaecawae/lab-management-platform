@@ -14,7 +14,7 @@ const ops: Me = {
   id: 1, username: 'ops', name: '', role: 'student', is_manager: false,
   is_approver: false,
   is_supervisor: false, is_superuser: true, group: null,
-  email: '', phone: '', wechat: '', research_direction: '', must_change_password: true, avatar_url: null,
+  email: '', phone: '', wechat: '', research_direction: '', identity: '', enrollment_year: null, must_change_password: true, avatar_url: null,
 }
 
 // A detail URL typed or pasted must open its page: navigating by name does not check the :id pattern, a full load does.

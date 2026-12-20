@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { authApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
@@ -7,21 +7,28 @@ import { useFieldErrors } from '@/utils/errors'
 import FormDialog from '@/components/FormDialog.vue'
 import { suggest } from '@/api/suggestions'
 import AccountCard from './AccountCard.vue'
+import type { Identity } from '@/api/types'
+import { identitiesOf } from '@/utils/format'
 
 // 个人信息 (DESIGN.md): who you are on top (click the picture to change it, saved at once), then the contact
 // details you keep up to date yourself. Name, login name and role are set by managers in 成员 / ops in 系统管理.
 const open = defineModel<boolean>({ required: true })
 const auth = useAuthStore()
-const form = reactive({ email: '', phone: '', wechat: '', research_direction: '' })
+const form = reactive({
+  email: '', phone: '', wechat: '', research_direction: '', identity: '' as Identity | '', enrollment_year: null as number | null,
+})
 const errors = useFieldErrors(Object.keys(form))
 const saving = ref(false)
+// the identities of one's own base role, as the server checks them
+const identities = computed(() => identitiesOf(auth.user?.role ?? 'student'))
 
 watch(
   open,
   (shown) => {
     if (!shown || !auth.user) return
-    const { email, phone, wechat, research_direction } = auth.user
-    Object.assign(form, { email, phone, wechat, research_direction })
+    const { email, phone, wechat, research_direction, enrollment_year } = auth.user
+    const identity = auth.user.identity in identities.value ? auth.user.identity : '' // an old one the role cannot have
+    Object.assign(form, { email, phone, wechat, research_direction, identity, enrollment_year })
     errors.clear()
   },
   { immediate: true },
@@ -30,10 +37,10 @@ watch(
 async function save() {
   saving.value = true
   try {
-    const me = await authApi.updateMe(form)
+    const me = await authApi.updateMe({ ...form, enrollment_year: form.enrollment_year ?? null })
     // only what was saved here: a picture changed meanwhile came back in its own answer, possibly earlier
-    const { email, phone, wechat, research_direction } = me
-    auth.user = { ...(auth.user ?? me), email, phone, wechat, research_direction }
+    const { email, phone, wechat, research_direction, identity, enrollment_year } = me
+    auth.user = { ...(auth.user ?? me), email, phone, wechat, research_direction, identity, enrollment_year }
     ElMessage.success('已保存')
     open.value = false
   } catch (e) {
@@ -63,6 +70,16 @@ async function save() {
       <el-form-item label="研究方向" :error="errors.fe('research_direction')">
         <el-autocomplete v-model="form.research_direction" :fetch-suggestions="auth.showModule('members') ? suggest('member.research_direction') : []" />
       </el-form-item>
+      <template v-if="auth.user?.group">
+        <el-form-item label="身份" :error="errors.fe('identity')">
+          <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
+            <el-option v-for="(label, value) in identities" :key="value" :label="label" :value="value" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="入学年份" :error="errors.fe('enrollment_year')">
+          <el-input-number v-model="form.enrollment_year" :min="1950" :max="2100" :controls="false" placeholder="如 2024" />
+        </el-form-item>
+      </template>
     </div>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>

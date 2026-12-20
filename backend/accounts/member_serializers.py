@@ -31,6 +31,14 @@ class LoginNameMixin:
 
 
 STATUSES = {"active": "在籍", "graduated": "已毕业", "disabled": "已停用"}
+YEAR_RANGE = {"min_value": 1950, "max_value": 2100}
+
+
+def identity_error(role, identity):
+    """The identity goes with the base role (User.ROLE_OF_IDENTITY); the message when it does not."""
+    if User.ROLE_OF_IDENTITY.get(identity, role) != role:
+        return f"基础角色是{User.Role(role).label}，身份不能是{User.Identity(identity).label}"
+    return None
 
 
 class MemberDetailsMixin(serializers.Serializer):
@@ -56,10 +64,8 @@ class MemberDetailsMixin(serializers.Serializer):
             user = self.instance
             role = attrs.get("role", user.role if user else User.Role.STUDENT)
             identity = attrs.get("identity", user.identity if user else "")
-            if User.ROLE_OF_IDENTITY.get(identity, role) != role:
-                raise serializers.ValidationError(
-                    {"identity": [f"基础角色是{User.Role(role).label}，身份不能是{User.Identity(identity).label}"]}
-                )
+            if error := identity_error(role, identity):
+                raise serializers.ValidationError({"identity": [error]})
         return attrs
 
     def update(self, user, validated_data):
@@ -149,17 +155,24 @@ class MemberCreateSerializer(NewAccountMixin, MemberSerializer):
 
 
 class RegisterSerializer(NewAccountMixin, serializers.ModelSerializer):
-    """A student registering through the group's link (the view checks the code first). They chose the password."""
+    """A student registering through the group's link (the view checks the code first). They chose the password;
+    identity and year are optional."""
 
     password = serializers.CharField(write_only=True, trim_whitespace=False)
 
     class Meta:
         model = User
-        fields = ["username", "name", "email", "password"]
+        fields = ["username", "name", "email", "identity", "enrollment_year", "password"]
         extra_kwargs = {
             "name": {"required": True, "allow_blank": False},
             "username": {"validators": [User.username_validator]},
+            "enrollment_year": YEAR_RANGE,
         }
+
+    def validate_identity(self, value):
+        if error := identity_error(User.Role.STUDENT, value):
+            raise serializers.ValidationError(error)
+        return value
 
     def create(self, validated_data):
         return super().create({

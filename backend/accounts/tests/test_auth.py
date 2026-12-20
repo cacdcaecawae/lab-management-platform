@@ -98,6 +98,15 @@ def test_person_updates_own_contact_details_only(api, student_a, group):
     r = client.patch("/api/auth/me/", {"email": "not-an-email"}, format="json")
     assert r.status_code == 400 and "email" in r.data["errors"]
 
+    # identity and year describe the person, who fills them in; the identity must go with their base role
+    r = client.patch("/api/auth/me/", {"identity": "phd", "enrollment_year": 2024}, format="json")
+    assert r.status_code == 200 and (r.data["identity"], r.data["enrollment_year"]) == ("phd", 2024)
+    assert list(client.patch("/api/auth/me/", {"identity": "teacher"}, format="json").data["errors"]) == ["identity"]
+    assert list(client.patch("/api/auth/me/", {"enrollment_year": 1800}, format="json").data["errors"]) == ["enrollment_year"]
+    assert client.patch("/api/auth/me/", {"identity": "", "enrollment_year": None}, format="json").status_code == 200
+    student_a.refresh_from_db()
+    assert (student_a.identity, student_a.enrollment_year) == ("", None)
+
     fresh = make_user("s_new", group, must_change_password=True)
     r = api(fresh).patch("/api/auth/me/", {"phone": "1"}, format="json")
     assert r.status_code == 403 and r.data["code"] == "password_change_required"

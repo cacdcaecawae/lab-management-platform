@@ -110,6 +110,16 @@ def test_form_is_checked_like_a_new_account(api, manager):
     assert register(code, role="manager", is_active=True, pending=False, group=999).status_code == 201
     user = User.objects.get(username="s_new")
     assert (user.role, user.is_active, user.pending, user.group_id) == (User.Role.STUDENT, False, True, manager.group_id)
+    assert (user.identity, user.enrollment_year) == ("", None)  # both optional
+
+
+def test_an_applicant_may_give_a_students_identity_and_year(api, manager):
+    code = open_link(api, manager)
+    assert list(register(code, identity="teacher").data["errors"]) == ["identity"]  # 教师 goes with 导师
+    assert list(register(code, enrollment_year=1800).data["errors"]) == ["enrollment_year"]
+    assert register(code, identity="master", enrollment_year=2025).status_code == 201
+    user = User.objects.get(username="s_new")
+    assert (user.identity, user.enrollment_year) == ("master", 2025)
 
 
 def test_registration_needs_csrf(api, manager):
