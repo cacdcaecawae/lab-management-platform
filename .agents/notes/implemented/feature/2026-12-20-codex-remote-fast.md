@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-- 网页沿用 Phase AI 的模型选择和思考深度滑条。助手从本机 Codex 读取当前提供商的可见模型，只传选择所需的字段。模型在 `serviceTiers` 中列出 `priority` 才能开 Fast。新对话先显示本机默认值，第一次发送才创建对话。
+- 网页沿用 Phase AI 的模型选择和思考深度滑条。助手从本机 Codex 读取当前提供商的可见模型，只传选择所需的字段。模型在 `serviceTiers` 中列出 `priority` 才能开 Fast。新对话先显示本机默认值。本机配置里的 `fast` 与 `priority` 都显示闪电已开启，第一次发送才创建对话。
 - 同一 App Server 上，网页用 `thread/settings/update` 同步已有对话的设置，反向接收 `thread/settings/updated`。操作按窗口、对话和状态版本核对，重复通知不作废刚确认的版本。助手按模型清单校验模型、强度、档位，不接受网页指定的提供商、路径或权限。
 - 新一轮明确传 `serviceTier`，取值只有 `priority` 或 `null`。已开始的回答和补充指令不受影响。休眠的历史缺少档位时，先标为待确认。成员主动接续才读取原设置。发现原来开着 Fast 又没有明确选择时，保留草稿并提醒核对。
 - 「我的用量」仅在网关返回 `tier_sent = priority` 时标闪电，金额沿用[网关账单](2026-12-17-one-ai-budget.md)。

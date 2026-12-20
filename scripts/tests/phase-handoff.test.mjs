@@ -198,6 +198,16 @@ function viewer(work) {
   return { call, messages, leave: () => work.leave(name) }
 }
 
+test('new chats show the default model and normalize the local fast alias before the first turn', async () => {
+  const work = task(cwd, async method => {
+    if (method === 'config/read') return { config: { service_tier: 'fast' } }
+    if (method === 'model/list') return { data: [{ model: 'local', isDefault: true, serviceTiers: [{ id: 'priority' }],
+      defaultReasoningEffort: 'low', supportedReasoningEfforts: [{ reasoningEffort: 'low' }] }] }
+  }, assert.fail)
+  await work.loadModels()
+  assert.deepEqual(work.view.settings, { model: 'local', effort: 'low', serviceTier: 'priority' })
+})
+
 test('local catalog, budget tier and depth are bound to the provider and validated before the first turn', async () => {
   const calls = []
   const thread = { id: 'main', cwd, status: { type: 'idle' } }

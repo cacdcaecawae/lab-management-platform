@@ -263,7 +263,8 @@ export function task(cwd, rpc, reply, target = '') {
       }
       view.settings = thread
         ? settings(thread.model, thread.reasoningEffort, thread.serviceTier)
-        : settings(config.model || models.find(m => m.isDefault)?.id, config.model_reasoning_effort, config.service_tier)
+        : settings(config.model || models.find(m => m.isDefault)?.id, config.model_reasoning_effort,
+          config.service_tier === 'fast' ? 'priority' : config.service_tier)
       if (thread && thread.serviceTier === undefined) delete view.settings.serviceTier
     } catch {
       // A failed refresh must not block history or silently turn on Fast.
