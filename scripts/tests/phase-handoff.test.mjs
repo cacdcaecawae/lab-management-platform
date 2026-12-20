@@ -198,6 +198,39 @@ function viewer(work) {
   return { call, messages, leave: () => work.leave(name) }
 }
 
+test('routing discovery for the same account preserves the first list and the active task', async () => {
+  const ready = { method: 'account/updated', params: {
+    reason: 'workspaceRoutingReady', authMode: 'chatgpt', planType: 'pro',
+  } }
+  const thread = { id: 'main', cwd, status: { type: 'notLoaded' } }
+  const work = workspace(cwd, async method => {
+    if (method === 'thread/list') {
+      work.observe(ready)
+      return { data: [thread] }
+    }
+    if (method === 'thread/turns/list') return { data: [] }
+    assert.fail(method)
+  }, assert.fail)
+  const web = viewer(work)
+  assert.equal((await web.call('list')).rows[0].id, thread.id)
+  const page = await web.call('open', { thread: thread.id })
+  assert.equal(page.task.thread, thread.id)
+  work.observe(ready)
+  await work.refresh()
+  assert.deepEqual(web.messages.map(m => m.kind), ['catalog', 'view'])
+  assert.equal(work.changedAccount, false)
+})
+
+test('only the explicit same-owner notification can keep a viewer after an account update', async () => {
+  for (const reason of [null, undefined, 'unknown', 'futureReason']) {
+    const work = workspace(cwd, async () => ({ data: [] }), assert.fail)
+    await viewer(work).call('list')
+    work.observe({ method: 'account/updated', params: { reason, authMode: 'chatgpt', planType: 'pro' } })
+    assert.equal(work.changedAccount, true)
+    await assert.rejects(work.refresh, /账号已变化/)
+  }
+})
+
 test('new chats show the default model and normalize the local fast alias before the first turn', async () => {
   const work = task(cwd, async method => {
     if (method === 'config/read') return { config: { service_tier: 'fast' } }

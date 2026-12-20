@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-每个查看窗口按电脑累计助手通知的本机连接失败。第三次起提醒在电脑上确认 ChatGPT 中的 Codex 能打开，同时继续每四秒自动重试。站点握手成功时保留提示，收到对话列表后才清零。遇到账号变化清零并立即重连。设备授权、站点连接和[原对话的草稿与审批](../../implemented/feature/2026-12-18-my-devices.md)沿用原规则。
+每个查看窗口按电脑累计助手通知的本机连接失败。第三次起提醒在电脑上确认 ChatGPT 中的 Codex 能打开，同时继续每四秒自动重试。站点握手成功时保留提示，收到对话列表后才清零。遇到账号变化清零，首次立即重连，[连续换号至少间隔四秒](./2026-12-20-codex-routing-ready.md)。设备授权、站点连接和[原对话的草稿与审批](../../implemented/feature/2026-12-18-my-devices.md)沿用原规则。
 
 ## Alternatives considered
 

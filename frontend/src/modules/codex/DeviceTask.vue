@@ -27,6 +27,8 @@ const listOpen = ref(phone.value)
 const active = ref<{ pc: string; thread: string; title: string; anchor: string; selection: string }>()
 const device = computed(() => props.devices.find(d => d.id === active.value?.pc))
 const computer = computed(() => active.value && links.get(active.value.pc))
+const title = computed(() => active.value?.title ||
+  computer.value?.state.rows.find(row => row.id === active.value?.thread)?.title || '远程对话')
 const task = shallowRef<Task>()
 const models = shallowRef<RemoteModel[]>([])
 // Edits apply to the next full turn. Streaming snapshots and a steer leave them alone.
@@ -287,7 +289,8 @@ function disconnect(id: string, message: string, forget: boolean) {
   if (active.value?.pc === id) {
     const shown = turns.value
     closeSelection(forget ? message : '')
-    if (!forget) turns.value = shown
+    if (forget) active.value.title = ''
+    else turns.value = shown
   }
   if (forget) for (const key of seen.keys()) if (key.startsWith(id + '/')) seen.delete(key)
 }
@@ -472,7 +475,7 @@ onBeforeUnmount(() => {
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
         <div class="grow">
-          <h2 :title="active?.title">{{ active?.title || '远程对话' }}</h2>
+          <h2 :title="title">{{ title }}</h2>
           <div v-if="where" class="path">{{ where }}</div>
         </div>
         <el-tag v-if="task" class="status-tag" role="status"
