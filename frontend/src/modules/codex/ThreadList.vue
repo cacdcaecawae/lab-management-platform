@@ -35,7 +35,7 @@ const status = computed(() => {
 })
 // Like ChatGPT: pinned first, then what needs you and the rest by time; or ChatGPT's projects as folders and the
 // chats in none (an older helper names no project: its chat's folder stands in). Device names tell computers apart.
-type Group = { name: string; entries: Row[]; folder: boolean; pc?: string; key?: string; hint?: string }
+type Group = { name: string; entries: Row[]; folder: boolean; id?: string; pc?: string; key?: string; hint?: string }
 const groups = computed(() => {
   const rest = props.rows.filter(item => !item.row.pinned)
   const result: Group[] = [{ name: '置顶', entries: props.rows.filter(item => item.row.pinned), folder: false }]
@@ -48,7 +48,8 @@ const groups = computed(() => {
       const space = props.links.get(pc.id)?.state.space
       for (const p of space?.projects ?? []) {
         const hint = [showing.value.length > 1 ? pc.label : '', p.hint].filter(Boolean).join(' · ')
-        folders.set(pc.id + '/' + p.key, { name: p.name, pc: pc.id, key: p.key, hint, folder: true, entries: [] })
+        const id = pc.id + '/' + p.key
+        folders.set(id, { id, name: p.name, pc: pc.id, key: p.key, hint, folder: true, entries: [] })
       }
     }
     for (const item of rest) {
@@ -56,7 +57,8 @@ const groups = computed(() => {
       if (!name) loose.push(item)
       else {
         const key = item.pc.id + '/' + (item.row.groupKey ?? name)
-        if (!folders.has(key)) folders.set(key, { name, entries: [], folder: true })
+        if (!folders.has(key)) folders.set(key, { id: key, name, entries: [], folder: true,
+          hint: showing.value.length > 1 ? item.pc.label : '' })
         folders.get(key)!.entries.push(item)
       }
     }
@@ -64,7 +66,7 @@ const groups = computed(() => {
   }
   return result.filter(group => group.entries.length || (group.key && !query.value.trim()))
 })
-const groupId = (g: Group) => g.pc ? g.pc + '/' + g.key : g.name
+const groupId = (g: Group) => g.id ?? g.name
 
 function when(value: number) {
   if (!value) return ''
@@ -132,7 +134,7 @@ function toggle(name: string) {
             <el-icon><Folder v-if="collapsed.has(groupId(group)) || !group.entries.length" /><FolderOpened v-else /></el-icon>
             <span class="grow title">{{ group.name }}<small v-if="group.hint">{{ group.hint }}</small></span>
           </button>
-          <IconButton v-if="group.pc" :label="'在「' + group.name + '」中新建对话'" :icon="EditPen"
+          <IconButton v-if="group.key" :label="'在「' + group.name + '」中新建对话'" :icon="EditPen"
             :disabled="busy" @click="emit('new', group.pc, group.key)" />
         </div>
         <h3 v-else class="section">{{ group.name }}</h3>
