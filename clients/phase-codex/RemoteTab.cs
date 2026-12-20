@@ -16,7 +16,6 @@ namespace PhaseCodex
         readonly Window form;
         readonly DeviceStore store;
         readonly Forms.NotifyIcon tray;
-        readonly RadioButton page;
         readonly TextBox site;
         readonly Button done;
         readonly Button open;
@@ -37,7 +36,7 @@ namespace PhaseCodex
             this.restartDesktop = restartDesktop ?? Desktop.Restart;
             this.form = form;
             this.store = store;
-            page = (RadioButton)form.FindName("Remote");
+            var page = (FrameworkElement)form.FindName("Remote");
             connect = (CheckBox)form.FindName("Connect");
             login = (CheckBox)form.FindName("Login");
             site = (TextBox)form.FindName("Origin");
@@ -104,8 +103,8 @@ namespace PhaseCodex
                 args.Cancel = true;
                 form.Hide();
             };
-            page.Checked += (sender, args) => {
-                if (site.Text != "") return;
+            page.IsVisibleChanged += (sender, args) => {
+                if (!page.IsVisible || site.Text != "") return;
                 var address = ((TextBox)form.FindName("Site")).Text;
                 try { site.Text = Install.Origin(address); }
                 catch (InvalidDataException) { }
@@ -118,7 +117,7 @@ namespace PhaseCodex
         public void Show(bool local = false)
         {
             if (quitting) return;
-            ((RadioButton)form.FindName(local ? "Local" : "Remote")).IsChecked = true;
+            Program.ShowRemote(form, !local);
             form.Show();
             form.WindowState = WindowState.Normal;
             form.Activate();
@@ -142,7 +141,7 @@ namespace PhaseCodex
             var device = MatchesBinding() ? store.Bound : null;
             ((TextBlock)form.FindName("DeviceName")).Text = device == null ? "这台电脑" : device.label;
             status.Text = device == null ? text : device.member + " · 已授权" + (text == "" ? "" : "\n" + text);
-            done.Content = running ? "收起到托盘" : "关闭";
+            done.Content = running ? "收起到托盘" : "完成";
         }
 
         void RefreshDesktop()
@@ -158,7 +157,7 @@ namespace PhaseCodex
             if (link == null) return;
             if (link.Failed) desktopStatus.Text = "无法连接桌面版，请关闭远程连接后重新打开。";
             else if (link.Address == null) desktopStatus.Text = "正在准备连接…";
-            else if (link.RefreshRequired) desktopStatus.Text = "重新连接后新密钥生效";
+            else if (link.RefreshRequired) desktopStatus.Text = "重新连接后新设置生效";
             else desktopStatus.Text = link.Connected ? "ChatGPT 已连接" : "ChatGPT 未连接";
         }
 
@@ -264,7 +263,7 @@ namespace PhaseCodex
 
         public async Task Connect(bool automatic, bool renewing = false)
         {
-            if (!renewing) page.IsChecked = true;
+            if (!renewing) Program.ShowRemote(form, true);
             var error = "连接已停止。请检查站点和 ChatGPT 桌面版。";
             IBridge bridge = null;
             try

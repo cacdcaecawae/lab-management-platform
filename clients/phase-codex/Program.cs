@@ -52,11 +52,12 @@ namespace PhaseCodex
             var native = UsesDefaultHome(Environment.GetEnvironmentVariable("CODEX_HOME"), home);
             string url = "";
             // A broken local provider must not prevent a device from being disconnected.
-            try { if (native) url = Install.ConfiguredUrl(home); }
+            bool desktopLogin = false;
+            try { if (native) url = Install.ConfiguredUrl(home, out desktopLogin); }
             catch (Exception) { }
             var app = new Application();
             RemoteTab remote = null;
-            var dialog = Dialog(url, (site, key) => {
+            var dialog = Dialog(url, (site, key, login) => {
                 if (!native)
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。请按网页说明在该目录手动配置。");
                 var system = Path.Combine(Environment.GetFolderPath(
@@ -65,8 +66,8 @@ namespace PhaseCodex
                 Install.CheckOtherConfig(Path.Combine(system, "config.toml"));
                 Install.Apply(home, site, key,
                     () => Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User),
-                    value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User));
-            }, shared => remote.Restart(shared), () => remote.ConfigurationChanged());
+                    value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User), login);
+            }, shared => remote.Restart(shared), () => remote.ConfigurationChanged(), desktopLogin);
             using (remote = new RemoteTab(dialog, store, url))
             {
                 var wake = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -108,13 +109,20 @@ namespace PhaseCodex
             catch (Exception) { MessageBox.Show(dialog, "未能打开浏览器，请从网站进入「本地 Codex」。", "Phase"); }
         }
 
-        internal static Window Dialog(string url, Action<string, string> apply, Func<bool, Task<bool>> restart, Action configured)
+        internal static void ShowRemote(Window form, bool remote)
+        {
+            ((FrameworkElement)form.FindName("Local")).Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+            ((FrameworkElement)form.FindName("Remote")).Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        internal static Window Dialog(string url, Action<string, string, bool?> apply, Func<bool, Task<bool>> restart,
+            Action configured, bool desktopLogin = false)
         {
             Window form;
             using (var input = typeof(Program).Assembly.GetManifestResourceStream("Assistant.xaml"))
                 form = (Window)XamlReader.Load(input);
             form.MaxHeight = SystemParameters.WorkArea.Height;
-            var local = (RadioButton)form.FindName("Local");
+            var local = (FrameworkElement)form.FindName("Local");
             var site = (TextBox)form.FindName("Site");
             var key = (PasswordBox)form.FindName("Key");
             var plain = (TextBox)form.FindName("Plain");
@@ -126,6 +134,9 @@ namespace PhaseCodex
             var saved = (FrameworkElement)form.FindName("Saved");
             var hint = (TextBlock)form.FindName("RestartHint");
             var getKey = (Button)form.FindName("GetKey");
+            var desktopFast = (CheckBox)form.FindName("DesktopFast");
+            var result = (TextBlock)form.FindName("LocalResult");
+            var defaultResult = result.Text;
             var pasteSite = (Button)form.FindName("PasteSite");
 
             Action<bool> show = visible => {
@@ -155,15 +166,17 @@ namespace PhaseCodex
                 if (args.Key == Key.Escape && form.IsEnabled) form.Close();
             };
             // Two steps: the local provider, then the optional remote connection. The restart is offered once the
-            // member leaves the second step (Done, the tray button, closing the window) or finishes without it.
+            // member finishes setup. Navigating back never restarts the desktop.
             var connect = (CheckBox)form.FindName("Connect");
             bool pending = false, share = false;
             Action offerRestart = () => {
                 pending = false;
                 share = connect.IsChecked == true;
-                local.IsChecked = true;
+                fields.Visibility = Visibility.Collapsed;
+                saved.Visibility = Visibility.Visible;
+                ShowRemote(form, false);
                 ((TextBlock)form.FindName("Result")).Text = "设置完成";
-                hint.Text = (share ? "ChatGPT 将与远程连接共用本机的 Codex 服务。\n" : "重启后新密钥生效。") +
+                hint.Text = (share ? "ChatGPT 将与远程连接共用本机的 Codex 服务。\n" : "") +
                     "重启可能中断当前任务，请先保存工作。";
                 cancel.Content = "稍后重启";
                 confirm.Content = share ? "重启并连接" : "重启 ChatGPT";
@@ -196,24 +209,24 @@ namespace PhaseCodex
             cancel.Click += (sender, args) => form.Close();
 
             Action edit = () => {
-                pending = false;
+                confirm.Content = "下一步";
                 saved.Visibility = Visibility.Collapsed;
                 fields.Visibility = confirm.Visibility = Visibility.Visible;
                 confirm.IsDefault = true;
                 cancel.IsDefault = false;
                 cancel.Content = "取消";
                 error.Visibility = Visibility.Collapsed;
+                desktopFast.IsChecked = desktopLogin;
                 if (site.Text == "") return;
                 site.IsReadOnly = true;
                 site.IsUndoEnabled = false;
                 ((Border)form.FindName("SiteField")).Background = (System.Windows.Media.Brush)form.Resources["Soft"];
                 pasteSite.Visibility = Visibility.Collapsed;
                 ((TextBlock)form.FindName("SiteLocked")).Visibility = Visibility.Visible;
-                ((TextBlock)form.FindName("TitleText")).Text = "更新密钥";
+                ((TextBlock)form.FindName("TitleText")).Text = "Phase 设置";
                 ((TextBlock)form.FindName("GetKeyLabel")).Text = "管理个人密钥";
                 ((TextBlock)form.FindName("KeyLabel")).Text = "新个人密钥";
-                ((TextBlock)form.FindName("KeyHint")).Text = "粘贴新的个人密钥";
-                confirm.Content = "更新密钥";
+                ((TextBlock)form.FindName("KeyHint")).Text = "留空保留原密钥";
             };
             site.Text = url;
             edit();
@@ -223,14 +236,13 @@ namespace PhaseCodex
                 key.Clear();
                 if (saved.Visibility == Visibility.Visible) edit();
             };
-            local.Unchecked += (sender, args) => show(false);
+            local.IsVisibleChanged += (sender, args) => { if (!local.IsVisible) show(false); };
+            ((Button)form.FindName("Back")).Click += (sender, args) => {
+                ShowRemote(form, false);
+                if (site.IsReadOnly) key.Focus(); else site.Focus();
+            };
             confirm.Click += async (sender, args) => {
                 show(false);
-                if (pending)
-                {
-                    ((RadioButton)form.FindName("Remote")).IsChecked = true;
-                    return;
-                }
                 form.IsEnabled = false;
                 if (saved.Visibility == Visibility.Visible)
                 {
@@ -245,38 +257,47 @@ namespace PhaseCodex
                     cancel.Focus();
                     confirm.Visibility = Visibility.Collapsed;
                     cancel.Content = "关闭";
-                    hint.Text = share ? "配置已保存。请到「远程连接」核对站点和授权，待站点在线后点「连接桌面版」。" :
-                        "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开，新对话会使用 Phase。";
+                    hint.Text = share ? "配置已保存。请在助手第二步核对站点和授权，待站点在线后点「连接桌面版」。" :
+                        "配置已保存。请先完成任务，再从系统托盘完全退出 ChatGPT 并重新打开。";
                     ((TextBlock)form.FindName("Result")).Text = share ? "未能连接桌面版" : "请手动重启 ChatGPT";
                     return;
                 }
                 var location = site.Text.Trim();
                 var value = key.Password.Trim();
+                var login = desktopFast.IsChecked == true;
+                bool? change = login == desktopLogin ? (bool?)null : login;
+                // Changing only the remote connection needs neither a new Phase key nor a provider switch.
+                if (value == "" && !change.HasValue && (site.IsReadOnly || location == ""))
+                {
+                    ShowRemote(form, true);
+                    form.IsEnabled = true;
+                    return;
+                }
                 confirm.Content = "正在保存…";
                 try
                 {
-                    await Task.Run(() => apply(location, value));
+                    await Task.Run(() => apply(location, value, change));
+                    desktopLogin = login;
                     configured();
+                    result.Text = value.Length > 0 ? defaultResult : login
+                        ? "重启后在 ChatGPT 中登录，选择 Phase 和支持 Fast 的模型。"
+                        : "重启后 Phase 只需要个人密钥。";
                     key.Clear();
                     site.Text = Install.Origin(location) + "/codex/v1";
-                    fields.Visibility = Visibility.Collapsed;
-                    saved.Visibility = Visibility.Visible;
-                    ((TextBlock)form.FindName("Result")).Text = "配置已保存";
-                    hint.Text = "远程连接用于在手机或网页上接续本机的 Codex 任务，不需要可以直接完成。";
-                    cancel.Content = "完成";
-                    confirm.Content = "设置远程连接";
                     pending = true;
+                    edit();
+                    ShowRemote(form, true);
                 }
                 catch (Exception ex)
                 {
                     error.Text = ex is InvalidDataException ? ex.Message :
                         "保存失败，请检查磁盘空间、文件占用和 .codex 的读写权限。";
                     error.Visibility = Visibility.Visible;
-                    confirm.Content = site.IsReadOnly ? "更新密钥" : "保存配置";
+                    confirm.Content = "下一步";
                 }
                 form.IsEnabled = true;
-                if (saved.Visibility == Visibility.Visible) confirm.Focus();
-                else key.Focus();
+                if (local.IsVisible) key.Focus();
+                else ((Button)form.FindName("Done")).Focus();
             };
             return form;
         }
