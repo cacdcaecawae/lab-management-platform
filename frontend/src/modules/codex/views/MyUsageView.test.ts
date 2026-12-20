@@ -53,6 +53,9 @@ it('plots the full period and switches metric locally before filtering by model'
     wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'test/model')
     await flushPromises()
     expect(read).toHaveBeenLastCalledWith('7d', 'test/model', 1, expect.any(AbortSignal))
+    const color = (wrapper.get('.model .usage-chip').element as HTMLElement).style.getPropertyValue('--usage-color')
+    expect(color).toMatch(/^var\(--lab-chart-[1-8]\)$/)
+    expect(chart().get('g[style]').attributes('style')).toContain(color)
     await chart().trigger('keydown', { key: 'Home' })
     expect(chart().attributes('aria-valuetext')).toBe('12/16，Token 0')
     read.mockResolvedValueOnce({ ...usage, count: 0, results: [] })
@@ -112,6 +115,24 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     await wrapper.get('.el-result button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('暂无使用记录')
+  } finally {
+    wrapper.unmount()
+    read.mockRestore()
+  }
+})
+
+it('marks a failed call separately from a successful unpriced call with the same model', async () => {
+  const row = { ...usage.results[0]!, cost: null }
+  const read = vi.spyOn(codex, 'usage').mockResolvedValue({ ...usage, count: 2, results: [row, { ...row, ok: false }] })
+  const wrapper = await mountPage()
+  try {
+    await flushPromises()
+    const [ok, failed] = wrapper.findAll('summary')
+    expect(ok!.find('.status-tag').exists()).toBe(false)
+    expect(failed!.get('.status-tag').text()).toBe('失败')
+    expect(failed!.get('.model .usage-chip').attributes('style')).toBe(ok!.get('.model .usage-chip').attributes('style'))
+    expect(failed!.get('.source .usage-chip').text()).toBe('网页')
+    expect(failed!.get('.effort .usage-chip').text()).toBe('Extra High')
   } finally {
     wrapper.unmount()
     read.mockRestore()

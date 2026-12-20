@@ -41,6 +41,7 @@
   --lab-caption: 13px;
   --lab-heading: 16px;
   --lab-display: clamp(24px, 3vw, 32px);
+  --lab-usage-value: clamp(16px, 2vw, 22px);
   --lab-composer-shadow: 0 4px 24px rgba(26, 42, 80, 0.08), 0 1px 4px rgba(26, 42, 80, 0.05);
   --lab-reasoning: #7536d5;
   /* Thinking-depth slider: a flowing blue-violet fill with drifting stars (tints are rgb triples for the canvas). */
@@ -310,6 +311,31 @@ a:focus-visible {
   margin-right: 6px;
   border-radius: 50%;
   background: currentColor;
+}
+
+/* AI usage categories use the chart hue with darker text on a pale tint. */
+.usage-chip, .el-icon.usage-icon {
+  background: color-mix(in srgb, var(--usage-color, var(--lab-chart-1)) 11%, var(--lab-bg-card));
+  color: color-mix(in srgb, var(--usage-color, var(--lab-chart-1)) 70%, var(--lab-text));
+}
+.usage-chip {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 3px 8px;
+  border-radius: 12px;
+  font-size: var(--lab-caption);
+  line-height: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+.el-icon.usage-icon {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  font-size: 20px;
 }
 
 .el-descriptions__label.el-descriptions__cell.is-bordered-label {

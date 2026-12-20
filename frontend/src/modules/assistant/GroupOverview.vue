@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Calendar, Histogram, Wallet } from '@element-plus/icons-vue'
 import { errorMessage } from '@/utils/errors'
 import { formatUSD } from '@/utils/format'
 import type { UsageMetric, UsagePeriod } from '@/api/types'
 import UsagePlot from '@/components/UsagePlot.vue'
 import { useAuthStore } from '@/stores/auth'
-import { assistant, modelLabel, modelNames, type Dashboard } from './api'
+import { assistant, modelColor, modelLabel, modelNames, type Dashboard } from './api'
 import AccountPool from './AccountPool.vue'
 
 const props = defineProps<{ reload: number }>()
@@ -14,7 +15,11 @@ const metric = ref<UsageMetric>('cost')
 const loading = ref(false)
 const failure = ref('')
 const data = ref<Dashboard>()
-const periods = { today: '今日', month: '本月', total: '累计' }
+const periods = {
+  today: { name: '今日', icon: Calendar },
+  month: { name: '本月', icon: Histogram },
+  total: { name: '累计', icon: Wallet },
+}
 const unit = computed(() => metric.value === 'cost' ? '费用' : ' Token ')
 const count = (n: number) => n.toLocaleString('zh-CN')
 const value = (n: number) => metric.value === 'cost' ? formatUSD(n) : count(n)
@@ -50,11 +55,14 @@ const group = computed(() => members.value.some(r => !r.points) ? null : [{
 const total = computed(() => members.value.reduce((sum, m) => sum + m[metric.value], 0))
 const shares = computed(() => {
   let start = 0
-  return (trend.value?.models ?? []).slice().sort((a, b) => b[metric.value] - a[metric.value]).map((model, i) => {
+  return (trend.value?.models ?? []).slice().sort((a, b) => b[metric.value] - a[metric.value]).map(model => {
     const pct = total.value ? model[metric.value] / total.value * 100 : 0
-    const stop = color(i) + ' ' + start + '% ' + (start + pct) + '%'
+    const tint = modelColor(model.model)
+    // Adjacent models can share a hue. Keep a thin divider even for small slices.
+    const edge = start + (pct < 100 ? Math.min(0.4, pct / 4) : 0)
+    const stop = `var(--lab-bg-card) ${start}% ${edge}%, ${tint} ${edge}% ${start + pct}%`
     start += pct
-    return { ...model, pct, stop }
+    return { ...model, pct, tint, stop }
   })
 })
 
@@ -75,12 +83,15 @@ function select(id: number) {
     <template v-if="data">
       <el-alert v-if="data.incomplete" title="部分成员的用量无法核对，仅统计已核对的成员" type="warning" :closable="false" />
       <section class="stats">
-        <div v-for="(name, k) in periods" :key="k">
-          {{ name }}估算费用
-          <strong>{{ formatUSD(data.spend[k]?.cost) }}</strong>
-          <small v-if="data.spend[k]">{{ count(data.spend[k]!.calls) }} 次调用</small>
-          <small v-else>暂不可用</small>
-          <small v-if="data.spend[k]?.unpriced" class="warn">部分未计价</small>
+        <div v-for="({ name, icon }, k) in periods" :key="k">
+          <el-icon class="usage-icon" :class="k" aria-hidden="true"><component :is="icon" /></el-icon>
+          <div>
+            {{ name }}估算费用
+            <strong>{{ formatUSD(data.spend[k]?.cost) }}</strong>
+            <small v-if="data.spend[k]">{{ count(data.spend[k]!.calls) }} 次调用</small>
+            <small v-else>暂不可用</small>
+            <small v-if="data.spend[k]?.unpriced" class="warn">部分未计价</small>
+          </div>
         </div>
       </section>
     </template>
@@ -111,9 +122,12 @@ function select(id: number) {
               <div><small>合计</small><b>{{ value(total) }}</b></div>
             </div>
             <div class="models">
-              <div v-for="(m, i) in shares" :key="m.model" class="entry">
-                <i :style="{background:color(i)}" />
-                <span :title="m.model">{{ modelLabel(m.model, names, shares.map(s => s.model)) }}<small>{{ +m.pct.toFixed(1) }}%</small></span>
+              <div v-for="m in shares" :key="m.model" class="entry" :style="{ '--usage-color': m.tint }">
+                <i />
+                <span :title="m.model">
+                  <span class="usage-chip">{{ modelLabel(m.model, names, shares.map(s => s.model)) }}</span>
+                  <small>{{ +m.pct.toFixed(1) }}%</small>
+                </span>
                 <b>{{ value(m[metric]) }}</b>
               </div>
             </div>
@@ -153,9 +167,12 @@ function select(id: number) {
 <style scoped>
 .overview { min-height: 200px; container-type: inline-size; font-variant-numeric: tabular-nums; }
 .stats { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); padding: 12px 0 20px; border-bottom: 1px solid var(--lab-border); }
-.stats > div { display: grid; align-content: start; gap: 4px; padding-right: 8px; overflow-wrap: anywhere; }
+.stats > div { display: flex; align-items: flex-start; gap: 12px; padding-right: 8px; }
+.stats > div > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; font-size: var(--lab-caption); color: var(--lab-text-2); }
+.stats .month { --usage-color: var(--lab-chart-3); }
+.stats .total { --usage-color: var(--lab-chart-2); }
 .stats > div + div { border-left: 1px solid var(--lab-border); padding-left: 3cqw; }
-.stats strong { font-size: clamp(var(--lab-heading), 4cqw, var(--lab-display)); }
+.stats strong { font-size: clamp(var(--lab-heading), 4cqw, var(--lab-display)); color: var(--lab-text); }
 small { font-size: var(--lab-caption); color: var(--lab-text-3); font-weight: normal; }
 .warn { color: var(--el-color-warning-dark-2); }
 .controls, h2, .legend, .shares, .entry, button { display: flex; align-items: center; gap: 8px; }
@@ -171,11 +188,11 @@ h2 { font-size: var(--lab-heading); margin: 0 0 12px; }
 .ring { background: var(--lab-bg-hover); width: 132px; height: 132px; }
 .ring div { width: 80%; height: 80%; background: var(--lab-bg-card); align-content: center; gap: 4px; }
 .ring b { max-width: 96px; overflow-wrap: anywhere; text-align: center; }
-.models { flex: 1 1 172px; min-width: 0; }
+.models { flex: 1 1 200px; min-width: 0; }
 .models small { display: block; margin-top: 4px; }
 .entry { box-sizing: border-box; width: 100%; padding: 12px 4px; font-size: var(--lab-caption); overflow-wrap: anywhere; }
 .entry + .entry { border-top: 1px solid var(--lab-border); }
-.entry span { flex: 1; text-align: left; }
+.entry > span { flex: 1; text-align: left; min-width: 0; }
 .rank .entry small { flex-shrink: 0; }
 .entry b { max-width: 42%; text-align: right; }
 .rank { max-height: 300px; overflow-y: auto; }
@@ -183,17 +200,22 @@ h2 { font-size: var(--lab-heading); margin: 0 0 12px; }
 button { border: none; background: none; font: inherit; color: inherit; cursor: pointer; min-height: 36px; overflow-wrap: anywhere; }
 button:hover:enabled { background: var(--lab-bg-subtle); }
 button:disabled { cursor: default; }
-i { width: 10px; height: 10px; border-radius: 50%; background: var(--lab-bg-hover); flex-shrink: 0; }
+.entry i, .legend i { width: 10px; height: 10px; border-radius: 50%; background: var(--usage-color, var(--lab-bg-hover)); flex-shrink: 0; }
 @container (max-width: 720px) {
+  .stats > div { flex-direction: column; gap: 8px; }
   .pair { grid-template-columns: minmax(0,1fr); }
   .pair > section + section { border: 0; padding: 0; }
   .shares { min-height: auto; }
 }
 @container (max-width: 380px) {
   .controls :deep(.el-radio-button__inner) { padding-inline: 9px; }
+  .shares { gap: 12px; }
+  .ring { width: 116px; height: 116px; }
   .stats { grid-template-columns: 1fr; gap: 8px; }
-  .stats > div, .stats > div + div { display: flex; align-items: center; flex-wrap: wrap; padding: 0; border: none; }
-  .stats strong { margin-left: auto; }
+  .stats > div, .stats > div + div { flex-direction: row; align-items: center; padding: 0; border: none; }
+  .stats > div > div { flex: 1; grid-template-columns: 1fr auto; align-items: center; }
+  .stats strong { grid-column: 2; grid-row: 1 / 3; max-width: 45cqw; text-align: right; }
+  .stats .warn { grid-column: 1 / -1; }
 }
 @container (max-width: 310px) {
   .controls { justify-content: center; }

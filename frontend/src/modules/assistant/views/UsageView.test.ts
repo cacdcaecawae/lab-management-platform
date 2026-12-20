@@ -35,7 +35,7 @@ it('uses the same weekly amount and controls for a web-only group', async () => 
   vi.spyOn(codex, 'overview').mockResolvedValue(local)
   const { wrapper } = await page(['ai'], '/?tab=keys')
   try {
-    expect(wrapper.get('.keys').text()).toContain('每周')
+    expect(wrapper.get('.keys td.period .usage-chip').text()).toBe('每周')
     expect(wrapper.get('.quota').text()).toContain('$0.01 / $10.00')
     expect(wrapper.text()).not.toContain('网页权限')
   } finally { wrapper.unmount() }
@@ -67,6 +67,15 @@ it('changes metrics and comparison without sending another request, preserving d
     expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
     expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['$0.000045', '$2.000045', '$12.00'])
     expect(wrapper.get('.stats').text()).toContain('部分未计价')
+    const modelColors = () => wrapper.findAll('.models .entry').map(e => ({
+      name: e.get('.usage-chip').text(), color: (e.element as HTMLElement).style.getPropertyValue('--usage-color'),
+    }))
+    const byCost = modelColors()
+    expect(byCost.map(m => m.name)).toEqual(['b', 'Test A'])
+    expect(new Set(byCost.map(m => m.color)).size).toBe(2)
+    const ring = wrapper.get('.ring').attributes('style')
+    for (const model of byCost) expect(ring).toContain(model.color)
+    expect(ring).toContain('var(--lab-bg-card)')
     expect(wrapper.get('.rank button').text()).toContain('学生丙')
     expect(wrapper.get('.bar i').attributes('style')).toContain('30%')
     expect(wrapper.get('.reading button').text()).toContain('3 小时 30 分钟后重置')
@@ -74,6 +83,7 @@ it('changes metrics and comparison without sending another request, preserving d
     await plot.trigger('keydown', { key: 'ArrowLeft' })
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 $0.000045')
     await wrapper.get('input[value="tokens"]').setValue()
+    expect(modelColors()).toEqual(byCost.slice().reverse())
     expect(wrapper.get('.rank button').text()).toContain('学生乙')
     expect(wrapper.findAll('.models .entry').map(e => e.text().replace(/\d.*/, ''))).toEqual(['Test A', 'b']) // the chat's names
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
