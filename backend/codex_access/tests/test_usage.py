@@ -26,7 +26,7 @@ def ledger(site, api, student_a, manager, gateway, monkeypatch):
     row = {"callerKeyId": caller, "provider": "test", "model": "model", "t": "2026-12-17T02:03:04.500Z",
            "ms": 1110, "ttft_ms": 120, "first_text_ms": 500, "status": 200, "priced": True, "cost": .0023,
            "in": 1392, "out": 420, "cache_read": 4608, "cache_write": 0, "err": "private", "host": "private",
-           "effort": "xhigh", "session": "phase-web-3"}
+           "effort": "xhigh", "session": "phase-web-3", "tier_sent": "priority"}
     data = {"total": 1, "rows": [row], "offset": 0, "period": "7d", "by": {"callerKey": [summary]},
             "accounts": ["private"], "input": 999999}
     calls = []
@@ -54,6 +54,7 @@ def test_own_records_only(api, ledger, gateway, student_a, student_b, manager, o
     row = result.data["results"][0]
     assert (row["first"], row["text"], row["duration"], row["input"], row["cache_read"]) == (120, 500, 1110, 1392, 4608)
     assert row["model"] == MODEL and row["ok"] and row["cost"] == .0023
+    assert row["fast"] is True and b"priority" not in result.content
     assert row["effort"] == "xhigh" and row["web"] and b"phase-web" not in result.content
     assert b"private" not in result.content and gateway[0]["id"].encode() not in result.content
     assert calls == [{"callerKey": gateway[0]["id"], "period": "7d", "via": "through", "offset": 0, "limit": 20}]
@@ -150,7 +151,7 @@ def test_pagination_no_timing_and_unknown_price(api, ledger, student_a):
     row = data["rows"][0]
     row.pop("ttft_ms")
     row.pop("first_text_ms")
-    row.update(cache_unknown=True, status=429, priced=False, effort="Extra High")
+    row.update(tier_sent="default", cache_unknown=True, status=429, priced=False, effort="Extra High")
     row.pop("session")
     data.update(period="today", total=21, offset=20)
     data["by"]["callerKey"][0]["unpriced"] = 1
@@ -159,7 +160,7 @@ def test_pagination_no_timing_and_unknown_price(api, ledger, student_a):
     assert calls[0]["offset"] == 20 and calls[0]["provider"] == "test" and calls[0]["model"] == "model"
     item = result.data["results"][0]
     assert not item["ok"] and all(item[k] is None for k in ("first", "text", "cost", "cache_read", "cache_write", "effort"))
-    assert item["web"] is False
+    assert item["web"] is False and item["fast"] is False
 
 
 def test_empty_and_module_visibility(api, ledger, student_a):

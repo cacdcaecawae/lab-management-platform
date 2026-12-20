@@ -609,7 +609,7 @@
 
 | 方法 | 路径 | 约定 |
 |---|---|---|
-| GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、trend、results。trend 含 labels 和逐时或逐日的 points（calls、cost、tokens），与合计同受 period 和 model 筛选，覆盖全部页。无记录或分时数据无法核对时为 null。results 每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
+| GET | `/api/codex/usage/` | 网页或本地入口已开、本人已获授权。只接受 period（today、7d 默认、30d）、model（网关完整模型名）和 page（1 起，每页 20）。只列网关实际转发的调用，含上游失败，不含网关直接拒绝的请求。返回 quota、models、count、tokens、cost、unpriced、trend、results。trend 含 labels 和逐时或逐日的 points（calls、cost、tokens），与合计同受 period 和 model 筛选，覆盖全部页。无记录或分时数据无法核对时为 null。results 每项含 time、model、ok、first（首响）、text（首段文字）、duration（均为毫秒）、input、output、cache_read、cache_write、cost、effort、web、fast。只有网关的 tier_sent 等于 priority 时 fast 为真，金额按网关账单原值显示。缓存与普通输入分列。未知费用或未测延迟为空。身份不能从参数指定，网关归属无法核实时拒绝返回 |
 | GET | `/api/codex/overview/` | `{available, windows, handoff, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
 | PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
 | POST | `/api/codex/key/` | 本人领取。已有密钥时须提交 `{replace:true}`，未确认返回 409。201 返回 `{key}`，后续 GET 不再显示完整密钥。换钥保留网关用量，失败时需先核对额度和账号组。签发前在事务内重新核对模块和授权 |
@@ -648,6 +648,8 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - 本机账号变化或本机订阅断开时，助手保留设备连接，向对应窗口发送内容为 `{kind: "reconnect", retry}` 的加密快照并拒绝旧窗口指令。账号变化立即续接，本机连接异常时 `retry` 为真，网页等 4 秒再试。重连用新票据，只恢复列表和原选择，不重发操作。站点撤权仍按 4403 处理。
 - 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
 - 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。`new` 明确新建，位置来自本机默认目录或所选历史。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
+- 支持选模型的助手随首屏及清单变化发送 `models`，每项包含 id、name、efforts、defaultEffort、fast 和 isDefault。快照的 `task.settings` 给出当前 model、effort 和 serviceTier。未加载的历史可能暂缺 serviceTier。只展示电脑返回的可见模型，不转发原始配置。
+- 已有对话用 `settings` 改下一轮的模型、强度和 Fast。正式发送 `start` 带相同字段，`serviceTier` 只允许 `"priority"` 或 `null`。助手按本机模型清单复核。没有可用清单时不覆盖模型，发送普通档。旧记录首次接续才读到 Fast 时，若用户没有明确切换过档位（`tierChosen`），先返回真实状态让用户核对。运行中的补充指令不带这些参数。
 
 ## 系统管理 `/api/system/`
 

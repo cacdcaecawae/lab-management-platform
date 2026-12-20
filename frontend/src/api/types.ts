@@ -1115,6 +1115,7 @@ export type MilestoneWrite = Pick<ProjectMilestone, 'title' | 'due_date'> & { do
 
 // ---- AI usage ----
 
+export type GatewayModel = { id: string; name: string; efforts: string[] }
 export type UsagePeriod = 'today' | '7d' | '30d'
 export type UsageMetric = 'cost' | 'tokens'
 export type UsagePoint = { cost: number; tokens: number; calls: number }

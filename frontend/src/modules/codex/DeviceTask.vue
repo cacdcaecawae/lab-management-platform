@@ -3,11 +3,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowR
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowUp, ArrowLeft, Close, FolderOpened, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
+import ModelPicker from '@/components/ModelPicker.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import { states, type Action, type Manage, type Operation, type Packet, type Task, type Thread, type Turn } from './handoff'
+import { states, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type Turn } from './handoff'
+import FastBolt from './FastBolt.vue'
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadList from './ThreadList.vue'
 
@@ -26,12 +28,39 @@ const active = ref<{ pc: string; thread: string; title: string; anchor: string; 
 const device = computed(() => props.devices.find(d => d.id === active.value?.pc))
 const computer = computed(() => active.value && links.get(active.value.pc))
 const task = shallowRef<Task>()
+const models = shallowRef<RemoteModel[]>([])
+// Edits apply to the next full turn. Streaming snapshots and a steer leave them alone.
+const choice = ref<Partial<Task['settings']>>()
+const model = computed(() => choice.value?.model ?? task.value?.settings?.model ?? '')
+const current = computed(() => models.value.find(m => m.id === model.value))
+const effort = computed({
+  get: () => choice.value?.effort ?? task.value?.settings?.effort ?? '',
+  set(value: string) { choice.value = { ...choice.value, effort: value } },
+})
+const fast = computed(() => current.value?.fast &&
+  (choice.value?.serviceTier === undefined ? task.value?.settings?.serviceTier : choice.value.serviceTier) === 'priority')
+
+const unknownTier = computed(() => choice.value?.serviceTier === undefined && task.value?.settings?.serviceTier === undefined)
+const fastLabel = computed(() => {
+  if (fast.value) return '关闭 Fast · 下一轮生效'
+  return unknownTier.value ? '接续时确认 Fast · 点击开启' : '开启 Fast · 下一轮生效，用量增加'
+})
+
+function selectModel(id: string) {
+  const item = models.value.find(m => m.id === id)
+  if (!item) return
+  choice.value = { model: id, effort: item.defaultEffort ?? '',
+    serviceTier: item.fast ? choice.value?.serviceTier : null }
+}
+function toggleFast() {
+  choice.value = { ...choice.value, serviceTier: fast.value ? null : 'priority' }
+}
 const turns = shallowRef<Turn[]>([])
 const older = ref(false)
 const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
 const problem = ref('')
-const pending = ref<{ id: string; text: string; key: string }>()
+const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
 const confirming = ref(false)
 const busy = computed(() => !!pending.value || confirming.value)
 const drafts = reactive(new Map<string, { text: string; scope: string; label: string }>())
@@ -43,6 +72,12 @@ const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'
   if (state && ['waiting', 'done', 'stopped', 'failed', 'saved'].includes(state)) return 'start'
+})
+// Send only the final position of a drag. A new chat has no thread to update until its first send.
+watch([choice, busy, mode], ([value, saving, action], _, cleanup) => {
+  if (!value || saving || !action || !task.value?.thread) return
+  const timer = window.setTimeout(() => void act('settings'), 240)
+  cleanup(() => clearTimeout(timer))
 })
 const scope = computed(() => [task.value?.thread, task.value?.cwd, mode.value, task.value?.turn].join('/'))
 const draft = computed({
@@ -82,6 +117,8 @@ function closeSelection(message = '') {
   if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
   pending.value = undefined
   task.value = undefined
+  models.value = []
+  choice.value = undefined
   turns.value = []
   older.value = false
   loadingOlder.value = ''
@@ -99,6 +136,7 @@ function receive(pc: string, packet: Packet) {
       ElMessage.warning(packet.note)
     } else if (packet.request === pending.value?.id) {
       clearTimeout(wait)
+      if (pending.value?.kind === 'settings') choice.value = undefined
       pending.value = undefined
       ElMessage.warning(packet.note)
     }
@@ -132,6 +170,10 @@ function receive(pc: string, packet: Packet) {
   }
   clearTimeout(opening)
   const follow = !el || offset - el.clientHeight < 96 || !task.value
+  if (packet.models) models.value = packet.models
+  const before = task.value?.settings
+  if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
+      before.effort !== view.settings.effort || before.serviceTier !== view.settings.serviceTier)) choice.value = undefined
   task.value = view
   problem.value = ''
   older.value = packet.more
@@ -154,6 +196,7 @@ function receive(pc: string, packet: Packet) {
   if (!receipt) return
   clearTimeout(wait)
   pending.value = undefined
+  if (op.kind === 'start' || op.kind === 'settings') choice.value = undefined
   if (receipt.ok && op.text && drafts.get(op.key)?.text.trim() === op.text) drafts.delete(op.key)
   if (!receipt.ok) ElMessage.warning(receipt.note || '操作未确认，请核对电脑')
 }
@@ -375,12 +418,20 @@ async function act(kind: Action) {
     }
     const op: Operation = { id: crypto.randomUUID(), kind, selection, revision: view.revision, text,
       approval: kind === 'accept' || kind === 'decline' ? review?.id : undefined }
+    if (kind === 'start' || kind === 'settings') {
+      op.serviceTier = fast.value ? 'priority' : null
+      if (current.value) {
+        op.model = current.value.id
+        op.effort = effort.value || undefined
+        if (choice.value?.serviceTier !== undefined) op.tierChosen = true
+      }
+    }
     await link.send(op, () => !stopped && active.value?.selection === selection &&
       task.value?.revision === view.revision && task.value.thread === view.thread && task.value.cwd === view.cwd &&
       task.value.state === view.state && task.value.turn === view.turn &&
       (!op.approval || (review?.id === approval.value?.id && review?.detail === approval.value?.detail &&
         review?.cwd === approval.value?.cwd && review?.reason === approval.value?.reason && (kind !== 'accept' || canAccept.value))))
-    pending.value = { id: op.id, text, key }
+    pending.value = { id: op.id, text, key, kind }
     wait = window.setTimeout(() => {
       pending.value = undefined
       ElMessage.warning('电脑尚未确认，请核对任务后再操作')
@@ -388,6 +439,7 @@ async function act(kind: Action) {
       void link.connect()
     }, 21000)
   } catch {
+    if (kind === 'settings' && active.value?.selection === selection) choice.value = undefined
     ElMessage.warning('任务状态或连接已变化，请重新核对')
   } finally {
     confirming.value = false
@@ -478,13 +530,13 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="task || draft" class="foot">
         <div class="composer">
-          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="busy || !mode" :autosize="{ minRows: 2, maxRows: 6 }"
+          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 2, maxRows: 6 }"
             :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : task?.source === 'waiting' ? '输入新任务…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
             <details v-if="task" class="grow">
-              <summary :title="task.cwd"><el-icon><FolderOpened /></el-icon>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</summary>
+              <summary :title="task.cwd" :aria-label="'工作目录 ' + task.cwd"><el-icon><FolderOpened /></el-icon><span>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</span></summary>
               <code>{{ task.cwd }}</code>
               <el-select v-if="!task.thread && computer?.state.rows.length" :model-value="active?.anchor" aria-label="新对话工作位置"
                 :disabled="busy" @change="(id: string) => choose(active!.pc, undefined, id)">
@@ -492,7 +544,13 @@ onBeforeUnmount(() => {
                 <el-option v-for="row in computer.state.rows" :key="row.id" :value="row.id" :label="row.project + ' · ' + row.title" />
               </el-select>
             </details>
-            <span v-if="pending" role="status">等待电脑确认…</span>
+            <template v-if="task?.settings && models.length && mode">
+              <ModelPicker v-model:effort="effort" :models="models" :model="model" :disabled="busy"
+                @select="selectModel" @reload="reload" />
+              <IconButton v-if="current?.fast" class="fast" :icon="FastBolt" :disabled="busy"
+                :aria-pressed="unknownTier ? 'mixed' : fast" :label="fastLabel" @click="toggleFast" />
+            </template>
+            <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
               :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
             <el-button v-if="mode" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
@@ -531,7 +589,12 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 .composer { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); box-shadow: var(--lab-composer-shadow); padding: 12px; }
 .composer:focus-within { border-color: var(--el-color-primary-light-5); }
 .composer :deep(.el-textarea__inner) { padding: 0; box-shadow: none; resize: none; line-height: 1.65; }
-.composer .bar { margin-top: 4px; }
+.composer .bar { margin-top: 4px; flex-wrap: wrap; }
+.composer :deep(.fast:not([aria-pressed="true"]) svg) { fill: none; }
+.composer :deep(.fast[aria-pressed="mixed"]) { outline: 1px dashed var(--lab-border); }
+.composer :deep(.fast[aria-pressed="true"]) { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
+.composer :deep(.model-button) { max-width: min(280px, 54%); margin-left: auto; }
+.composer details[open] { flex-basis: 100%; }
 summary { cursor: pointer; display: block; }
 summary .el-icon { margin-right: 8px; vertical-align: middle; }
 details code { display: block; padding: 8px 0; }
@@ -546,6 +609,11 @@ details code { display: block; padding: 8px 0; }
   .foot { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
 }
 @media (max-width: 480px) {
+  .composer .bar { gap: 4px; }
+  .composer :deep(.model-button) { max-width: 60%; padding-inline: 8px; }
+  .composer .bar:has(.model-button) details:not([open]) summary { display: grid; place-items: center; width: 32px; height: 32px; }
+  .composer details:not([open]) summary .el-icon { margin-right: 0; }
+  .composer .bar:has(.model-button) details:not([open]) summary span { display: none; }
   header.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
   header .grow { display: contents; }
   header .path { grid-area: 2 / 2; margin: 0; }

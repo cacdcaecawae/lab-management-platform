@@ -35,6 +35,7 @@ def record(row, caller, selected):
         "cache_read": None if unknown else number(row, "cache_read"),
         "cache_write": None if unknown else number(row, "cache_write"),
         "cost": magpie.cost(row) if row.get("priced") is True else None,
+        "fast": row.get("tier_sent") == "priority",
         "effort": effort if isinstance(effort, str) and EFFORT.fullmatch(effort) else None,
         "web": isinstance(row.get("session"), str) and row["session"].startswith(WEB_SESSION),
     }

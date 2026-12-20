@@ -1,12 +1,11 @@
 import type { AIHealth } from '@/utils/aiStatus'
-import type { UsagePeriod, UsagePoint } from '@/api/types'
+import type { GatewayModel, UsagePeriod, UsagePoint } from '@/api/types'
 import { api, ApiError, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
   requests: number
   completed: number
 }
-export type GatewayModel = { id: string; name: string; efforts: string[] }
 export interface Attachment {
   id: number
   name: string
@@ -76,10 +75,6 @@ export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
 // Usage pages name a model as the chat does: its name in the reader's own catalog, else the id without the
 // provider, and the full id where two models would read the same.
 // Reasoning effort as the chat's model picker names it; Codex's own levels (persistent) included.
-export const effortNames: Record<string, string> = {
-  none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max',
-  persistent: 'Persistent',
-}
 export const modelNames = () => assistant.catalog({ existing_only: true }).then(
   list => new Map(list.map(m => [m.id, m.name])), () => new Map<string, string>())
 export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
