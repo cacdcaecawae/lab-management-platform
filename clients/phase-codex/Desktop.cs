@@ -108,14 +108,14 @@ namespace PhaseCodex
             using (var client = Process.Start(start)) return client != null;
         }
 
-        // The user has confirmed the restart. Closing the window may only hide ChatGPT in the tray, and quitting can
-        // take a while, so ask first and then end whatever is still running.
-        internal static bool Stop(Process[] running, int patience, Func<bool> ready = null)
+        // The user has confirmed the restart. Ask the window to close first. ChatGPT usually only hides in the tray,
+        // so once no window is left and it still runs after a short grace, end it instead of waiting out the patience.
+        internal static bool Stop(Process[] running, int patience, Func<bool> ready = null, int grace = 2000)
         {
             bool asked = false;
             foreach (var process in running.Where(p => p.MainWindowHandle != IntPtr.Zero))
                 asked |= process.CloseMainWindow();
-            if (asked && Exited(running, patience)) return true;
+            if (asked && Closed(running, patience, grace)) return true;
             if (ready != null && !ready()) return false;
             foreach (var process in running)
             {
@@ -124,6 +124,33 @@ namespace PhaseCodex
                 catch (System.ComponentModel.Win32Exception) { } // already exiting
             }
             return Exited(running, 10000);
+        }
+
+        // False at the deadline, or once every remaining process has shown no window for the whole grace.
+        static bool Closed(Process[] processes, int patience, int grace)
+        {
+            var deadline = DateTime.UtcNow.AddMilliseconds(patience);
+            var shown = DateTime.UtcNow;
+            while (!processes.All(p => p.HasExited))
+            {
+                var now = DateTime.UtcNow;
+                if (processes.Any(Visible)) shown = now;
+                else if ((now - shown).TotalMilliseconds >= grace) return false;
+                if (now >= deadline) return false;
+                System.Threading.Thread.Sleep(100);
+            }
+            return true;
+        }
+
+        // .NET only reports a main window while it is visible: a window hidden in the tray reads as none.
+        static bool Visible(Process process)
+        {
+            try
+            {
+                process.Refresh();
+                return !process.HasExited && process.MainWindowHandle != IntPtr.Zero;
+            }
+            catch (InvalidOperationException) { return false; }
         }
 
         static bool Exited(Process[] processes, int milliseconds)
