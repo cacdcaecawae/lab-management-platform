@@ -24,6 +24,9 @@ from .serializers import MeSerializer
 PENDING = "phase_pending_login"
 LIFETIME = 300
 ATTEMPTS = 5
+# Without a per-account limit across sign-ins, 12 guesses a minute would find a code within days.
+FAILURES, PAUSE = 10, 900
+LOCKED = {"code": "two_factor_locked", "message": f"动态码连续错误 {FAILURES} 次，请 {PAUSE // 60} 分钟后再试"}
 
 
 def begin(request, user):
@@ -96,18 +99,27 @@ class VerifyLogin(APIView):
         pending = request.session.get(PENDING)
         if pending:
             pk, nonce, stamp, until = pending
-            key = "phase_login_" + nonce
+            key, failed = "phase_login_" + nonce, f"phase_otp_failures_{pk}"
             with transaction.atomic():
                 user = User.objects.select_for_update().filter(pk=pk, is_active=True).first()
                 ttl = until - time.time()
                 attempts = cache.get(key, 0)
                 if ttl > 0 and attempts and user and user.two_factor_enabled and stamp == two_factor.stamp(user):
+                    failures = cache.get(failed, 0)
+                    if failures >= FAILURES:
+                        return Response(LOCKED, status=429)
                     code = request.data.get("code") if isinstance(request.data, dict) else None
                     method = two_factor.consume(user, code)
                     if method:
-                        cache.delete(key)
+                        cache.delete_many([key, failed])
                         return finish(request, user, recovered=method == "recovery")
                     record_attempt(request, candidate=user.username)
+                    cache.set(failed, failures + 1, PAUSE)
+                    if failures + 1 == FAILURES:
+                        two_factor.notify(user, "动态码连续输错",
+                                          f"{timezone.localtime():%Y-%m-%d %H:%M} 有人输对了您的密码，但连续 {FAILURES} 次"
+                                          f"输错动态码，网页登录暂停 {PAUSE // 60} 分钟。\n如有异常，请修改密码。")
+                        return Response(LOCKED, status=429)
                     if attempts > 1:
                         cache.set(key, attempts - 1, ttl)
                         return Response({"code": "invalid_two_factor", "message": "动态码或恢复码无效，请重试"},

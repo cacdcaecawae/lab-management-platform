@@ -5,6 +5,7 @@ from threading import Barrier
 from types import SimpleNamespace
 
 import pytest
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connections
@@ -135,6 +136,32 @@ def test_attempt_limit_and_expiry(api, student_a, monkeypatch):
     monkeypatch.setattr(sign_in, "time", SimpleNamespace(time=lambda: expires))
     assert post(browser, VERIFY, code=two_factor.totp(KEY, STEP)).data["code"] == "two_factor_expired"
     assert browser.get(ME).status_code == 403
+
+
+def test_wrong_codes_in_a_row_pause_sign_in(api, student_a, mailoutbox, monkeypatch,
+                                            django_capture_on_commit_callbacks):
+    monkeypatch.setattr(sign_in.VerificationRate, "rate", "60/min")
+    enable_mail()
+    student_a.email, student_a.email_verified_at = "owner@example.edu", timezone.now()
+    student_a.save()
+    recovery = prepare(student_a)[0]
+    browser = api()
+
+    def guess(times):
+        challenge(browser, student_a)
+        return [post(browser, VERIFY, code="bad").status_code for _ in range(times)]
+
+    assert guess(4) == [400] * 4
+    assert post(browser, VERIFY, code=two_factor.totp(KEY, STEP)).status_code == 200  # a success starts over
+    browser.post("/api/auth/logout/")
+    assert guess(5) == [400] * 4 + [403]
+    with django_capture_on_commit_callbacks(execute=True):
+        assert guess(5) == [400] * 4 + [429]
+    assert len(mailoutbox) == 1 and "动态码连续输错" in mailoutbox[0].subject
+    response = post(browser, VERIFY, code=recovery)
+    assert response.status_code == 429 and response.data["code"] == "two_factor_locked"
+    cache.clear()  # the pause has passed
+    assert guess(0) == [] and post(browser, VERIFY, code=two_factor.totp(KEY, STEP + 1)).status_code == 200
 
 
 def test_recovery_used_once_and_regeneration_requires_proof(api, student_a, mailoutbox, settings,

@@ -57,7 +57,7 @@
 |---|---|---|
 | GET | `/api/auth/csrf/` | 204，设置 `csrftoken` Cookie |
 | POST | `/api/auth/login/` | `{username, password, captcha?}` → 200 `Me`。失败 403 `invalid_credentials`，待审核且密码正确时 403 `pending_approval`。配置人机验证时，连续三次输错密码返回 403 `captcha_required` 和公开的 `site_key`，重试须带 Turnstile 的一次性 `captcha`。已开启二次验证且密码正确时返回 403 `two_factor_required`，尚未登录 |
-| POST | `/api/auth/login/verify/` | 同一浏览器携带 CSRF 和待验证会话，提交 `{code}`，可用 6 位动态码或一个恢复码。成功返回 200 `Me`，用恢复码时附加 `recovery_codes_remaining`。错误返回 400 `invalid_two_factor`。5 分钟过期、输错 5 次或凭据变化后返回 403 `two_factor_expired`，须重新输入密码 |
+| POST | `/api/auth/login/verify/` | 同一浏览器携带 CSRF 和待验证会话，提交 `{code}`，可用 6 位动态码或一个恢复码。成功返回 200 `Me`，用恢复码时附加 `recovery_codes_remaining`。错误返回 400 `invalid_two_factor`。5 分钟过期、输错 5 次或凭据变化后返回 403 `two_factor_expired`，须重新输入密码。同一账号跨登录连续输错 10 次后，15 分钟内返回 429 `two_factor_locked`，并通知已验证邮箱 |
 | GET | `/api/auth/security/` | 仅限已改初始密码的本人。返回 `{email, verified, mail_enabled, two_factor_enabled, recovery_codes_remaining, devices, audit_enabled, history}`。仅列有效会话 `{id, name, signed_in_at, current}`，不返回会话密钥。本人最近 180 天内最多 20 条记录含 `{at, ip, outcome}`，未启用采集时为空 |
 | POST | `/api/auth/security/logout/` | `{device: UUID}` 退出其他设备中的一台，或 `{all_others: true}` 退出全部其他设备。成功 204，他人或当前设备编号返回 404 |
 | POST | `/api/auth/security/email/` | 同一会话先提交 `{email, step: "start", password, code?}`，已开启二次验证时 `code` 必须是动态码。向目标邮箱发信并返回 `{step: "new"}`。再提交 `{email, step: "new", code}`，此处填邮件验证码。成功 204，地址变化时撤销其他网页会话并通知原邮箱 |
