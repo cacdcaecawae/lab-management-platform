@@ -78,7 +78,6 @@ def test_fulltext(api, django_capture_on_commit_callbacks, student_a, student_b,
     assert not second.exists()
 
 
-@pytest.mark.django_db(transaction=True)  # the clean-up runs at a real commit, not in a test savepoint
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("delete", [False, True])
 def test_title_edit_during_fulltext_replacement_or_deletion(api, student_a, manager, delete):
@@ -118,6 +117,7 @@ def test_title_edit_during_fulltext_replacement_or_deletion(api, student_a, mana
         assert b"".join(download.streaming_content) == b"%PDF revised"
 
 
+@pytest.mark.django_db(transaction=True)  # the clean-up runs at a real commit, not in a test savepoint
 def test_replacing_keeps_the_new_file_when_the_old_one_cannot_be_removed(api, student_a, monkeypatch):
     from django.core.files.storage import FileSystemStorage
 
