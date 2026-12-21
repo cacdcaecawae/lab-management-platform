@@ -207,7 +207,7 @@ async function doReset() {
     </PageToolbar>
     <el-table class="directory" :class="{ people: !auth.isSupervisor }" row-key="id" @sort-change="sort"
       :empty-text="filters.status || filtered ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
-      <el-table-column prop="name" label="姓名" sortable="custom" :min-width="auth.isSupervisor ? 120 : 188" fixed="left" class-name="member-column">
+      <el-table-column prop="name" label="姓名" sortable="custom" :width="auth.isSupervisor ? 110 : 224" fixed="left" class-name="member-column">
         <template #default="{ row }">
           <div class="member">
             <el-avatar :size="34" aria-hidden="true" :style="{ '--avatar-tone': `var(--lab-chart-${1 + row.id % 6})` }"
@@ -224,27 +224,27 @@ async function doReset() {
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="92" align="center" />
-      <el-table-column v-if="auth.isSupervisor" label="角色" min-width="48" align="center">
+      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="100" />
+      <el-table-column v-if="auth.isSupervisor" label="角色" min-width="42" align="center">
         <template #default="{ row }">{{ ROLE_LABELS[row.role] }}</template>
       </el-table-column>
-      <el-table-column label="身份" :min-width="auth.isSupervisor ? 80 : 100" align="center">
+      <el-table-column label="身份" :min-width="auth.isSupervisor ? 78 : 96" :align="auth.isSupervisor ? 'center' : 'left'">
         <template #default="{ row }">
           <span v-if="row.identity" class="identity" :data-identity="row.identity">{{ IDENTITY_LABELS[row.identity] }}</span>
           <span v-else-if="!auth.isSupervisor">{{ ROLE_LABELS[row.role] }}</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" label="权限" min-width="72" align="center">
+      <el-table-column v-if="auth.isSupervisor" label="权限" min-width="68" align="center">
         <template #default="{ row }">
           <div v-if="row.is_manager || row.is_approver" class="actions member-tags">
             <el-tag v-for="label in permissionsOf(row)" :key="label" type="info" disable-transitions>{{ label }}</el-tag>
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="年级" prop="enrollment_year" sortable="custom" min-width="76" align="center">
+      <el-table-column label="年级" prop="enrollment_year" sortable="custom" min-width="66" :align="auth.isSupervisor ? 'center' : 'left'">
         <template #default="{ row }">{{ row.enrollment_year ? `${row.enrollment_year}级` : '' }}</template>
       </el-table-column>
-      <el-table-column :label="tagOptions.length ? '研究方向 / 词条' : '研究方向'" :min-width="auth.isSupervisor ? 104 : 164" align="center" class-name="research-column">
+      <el-table-column :label="tagOptions.length ? '研究方向 / 词条' : '研究方向'" :min-width="auth.isSupervisor ? 106 : 140" class-name="research-column">
         <template #default="{ row }">
           <span v-if="row.research_direction">{{ row.research_direction }}</span>
           <div v-if="row.tags.length" class="actions member-tags">
@@ -252,7 +252,7 @@ async function doReset() {
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="144" class-name="contact-column" align="center">
+      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="176" class-name="contact-column">
         <template #default="{ row }">
           <div v-if="row.email || row.phone || row.wechat" class="contact">
             <template v-if="row.email"><el-icon role="img" aria-label="邮箱" title="邮箱"><Message /></el-icon>{{ row.email }}</template>
@@ -266,7 +266,7 @@ async function doReset() {
           <el-tag class="status-tag" :type="MEMBER_STATUS[row.member_status].type" disable-transitions>{{ MEMBER_STATUS[row.member_status].label }}</el-tag>
         </template>
       </el-table-column>
-      <el-table-column v-if="isManager || auth.isApprover" label="操作" width="130" fixed="right" align="center">
+      <el-table-column v-if="isManager || auth.isApprover" label="操作" width="124" fixed="right" align="center">
         <template #default="{ row }">
           <template v-if="isManager">
             <!-- Managers handle plain student accounts and their own profile; the rest are managed by ops in 系统管理. -->
@@ -453,7 +453,9 @@ async function doReset() {
 .contact {
   display: inline-grid;
   grid-template-columns: auto minmax(0, 1fr);
-  column-gap: 8px;
+  column-gap: 6px;
+  font-size: var(--lab-caption);
+  line-height: 1.6;
   max-width: 100%;
   text-align: left;
   overflow-wrap: anywhere;
@@ -479,7 +481,7 @@ async function doReset() {
 }
 @media (min-width: 769px) {
   .directory :deep(.cell) {
-    padding-inline: 6px;
+    padding-inline: 4px;
     overflow-wrap: anywhere;
   }
   .directory :deep(.caret-wrapper) {
@@ -494,11 +496,12 @@ async function doReset() {
     gap: 2px;
   }
   .directory :deep(th.member-column .cell) {
-    padding-left: 48px;
+    padding-left: 46px;
   }
   .directory :deep(td.research-column .cell) {
     text-wrap: balance;
   }
+  .directory :deep(.research-column .member-tags) { justify-content: start; }
 }
 @media (max-width: 768px) {
   .group-composition {
@@ -509,7 +512,7 @@ async function doReset() {
     margin-left: auto;
   }
   .member-filters:not(.filters-open):has(.filter-summary) :deep(.page-toolbar-filters) {
-    flex-basis: 164px;
+    flex-basis: 190px;
   }
   .member-filters :deep(.el-input__inner::placeholder) {
     font-size: var(--lab-caption);
@@ -547,6 +550,10 @@ async function doReset() {
   }
 }
 @media (max-width: 360px) {
+  .member-filters :deep(.filters-toggle.filter-summary),
+  .member-filters :deep(.page-toolbar-filters > .el-input .el-input__wrapper) {
+    padding-inline: 6px;
+  }
   .group-composition:has(:nth-child(4)) {
     display: grid;
     grid-template-columns: 1fr 1fr;
