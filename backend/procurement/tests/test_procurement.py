@@ -644,6 +644,30 @@ def test_managers_set_the_finance_email(api, group, student_a, manager, advisor)
         assert api(user).patch(url, {"finance_email": "x@example.edu"}, format="json").status_code == 403
 
 
+@pytest.mark.parametrize("missing", ["name", "quantity", "unit_price"])
+def test_patch_requires_complete_replacement_items(api, student_a, fund, missing):
+    client = api(student_a)
+    original = create(client, fund).data
+    url = f"/api/purchases/{original['id']}/"
+    second = {k: v for k, v in ITEMS[1].items() if k != missing}
+    response = client.patch(url, {"items": [ITEMS[0], second]}, format="json")
+    assert response.status_code == 400
+    assert missing in response.data["errors"]["items"][1]
+    assert client.patch(url, {"purpose": "新用途"}, format="json").data["items"] == original["items"]
+
+
+def test_empty_purchase_sorts_at_zero_in_list_and_export(api, student_a, fund):
+    client = api(student_a)
+    create(client, fund, items=[])
+    create(client, fund)
+    for order, expected in (("total_amount", ["0.00", TOTAL]), ("-total_amount", [TOTAL, "0.00"])):
+        query = {"ordering": order}
+        rows = client.get("/api/purchases/", query).data["results"]
+        assert [row["total"] for row in rows] == expected
+        book = load_workbook(io.BytesIO(client.get("/api/purchases/export/", query).content))
+        assert [cell.value for cell in book.active["G"][1:]] == list(map(Decimal, expected))
+
+
 def test_items_cannot_overflow_the_total(api, student_a, manager, fund):
     """The total is computed on read and shown with 12 digits: a typo must be refused, not stored and 500 forever."""
     huge = [{"name": "5MHz 探头", "quantity": 10000, "unit_price": "1000000.00"}]  # 10 000 000 000.00: 13 digits
