@@ -31,6 +31,7 @@ from .serializers import (
     AccountSerializer,
     MailSettingsSerializer,
     MailTestSerializer,
+    NoticeSerializer,
     SystemGroupSerializer,
 )
 
@@ -55,6 +56,34 @@ class MailSettingsView(APIView):
         if changed:
             audit.record(request.user, "mail", modified=changed)
         return Response(serializer.data)
+
+
+class NoticeView(APIView):
+    """The banner at the top of every signed-in page (GET /api/auth/me/ carries it). Empty text takes it down."""
+
+    permission_classes = [IsSuperuser]
+    EMPTY = {"text": "", "detail": "", "at": None}
+
+    def get(self, request):
+        return Response(SiteSettings.notice() or self.EMPTY)
+
+    @transaction.atomic
+    def put(self, request):
+        data = NoticeSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        text = data.validated_data["text"]
+        detail = data.validated_data["detail"] if text else ""
+        old = SiteSettings.objects.select_for_update().get_or_create(pk=1)[0]
+        if (text, detail) != (old.notice_text, old.notice_detail):
+            # update(), not save(): no empty entry in the mail page's history of this row
+            SiteSettings.objects.filter(pk=1).update(
+                notice_text=text, notice_detail=detail, notice_at=timezone.now() if text else None,
+            )
+            audit.record(
+                request.user, "notice", before={"公告": old.notice_text or None}, after={"公告": text or None},
+                modified=["公告详情"] if text and detail != old.notice_detail else (),
+            )
+        return Response(SiteSettings.notice() or self.EMPTY)
 
 
 class MailHistoryView(APIView):

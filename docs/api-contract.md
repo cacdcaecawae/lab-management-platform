@@ -81,7 +81,7 @@
 
 身份验证器按 [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) 使用 SHA-1、6 位数字和 30 秒周期，容许前后各一个周期，拒绝已经用过及更早的时间片。每次生成 10 个一次性恢复码，仅在生成时返回。新浏览器提醒默认开启，成功登录后用按账号签名的 HttpOnly Cookie 去重一年。此标记不影响二次验证。
 
-`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, identity, enrollment_year, must_change_password, avatar_url, needs_email, two_factor_enabled, ai_mode, codex_enabled, modules}`（`is_supervisor` 为导师或管理员，`is_superuser` 为运维账号。每次上传改变 `avatar_url`，没有头像时为 `null`）。`needs_email` 表示邮件服务已开启且本人尚未验证邮箱。`two_factor_enabled` 表示已开启身份验证器。
+`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, identity, enrollment_year, must_change_password, avatar_url, needs_email, two_factor_enabled, ai_mode, codex_enabled, modules, notice}`（`is_supervisor` 为导师或管理员，`is_superuser` 为运维账号。每次上传改变 `avatar_url`，没有头像时为 `null`。`notice` 是运维发布的公告横幅 `{text, detail, at}`，没有时为 `null`）。`needs_email` 表示邮件服务已开启且本人尚未验证邮箱。`two_factor_enabled` 表示已开启身份验证器。
 
 `modules` 是本组有效的业务功能名数组，`codex_enabled` 与其中的 `codex` 一致。仍须逐项检查角色、对象范围与个人授权。运维保存选择后，关闭功能的业务接口返回 403 `module_disabled`，AI 接口返回 404，本地推理密钥校验返回 401。原有精简部署在未自定义时保留旧接口权限和引用详情，菜单另受 `ai_mode` 限制。
 
@@ -187,7 +187,7 @@
 
 ## 成员 `/api/members/`（Agent A）
 
-`Member`（本组成员可见的公开字段）：`{id, name, role, is_manager, is_approver, identity, enrollment_year, member_status, tags, research_direction, is_active}`（`identity`：`teacher` 教师 / `postdoc` 博士后 / `phd` 博士生 / `master` 硕士生 / `undergraduate` 本科生 / `assistant` 科研助理，可为空串，要和 `role` 相符：`teacher` 只属于 `advisor`，`phd`、`master`、`undergraduate` 只属于 `student`，另两种都可以；成员和系统管理的写接口在请求带了 `role` 或 `identity` 而两者不符时返回 400，错误在 `identity` 上；`member_status`：`active` 在籍 / `graduated` 已毕业 / `disabled` 已停用，只有在籍能登录；`tags`：本组自由填写的词条，最多 10 个、每个 20 字）
+`Member`（本组成员可见的公开字段）：`{id, name, role, is_manager, is_approver, identity, enrollment_year, member_status, tags, research_direction, is_active, avatar_url}`（`avatar_url` 是同组可读取的头像地址，无头像为 `null`，换图后地址随之更新。`identity`：`teacher` 教师 / `postdoc` 博士后 / `phd` 博士生 / `master` 硕士生 / `undergraduate` 本科生 / `assistant` 科研助理，可为空串，要和 `role` 相符：`teacher` 只属于 `advisor`，`phd`、`master`、`undergraduate` 只属于 `student`，另两种都可以；成员和系统管理的写接口在请求带了 `role` 或 `identity` 而两者不符时返回 400，错误在 `identity` 上；`member_status`：`active` 在籍 / `graduated` 已毕业 / `disabled` 已停用，只有在籍能登录；`tags`：本组自由填写的词条，最多 10 个、每个 20 字）
 `MemberDetail`（本组管理员/导师可见，本人看自己也返回）：在 `Member` 基础上增加 `{username, email, phone, wechat, must_change_password}`
 
 查看者是管理员且目标是本组普通学生时，`MemberDetail` 另返回只读字段 `two_factor_enabled`。
@@ -196,6 +196,7 @@
 |---|---|---|---|
 | GET | `/api/members/?search=&role=&identity=&flag=&tag=&year=&status=&is_active=` | 本组全员 | 只返回本组成员；可排序：`name`、`enrollment_year`；`flag`：`manager` / `approver`；不认识的筛选值返回空列表；`search` 匹配姓名、研究方向，管理员/导师另外匹配学号（学生看不到学号，也不能用搜索试探） |
 | GET | `/api/members/{id}/` | 本组全员 | 外组成员 404 |
+| GET | `/api/members/{id}/avatar/` | 本组全员 | 同组成员的头像图片，每次请求核对课题组。无头像、外组成员和待审核账号返回 404。只能在个人信息里更换本人的头像 |
 | POST | `/api/members/` | 管理员 | `{username, name, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?, password}` → 201 `MemberDetail`；新账号是学生、在籍（`role` 和两个标签只读，传了也忽略）；学号 / 工号已被任何账号使用 → 409 `conflict`（"这个学号 / 工号已经有账号在用"）；课题组强制为操作者所在组；`must_change_password=true`；密码按 Django 规则校验 |
 | PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
@@ -629,6 +630,7 @@
 | DELETE | `/api/codex/key/` | 本人立即撤销本地密钥，返回 `{synced:true}`。网页和成员预算保留 |
 | GET | `/api/codex/assistant/` | 本地入口已开放的成员下载后端镜像自带的通用 PhaseCodex.exe，不含站点信息和凭据，不发放密钥。程序缺失、为空或超过 4 MiB 时返回 404 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部鉴权子请求校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。异机转发每个进程限 4 条并发，已满时返回 429 和 `Retry-After: 2`，不访问网关。指定账号组时，转发前还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
+| GET | `/codex/v1/responses` | 同机 HTTPS 入口。带 `X-Phase-Probe: responses-v1` 的无凭据检查在站点支持时返回 204 和 `X-Phase-Transport: responses-v1`，不调用网关。WebSocket 升级使用 Bearer 个人密钥，接受单条不超过 32 MiB 的文本消息。站点不支持时升级返回 426，Codex 在本次会话改用 POST |
 
 `quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
 
@@ -638,7 +640,9 @@
 
 网页概览和本地成员记录的 `first_use` 默认为空字符串。`retry` 允许成员重试开通，先核对原调用方和每月 10 美元上限。`review` 需运维先核对该成员。开通结果未确认时可返回 `first_use_pending` 或 `first_use_review`。其他额度或凭证写入结果不明时仍阻止重领，需运维离线核对。
 
-同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
+同机 POST 由 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
+
+仅同机的 WebSocket 由内部中继连接私网 Magpie 的固定 Responses 入口。握手和每条客户端消息均重新检查授权。无效密钥拒绝握手，已连接时撤销授权以 1008 关闭。站点不跟随网关重定向，不缓存、拼接或重放历史。禁用或使用异机网关时该 GET 入口不提供支持标志。
 
 ### 本人设备和远程连接
 
@@ -716,6 +720,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 | PUT | `/api/system/mail/` | 整张表单；`mail_password` 省略或为空表示不改。启用时必须有 `mail_host`；账号不是邮箱地址时必须有 `mail_from`（没启用时也一样，因为测试邮件会用它）；有账号时必须已有或同时提交授权码。保存后立即生效 |
 | GET | `/api/system/mail/history/` | `[HistoryEntry]`，不含授权码；改了授权码的那次 `reason` 为"修改了授权码" |
 | POST | `/api/system/mail/test/` | `{to}` → `{to}`。用已保存的设置发一封测试邮件，邮件没启用时也发。没填 SMTP 服务器 409 `not_configured`；SMTP 失败 502 `mail_failed`，`message` 是服务器给的原因加上要检查什么，如"发送失败：535 Error: authentication failed。账号或授权码不对……" |
+| GET / PUT | `/api/system/notice/` | 公告横幅 `{text, detail, at}`；PUT 收 `{text, detail?}`。`text` 一行、最多 120 字（换行合成空格），`detail` 纯文字、最多 2000 字。`text` 为空即撤下，`detail`、`at` 一并清空。内容变了才换新的 `at`（发布时间），所有登录的人从 `Me.notice` 读到它；改动记进操作日志（`notice`） |
 | GET | `/api/system/version/?refresh=1` | `{current, latest, url, error, checked_at, update_available, agent}`。`current` 是正在运行的镜像版本（环境变量 `APP_VERSION`，从源码构建时为 `local`）；`latest`、`url` 是 GitHub 上最新的正式发布（`UPDATE_REPO`），还没有发布过或连不上 GitHub 时 `latest` 为 null，连不上时 `error` 说明原因。结果缓存 1 小时，失败时缓存 10 分钟；带 `refresh=1` 时重新查。`update_available`：两者都是 `vX.Y.Z` 且最新的更大。`agent`：服务器上的 `scripts/update-agent.sh` 90 秒内报过到，页面才显示"立即更新" |
 | POST | `/api/system/update/` | `{target}` → 202 `{target, requested_at}`（秒）。`target` 必须就是 `latest` 且比 `current` 新，否则 409 `not_latest`；助手没在运行时 409 `no_agent`；上一个请求还没被接走时 409 `updating`。接口只在 `run/update/request/` 里放一个以版本号命名的空文件，更新由服务器上的助手运行 `scripts/update.sh`。进度在不需要登录的 `/update-status.json`（Nginx 提供的静态文件，更新时 backend 停着）：`{state: running\|done\|failed, step: 0–3, target, started}`，不含日志 |
 | GET / POST | `/api/system/groups/` | 课题组 `{id, name, finance_email, member_count, created_at}`（`member_count`：在籍成员）；名称重复 400 |

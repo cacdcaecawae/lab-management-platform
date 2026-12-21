@@ -1,4 +1,5 @@
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIClient
 
 from accounts.models import User
@@ -30,9 +31,37 @@ def test_student_sees_private_fields_only_for_self(api, student_a, student_b):
     assert PRIVATE <= set(rows[student_a.id])
     assert set(rows[student_b.id]) == {
         "id", "name", "role", "is_manager", "is_approver", "identity", "enrollment_year", "member_status", "tags",
-        "research_direction", "is_active",
+        "research_direction", "is_active", "avatar_url",
     }
     assert not PRIVATE & set(api(student_a).get(f"/api/members/{student_b.id}/").data)
+
+
+def test_directory_avatar_follows_member_access(api, student_a, student_b, manager, other_manager):
+    owner, viewer = api(student_b), api(student_a)
+    member = f"/api/members/{student_b.pk}/"
+    assert viewer.get(member).data["avatar_url"] is None
+    assert viewer.get(member + "avatar/").status_code == 404
+
+    def upload(content):
+        assert owner.post("/api/auth/me/avatar/", {"file": SimpleUploadedFile("picture.jpg", content)}).status_code == 200
+        return by_id(viewer.get("/api/members/").data["results"])[student_b.pk]["avatar_url"]
+
+    url = upload(b"first")
+    assert url.startswith(member + "avatar/?v=")
+    response = viewer.get(url)
+    assert response.status_code == 200 and b"".join(response.streaming_content) == b"first"
+    assert response["Cache-Control"] == "private, no-store"
+    assert response["Content-Type"] == "image/jpeg" and response["X-Content-Type-Options"] == "nosniff"
+    assert api().get(url).status_code == 403
+    assert api(other_manager).get(url).status_code == 404
+    assert api(manager).post(url, {}).status_code == 405
+    assert api(manager).patch(member, {"avatar_url": "fake"}, format="json").data["avatar_url"] == url
+
+    new_url = upload(b"second")
+    assert new_url != url
+    assert b"".join(api(manager).get(new_url).streaming_content) == b"second"
+    User.objects.filter(pk=student_b.pk).update(pending=True, is_active=False)
+    assert viewer.get(new_url).status_code == 404
 
 
 @pytest.mark.parametrize("viewer", ["manager", "advisor"])

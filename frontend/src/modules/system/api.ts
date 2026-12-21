@@ -10,6 +10,7 @@ import type {
   ListQuery,
   MailSettings,
   MailSettingsWrite,
+  SiteNotice,
   SystemGroup,
   SystemGroupWrite,
 } from '@/api/types'
@@ -88,6 +89,8 @@ export const systemApi = {
   saveMail: (body: MailSettingsWrite) => api.put<MailSettings>('/api/system/mail/', body),
   mailHistory: () => api.get<HistoryEntry[]>('/api/system/mail/history/'),
   testMail: (to: string) => api.post<{ to: string }>('/api/system/mail/test/', { to }),
+  notice: () => api.get<SiteNotice>('/api/system/notice/'),
+  saveNotice: (body: { text: string; detail: string }) => api.put<SiteNotice>('/api/system/notice/', body),
   update: (target: string) => api.post<{ target: string; requested_at: number }>('/api/system/update/', { target }),
   groups: (q?: ListQuery) => api.get<Page<SystemGroup>>('/api/system/groups/', q),
   createGroup: (body: SystemGroupWrite) => api.post<SystemGroup>('/api/system/groups/', body),

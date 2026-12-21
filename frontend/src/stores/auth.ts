@@ -15,6 +15,9 @@ const startPages = [
   'specimens', 'consumables', 'purchases', 'knowledge', 'achievements', 'notifications', 'members',
 ]
 
+// The `at` of the notice banner closed in this browser (layouts/SiteNotice.vue).
+export const NOTICE_CLOSED = 'lab.notice.closed'
+
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<Me | null>(null)
   const loaded = ref(false)
@@ -123,6 +126,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(username: string, password: string, captcha?: string) {
     await authApi.csrf()
     user.value = await authApi.login(username, password, captcha)
+    localStorage.removeItem(NOTICE_CLOSED) // a closed notice shows again after each sign-in
     verifiedToken = csrfCookie()
     loaded.value = true
   }
@@ -130,6 +134,7 @@ export const useAuthStore = defineStore('auth', () => {
   async function verifyLogin(code: string) {
     const { recovery_codes_remaining, ...account } = await authApi.verifyLogin(code)
     user.value = account
+    localStorage.removeItem(NOTICE_CLOSED)
     verifiedToken = csrfCookie()
     loaded.value = true
     return recovery_codes_remaining

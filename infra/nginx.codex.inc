@@ -15,6 +15,8 @@ location = /api/codex/relay/ { internal; }
 
 location = /codex/v1/responses {
     if ($scheme != https) { return 403; }
+    error_page 418 = @codex_socket;
+    if ($request_method = GET) { return 418; }
     if ($request_method != POST) { return 405; }
     client_max_body_size 32m;
     auth_request /api/codex/check/;
@@ -36,6 +38,26 @@ location = /codex/v1/responses {
     proxy_hide_header Set-Cookie;
     proxy_ignore_headers X-Accel-Redirect;
     proxy_buffering off;
+    proxy_read_timeout 600s;
+    proxy_next_upstream off;
+}
+
+# The relay rechecks the Phase key on every client message. Never pass a site cookie to it.
+location @codex_socket {
+    if ($http_origin != "") { return 403; }
+    access_log off;
+    proxy_pass http://backend:8092;
+    proxy_http_version 1.1;
+    proxy_pass_request_body off;
+    proxy_pass_request_headers off;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Authorization $http_authorization;
+    proxy_set_header X-Phase-Probe $http_x_phase_probe;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
+    proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
     proxy_read_timeout 600s;
     proxy_next_upstream off;
 }

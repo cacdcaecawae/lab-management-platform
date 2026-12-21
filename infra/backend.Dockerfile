@@ -11,7 +11,7 @@ COPY backend/ .
 RUN useradd --create-home --uid 1000 app && mkdir -p /app/var/static /data && chown -R app /app/var /data
 USER app
 
-EXPOSE 8000 8091
+EXPOSE 8000 8091 8092
 # Single-instance deployment: apply migrations and collect static files on start.
 CMD ["sh", "-c", "mkdir -p \"${FILE_UPLOAD_TEMP_DIR:-/data/tmp}\" && { [ -n \"${LAB_NAS_STORAGE_ID:-}\" ] || mkdir -p /data/files; } && python manage.py migrate --noinput && python manage.py collectstatic --noinput && exec python -m config.production"]
 

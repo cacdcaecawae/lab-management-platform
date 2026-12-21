@@ -1,12 +1,12 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Phase 配置助手" Width="546" SizeToContent="Height" ResizeMode="CanMinimize"
+        Title="Phase 配置助手" Width="506" SizeToContent="Height" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen" FontFamily="Microsoft YaHei UI, Segoe UI"
-        FontSize="14" Foreground="#1D1D1F" Background="White" UseLayoutRounding="True">
+        FontSize="14" Foreground="#1D1D1F" Background="#F2F3F5" UseLayoutRounding="True">
   <Window.Resources>
     <SolidColorBrush x:Key="Blue" Color="#0066CC" />
-    <SolidColorBrush x:Key="Detail" Color="#536077" />
-    <SolidColorBrush x:Key="Soft" Color="#F6F7F9" />
+    <SolidColorBrush x:Key="Detail" Color="#56565D" />
+    <SolidColorBrush x:Key="Soft" Color="#F5F5F7" />
     <Style TargetType="TextBlock" x:Key="Heading">
       <Setter Property="FontWeight" Value="Bold" />
       <Setter Property="FontSize" Value="20" />
@@ -100,8 +100,8 @@
       </Setter>
     </Style>
     <Style TargetType="Border" x:Key="Field">
-      <Setter Property="Margin" Value="0,8,0,16" />
-      <Setter Property="Height" Value="46" />
+      <Setter Property="Margin" Value="0,6,0,12" />
+      <Setter Property="Height" Value="42" />
       <Setter Property="Padding" Value="12,0,4,0" />
       <Setter Property="Background" Value="White" />
       <Setter Property="BorderBrush" Value="#D5DCE7" />
@@ -127,144 +127,166 @@
         </Trigger>
       </Style.Triggers>
     </Style>
+    <Style TargetType="Border" x:Key="Card">
+      <Setter Property="Background" Value="White" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="18,16" />
+    </Style>
+    <Style TargetType="TextBlock" x:Key="Label">
+      <Setter Property="FontSize" Value="15" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
   </Window.Resources>
   <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
-    <StackPanel Margin="30,20,30,22">
+    <StackPanel Margin="24,20">
+      <DockPanel Margin="0,0,0,16">
+        <Button Name="About" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE946;"
+                ToolTip="关于助手" AutomationProperties.Name="关于助手" />
+        <Image Name="DeviceIcon" Width="32" Height="32" Margin="0,0,12,0" RenderOptions.BitmapScalingMode="HighQuality" />
+        <TextBlock Name="TitleText" Style="{StaticResource Heading}" Text="本地 Codex" />
+      </DockPanel>
       <StackPanel Name="Local">
-        <StackPanel Name="Fields">
-          <DockPanel Margin="0,0,0,16">
-            <Button DockPanel.Dock="Right" Name="GetKey" AutomationProperties.LabeledBy="{Binding ElementName=GetKeyLabel}"
-                    Foreground="{StaticResource Blue}" Padding="8,0" Margin="0,0,-8,0">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Style="{StaticResource Symbol}" Text="&#xE8A7;" />
-                <TextBlock Name="GetKeyLabel" Text="前往网页领取" />
-              </StackPanel>
-            </Button>
-            <TextBlock Name="TitleText" Style="{StaticResource Heading}" Text="连接到 Phase" />
-          </DockPanel>
-          <TextBlock FontWeight="Bold" Text="接口地址" />
-          <Border Name="SiteField" Style="{StaticResource Field}">
-            <DockPanel>
-              <Button Name="PasteSite" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE77F;"
-                      ToolTip="粘贴接口地址" AutomationProperties.Name="粘贴接口地址" />
-              <TextBlock Name="SiteLocked" Visibility="Collapsed" DockPanel.Dock="Right" Style="{StaticResource Symbol}"
-                         Foreground="{StaticResource Detail}" Text="&#xE72E;" />
-              <Grid>
-                <TextBox Name="Site" AutomationProperties.Name="接口地址" InputMethod.IsInputMethodEnabled="False" />
-                <TextBlock Name="SiteHint" Style="{StaticResource Placeholder}" Text="粘贴 Phase 接口地址" />
-              </Grid>
-            </DockPanel>
-          </Border>
-          <TextBlock Name="KeyLabel" FontWeight="Bold" Text="个人密钥" />
-          <Border Style="{StaticResource Field}">
-            <DockPanel>
-              <Button Name="PasteKey" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE77F;"
-                      ToolTip="粘贴密钥" AutomationProperties.Name="粘贴密钥" />
-              <Button Name="Reveal" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE7B3;"
-                      ToolTip="显示密钥" AutomationProperties.Name="显示密钥" Visibility="Collapsed" />
-              <Grid>
-                <PasswordBox Name="Key" Style="{StaticResource Editor}" PasswordChar="●" InputMethod.IsInputMethodEnabled="False"
-                             AutomationProperties.LabeledBy="{Binding ElementName=KeyLabel}" AutomationProperties.HelpText="{Binding Text,ElementName=Error}" />
-                <TextBlock Name="KeyHint" Style="{StaticResource Placeholder}" Text="粘贴个人密钥" />
-                <TextBox Name="Plain" IsReadOnly="True" IsUndoEnabled="False" Visibility="Collapsed"
-                         AutomationProperties.LabeledBy="{Binding ElementName=KeyLabel}" />
-              </Grid>
-            </DockPanel>
-          </Border>
-          <DockPanel>
-            <TextBlock Style="{StaticResource Symbol}" Text="&#xE72E;" Foreground="{StaticResource Detail}" />
-            <TextBlock Style="{StaticResource DetailText}" Text="密钥保存在当前 Windows 用户的环境变量中，同一用户下的程序可以读取。" />
-          </DockPanel>
-          <DockPanel Margin="0,16,0,0">
-            <CheckBox Name="DesktopFast" DockPanel.Dock="Right" AutomationProperties.Name="显示桌面版 Fast 按钮"
-                      AutomationProperties.HelpText="需登录 ChatGPT，否则桌面版会停在登录页，无法使用请关闭。开启后仍按对话选择是否加速。" />
-            <StackPanel>
-              <TextBlock FontWeight="Bold" Text="显示桌面版 Fast 按钮" />
-              <DockPanel Margin="0,2,0,0">
-                <TextBlock Style="{StaticResource Symbol}" Text="&#xE7BA;" Foreground="#9A5B00" Margin="0,0,6,0" />
-                <TextBlock Style="{StaticResource DetailText}" Foreground="#9A5B00" Text="需登录 ChatGPT，否则桌面版会停在登录页，无法使用请关闭。" />
+        <Border Name="Update" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Label}" Text="启用增量传输，减少长对话重复上传" />
+            <TextBlock Style="{StaticResource DetailText}" Margin="0,5,0,0"
+                       Text="原密钥和设置会保留。点「下一步」保存，再重启 ChatGPT。" />
+          </StackPanel>
+        </Border>
+        <Border Name="Fields" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock FontWeight="Bold" Text="接口地址" />
+            <Border Name="SiteField" Style="{StaticResource Field}">
+              <DockPanel>
+                <Button Name="PasteSite" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE77F;"
+                        ToolTip="粘贴接口地址" AutomationProperties.Name="粘贴接口地址" />
+                <TextBlock Name="SiteLocked" Visibility="Collapsed" DockPanel.Dock="Right" Style="{StaticResource Symbol}"
+                           Foreground="{StaticResource Detail}" Text="&#xE72E;" />
+                <Grid>
+                  <TextBox Name="Site" AutomationProperties.Name="接口地址" InputMethod.IsInputMethodEnabled="False" />
+                  <TextBlock Name="SiteHint" Style="{StaticResource Placeholder}" Text="粘贴 Phase 接口地址" />
+                </Grid>
               </DockPanel>
-              <TextBlock Style="{StaticResource DetailText}" Text="开启后仍按对话选择是否加速。" />
-            </StackPanel>
-          </DockPanel>
-          <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
-        </StackPanel>
-        <StackPanel Name="Saved" Visibility="Collapsed" Margin="0,16,0,8">
-          <Border Width="64" Height="64" CornerRadius="32" Background="#DEF7E9">
-            <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="26" Foreground="#16773D" Text="&#xE73E;"
-                       VerticalAlignment="Center" HorizontalAlignment="Center" />
-          </Border>
-          <TextBlock Name="Result" Text="配置已保存" Style="{StaticResource Heading}"
-                     Margin="0,16,0,12" TextAlignment="Center" />
-          <TextBlock Name="LocalResult" Style="{StaticResource DetailText}" TextAlignment="Center" FontSize="14" LineHeight="24"
-                     Text="重启 ChatGPT 后，新对话默认使用 Phase，之前的对话仍用原来的账号。&#10;使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI。" />
-          <TextBlock Name="RestartHint" TextAlignment="Center" Style="{StaticResource DetailText}" Margin="0,16,0,0" />
-        </StackPanel>
+            </Border>
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Name="GetKey" AutomationProperties.LabeledBy="{Binding ElementName=GetKeyLabel}"
+                      Foreground="{StaticResource Blue}" Height="28" Padding="8,0" Margin="0,0,-8,0">
+                <TextBlock Name="GetKeyLabel" Text="网页领取 ↗" />
+              </Button>
+              <TextBlock Name="KeyLabel" VerticalAlignment="Center" FontWeight="Bold" Text="个人密钥" />
+            </DockPanel>
+            <Border Style="{StaticResource Field}">
+              <DockPanel>
+                <Button Name="PasteKey" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE77F;"
+                        ToolTip="粘贴密钥" AutomationProperties.Name="粘贴密钥" />
+                <Button Name="Reveal" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE7B3;"
+                        ToolTip="显示密钥" AutomationProperties.Name="显示密钥" Visibility="Collapsed" />
+                <Grid>
+                  <PasswordBox Name="Key" Style="{StaticResource Editor}" PasswordChar="●" InputMethod.IsInputMethodEnabled="False"
+                               AutomationProperties.LabeledBy="{Binding ElementName=KeyLabel}" AutomationProperties.HelpText="{Binding Text,ElementName=Error}" />
+                  <TextBlock Name="KeyHint" Style="{StaticResource Placeholder}" Text="粘贴个人密钥" />
+                  <TextBox Name="Plain" IsReadOnly="True" IsUndoEnabled="False" Visibility="Collapsed"
+                           AutomationProperties.LabeledBy="{Binding ElementName=KeyLabel}" />
+                </Grid>
+              </DockPanel>
+            </Border>
+            <TextBlock Style="{StaticResource DetailText}" Text="密钥存入用户环境变量，同一 Windows 账号下的程序可读取。" />
+            <Border BorderBrush="#E5E5EA" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,14,0,0">
+              <DockPanel>
+                <CheckBox Name="DesktopFast" DockPanel.Dock="Right" AutomationProperties.Name="显示桌面版 Fast 按钮"
+                          AutomationProperties.HelpText="需要登录 ChatGPT。未登录时请保持关闭。加速由每条对话单独选择。" />
+                <StackPanel>
+                  <TextBlock FontWeight="Bold" Text="显示桌面版 Fast 按钮" />
+                  <TextBlock Style="{StaticResource DetailText}" Foreground="#945400" Margin="0,2,0,0"
+                             Text="需登录 ChatGPT，未登录请保持关闭。" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+        <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
+        <DockPanel LastChildFill="False" Margin="0,18,0,0">
+          <Button Name="Skip" Content="只用远程" Foreground="{StaticResource Blue}" />
+          <Button Name="Save" DockPanel.Dock="Right" Content="下一步" Style="{StaticResource Primary}" IsDefault="True" />
+        </DockPanel>
       </StackPanel>
       <StackPanel Name="Remote" Visibility="Collapsed">
-        <DockPanel Height="38" Margin="0,0,0,16">
-          <CheckBox Name="Connect" DockPanel.Dock="Right" AutomationProperties.Name="允许远程连接" />
-          <TextBlock Style="{StaticResource Heading}" Text="允许远程连接" />
-          <TextBlock Name="Connected" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#16773D"
-                     Text="站点在线" Visibility="Collapsed" />
-        </DockPanel>
-        <TextBlock FontWeight="Bold" Text="Phase 站点" />
-        <Border Name="RemoteField" Style="{StaticResource Field}">
+        <Border Style="{StaticResource Card}">
           <DockPanel>
-            <TextBlock Name="RemoteLocked" DockPanel.Dock="Right" Style="{StaticResource Symbol}"
-                       Foreground="{StaticResource Detail}" Text="&#xE72E;" Visibility="Collapsed" />
-            <Grid>
-              <TextBox Name="Origin" AutomationProperties.Name="Phase 站点" />
-              <TextBlock Name="OriginHint" Style="{StaticResource Placeholder}" Text="粘贴 Phase 站点或接口地址" />
-            </Grid>
-          </DockPanel>
-        </Border>
-        <Border Background="{StaticResource Soft}" CornerRadius="12" Padding="14,12" Margin="0,0,0,16">
-          <DockPanel>
-            <Grid Width="32" Height="32" Margin="0,0,12,0">
-              <Image Name="DeviceIcon" RenderOptions.BitmapScalingMode="HighQuality" />
-              <Ellipse Fill="#29B765" Width="12" Height="12" Stroke="White" StrokeThickness="2"
-                       VerticalAlignment="Bottom" HorizontalAlignment="Right"
-                       Visibility="{Binding Visibility, ElementName=Connected}" />
-            </Grid>
+            <Button Name="EditLocal" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="&#xE70F;"
+                    Foreground="{StaticResource Blue}" ToolTip="本地设置与更换密钥" AutomationProperties.Name="本地设置与更换密钥" />
             <StackPanel>
-              <TextBlock Name="DeviceName" FontWeight="Bold" TextWrapping="Wrap" Margin="0,0,0,2" />
-              <TextBlock Name="Scope" Style="{StaticResource DetailText}"
-                         Text="本机当前用户的全部 Codex 对话，包括个人订阅的历史" />
+              <TextBlock Style="{StaticResource Label}" Text="本地 Codex" />
+              <TextBlock Name="LocalStatus" Style="{StaticResource DetailText}" Margin="0,3,0,0" Text="未配置 Phase" />
             </StackPanel>
           </DockPanel>
         </Border>
-        <DockPanel Name="DesktopRow" Margin="0,0,0,12" Visibility="Collapsed">
-          <Button Name="ShareDesktop" DockPanel.Dock="Right" Content="连接桌面版" Style="{StaticResource Primary}" />
-          <TextBlock Name="DesktopStatus" VerticalAlignment="Center" TextWrapping="Wrap" />
-        </DockPanel>
-        <DockPanel Name="LoginRow" Margin="0,0,0,12" Visibility="Collapsed">
-          <CheckBox Name="Login" DockPanel.Dock="Right" AutomationProperties.Name="登录 Windows 时自动连接" />
-          <TextBlock Text="登录 Windows 时自动连接" VerticalAlignment="Center" />
-        </DockPanel>
-        <TextBlock Name="Status" Style="{StaticResource DetailText}" />
+        <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+          <StackPanel>
+            <DockPanel>
+              <CheckBox Name="Connect" DockPanel.Dock="Right" AutomationProperties.Name="远程连接"
+                        AutomationProperties.HelpText="{Binding Text,ElementName=Scope}" />
+              <TextBlock Style="{StaticResource Label}" Text="远程连接" />
+              <TextBlock Name="Connected" Margin="12,0,0,0" VerticalAlignment="Center" Foreground="#16773D"
+                         Text="站点在线" Visibility="Collapsed" />
+            </DockPanel>
+            <TextBlock Name="Scope" Style="{StaticResource DetailText}" Margin="0,4,0,0"
+                       Text="可从网页接续本机全部 Codex 对话，包括个人订阅的历史。" />
+            <Border Margin="0,8,0,0" Padding="0,4" BorderBrush="#E5E5EA" BorderThickness="0,1,0,0">
+              <DockPanel>
+                <TextBlock Text="站点" Style="{StaticResource DetailText}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock Name="RemoteLocked" DockPanel.Dock="Right" Style="{StaticResource Symbol}"
+                           Foreground="{StaticResource Detail}" Text="&#xE72E;" Visibility="Collapsed" Margin="8,0,0,0" />
+                <Border CornerRadius="8" BorderThickness="1" Padding="6,0">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Text, ElementName=Origin}" Value="">
+                          <Setter Property="BorderBrush" Value="#D5DCE7" />
+                        </DataTrigger>
+                        <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                          <Setter Property="BorderBrush" Value="{StaticResource Blue}" />
+                        </Trigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <Grid>
+                    <TextBox Name="Origin" AutomationProperties.Name="Phase 站点" InputMethod.IsInputMethodEnabled="False"
+                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                    <TextBlock Name="OriginHint" Style="{StaticResource Placeholder}" Text="粘贴 Phase 站点或接口地址" />
+                  </Grid>
+                </Border>
+              </DockPanel>
+            </Border>
+            <DockPanel Name="DeviceRow" Visibility="Collapsed" Margin="0,4,0,0">
+              <Button Name="OpenSite" DockPanel.Dock="Right" Content="打开对话 ↗" Visibility="Collapsed"
+                      Foreground="{StaticResource Blue}" Padding="8,0" Margin="0,0,-8,0" />
+              <StackPanel VerticalAlignment="Center">
+                <TextBlock Name="DeviceName" FontWeight="Bold" TextTrimming="CharacterEllipsis"
+                           ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                <TextBlock Name="DesktopStatus" Style="{StaticResource DetailText}" />
+              </StackPanel>
+            </DockPanel>
+            <TextBlock Name="Status" Style="{StaticResource DetailText}" Margin="0,8,0,0" />
+            <Border Name="LoginRow" BorderBrush="#E5E5EA" BorderThickness="0,1,0,0"
+                    Margin="0,12,0,0" Padding="0,12,0,0" Visibility="Collapsed">
+              <DockPanel>
+                <CheckBox Name="Login" DockPanel.Dock="Right" AutomationProperties.Name="登录 Windows 时自动连接" />
+                <TextBlock Text="登录 Windows 时自动连接" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+          </StackPanel>
+        </Border>
+        <TextBlock Name="RestartHint" Style="{StaticResource DetailText}" Foreground="#3A3A3C"
+                   TextAlignment="Right" Margin="0,16,0,0" Visibility="Collapsed" />
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+          <Button Name="Done" Content="完成" Style="{StaticResource Primary}" />
+          <Button Name="Later" Content="稍后重启" Foreground="#1D1D1F" Visibility="Collapsed" />
+          <Button Name="Restart" Content="重启 ChatGPT" Style="{StaticResource Primary}" Visibility="Collapsed"
+                  AutomationProperties.HelpText="{Binding Text, ElementName=RestartHint}" />
+        </StackPanel>
       </StackPanel>
-      <Border BorderBrush="#E5E5EA" BorderThickness="0,1,0,0" Padding="0,18,0,0" Margin="0,22,0,0">
-        <DockPanel LastChildFill="False">
-          <Button Name="About" DockPanel.Dock="Left" AutomationProperties.Name="关于助手" Padding="8,0" Margin="-8,0,0,0">
-            <StackPanel Orientation="Horizontal">
-              <TextBlock Style="{StaticResource Symbol}" Text="&#xE946;" />
-              <TextBlock Text="关于助手" />
-            </StackPanel>
-          </Button>
-          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"
-                      Visibility="{Binding Visibility, ElementName=Local}">
-            <Button Name="Cancel" Content="取消" Foreground="#1D1D1F" FontWeight="Bold" />
-            <Button Name="Save" Content="下一步" Style="{StaticResource Primary}" IsDefault="True" />
-          </StackPanel>
-          <StackPanel Orientation="Horizontal" DockPanel.Dock="Right"
-                      Visibility="{Binding Visibility, ElementName=Remote}">
-            <Button Name="Back" Content="上一步" FontWeight="Bold" />
-            <Button Name="OpenSite" Content="打开对话" Visibility="Collapsed" />
-            <Button Name="Done" Content="完成" Style="{StaticResource Primary}" />
-          </StackPanel>
-        </DockPanel>
-      </Border>
     </StackPanel>
   </ScrollViewer>
 </Window>

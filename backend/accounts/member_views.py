@@ -1,6 +1,7 @@
 import secrets
 import uuid
 from hashlib import sha256
+from pathlib import Path
 
 from django.db import transaction
 from django.db.models import Q
@@ -10,13 +11,14 @@ from django.utils.http import content_disposition_header
 from openpyxl import Workbook
 from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
 from core import audit
 from core.exceptions import Conflict
 from core.export import xlsx_bytes
+from core.files import download
 from core.filters import Ordering
 from core.params import plain_int
 from core.permissions import IsApprover, IsManager, is_supervisor, scope_group
@@ -105,6 +107,16 @@ class MemberViewSet(
         if params.get("is_active"):
             members = members.filter(is_active=serializers.BooleanField().to_internal_value(params["is_active"]))
         return members
+
+    @action(detail=True, methods=["get"])
+    def avatar(self, request, pk=None):
+        picture = self.get_object().avatar
+        if not picture:
+            raise NotFound()
+        response = download(picture, Path(picture.name).name)
+        # A shared browser can switch accounts. Recheck group membership on every request.
+        response["Cache-Control"] = "private, no-store"
+        return response
 
     @action(detail=True, methods=["post"])
     @transaction.atomic

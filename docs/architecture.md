@@ -10,7 +10,8 @@
 本人浏览器 ──WSS──> Nginx ──> 设备中继 <── Nginx <──WSS── 电脑助手 <──> 本机 Codex App Server
 
 本地 Codex（可选）──HTTPS──> Nginx ──┬── 内部鉴权 /api/codex/check/ ──> Django（仅密钥）
-                                      ├── 同机 /codex/v1/responses ──> 私网 Magpie ──> 获准的模型服务
+                                      ├── 同机 POST /codex/v1/responses ──> 私网 Magpie ──> 获准的模型服务
+                                      ├── 同机 WebSocket ──> 后台中继（逐轮鉴权）──> 私网 Magpie
                                       └── 异机 /codex/v1/responses ──> Django 流式转发 ──HTTPS──> Magpie
 
 浏览器 ──HTTPS──> Nginx ──┬── /            Vue 打包后的静态文件
@@ -35,7 +36,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 |---|---|---|---|
 | 底座 | `core` | 数据范围（`scope_private` / `scope_research` / `scope_group`）、权限类、统一错误格式、分页、修改历史、文件存取（`files.py`）、Excel 导出、邮件发送与 SMTP 配置（`SiteSettings`）、站内通知 | 运行期只用 Django / DRF；通知迁移引用账号及课题组模型 |
 | 账号 | `accounts` | 课题组 `ResearchGroup`、自定义用户 `User`、登录/退出/改密、成员管理接口 | core |
-| 可选 | `codex_access` | 网页和本地共用的网关授权、计量、个人密钥和用量。同机正文直达网关，异机经后端流式转发。管理员和导师管理本组授权，成员本人领取密钥 | accounts、core |
+| 可选 | `codex_access` | 网页和本地共用的网关授权、计量、个人密钥和用量。同机 POST 直达网关，WebSocket 经后台中继，异机经后端流式转发。管理员和导师管理本组授权，成员本人领取密钥 | accounts、core |
 | 项目 | `projects` | 项目、项目成员、项目进展、任务、里程碑 | accounts、core |
 | 业务 | `datasets` | 记录的文件（数据集）：上传/下载、SHA256、不可覆盖、版本、未锁定文件的删除；文件的共享范围（`queries.py`） | projects 及以下 |
 | 业务 | `procurement` | 经费来源、采购申请与两级审批、报销与统计、财务提醒 | projects 及以下 |

@@ -17,7 +17,7 @@ vi.mock('element-plus', async (original) => ({
 }))
 
 const person = (id: number, name: string, extra: Partial<MemberListItem> = {}): MemberListItem => ({
-  id, name, role: 'student', is_manager: false, is_approver: false, identity: '', enrollment_year: null,
+  id, name, avatar_url: null, role: 'student', is_manager: false, is_approver: false, identity: '', enrollment_year: null,
   member_status: 'active', tags: [], research_direction: '', is_active: true, ...extra,
 })
 const student = person(2, '学生乙', {
@@ -43,7 +43,8 @@ beforeEach(() => vi.clearAllMocks())
 it('separates name, login, role, identity and permissions while keeping the roster details', async () => {
   const { wrapper, row } = await show({ role: 'advisor', is_approver: true, is_supervisor: true })
   const headers = wrapper.findAll('.el-table__header th').map(th => th.text())
-  const fields = (name: string) => Object.fromEntries(row(name).findAll('td').map((td, i) => [headers[i], td.text()]))
+  const fields = (name: string) => Object.fromEntries(row(name).findAll('td').map((td, i) =>
+    [headers[i], headers[i] === '姓名' ? td.get('.account-label').text() : td.text()]))
   expect(fields('导师甲')).toMatchObject({ 姓名: '导师甲', 角色: '导师', 身份: '教师', 权限: '终审人' })
   expect(fields('学生乙')).toMatchObject({ 姓名: '学生乙', '学号 / 工号': '登录名示例', 角色: '学生', 身份: '博士生', 权限: '' })
   expect(row('学生乙').text()).toContain('2024级')
@@ -52,6 +53,35 @@ it('separates name, login, role, identity and permissions while keeping the rost
     expect(row('学生乙').text()).toContain(field)
   }
   expect(row('学生乙').findAll('.contact [role="img"]').map(icon => icon.attributes('aria-label'))).toEqual(['邮箱', '电话', '微信号'])
+  wrapper.unmount()
+})
+
+it('shows group membership and uses the first character when a portrait is missing or fails', async () => {
+  const avatar = '/api/members/3/avatar/?v=1'
+  const { wrapper, row } = await show({ group: { id: 1, name: '声学课题组' } }, [student, { ...advisor, avatar_url: avatar }])
+  expect(wrapper.get('.group-heading h2').text()).toBe('声学课题组')
+  expect(wrapper.get('.group-count').text()).toBe('在籍 2 人')
+  expect(wrapper.findAll('.group-composition span').map(item => item.text())).toEqual(['导师 1', '博士生 1'])
+  expect(wrapper.findAll('.el-table__header th').map(th => th.text())).not.toContain('权限')
+  expect(row('导师甲').get('.member-name').text()).toContain('终审人')
+  expect(row('学生乙').get('.el-avatar').text()).toBe('学')
+  const picture = row('导师甲').get('.el-avatar img')
+  expect(picture.attributes('src')).toBe(avatar)
+  await picture.trigger('error')
+  expect(row('导师甲').get('.el-avatar').text()).toBe('导')
+  wrapper.unmount()
+})
+
+it('labels a member with no display name by id and hides group totals while filtering', async () => {
+  const { wrapper, row } = await show({}, [person(7, ' ', { username: 'private-login' })])
+  expect(row('成员 7').get('.el-avatar').text()).toBe('成')
+  expect(wrapper.text()).not.toContain('private-login')
+  expect(wrapper.get('.group-composition').text()).toBe('学生 1')
+  await wrapper.get('.member-filters input').setValue('成员')
+  await wrapper.get('.member-filters input').trigger('change')
+  await flushPromises()
+  expect(wrapper.get('.group-count').text()).toBe('找到 1 人')
+  expect(wrapper.find('.group-composition').exists()).toBe(false)
   wrapper.unmount()
 })
 

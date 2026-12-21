@@ -24,7 +24,8 @@ def test_mail_migration_round_trip_and_wrong_key(settings):
         with override_settings(SECRET_KEY=settings.SECRET_KEY + "-different"):
             with pytest.raises(RuntimeError, match="授权码"):
                 MigrationExecutor(connection).migrate(previous)
-        assert SiteSettings.load().sealed_mail_password == row.sealed_mail_password
+        # Later migrations (the notice columns) are already undone by then: read only this column.
+        assert SiteSettings.objects.values_list("sealed_mail_password", flat=True).get(pk=1) == row.sealed_mail_password
         MigrationExecutor(connection).migrate(previous)
         assert old.objects.get(pk=1).mail_password == password
         assert old.objects.get(pk=2).mail_password == ""

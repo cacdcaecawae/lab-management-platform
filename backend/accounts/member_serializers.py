@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from django.contrib.auth import password_validation
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -87,11 +89,18 @@ class MemberSerializer(LoginNameMixin, MemberDetailsMixin, serializers.ModelSeri
     """Member for everyone in the group; MemberDetail (private fields too) for supervisors and the member.
     Base role and the two tags are read-only here: ops sets them, and approvers the 管理员 tag (MemberViewSet.manager)."""
 
+    avatar_url = serializers.SerializerMethodField()
+
+    def get_avatar_url(self, member):
+        if not member.avatar:
+            return None
+        return f"/api/members/{member.pk}/avatar/?v={Path(member.avatar.name).stem}"
+
     class Meta:
         model = User
         fields = [
             "id", "name", "role", "is_manager", "is_approver", "identity", "enrollment_year", "member_status", "tags",
-            "research_direction", "is_active", *PRIVATE_FIELDS,
+            "research_direction", "is_active", "avatar_url", *PRIVATE_FIELDS,
         ]
         read_only_fields = ["role", "is_manager", "is_approver", "must_change_password"]
         # Keep the format check but drop DRF's UniqueValidator: duplicates are a 409, as when creating.

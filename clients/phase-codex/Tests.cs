@@ -57,6 +57,11 @@ namespace PhaseCodex
                 Refused(install);
             }
             Check(Install.Origin(Site + ":8443/codex/v1/") == Site + ":8443", "port and path");
+            Check(Install.DownloadUrl("PhaseCodex (phase.invalid_8443) (1).exe") == Site + ":8443/codex/v1" &&
+                Install.DownloadUrl("PhaseCodex ([__1]).exe") == "https://[::1]/codex/v1", "download hint");
+            foreach (var download in new[] { "PhaseCodex.exe", "PhaseCodex (name@phase.invalid).exe",
+                "PhaseCodex (phase.invalid_99999).exe", "PhaseCodex (phase.invalid/other).exe" })
+                Check(Install.DownloadUrl(download) == "", "invalid filename");
             site = Site + "/codex/v1";
             foreach (var bad in new[] { null, "", "PHASE_CODEX_KEY", SampleKey() + "x", new string('a',42) + "\"" })
             {
@@ -101,8 +106,8 @@ namespace PhaseCodex
             }
             Check(value == null, "stored key before validation");
             File.WriteAllBytes(config, original);
-            bool loginRequired;
-            Check(Install.ConfiguredUrl(home, out loginRequired) == "" && !loginRequired, "unconfigured site");
+            bool loginRequired, missing;
+            Check(Install.ConfiguredUrl(home, out loginRequired, out missing) == "" && !loginRequired && !missing, "unconfigured site");
             install();
             var after = File.ReadAllText(config);
             Check(File.ReadAllBytes(config).Take(3).SequenceEqual(original.Take(3)) &&
@@ -113,7 +118,7 @@ namespace PhaseCodex
                 after.Contains("env_key = \"PHASE_CODEX_KEY\"") && after.Contains("wire_api = \"responses\"") &&
                 !after.Contains("auth]") && !after.Contains(key) && value == key, "wrong provider");
             Check(!File.Exists(Path.Combine(home, "phase.config.toml")) &&
-                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired) == site && !loginRequired, "extra settings");
+                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired, out missing) == site && !loginRequired && missing, "extra settings");
             after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n";
             File.WriteAllText(config, after);
             var previous = value;
@@ -134,8 +139,22 @@ namespace PhaseCodex
                 next => { throw new Exception("wrote a key during login change"); }, login);
             toggle(true);
             var optedIn = switched.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nrequires_openai_auth = true\r\n");
-            Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired) == Site + "/codex/v1" &&
+            Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired, out missing) == Site + "/codex/v1" &&
                 loginRequired && File.ReadAllText(personal) == "untouched", "wrong desktop login scope");
+            Action upgrade = () => Install.Apply(home, site, "", () => value,
+                next => { throw new Exception("replaced key during upgrade"); }, null, true);
+            Check(missing, "update not detected");
+            upgrade();
+            var upgraded = optedIn.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nsupports_websockets = true\r\n");
+            upgrade();
+            Check(File.ReadAllText(config) == upgraded && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                !missing && loginRequired && File.ReadAllText(personal) == "untouched", "upgrade changed existing settings");
+            var disabled = upgraded.Replace("supports_websockets = true", "supports_websockets = false");
+            File.WriteAllText(config, disabled);
+            upgrade();
+            Check(File.ReadAllText(config) == disabled && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                !missing, "overwrote explicit opt-out");
+            File.WriteAllText(config, optedIn);
             key = SampleKey();
             install();
             Check(value == key && File.ReadAllText(config).Contains("[model_providers.phase]\r\nrequires_openai_auth = true\r\n"),
@@ -143,7 +162,7 @@ namespace PhaseCodex
             File.WriteAllText(config, optedIn.Replace("= true", "= true  # keep this"));
             toggle(false);
             Check(File.ReadAllText(config) == optedIn.Replace("= true", "= false  # keep this") &&
-                Install.ConfiguredUrl(home, out loginRequired) != "" && !loginRequired, "cannot disable desktop login");
+                Install.ConfiguredUrl(home, out loginRequired, out missing) != "" && !loginRequired, "cannot disable desktop login");
             var invalid = optedIn.Replace("= true", "= \"true\"");
             File.WriteAllText(config, invalid);
             Refused(install);
@@ -220,23 +239,30 @@ namespace PhaseCodex
 
         static void CheckDialog(string root)
         {
-            foreach (var mode in new[] { "cancel", "local", "shared", "button" })
+            var marker = @"Local\PhaseTest-" + Guid.NewGuid();
+            using (var signal = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset))
             {
-                bool accept = mode != "cancel", sharing = mode == "shared" || mode == "button";
-                int saved = 0, restarted = 0, configured = 0;
-                bool shared = false;
+                Check(!Program.WakeSameBuild(marker, signal) && !signal.WaitOne(0), "silently woke an older build");
+                using (new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, marker))
+                    Check(Program.WakeSameBuild(marker, signal) && signal.WaitOne(0), "did not wake this build");
+            }
+            foreach (var mode in new[] { "first", "fast", "key", "missing", "upgrade" })
+            {
+                bool first = mode == "first", upgrade = mode == "upgrade", existing = mode == "fast" || mode == "key" || upgrade;
+                int saved = 0, restarted = 0;
                 var sample = SampleKey();
-                var initial = accept ? Site + "/codex/v1" : "";
-                var dialog = Program.Dialog(initial, (site, key, login) => {
-                    if (mode != "local" && key == "") throw new InvalidDataException("请填写个人密钥");
-                    Check(Install.Origin(site) == Site && key == (mode == "local" ? "" : sample) &&
-                        login == (accept ? true : (bool?)null), "wrong inputs");
+                var initial = first ? "" : Site + "/codex/v1";
+                RemoteTab remote = null;
+                var dialog = Program.Dialog(initial, (site, key, login, update) => {
+                    if (mode != "fast" && !update && key == "") throw new InvalidDataException("请填写个人密钥");
+                    Check(Install.Origin(site) == Site && update == upgrade && key == (mode == "fast" || update ? "" : sample) &&
+                        login == (mode == "fast" ? true : (bool?)null), "wrong inputs");
                     saved++;
-                }, enabled => { restarted++; shared = enabled; return Task.FromResult(false); }, () => configured++);
-                using (var remote = new RemoteTab(dialog,
+                }, () => remote.ConfigurationChanged(), mode == "key", existing, first ? Site : "https://other.invalid");
+                using (remote = new RemoteTab(dialog,
                     new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial,
                     (site, cwd, device) => { throw new Exception("unexpected new bridge"); },
-                    (url, ready) => { throw new Exception("unexpected launch"); }))
+                    (url, ready) => { Check(url == null && ready(), "unexpected sharing"); restarted++; return false; }))
                 {
                     dialog.ShowInTaskbar = false;
                     dialog.Opacity = 0;
@@ -245,8 +271,6 @@ namespace PhaseCodex
                         try
                         {
                             var fast = (CheckBox)dialog.FindName("DesktopFast");
-                            Check(fast.IsVisible && fast.IsChecked == false, "desktop login must be optional");
-                            if (accept) fast.IsChecked = true;
                             var local = (FrameworkElement)dialog.FindName("Local");
                             var other = (FrameworkElement)dialog.FindName("Remote");
                             var address = (TextBox)dialog.FindName("Site");
@@ -254,20 +278,45 @@ namespace PhaseCodex
                             var plain = (TextBox)dialog.FindName("Plain");
                             var reveal = (Button)dialog.FindName("Reveal");
                             var save = (Button)dialog.FindName("Save");
-                            var cancel = (Button)dialog.FindName("Cancel");
-                            Check(local.IsVisible && !other.IsVisible && (string)save.Content == "下一步", "wrong first step");
-                            Check(address.IsReadOnly == accept && address.Text == initial && masked.Password == "" &&
-                                !reveal.IsVisible && plain.Text == "", "initial state");
-                            if (!accept)
+                            var later = (Button)dialog.FindName("Later");
+                            var restart = (Button)dialog.FindName("Restart");
+                            var edit = (Button)dialog.FindName("EditLocal");
+                            var done = (Button)dialog.FindName("Done");
+                            Check(local.IsVisible != existing && other.IsVisible == existing, "wrong first screen");
+                            if (upgrade)
                             {
+                                Program.OfferUpdate(dialog);
+                                Check(local.IsVisible && !masked.IsVisible && !address.IsVisible && save.IsVisible, "upgrade asks for credentials");
+                                Click((Button)dialog.FindName("Skip"));
+                                Check(other.IsVisible && saved == 0 && done.IsVisible && !restart.IsVisible, "skip wrote config");
+                                Program.OfferUpdate(dialog);
                                 Click(save);
-                                Check(other.IsVisible && saved == 0 && configured == 0, "personal remote needs no Phase key");
-                                Click((Button)dialog.FindName("Back"));
-                                address.Text = Site;
+                                await WaitFor(() => save.IsEnabled);
+                                Check(saved == 1 && other.IsVisible && restart.IsVisible && restarted == 0, "upgrade did not request restart");
+                                Click(restart);
+                                await WaitFor(() => later.IsEnabled);
+                                Click(later);
+                                return;
+                            }
+                            if (existing)
+                            {
+                                Check(done.IsVisible && !restart.IsVisible && saved == 0, "opening old settings wrote a key");
+                                Click(edit);
+                            }
+                            Check(fast.IsVisible && fast.IsChecked == (mode == "key"), "desktop login was not preserved");
+                            Check(address.IsReadOnly == !first && address.Text == (first ? Site : initial) && masked.Password == "" &&
+                                !reveal.IsVisible && plain.Text == "", "initial state");
+                            if (!existing)
+                            {
+                                Click((Button)dialog.FindName("Skip"));
+                                Check(other.IsVisible && saved == 0 && done.IsVisible && !restart.IsVisible,
+                                    "personal remote needs no Phase key");
+                                Click(edit);
+                                Check(((Button)dialog.FindName("GetKey")).IsEnabled, "receive key link disabled");
                                 Click(save);
                                 await WaitFor(() => save.IsEnabled);
                                 Check(saved == 0 && restarted == 0 && ((TextBlock)dialog.FindName("Error")).IsVisible &&
-                                    !address.IsReadOnly, "failed save locked the form");
+                                    address.IsReadOnly == !first, "failed save changed the form");
                             }
                             masked.Password = sample;
                             Click(reveal);
@@ -276,69 +325,43 @@ namespace PhaseCodex
                             Click(reveal);
                             Check(plain.Text == "" && masked.IsVisible, "concealed text retained");
                             Click(reveal);
-                            if (mode == "local") masked.Clear();
+                            if (mode == "fast") { masked.Clear(); fast.IsChecked = true; }
                             Click(save);
                             await WaitFor(() => save.IsEnabled);
                             Check(other.IsVisible && !save.IsVisible && plain.Text == "" && masked.Password == "" &&
                                 ((TextBox)dialog.FindName("Origin")).Text == Site, "wrong site or retained key");
+                            Check(((TextBlock)dialog.FindName("LocalStatus")).Text.Contains("模型提供商") == (mode != "fast"),
+                                "changing only Fast should not announce a new default provider");
                             var connect = (CheckBox)dialog.FindName("Connect");
-                            var share = (Button)dialog.FindName("ShareDesktop");
-                            Check(connect.IsChecked == false && !share.IsVisible &&
-                                ((CheckBox)dialog.FindName("Login")).IsChecked == false &&
+                            Check(connect.IsChecked == false && ((CheckBox)dialog.FindName("Login")).IsChecked == false &&
                                 !((Button)dialog.FindName("OpenSite")).IsVisible, "remote enabled by default");
                             var scope = (TextBlock)dialog.FindName("Scope");
                             Check(scope.IsVisible && scope.Text.Contains("全部 Codex 对话") && scope.Text.Contains("个人订阅") &&
                                 dialog.FindName("Folder") == null, "missing whole-device consent scope");
-                            Check(saved == 1 && configured == 1 && restarted == 0, "unexpected restart or repeated configuration");
-                            Click((Button)dialog.FindName("Back"));
+                            Check(saved == 1 && restarted == 0 && !done.IsVisible && later.IsVisible && later.IsDefault &&
+                                restart.IsVisible && !restart.IsDefault, "restart must be explicit and last");
+                            Click(edit);
                             Check(local.IsVisible && masked.IsVisible && masked.Password == "" && !plain.IsVisible &&
-                                address.IsReadOnly && (string)save.Content == "下一步" && fast.IsChecked == accept, "back to settings");
+                                address.IsReadOnly && (string)save.Content == "下一步" && fast.IsChecked == existing, "back to settings");
                             Click(save);
-                            Check(saved == 1 && configured == 1 && other.IsVisible && restarted == 0, "saved the same key twice");
-                            if (accept)
-                            {
-                                // Change the switch without firing Click. No real connection or desktop is used.
-                                connect.IsChecked = sharing;
-                                if (sharing) Check(!await remote.Restart(true), "unbound device could launch ChatGPT");
-                                if (mode == "button")
-                                {
-                                    ((FrameworkElement)dialog.FindName("DesktopRow")).Visibility = Visibility.Visible;
-                                    share.Visibility = Visibility.Visible;
-                                    share.IsEnabled = true;
-                                    Click(share);
-                                }
-                                else Click((Button)dialog.FindName("Done"));
-                            }
-                            else Click((Button)dialog.FindName("Done"));
-                            // Leaving the second step, or finishing without it, offers the restart instead of closing.
-                            Check(dialog.IsVisible && local.IsVisible && restarted == 0 && cancel.IsDefault &&
-                                (string)save.Content == (sharing ? "重启并连接" : "重启 ChatGPT") && !save.IsDefault,
-                                "restart must be explicit and last");
-                            if (mode == "shared")
-                            {
-                                connect.IsChecked = false;
-                                Click(save);
-                                Check(restarted == 0 && (string)save.Content == "重启 ChatGPT", "stale shared restart");
-                                connect.IsChecked = true;
-                                Click(save);
-                                Check(restarted == 0 && (string)save.Content == "重启并连接", "stale local restart");
-                            }
-                            if (accept)
-                            {
-                                Click(save);
-                                await WaitFor(() => cancel.IsEnabled && !save.IsVisible);
-                                Check(restarted == 1 && shared == sharing && (string)cancel.Content == "关闭",
-                                    "wrong restart or fallback");
-                                Check(((TextBlock)dialog.FindName("RestartHint")).Text.Contains("连接桌面版") == sharing,
-                                    "shared failure should not suggest a normal restart");
-                            }
-                            Click(cancel);
-                            Check(restarted == (accept ? 1 : 0), "cancel restarted client");
+                            Check(saved == 1 && other.IsVisible && restarted == 0, "saved the same key twice");
+                            if (first) { Click(later); return; }
+                            if (mode == "missing") { dialog.Close(); return; }
+                            connect.IsChecked = true;
+                            Click(restart);
+                            Check(restarted == 0 && !await remote.Restart(true), "stale or unbound restart");
+                            connect.IsChecked = false;
+                            Click(restart);
+                            await WaitFor(() => later.IsEnabled);
+                            Check(restarted == 1 && ((TextBlock)dialog.FindName("RestartHint")).Text.Contains("完全退出"),
+                                "wrong restart or fallback");
+                            Click(later);
                         }
                         catch (Exception e) { failure = e; dialog.Close(); }
                     };
                     dialog.ShowDialog();
                     if (failure != null) throw failure;
+                    Check(restarted == (existing ? 1 : 0), "closing or deferring restarted client");
                 }
             }
             var app = Desktop.AppFolder();
@@ -396,14 +419,14 @@ namespace PhaseCodex
             var store = new DeviceStore(Path.Combine(root, "shared"), enabled => { });
             var device = new Device { history = true, site = Site, cwd = root, label = "测试电脑", member = "本人" };
             store.Save(device, true);
-            var dialog = Program.Dialog(Site, (site, key, login) => { }, shared => Task.FromResult(false), () => { });
+            var dialog = Program.Dialog("", (site, key, login, update) => { throw new Exception("changed local provider"); }, () => { });
             dialog.ShowInTaskbar = false;
             dialog.Opacity = 0;
             Exception failure = null;
             int launches = 0, starts = 0;
             TestBridge bridge = null;
             string launched = null;
-            using (var remote = new RemoteTab(dialog, store, Site, (site, cwd, bound) => {
+            using (var remote = new RemoteTab(dialog, store, "", (site, cwd, bound) => {
                 Check(site == Site && cwd == root && bound == device, "renewed a different device");
                 bridge = new TestBridge();
                 bridge.Emit("desktop", "ready", "ws://127.0.0.1:53219/" + new string((char)('a' + starts++), 43));
@@ -417,10 +440,14 @@ namespace PhaseCodex
                 return true;
             }))
             {
+                var loop = new System.Windows.Threading.DispatcherFrame();
                 dialog.ContentRendered += async (sender, args) => {
+                    if (starts != 0) return;
                     try
                     {
-                        var share = (Button)dialog.FindName("ShareDesktop");
+                        var share = (Button)dialog.FindName("Restart");
+                        var done = (Button)dialog.FindName("Done");
+                        Check(done.IsVisible && !share.IsVisible, "a saved device should open without changing local settings");
                         var open = (Button)dialog.FindName("OpenSite");
                         var desktop = (TextBlock)dialog.FindName("DesktopStatus");
                         var first = remote.Connect(true);
@@ -428,6 +455,11 @@ namespace PhaseCodex
                         Check(launches == 0 && starts == 1 && desktop.Text == "ChatGPT 未连接", "login restarted the desktop");
                         Check(!store.Bound.permissionChanges, "login upgraded an old remote grant");
                         Check(!await remote.Restart(false) && launches == 0, "regular restart bypassed remote sharing");
+                        var connect = (CheckBox)dialog.FindName("Connect");
+                        connect.IsChecked = false;
+                        Click(share);
+                        Check(launches == 0 && starts == 1, "stale shared restart");
+                        connect.IsChecked = true;
                         bridge.Emit("desktop", "connected");
                         await WaitFor(() => desktop.Text == "ChatGPT 已连接");
                         bridge.Emit("status", "offline");
@@ -442,7 +474,14 @@ namespace PhaseCodex
                         var old = bridge;
                         remote.ConfigurationChanged();
                         Check(!old.HasExited && launches == 0, "saving a key interrupted the current session");
-                        Check(await remote.Restart(true), "confirmed shared restart failed");
+                        Check(share.IsVisible && !share.IsDefault && !done.IsVisible, "wrong restart action");
+                        Click(share);
+                        await WaitFor(() => !dialog.IsVisible);
+                        Check(!bridge.HasExited && launches == 1, "restart did not leave remote running");
+                        remote.Show();
+                        Check(done.IsVisible && done.IsEnabled, "reopening needs another confirmation");
+                        Check(!share.IsVisible && !((Button)dialog.FindName("Later")).IsVisible, "second restart offered");
+                        Check(((CheckBox)dialog.FindName("Login")).IsVisible, "lost login switch after renewal");
                         await first;
                         Check(starts == 2 && old.HasExited && store.Login && launches == 1 &&
                             launched == bridge.DesktopLink.Address && launched != old.DesktopLink.Address &&
@@ -466,9 +505,10 @@ namespace PhaseCodex
                         Check(!store.Login && !share.IsVisible && !open.IsVisible, "revocation left a launch option");
                     }
                     catch (Exception error) { failure = error; }
-                    finally { dialog.Close(); }
+                    finally { dialog.Close(); loop.Continue = false; }
                 };
-                dialog.ShowDialog();
+                dialog.Show();
+                System.Windows.Threading.Dispatcher.PushFrame(loop);
                 if (failure != null) throw failure;
             }
         }

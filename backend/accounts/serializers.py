@@ -5,6 +5,7 @@ from django.contrib.auth import password_validation
 from rest_framework import serializers
 
 from core import mail, modules
+from core.models import SiteSettings
 
 from .member_serializers import YEAR_RANGE, AccountEmailMixin, identity_error
 from .models import User
@@ -70,7 +71,7 @@ class MeSerializer(AccountEmailMixin, serializers.ModelSerializer):
                 mode = "full"
             else:
                 mode = "ai-reports" if "reports" in keys else "ai"
-        result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys)
+        result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys, notice=SiteSettings.notice())
         result.update(needs_email=not user.email_verified_at and mail.enabled(), two_factor_enabled=user.two_factor_enabled)
         return result
 
