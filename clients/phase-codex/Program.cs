@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -66,30 +67,53 @@ namespace PhaseCodex
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Phase", "Remote");
             var store = new DeviceStore(folder, DeviceStore.Register);
             if (automatic && !store.Login) return;
+            if (!automatic && store.Login)
+            {
+                // Downloads carry the site in their name, so login autostart follows the copy the member opened.
+                try { DeviceStore.Register(true); }
+                catch (Exception) { }
+            }
             var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
             var native = UsesDefaultHome(Environment.GetEnvironmentVariable("CODEX_HOME"), home);
             string url = "";
             // A broken local provider must not prevent a device from being disconnected.
-            bool desktopLogin = false, hasKey = false;
+            bool desktopLogin = false, hasKey = false, missing = false;
             Func<string> readKey = () => Environment.GetEnvironmentVariable(Install.KeyName, EnvironmentVariableTarget.User);
             try
             {
-                if (native) url = Install.ConfiguredUrl(home, out desktopLogin);
+                if (native) url = Install.ConfiguredUrl(home, out desktopLogin, out missing);
                 hasKey = url != "" && Install.KeyFormat(readKey());
             }
             catch (Exception) { }
             var app = new Application();
             RemoteTab remote = null;
-            var dialog = Dialog(url, (site, key, login) => {
+            var suggestion = store.Bound != null ? store.Bound.site + "/codex/v1" :
+                Install.DownloadUrl(Path.GetFileName(typeof(Program).Assembly.Location));
+            var dialog = Dialog(url, (site, key, login, update) => {
                 if (!native)
                     throw new InvalidDataException("检测到自定义 CODEX_HOME。请按网页说明在该目录手动配置。");
                 var system = Path.Combine(Environment.GetFolderPath(
                     Environment.SpecialFolder.CommonApplicationData), "OpenAI", "Codex");
                 Install.CheckOtherConfig(Path.Combine(system, "requirements.toml"));
                 Install.CheckOtherConfig(Path.Combine(system, "config.toml"));
+                bool socket = update || (!hasKey && Install.KeyFormat(key) && SupportsSocket(site));
                 Install.Apply(home, site, key, readKey,
-                    value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User), login);
-            }, () => remote.ConfigurationChanged(), desktopLogin, hasKey);
+                    value => Environment.SetEnvironmentVariable(Install.KeyName, value, EnvironmentVariableTarget.User), login, socket);
+                hasKey = true;
+            }, () => remote.ConfigurationChanged(), desktopLogin, hasKey, suggestion);
+            if (hasKey && missing)
+            {
+                // Don't interrupt editing or probe during a hidden Windows login.
+                bool touched = false;
+                dialog.PreviewMouseDown += (sender, args) => touched = true;
+                dialog.PreviewKeyDown += (sender, args) => touched = true;
+                dialog.IsVisibleChanged += async (sender, args) => {
+                    if (!dialog.IsVisible || automatic || !missing) return;
+                    missing = false;
+                    if (await Task.Run(() => SupportsSocket(url)) && !touched && dialog.IsVisible)
+                        OfferUpdate(dialog);
+                };
+            }
             using (remote = new RemoteTab(dialog, store, url))
             {
                 var wake = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
@@ -108,6 +132,25 @@ namespace PhaseCodex
                 }
                 app.Run(dialog);
                 wake.Stop();
+            }
+        }
+
+        internal static bool SupportsSocket(string site)
+        {
+            var request = WebRequest.CreateHttp(Install.Origin(site) + "/codex/v1/responses");
+            request.AllowAutoRedirect = false;
+            request.Timeout = 3500;
+            request.Headers["X-Phase-Probe"] = "responses-v1";
+            try
+            {
+                using (var response = (HttpWebResponse)request.GetResponse())
+                    return response.StatusCode == HttpStatusCode.NoContent &&
+                        response.Headers["X-Phase-Transport"] == "responses-v1";
+            }
+            catch (WebException ex)
+            {
+                if (ex.Response != null) ex.Response.Close();
+                return false;
             }
         }
 
@@ -138,8 +181,17 @@ namespace PhaseCodex
             ((FrameworkElement)form.FindName("Remote")).Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
         }
 
-        internal static Window Dialog(string url, Action<string, string, bool?> apply,
-            Action configured, bool desktopLogin = false, bool hasKey = false)
+        internal static void OfferUpdate(Window form)
+        {
+            ShowRemote(form, false);
+            ((TextBlock)form.FindName("TitleText")).Text = "有可用的配置更新";
+            ((FrameworkElement)form.FindName("Fields")).Visibility = Visibility.Collapsed;
+            ((FrameworkElement)form.FindName("Update")).Visibility = Visibility.Visible;
+            ((Button)form.FindName("Skip")).Content = "暂不更新";
+        }
+
+        internal static Window Dialog(string url, Action<string, string, bool?, bool> apply,
+            Action configured, bool desktopLogin = false, bool hasKey = false, string suggestion = "")
         {
             Window form;
             using (var input = typeof(Program).Assembly.GetManifestResourceStream("Assistant.xaml"))
@@ -157,6 +209,7 @@ namespace PhaseCodex
             var desktopFast = (CheckBox)form.FindName("DesktopFast");
             var summary = (TextBlock)form.FindName("LocalStatus");
             var pasteSite = (Button)form.FindName("PasteSite");
+            var update = (FrameworkElement)form.FindName("Update");
 
             Action<bool> show = visible => {
                 plain.Text = visible ? key.Password : "";
@@ -174,8 +227,10 @@ namespace PhaseCodex
                 ((TextBlock)form.FindName("KeyHint")).Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
                 error.Visibility = Visibility.Collapsed;
             };
+            getKey.IsEnabled = false;
             site.TextChanged += (sender, args) => {
                 ((TextBlock)form.FindName("SiteHint")).Visibility = site.Text == "" ? Visibility.Visible : Visibility.Collapsed;
+                getKey.IsEnabled = !String.IsNullOrWhiteSpace(site.Text);
                 error.Visibility = Visibility.Collapsed;
             };
             reveal.Click += (sender, args) => show(plain.Visibility != Visibility.Visible);
@@ -199,6 +254,8 @@ namespace PhaseCodex
                     MessageBox.Show(form, reader.ReadToEnd(), "Phase 配置助手 · Tomlyn 开源许可");
             };
             Action edit = () => {
+                update.Visibility = Visibility.Collapsed;
+                ((FrameworkElement)form.FindName("Fields")).Visibility = Visibility.Visible;
                 confirm.Content = "下一步";
                 error.Visibility = Visibility.Collapsed;
                 desktopFast.IsChecked = desktopLogin;
@@ -215,11 +272,11 @@ namespace PhaseCodex
                 summary.Text = "已配置 Phase" + (desktopLogin ? " · 需登录 ChatGPT" : "");
                 skip.Content = "取消";
             };
-            site.Text = url;
+            site.Text = url == "" ? suggestion : url;
             edit();
             ShowRemote(form, hasKey);
             form.Loaded += (sender, args) => {
-                if (local.IsVisible) { if (site.IsReadOnly) key.Focus(); else site.Focus(); }
+                if (local.IsVisible) { if (site.Text != "") key.Focus(); else site.Focus(); }
             };
             form.IsVisibleChanged += (sender, args) => { if (!form.IsVisible) key.Clear(); };
             local.IsVisibleChanged += (sender, args) => { if (!local.IsVisible) show(false); };
@@ -238,7 +295,8 @@ namespace PhaseCodex
                 var value = key.Password.Trim();
                 var login = desktopFast.IsChecked == true;
                 bool? change = login == desktopLogin ? (bool?)null : login;
-                if (value == "" && !change.HasValue && hasKey)
+                var updating = update.IsVisible;
+                if (value == "" && !change.HasValue && hasKey && !updating)
                 {
                     ShowRemote(form, true);
                     return;
@@ -247,12 +305,13 @@ namespace PhaseCodex
                 confirm.Content = "正在保存…";
                 try
                 {
-                    await Task.Run(() => apply(location, value, change));
+                    await Task.Run(() => apply(location, value, change, updating));
                     desktopLogin = login;
                     key.Clear();
                     site.Text = url = Install.Origin(location) + "/codex/v1";
                     hasKey = true;
                     edit();
+                    if (updating) summary.Text = "增量传输已配置，密钥已保留。";
                     if (value.Length > 0) summary.Text = "新对话默认用 Phase，可在「设置 → 模型提供商」切换。";
                     configured();
                     ShowRemote(form, true);
