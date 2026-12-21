@@ -108,6 +108,43 @@ it('blocks usage report submission until selected photo finishes compressing', a
   wrapper.unmount()
 })
 
+it.each([-1, 1])('opens a cancelled booking from a link as read-only (start offset %i)', async (offset) => {
+  const now = Date.now()
+  bookingsMock.get.mockResolvedValue({
+    ...startedBooking, start_at: new Date(now + offset * 60_000).toISOString(),
+    end_at: new Date(now + 3_600_000).toISOString(), cancelled_at: new Date(now - 120_000).toISOString(),
+  })
+  const wrapper = mountBookings()
+  await flushPromises()
+  const text = wrapper.text()
+  wrapper.unmount()
+  expect(text).toContain('已取消')
+  expect(text).not.toMatch(/取消预约|提前结束|登记使用结果/)
+})
+
+it('updates actions at the start and end without reopening the booking', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const now = Date.now()
+  bookingsMock.get.mockResolvedValue({
+    ...startedBooking, start_at: new Date(now + 1000).toISOString(), end_at: new Date(now + 2000).toISOString(),
+  })
+  const wrapper = mountBookings()
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('取消预约')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.text()).not.toContain('取消预约')
+    expect(wrapper.text()).toContain('提前结束')
+    expect(wrapper.text()).toContain('登记使用结果')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(wrapper.text()).not.toContain('提前结束')
+    expect(wrapper.text()).toContain('登记使用结果')
+  } finally {
+    wrapper.unmount()
+    vi.useRealTimers()
+  }
+})
+
 it('ends a booking under way now and shows the end it had before', async () => {
   const end = new Date(Date.now() + 3_600_000).toISOString()
   const running = { ...startedBooking, start_at: new Date(Date.now() - 3_600_000).toISOString(), end_at: end }
