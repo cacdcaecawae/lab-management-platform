@@ -18,6 +18,7 @@ from .views import authorized
 
 UPSTREAM = ai_service.LOCAL.replace("http://", "ws://") + "/responses"
 LIMIT = 32 * 1024 * 1024  # Same as nginx.codex.inc. Never increase the device relay's limit.
+IDLE = 600
 LOG = logging.getLogger(__name__)
 LOG.setLevel(logging.WARNING)
 
@@ -77,9 +78,9 @@ async def handshake(client, request):
         return client.respond(status, "")
 
 
-async def forward(client, gateway):
-    while True:
-        frame = await asyncio.wait_for(client.recv(), timeout=600)
+async def forward(client, gateway, idle):
+    async for frame in client:
+        idle.reschedule(asyncio.get_running_loop().time() + IDLE)
         if not isinstance(frame, str):
             await client.close(1003)
             return
@@ -92,17 +93,21 @@ async def forward(client, gateway):
         del frame
 
 
-async def stream(client, gateway):
+async def stream(client, gateway, idle):
     async for frame in gateway:
+        idle.reschedule(asyncio.get_running_loop().time() + IDLE)
         await client.send(frame)
 
 
 async def relay(client):
     headers = {"Authorization": "Bearer " + client.gateway_key}
     try:
-        async with GatewayConnection(UPSTREAM, additional_headers=headers, proxy=None, compression=None,
-                                     max_size=LIMIT, max_queue=1, open_timeout=5, close_timeout=2, logger=LOG) as gateway:
-            tasks = [asyncio.create_task(fn(client, gateway)) for fn in (forward, stream)]
+        async with (
+            GatewayConnection(UPSTREAM, additional_headers=headers, proxy=None, compression=None,
+                              max_size=LIMIT, max_queue=1, open_timeout=5, close_timeout=2, logger=LOG) as gateway,
+            asyncio.timeout(IDLE) as idle,
+        ):
+            tasks = [asyncio.create_task(fn(client, gateway, idle)) for fn in (forward, stream)]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in done:

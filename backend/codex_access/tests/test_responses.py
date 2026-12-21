@@ -104,6 +104,29 @@ def test_relay_reuses_gateway_connection_but_rechecks_each_message(gateway, api,
     assert received == ["Bearer " + internal, "Bearer " + internal, "first", "delta"]
 
 
+def test_response_activity_extends_idle_timeout(gateway, api, student_a, monkeypatch):
+    auth = {**HEADERS, "Authorization": "Bearer " + issue(api(student_a)).data["key"]}
+    monkeypatch.setattr(responses, "IDLE", 1)
+
+    async def reply(ws):
+        await ws.recv()
+        for part in ("one", "two", "three"):
+            await asyncio.sleep(0.4)
+            await ws.send(part)
+        await ws.wait_closed()
+
+    @async_to_sync
+    async def run():
+        async with serve(reply, "127.0.0.1", 0) as upstream, responses.server("127.0.0.1", 0) as server:
+            monkeypatch.setattr(responses, "UPSTREAM", address(upstream))
+            async with connect(address(server) + PATH, additional_headers=auth, proxy=None) as ws:
+                await ws.send("start")
+                assert [await ws.recv() for _ in range(3)] == ["one", "two", "three"]
+                await asyncio.wait_for(ws.wait_closed(), 5)
+
+    run()
+
+
 def test_gateway_redirect_is_not_followed():
     paths = []
 
