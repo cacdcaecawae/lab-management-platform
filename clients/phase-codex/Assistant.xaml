@@ -147,7 +147,14 @@
         <TextBlock Name="TitleText" Style="{StaticResource Heading}" Text="本地 Codex" />
       </DockPanel>
       <StackPanel Name="Local">
-        <Border Style="{StaticResource Card}">
+        <Border Name="Update" Style="{StaticResource Card}" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Label}" Text="启用增量传输，减少长对话重复上传" />
+            <TextBlock Style="{StaticResource DetailText}" Margin="0,5,0,0"
+                       Text="原密钥和设置会保留。点「下一步」保存，再重启 ChatGPT。" />
+          </StackPanel>
+        </Border>
+        <Border Name="Fields" Style="{StaticResource Card}">
           <StackPanel>
             <TextBlock FontWeight="Bold" Text="接口地址" />
             <Border Name="SiteField" Style="{StaticResource Field}">
@@ -196,9 +203,9 @@
                 </StackPanel>
               </DockPanel>
             </Border>
-            <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
           </StackPanel>
         </Border>
+        <TextBlock Name="Error" Visibility="Collapsed" TextWrapping="Wrap" Foreground="#B52123" Margin="0,8,0,0" />
         <DockPanel LastChildFill="False" Margin="0,18,0,0">
           <Button Name="Skip" Content="只用远程" Foreground="{StaticResource Blue}" />
           <Button Name="Save" DockPanel.Dock="Right" Content="下一步" Style="{StaticResource Primary}" IsDefault="True" />

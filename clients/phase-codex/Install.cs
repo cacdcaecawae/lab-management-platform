@@ -135,15 +135,28 @@ namespace PhaseCodex
             return url.GetLeftPart(UriPartial.Authority);
         }
 
-        public static string ConfiguredUrl(string home, out bool desktopLogin)
+        // A browser may append " (1)" to a repeated download. This is only a suggestion for a new setup.
+        internal static string DownloadUrl(string filename)
         {
-            desktopLogin = false;
+            var match = Regex.Match(filename, @"\APhaseCodex \(([a-zA-Z0-9._\[\]-]+)\)(?: \([0-9]+\))?\.exe\z");
+            if (!match.Success) return "";
+            var site = "https://" + match.Groups[1].Value.Replace('_', ':');
+            try { return Origin(site) == site ? site + "/codex/v1" : ""; }
+            catch (InvalidDataException) { return ""; }
+        }
+
+        public static string ConfiguredUrl(string home, out bool desktopLogin, out bool missing)
+        {
+            desktopLogin = missing = false;
             if (!Directory.Exists(home)) return "";
             var provider = Section(Section(Parse(Text(new Edit(home, "config.toml"))), "model_providers"), "phase");
             desktopLogin = Matches(provider, "requires_openai_auth", true);
             object url;
-            return Matches(provider, "env_key", KeyName) && provider.TryGetValue("base_url", out url) && url is string
-                ? Origin((string)url) + "/codex/v1" : "";
+            if (!Matches(provider, "env_key", KeyName) || !provider.TryGetValue("base_url", out url) || !(url is string))
+                return "";
+            var site = Origin((string)url) + "/codex/v1";
+            missing = !provider.ContainsKey("supports_websockets") && Managed(provider, site);
+            return site;
         }
 
         static MethodInfo EmbeddedParser()
@@ -220,30 +233,37 @@ namespace PhaseCodex
                     throw new InvalidDataException("另一个提供商已引用 PHASE_CODEX_KEY，请先核对原有配置。");
         }
 
-        // Change only a conventional Phase table. Reparse so a match in a comment or multiline string cannot pass.
-        static string SetDesktopLogin(string text, bool present, bool enabled)
+        static bool Managed(Table provider, string url)
         {
-            const string field = "requires_openai_auth";
+            var options = new[] { "requires_openai_auth", "supports_websockets" }.Where(provider.ContainsKey).ToArray();
+            return provider.Count == 4 + options.Length && options.All(k => provider[k] is bool) &&
+                Matches(provider, "name", "Phase") && Matches(provider, "base_url", url) &&
+                Matches(provider, "wire_api", "responses") && Matches(provider, "env_key", KeyName);
+        }
+
+        // Change only a conventional Phase table. Reparse so a match in a comment or multiline string cannot pass.
+        static string SetFlag(string text, string field, bool present, bool enabled)
+        {
             var header = Regex.Matches(text, @"(?m)^[\uFEFF \t]*\[model_providers\.phase\][ \t]*(?:#[^\r\n]*)?\r?\n");
-            if (header.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 requires_openai_auth。");
+            if (header.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 " + field + "。");
             var start = header[0].Index + header[0].Length;
             var flag = enabled ? "true" : "false";
             if (present)
             {
                 var next = new Regex(@"(?m)^[ \t]*\[").Match(text, start);
                 var table = text.Substring(start, (next.Success ? next.Index : text.Length) - start);
-                var found = Regex.Matches(table, @"(?m)^[ \t]*requires_openai_auth[ \t]*=[ \t]*(true|false)(?=[ \t]*(?:#.*)?\r?$)");
-                if (found.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 requires_openai_auth。");
+                var found = Regex.Matches(table, @"(?m)^[ \t]*" + field + @"[ \t]*=[ \t]*(true|false)(?=[ \t]*(?:#.*)?\r?$)");
+                if (found.Count != 1) throw new InvalidDataException("请手动修改 Phase 提供商下的 " + field + "。");
                 var value = found[0].Groups[1];
                 text = text.Remove(start + value.Index, value.Length).Insert(start + value.Index, flag);
             }
             else text = text.Insert(start, field + " = " + flag + (header[0].Value.EndsWith("\r\n") ? "\r\n" : "\n"));
             var provider = Section(Section(Parse(text), "model_providers"), "phase");
-            if (!Matches(provider, field, enabled)) throw new InvalidDataException("未能核对 Phase 的登录设置。");
+            if (!Matches(provider, field, enabled)) throw new InvalidDataException("未能核对 Phase 的 " + field + " 设置。");
             return text;
         }
 
-        static void SetProvider(Edit config, string url, bool? desktopLogin, bool keepKey)
+        static void SetProvider(Edit config, string url, bool? desktopLogin, bool keepKey, bool socket)
         {
             var original = Text(config);
             foreach (var path in Directory.EnumerateFiles(Path.GetDirectoryName(config.Path), "*.config.toml"))
@@ -260,14 +280,12 @@ namespace PhaseCodex
                 providers = Section(Parse(original), "model_providers");
             }
             var provider = Section(providers, "phase");
-            var hasLogin = provider.ContainsKey("requires_openai_auth");
-            if (provider.Count != (hasLogin ? 5 : 4) || (hasLogin && !(provider["requires_openai_auth"] is bool)) ||
-                !Matches(provider, "name", "Phase") ||
-                !Matches(provider, "base_url", url) || !Matches(provider, "wire_api", "responses") ||
-                !Matches(provider, "env_key", KeyName))
+            if (!Managed(provider, url))
                 throw new InvalidDataException("已有同名提供商的设置不同，请核对 .codex/config.toml 中的 Phase。");
             if (desktopLogin.HasValue && desktopLogin.Value != Matches(provider, "requires_openai_auth", true))
-                original = SetDesktopLogin(original, hasLogin, desktopLogin.Value);
+                original = SetFlag(original, "requires_openai_auth", provider.ContainsKey("requires_openai_auth"), desktopLogin.Value);
+            if (socket && !provider.ContainsKey("supports_websockets"))
+                original = SetFlag(original, "supports_websockets", false, true);
             config.After = Utf8.GetBytes(keepKey ? original : SetDefault(original));
         }
 
@@ -297,10 +315,11 @@ namespace PhaseCodex
             return Regex.IsMatch(value ?? "", @"\A[a-zA-Z0-9_-]{43}\z");
         }
 
-        public static void Apply(string home, string site, string key, Func<string> read, Action<string> write, bool? desktopLogin = null)
+        public static void Apply(string home, string site, string key, Func<string> read, Action<string> write,
+            bool? desktopLogin = null, bool socket = false)
         {
             var url = Origin(site) + "/codex/v1";
-            var keepKey = desktopLogin.HasValue && key == "";
+            var keepKey = (desktopLogin.HasValue || socket) && key == "";
             if (!KeyFormat(keepKey ? read() : key))
                 throw new InvalidDataException("请粘贴「本地 Codex」中完整的个人密钥。");
             Directory.CreateDirectory(home);
@@ -310,7 +329,7 @@ namespace PhaseCodex
                 FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose))
             {
                 var config = new Edit(home, "config.toml");
-                SetProvider(config, url, desktopLogin, keepKey);
+                SetProvider(config, url, desktopLogin, keepKey, socket);
                 var previous = read();
                 config.Write(config.Before, config.After, true);
                 if (keepKey || previous == key) return;

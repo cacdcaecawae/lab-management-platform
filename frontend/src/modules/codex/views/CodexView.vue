@@ -24,6 +24,7 @@ const reveal = ref(false)
 const showMacDemo = ref(false)
 const platform = ref(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
 const isWindows = computed(() => platform.value === 'windows' || !own.value?.enabled)
+const hasAssistant = computed(() => isWindows.value && overview.value?.windows)
 // Handoff can be disabled without leaving this page. Never transfer a draft to a new pairing.
 const heldDraft = ref('')
 useUnsavedGuard({}, () => true, () => !!heldDraft.value)
@@ -176,11 +177,12 @@ async function changeKey(action: 'issue' | 'revoke') {
                 <path d="M4 16l-2.5 3h21L20 16M11 17.5h2" />
               </g>
             </svg>
-            <template v-if="isWindows && overview.windows">
+            <template v-if="hasAssistant">
               <div class="grow">
                 <h3>Windows 配置助手</h3>
-                <p v-if="downloaded" role="status">首次使用请双击打开。更新时先退出旧助手，在原位置替换同名文件，无需重新领取密钥。</p>
-                <p v-else-if="own.enabled">{{ own.issued ? '换密钥时，在原助手里点「本地 Codex」旁的铅笔。' : '打开助手，填入接口地址和个人密钥。重启 ChatGPT 后，新对话默认使用 Phase。' }}</p>
+                <p v-if="downloaded && own.issued" role="status">沿用旧助手的文件名和位置。若提示更新配置，点「下一步」保存，再重启 ChatGPT。原密钥会保留。</p>
+                <p v-else-if="downloaded" role="status">双击打开助手，核对站点后点「网页领取」。粘贴个人密钥，点「下一步」保存。</p>
+                <p v-else-if="own.enabled">{{ own.issued ? '更新前请退出旧助手。换密钥时，在原助手里点「本地 Codex」旁的铅笔。' : '打开助手，核对站点，点「网页领取」后粘贴个人密钥。' }}</p>
               </div>
               <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
                 :loading="downloading" @click="downloadAssistant">下载助手</el-button>
@@ -195,7 +197,7 @@ async function changeKey(action: 'issue' | 'revoke') {
             </template>
           </div>
           <div class="fields">
-            <div class="field row stacked">
+            <div v-if="!hasAssistant || !own.enabled" class="field row stacked">
               <strong>接口地址</strong>
               <div class="value row">
                 <code>{{ base }}</code>
@@ -221,7 +223,7 @@ async function changeKey(action: 'issue' | 'revoke') {
               <template v-else>
                 <div>
                   <strong>个人密钥</strong>
-                  <p>完整密钥只显示一次，{{ isWindows && overview.windows ? '打开助手后再领取。' : '请及时保存。' }}</p>
+                  <p>完整密钥只显示一次，{{ hasAssistant ? '打开助手后再领取。' : '请及时保存。' }}</p>
                 </div>
                 <el-button type="primary" plain :disabled="!canIssue || pending" :loading="busy" @click="changeKey('issue')">
                   {{ own.issued_at ? '重新领取密钥' : '领取密钥' }}
@@ -258,7 +260,13 @@ async function changeKey(action: 'issue' | 'revoke') {
                 看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符，仅本次启动有效。
               </li>
               <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
-              <li>名称填 Phase，Base URL 填上方接口地址。身份验证选「环境变量」，填变量名 <code>{{ variable }}</code>。</li>
+              <li>
+                名称填 Phase，Base URL 填{{ hasAssistant ? '下方' : '上方' }}接口地址。身份验证选「环境变量」，填变量名 <code>{{ variable }}</code>。
+                <div v-if="hasAssistant" class="variable row">
+                  <code>{{ base }}</code>
+                  <IconButton label="复制接口地址" :icon="CopyDocument" @click="copy(base)" />
+                </div>
+              </li>
               <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
             </ol>
           </details>

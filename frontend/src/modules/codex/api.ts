@@ -48,7 +48,12 @@ export const codex = {
       revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
     }),
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
-  assistant: () => downloadAttachment(base + 'assistant/', 'PhaseCodex.exe'),
+  assistant: () => {
+    // Windows filenames cannot contain a colon. Only the public host is a setup hint.
+    const { protocol, host } = location
+    const hint = protocol === 'https:' && /^[a-z0-9.:\[\]-]{1,190}$/.test(host) ? ` (${host.replaceAll(':', '_')})` : ''
+    return downloadAttachment(base + 'assistant/', `PhaseCodex${hint}.exe`)
+  },
   revoke: () => api.delete<{ synced: boolean }>(base + 'key/'),
 }
 

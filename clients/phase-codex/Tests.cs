@@ -57,6 +57,11 @@ namespace PhaseCodex
                 Refused(install);
             }
             Check(Install.Origin(Site + ":8443/codex/v1/") == Site + ":8443", "port and path");
+            Check(Install.DownloadUrl("PhaseCodex (phase.invalid_8443) (1).exe") == Site + ":8443/codex/v1" &&
+                Install.DownloadUrl("PhaseCodex ([__1]).exe") == "https://[::1]/codex/v1", "download hint");
+            foreach (var download in new[] { "PhaseCodex.exe", "PhaseCodex (name@phase.invalid).exe",
+                "PhaseCodex (phase.invalid_99999).exe", "PhaseCodex (phase.invalid/other).exe" })
+                Check(Install.DownloadUrl(download) == "", "invalid filename");
             site = Site + "/codex/v1";
             foreach (var bad in new[] { null, "", "PHASE_CODEX_KEY", SampleKey() + "x", new string('a',42) + "\"" })
             {
@@ -101,8 +106,8 @@ namespace PhaseCodex
             }
             Check(value == null, "stored key before validation");
             File.WriteAllBytes(config, original);
-            bool loginRequired;
-            Check(Install.ConfiguredUrl(home, out loginRequired) == "" && !loginRequired, "unconfigured site");
+            bool loginRequired, missing;
+            Check(Install.ConfiguredUrl(home, out loginRequired, out missing) == "" && !loginRequired && !missing, "unconfigured site");
             install();
             var after = File.ReadAllText(config);
             Check(File.ReadAllBytes(config).Take(3).SequenceEqual(original.Take(3)) &&
@@ -113,7 +118,7 @@ namespace PhaseCodex
                 after.Contains("env_key = \"PHASE_CODEX_KEY\"") && after.Contains("wire_api = \"responses\"") &&
                 !after.Contains("auth]") && !after.Contains(key) && value == key, "wrong provider");
             Check(!File.Exists(Path.Combine(home, "phase.config.toml")) &&
-                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired) == site && !loginRequired, "extra settings");
+                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired, out missing) == site && !loginRequired && missing, "extra settings");
             after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n";
             File.WriteAllText(config, after);
             var previous = value;
@@ -134,8 +139,22 @@ namespace PhaseCodex
                 next => { throw new Exception("wrote a key during login change"); }, login);
             toggle(true);
             var optedIn = switched.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nrequires_openai_auth = true\r\n");
-            Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired) == Site + "/codex/v1" &&
+            Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired, out missing) == Site + "/codex/v1" &&
                 loginRequired && File.ReadAllText(personal) == "untouched", "wrong desktop login scope");
+            Action upgrade = () => Install.Apply(home, site, "", () => value,
+                next => { throw new Exception("replaced key during upgrade"); }, null, true);
+            Check(missing, "update not detected");
+            upgrade();
+            var upgraded = optedIn.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nsupports_websockets = true\r\n");
+            upgrade();
+            Check(File.ReadAllText(config) == upgraded && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                !missing && loginRequired && File.ReadAllText(personal) == "untouched", "upgrade changed existing settings");
+            var disabled = upgraded.Replace("supports_websockets = true", "supports_websockets = false");
+            File.WriteAllText(config, disabled);
+            upgrade();
+            Check(File.ReadAllText(config) == disabled && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                !missing, "overwrote explicit opt-out");
+            File.WriteAllText(config, optedIn);
             key = SampleKey();
             install();
             Check(value == key && File.ReadAllText(config).Contains("[model_providers.phase]\r\nrequires_openai_auth = true\r\n"),
@@ -143,7 +162,7 @@ namespace PhaseCodex
             File.WriteAllText(config, optedIn.Replace("= true", "= true  # keep this"));
             toggle(false);
             Check(File.ReadAllText(config) == optedIn.Replace("= true", "= false  # keep this") &&
-                Install.ConfiguredUrl(home, out loginRequired) != "" && !loginRequired, "cannot disable desktop login");
+                Install.ConfiguredUrl(home, out loginRequired, out missing) != "" && !loginRequired, "cannot disable desktop login");
             var invalid = optedIn.Replace("= true", "= \"true\"");
             File.WriteAllText(config, invalid);
             Refused(install);
@@ -227,19 +246,19 @@ namespace PhaseCodex
                 using (new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.ManualReset, marker))
                     Check(Program.WakeSameBuild(marker, signal) && signal.WaitOne(0), "did not wake this build");
             }
-            foreach (var mode in new[] { "first", "fast", "key", "missing" })
+            foreach (var mode in new[] { "first", "fast", "key", "missing", "upgrade" })
             {
-                bool first = mode == "first", existing = mode == "fast" || mode == "key";
+                bool first = mode == "first", upgrade = mode == "upgrade", existing = mode == "fast" || mode == "key" || upgrade;
                 int saved = 0, restarted = 0;
                 var sample = SampleKey();
                 var initial = first ? "" : Site + "/codex/v1";
                 RemoteTab remote = null;
-                var dialog = Program.Dialog(initial, (site, key, login) => {
-                    if (mode != "fast" && key == "") throw new InvalidDataException("请填写个人密钥");
-                    Check(Install.Origin(site) == Site && key == (mode == "fast" ? "" : sample) &&
+                var dialog = Program.Dialog(initial, (site, key, login, update) => {
+                    if (mode != "fast" && !update && key == "") throw new InvalidDataException("请填写个人密钥");
+                    Check(Install.Origin(site) == Site && update == upgrade && key == (mode == "fast" || update ? "" : sample) &&
                         login == (mode == "fast" ? true : (bool?)null), "wrong inputs");
                     saved++;
-                }, () => remote.ConfigurationChanged(), mode == "key", existing);
+                }, () => remote.ConfigurationChanged(), mode == "key", existing, first ? Site : "https://other.invalid");
                 using (remote = new RemoteTab(dialog,
                     new DeviceStore(Path.Combine(root, "tray"), on => { throw new Exception("registered on startup"); }), initial,
                     (site, cwd, device) => { throw new Exception("unexpected new bridge"); },
@@ -264,13 +283,28 @@ namespace PhaseCodex
                             var edit = (Button)dialog.FindName("EditLocal");
                             var done = (Button)dialog.FindName("Done");
                             Check(local.IsVisible != existing && other.IsVisible == existing, "wrong first screen");
+                            if (upgrade)
+                            {
+                                Program.OfferUpdate(dialog);
+                                Check(local.IsVisible && !masked.IsVisible && !address.IsVisible && save.IsVisible, "upgrade asks for credentials");
+                                Click((Button)dialog.FindName("Skip"));
+                                Check(other.IsVisible && saved == 0 && done.IsVisible && !restart.IsVisible, "skip wrote config");
+                                Program.OfferUpdate(dialog);
+                                Click(save);
+                                await WaitFor(() => save.IsEnabled);
+                                Check(saved == 1 && other.IsVisible && restart.IsVisible && restarted == 0, "upgrade did not request restart");
+                                Click(restart);
+                                await WaitFor(() => later.IsEnabled);
+                                Click(later);
+                                return;
+                            }
                             if (existing)
                             {
                                 Check(done.IsVisible && !restart.IsVisible && saved == 0, "opening old settings wrote a key");
                                 Click(edit);
                             }
                             Check(fast.IsVisible && fast.IsChecked == (mode == "key"), "desktop login was not preserved");
-                            Check(address.IsReadOnly == !first && address.Text == initial && masked.Password == "" &&
+                            Check(address.IsReadOnly == !first && address.Text == (first ? Site : initial) && masked.Password == "" &&
                                 !reveal.IsVisible && plain.Text == "", "initial state");
                             if (!existing)
                             {
@@ -278,7 +312,7 @@ namespace PhaseCodex
                                 Check(other.IsVisible && saved == 0 && done.IsVisible && !restart.IsVisible,
                                     "personal remote needs no Phase key");
                                 Click(edit);
-                                if (first) address.Text = Site;
+                                Check(((Button)dialog.FindName("GetKey")).IsEnabled, "receive key link disabled");
                                 Click(save);
                                 await WaitFor(() => save.IsEnabled);
                                 Check(saved == 0 && restarted == 0 && ((TextBlock)dialog.FindName("Error")).IsVisible &&
@@ -385,7 +419,7 @@ namespace PhaseCodex
             var store = new DeviceStore(Path.Combine(root, "shared"), enabled => { });
             var device = new Device { history = true, site = Site, cwd = root, label = "测试电脑", member = "本人" };
             store.Save(device, true);
-            var dialog = Program.Dialog("", (site, key, login) => { throw new Exception("changed local provider"); }, () => { });
+            var dialog = Program.Dialog("", (site, key, login, update) => { throw new Exception("changed local provider"); }, () => { });
             dialog.ShowInTaskbar = false;
             dialog.Opacity = 0;
             Exception failure = null;
