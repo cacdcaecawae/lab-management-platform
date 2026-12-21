@@ -98,6 +98,7 @@ function body(): Partial<MeetingWrite> {
 }
 
 async function save() {
+  if (saving.value) return
   saving.value = true
   try {
     const source = router.currentRoute?.value
@@ -189,8 +190,8 @@ async function reload() {
       <template #header>
         <PageHeader :back="{ name: 'meetings' }" :title="meeting ? `${meeting.date} ${meeting.title}` : isNew ? '新建组会' : ''">
           <template v-if="editing">
-            <el-button v-if="meeting && auth.isManager" type="danger" plain @click="remove">删除组会</el-button>
-            <el-button @click="meeting ? (editing = false) : router.push({ name: 'meetings' })">取消</el-button>
+            <el-button v-if="meeting && auth.isManager" type="danger" plain :disabled="saving" @click="remove">删除组会</el-button>
+            <el-button :disabled="saving" @click="meeting ? (editing = false) : router.push({ name: 'meetings' })">取消</el-button>
             <el-button type="primary" :loading="saving" @click="save">保存</el-button>
           </template>
           <template v-else-if="meeting">
@@ -199,7 +200,7 @@ async function reload() {
           </template>
         </PageHeader>
       </template>
-      <el-form v-if="editing" class="form-page" label-position="top" @submit.prevent="save">
+      <el-form v-if="editing" class="form-page" label-position="top" :disabled="saving" @submit.prevent="save">
         <div v-if="auth.isSupervisor" class="form-grid">
           <el-form-item label="日期" :error="errors.fe('date')" required>
             <el-date-picker v-model="form.date" type="date" value-format="YYYY-MM-DD" :clearable="false" />

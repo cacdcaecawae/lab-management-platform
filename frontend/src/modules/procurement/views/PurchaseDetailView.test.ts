@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import type { Me, PurchaseDetail } from '@/api/types'
+import AttachmentList from '@/components/AttachmentList.vue'
 import PurchaseDetailView from './PurchaseDetailView.vue'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -98,14 +99,36 @@ describe('PurchaseDetailView review', () => {
 })
 
 describe('PurchaseDetailView items', () => {
+  it('refreshes attachments without replacing the items being edited', async () => {
+    const approved: PurchaseDetail = { ...purchase, status: 'approved' }
+    const { wrapper, click } = await mountAsManager({ status: 200, body: approved }, {
+      ...approved,
+      attachments: [{
+        id: 3, kind: 'quote', name: '报价.pdf', size: 10, uploaded_by: purchase.owner,
+        url: '/api/attachments/3/file/', created_at: purchase.created_at,
+      }],
+    })
+    await click('通过')
+    await click('修改明细')
+    await wrapper.get('input[aria-label="品名"]').setValue('新探头')
+    wrapper.getComponent(AttachmentList).vm.$emit('changed')
+    await flushPromises()
+    expect(wrapper.text()).toContain('报价.pdf')
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="品名"]').element.value).toBe('新探头')
+    wrapper.unmount()
+  })
+
   it('shows a row error under its own row when a blank row before it is not sent', async () => {
     const draft = { ...purchase, status: 'draft', submitted_at: null, items: [], total: '0.00' } as PurchaseDetail
     const sent: unknown[] = []
+    let rejectSave!: () => void
     vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
       if (init.method === 'PATCH') {
         sent.push(JSON.parse(init.body as string))
         const errors = { items: [{ unit_price: ['请填写单价'] }] } // numbered by the items the server got
-        return Promise.resolve(new Response(JSON.stringify({ code: 'validation_error', message: '提交的数据有误', errors }), { status: 400 }))
+        return new Promise<Response>(resolve => {
+          rejectSave = () => resolve(Response.json({ code: 'validation_error', message: '提交的数据有误', errors }, { status: 400 }))
+        })
       }
       const body = url === '/api/purchases/5/' ? draft : { count: 0, next: null, previous: null, results: [] }
       return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }))
@@ -132,6 +155,10 @@ describe('PurchaseDetailView items', () => {
     await click('添加一行') // row 1 stays blank, row 2 gets a name but no price
     await wrapper.findAll('input[aria-label="品名"]')[1].setValue('探头支架')
     await click('保存草稿')
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="品名"]').element.disabled).toBe(true)
+    rejectSave()
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="品名"]').element.disabled).toBe(false)
 
     expect(sent).toEqual([expect.objectContaining({ items: [expect.objectContaining({ name: '探头支架' })] })])
     const error = wrapper.get('.row-error')
