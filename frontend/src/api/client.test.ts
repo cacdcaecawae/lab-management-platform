@@ -23,6 +23,16 @@ describe('api client', () => {
     expect(init.body).toBe('{"a":1}')
   })
 
+  it('lets a new WebKit session publish the CSRF cookie before the first POST', async () => {
+    document.cookie = 'csrftoken=; Max-Age=0'
+    const fetchMock = stubFetch(204, null)
+    setTimeout(() => { document.cookie = 'csrftoken=fresh' }, 0)
+    await api.get('/api/auth/csrf/')
+    await api.post('/api/auth/login/', {})
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[1][1].headers['X-CSRFToken']).toBe('fresh')
+  })
+
   it('throws ApiError with the uniform error body', async () => {
     stubFetch(400, { code: 'validation_error', message: '提交的数据有误', errors: { name: ['必填'] } })
     const err = (await api.get('/api/x/').catch((e) => e)) as ApiError

@@ -64,6 +64,8 @@ async function request<T>(method: string, path: string, body?: unknown, query?: 
   const init: RequestInit = { method, headers, body: payload, credentials: 'same-origin' }
   if (signal) init.signal = signal
   const res = await checkedFetch(path, init, query)
+  // WebKit can resolve the first 204 one task before document.cookie exposes the new token.
+  if (path === '/api/auth/csrf/' && !csrfCookie()) await new Promise(resolve => setTimeout(resolve, 0))
   if (res.status === 204) return undefined as T
   return res.json().catch(() => null)
 }
