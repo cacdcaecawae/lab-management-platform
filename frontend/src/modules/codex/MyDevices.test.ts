@@ -121,6 +121,16 @@ afterEach(() => {
   history.replaceState({}, '', '/')
 })
 
+it('guides a Windows user through optional remote access and one desktop restart', async () => {
+  await visit([])
+  expect(page.find('.device-guide').exists()).toBe(false)
+  await page.setProps({ windows: true })
+  await page.get('.device-guide button').trigger('click')
+  expect(page.text()).toContain('只用远程')
+  expect(page.text()).toContain('「重启 ChatGPT」')
+  expect(page.text()).not.toContain('连接桌面版')
+})
+
 it('hides the empty list and requires explicit confirmation with the displayed owner', async () => {
   const post = vi.spyOn(api, 'post').mockResolvedValue({ id: first.id })
   await visit([])
