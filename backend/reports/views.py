@@ -107,7 +107,7 @@ class WeeklyReportViewSet(viewsets.ModelViewSet):
     def _lock(self):
         """Scope and owner checks as for any detail request (404 / 403), then re-read the row FOR UPDATE
         so concurrent state changes wait for each other. Call inside transaction.atomic()."""
-        return WeeklyReport.objects.select_for_update().get(pk=self.get_object().pk)
+        return get_object_or_404(WeeklyReport.objects.select_for_update(), pk=self.get_object().pk)
 
     def _detail(self, report):
         # Re-read with prefetches: the locked row has none, and feedback may have just been added.
