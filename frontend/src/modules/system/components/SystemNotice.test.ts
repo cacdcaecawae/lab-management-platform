@@ -12,6 +12,27 @@ vi.mock('@/modules/system/api', () => ({ systemApi: api }))
 
 const none: SiteNotice = { text: '', detail: '', at: null }
 
+it('protects notice edits until loading and publishing finish', async () => {
+  const original = { text: '维护', detail: '9 时开始', at: '2026-12-21T10:00:00+08:00' }
+  let done!: (value: SiteNotice) => void
+  api.notice.mockResolvedValue(original)
+  api.saveNotice.mockClear().mockReturnValue(new Promise<SiteNotice>(resolve => { done = resolve }))
+  const wrapper = mount(SystemNotice, { global: { plugins: [ElementPlus, createPinia()] } })
+  expect(wrapper.find('input').attributes('disabled')).toBeDefined()
+  await flushPromises()
+  const detail = wrapper.find('textarea')
+  expect(detail.attributes('disabled')).toBeUndefined()
+  await detail.setValue('10 时开始')
+  await wrapper.find('form').trigger('submit')
+  expect(detail.attributes('disabled')).toBeDefined()
+  expect(wrapper.findAll('button').find(b => b.text() === '撤下')!.attributes('disabled')).toBeDefined()
+  await wrapper.find('form').trigger('submit')
+  expect(api.saveNotice).toHaveBeenCalledTimes(1)
+  done({ ...original, detail: '10 时开始' })
+  await flushPromises()
+  expect(detail.attributes('disabled')).toBeUndefined()
+})
+
 it('publishes, shows it to the ops account at once, and takes it down', async () => {
   api.notice.mockResolvedValue(none)
   api.saveNotice.mockImplementation(async ({ text, detail }) => (text ? { text, detail, at: '2026-12-21T10:00:00+08:00' } : none))

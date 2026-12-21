@@ -33,6 +33,31 @@ async function mountForm() {
 }
 
 describe('SystemMail', () => {
+  it('never saves the empty defaults or accepts another submission while saving', async () => {
+    let loaded!: (value: MailSettings) => void
+    let saved!: (value: MailSettings) => void
+    api.mail.mockReturnValueOnce(new Promise<MailSettings>(resolve => { loaded = resolve }))
+    const { wrapper, save } = await mountForm()
+    api.saveMail.mockClear().mockReturnValue(new Promise<MailSettings>(resolve => { saved = resolve }))
+    api.testMail.mockClear()
+    const server = wrapper.find('input[placeholder="如 smtp.example.edu.cn"]')
+    expect(server.attributes('disabled')).toBeDefined()
+    await save()
+    expect(api.saveMail).not.toHaveBeenCalled()
+    loaded(stored)
+    await flushPromises()
+    expect(server.attributes('disabled')).toBeUndefined()
+    await save()
+    expect(server.attributes('disabled')).toBeDefined()
+    await save()
+    await wrapper.findAll('form')[1].trigger('submit')
+    expect(api.saveMail).toHaveBeenCalledTimes(1)
+    expect(api.testMail).not.toHaveBeenCalled()
+    saved(stored)
+    await flushPromises()
+    expect(server.attributes('disabled')).toBeUndefined()
+  })
+
   it('keeps the stored code when the field is left blank', async () => {
     const { wrapper, save } = await mountForm()
     expect((wrapper.find('input[type="password"]').element as HTMLInputElement).placeholder).toBe('已设置，留空不修改')
