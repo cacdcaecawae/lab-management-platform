@@ -128,10 +128,10 @@ class ChangeEmail(SecurityView):
 def authorize_recovery(actor, user, address):
     if not user.is_active or user.pending or not user.email or user.email.lower() == address.lower():
         raise ValidationError({"email": ["请选择有原邮箱的在籍账号，并填写不同的新地址"]})
-    send_code(user, subject(user, address), "email_recover", address, "恢复安全邮箱",
-              "运维已核验身份。请在登录页选择「恢复邮箱」，本人填写账号、密码、新地址和验证码。")
+    send_code(user, subject(user, address), "email_recover", address, "更换绑定邮箱",
+              "请在登录页选择「无法使用原邮箱？」，填写账号、Phase 登录密码、新邮箱和下方验证码。")
     audit.record(actor, "email_recovery", target=user, modified=["已核验身份并发送恢复验证码"])
-    mail.send_quietly("[Phase] 已申请恢复安全邮箱", f"运维已为账号【{user.username}】发起邮箱恢复。"
+    mail.send_quietly("[Phase] 已申请更换绑定邮箱", f"运维人员已收到账号【{user.username}】的邮箱更换申请。"
                       "当前邮箱尚未更改。如非本人申请，请立即联系运维。", [user.email], "邮箱恢复提醒")
 
 
@@ -171,4 +171,4 @@ class RecoverEmail(APIView):
                     set_address(user, args["email"])
                     audit.record(user, "email_recovery", target=user, modified=["本人已确认新邮箱"])
                     return Response(status=204)
-        raise ValidationError("账号、密码或恢复验证码不正确，验证码使用后请重新申请")
+        raise ValidationError("请检查账号、登录密码、新邮箱和验证码。验证码已使用或过期时，请联系运维人员重新发送。")

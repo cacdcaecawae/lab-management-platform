@@ -106,7 +106,7 @@ async function sendRecovery() {
   try {
     await systemApi.recoverEmail(recovery.value.id, { ...approval })
     recovery.value = null
-    ElMessage.success('验证码已发至新邮箱，请成员本人在登录页选择「恢复邮箱」完成更换')
+    ElMessage.success('验证码已发至新邮箱，请成员本人在登录页选择「无法使用原邮箱？」完成更换')
   } catch (e) {
     recoveryErrors.handle(e)
   } finally {
@@ -172,7 +172,7 @@ async function doReset() {
     <el-table-column prop="email" label="邮箱" min-width="142">
       <template #default="{ row }">
         <div>{{ row.email }}</div>
-        <el-button v-if="row.email && row.is_active && !row.pending" link type="primary" @click="recovery = row as Account">恢复邮箱</el-button>
+        <el-button v-if="row.email && row.is_active && !row.pending" link type="primary" @click="recovery = row as Account">协助更换邮箱</el-button>
       </template>
     </el-table-column>
     <el-table-column label="状态" width="136">
@@ -256,7 +256,7 @@ async function doReset() {
     <el-alert v-for="msg in formErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
 
-  <FormDialog v-if="recovery" :model-value="true" title="恢复邮箱" size="sm" confirm-text="发送恢复验证码"
+  <FormDialog v-if="recovery" :model-value="true" title="协助更换邮箱" size="sm" confirm-text="发送验证码"
     :loading="sending" :disabled="!approval.email || !approval.password || !approval.verified"
     :before-close="(done: () => void) => { if (!sending) done() }" @update:model-value="recovery = null" @submit="sendRecovery">
     <p>仅限 {{ recovery.name }}（{{ recovery.username }}）无法访问原邮箱时使用。本人需在登录页输入账号密码和新邮箱验证码，确认后才会更换。</p>

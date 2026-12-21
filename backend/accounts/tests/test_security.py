@@ -154,6 +154,8 @@ def test_ops_grants_recovery_but_only_member_completes(api, legacy, manager, ops
     assert post(admin_client, url, **{**entry, "password": "bad"}).status_code == 400
     assert post(admin_client, url, **entry).status_code == 204
     assert [m.to[0] for m in mailoutbox] == [NEW, OLD]
+    assert "「无法使用原邮箱？」" in mailoutbox[0].body
+    assert "当前邮箱尚未更改" in mailoutbox[1].body
     assert member.get(ME).data["email"] == OLD
     form = {"username": "s_a", "email": NEW, "code": code(mailoutbox[0]), "password": PASSWORD}
     assert post(api(), RECOVER, **{**form, "email": OLD}).status_code == 400

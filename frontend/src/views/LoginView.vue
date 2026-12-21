@@ -133,10 +133,10 @@ onBeforeUnmount(() => bar?.disconnect())
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
         </button>
         <img :src="icon" alt="" />
-        <h2 id="login-title">{{ mode === 'verify' ? '验证新浏览器' : mode === 'recover' ? '恢复邮箱' : '登录 Phase' }}</h2>
+        <h2 id="login-title">{{ mode === 'verify' ? '验证您的身份' : mode === 'recover' ? '更换绑定邮箱' : '登录 Phase' }}</h2>
         <p v-if="notice" class="hint" role="status">{{ notice }}</p>
-        <p v-if="mode === 'verify'" class="hint">验证码已发送至安全邮箱，10 分钟内有效。收不到时，请等待一分钟后返回登录重试。</p>
-        <p v-if="mode === 'recover'" class="hint">原邮箱已停用时，请先联系运维核验身份，再输入账号密码和新邮箱收到的恢复验证码。</p>
+        <p v-if="mode === 'verify'" class="hint">验证码已发至邮箱，10 分钟内有效。</p>
+        <p v-if="mode === 'recover'" class="hint">请先联系平台运维人员。核实身份后，验证码会发到您的新邮箱。</p>
         <form @submit.prevent="submit">
           <div v-if="mode !== 'verify'" class="field">
             <input id="login-user" v-model="form.username" placeholder=" " autocomplete="username" required autofocus />
@@ -144,7 +144,7 @@ onBeforeUnmount(() => bar?.disconnect())
           </div>
           <div v-if="mode !== 'verify'" class="field">
             <input id="login-pass" v-model="form.password" type="password" placeholder=" " autocomplete="current-password" required />
-            <label for="login-pass">密码</label>
+            <label for="login-pass">{{ mode === 'recover' ? 'Phase 登录密码' : '密码' }}</label>
           </div>
           <div v-if="mode === 'recover'" class="field">
             <input id="login-email" v-model.trim="form.email" type="email" placeholder=" " autocomplete="email" required />
@@ -153,23 +153,26 @@ onBeforeUnmount(() => bar?.disconnect())
           <div v-if="mode !== 'login'" class="field">
             <input id="login-code" ref="codeInput" v-model.trim="form.code" placeholder=" " autocomplete="one-time-code"
               inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
-            <label for="login-code">{{ mode === 'verify' ? '邮箱验证码' : '恢复验证码' }}</label>
+            <label for="login-code">{{ mode === 'verify' ? '6 位验证码' : '新邮箱验证码' }}</label>
           </div>
           <label v-if="mode === 'verify'" class="remember">
             <input v-model="remember" type="checkbox" />信任此浏览器 30 天（仅限个人设备）
           </label>
           <div v-if="forgot && mode === 'login'" class="links">
-            <button class="forgot" type="button" :disabled="loading" @click="switchMode('recover')">恢复邮箱</button>
+            <button class="forgot" type="button" :disabled="loading" @click="switchMode('recover')">无法使用原邮箱？</button>
             <router-link class="forgot" :to="{ name: 'forgot-password' }">忘记密码？</router-link>
           </div>
           <LoginChallenge v-if="siteKey" :key="attempt" v-model="token" :site-key="siteKey" />
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <button class="dark" type="submit" :disabled="loading || (!!siteKey && !token)">
-            {{ loading ? '请稍候…' : mode === 'verify' ? '验证并登录' : mode === 'recover' ? '确认恢复邮箱' : '登录' }}
+            {{ loading ? '请稍候…' : mode === 'verify' ? '验证并登录' : mode === 'recover' ? '确认更换邮箱' : '登录' }}
           </button>
         </form>
         <p v-if="mode === 'login'" class="note">还没有账号？打开课题组管理员发的注册链接申请。</p>
-        <button v-else type="button" class="forgot" :disabled="loading" @click="switchMode('login')">返回登录</button>
+        <template v-else>
+          <p v-if="mode === 'verify'" class="note">没收到？请检查垃圾邮件，或 1 分钟后重新登录。</p>
+          <button type="button" class="forgot" :disabled="loading" @click="switchMode('login')">返回登录</button>
+        </template>
       </div>
     </dialog>
   </div>
@@ -471,6 +474,7 @@ dialog[open] {
   margin: 18px 0 0;
   color: var(--lab-text-3);
   font-size: 13px;
+  text-wrap: balance;
 }
 
 @media (max-width: 980px) {

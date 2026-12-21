@@ -28,4 +28,4 @@ class Command(BaseCommand):
             authorize_recovery(actor, target, address)
         except (ValidationError, APIException) as exc:
             raise CommandError(str(exc)) from None
-        self.stdout.write("已发验证码。由本人在登录页选择「恢复邮箱」完成核验。")
+        self.stdout.write("验证码已发至新邮箱。请本人在登录页选择「无法使用原邮箱？」完成更换。")

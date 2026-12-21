@@ -51,6 +51,8 @@ it('sends the password only at the start, verifies old then new, and refreshes t
   const step = vi.spyOn(authApi, 'emailStep').mockResolvedValueOnce({ step: 'old' })
     .mockResolvedValueOnce({ step: 'new' }).mockResolvedValueOnce(undefined)
   await click('更换邮箱')
+  expect(wrapper.text()).toContain('验证码会先发到原邮箱')
+  expect(wrapper.text()).not.toContain('已停用')
   const email = 'new@example.test'
   await wrapper.get('input[type=email]').setValue(email)
   await wrapper.get('input[type=password]').setValue('current')

@@ -68,7 +68,7 @@ async function submit() {
       <el-form-item label="当前密码" required :error="errors.fe('password')">
         <el-input v-model="password" type="password" show-password autocomplete="current-password" :disabled="busy" />
       </el-form-item>
-      <p v-if="mode === 'change'" class="muted">先验证原邮箱，再验证新邮箱。原邮箱已停用时，请联系运维核验身份，随后在登录页选择「恢复邮箱」。</p>
+      <p v-if="mode === 'change'" class="muted">验证码会先发到原邮箱。验证通过后，再发到新邮箱。</p>
     </template>
     <template v-else>
       <p class="address" role="status">验证码已发送至 {{ destination }}，10 分钟内有效。</p>
