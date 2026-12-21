@@ -656,7 +656,7 @@ header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-o
 code, pre { font-family: var(--lab-mono); font-size: var(--lab-caption); }
 pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-radius); background: var(--lab-bg-card); }
 .foot { padding: 8px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
-.composer { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); box-shadow: var(--lab-composer-shadow); padding: 12px; }
+.composer { container-type: inline-size; border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); box-shadow: var(--lab-composer-shadow); padding: 12px; }
 .composer:focus-within { border-color: var(--el-color-primary-light-5); }
 .composer :deep(.el-textarea__inner) { padding: 0; box-shadow: none; resize: none; line-height: 1.65; }
 .composer .bar { margin-top: 4px; flex-wrap: wrap; }
@@ -680,20 +680,38 @@ details code { display: block; padding: 8px 0; }
   .history { padding: 12px; }
   .foot { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
 }
-@media (max-width: 480px) {
+@container (max-width: 560px) {
   .composer .bar { gap: 4px; }
   .composer .bar:has(.access) { flex-wrap: nowrap; }
-  .composer .bar:has(details[open]) { flex-wrap: wrap; }
+  .composer .bar:has(details[open], [role=status]) { flex-wrap: wrap; }
   .composer .bar:has(.access) :deep(.model-button) { min-width: 0; flex-shrink: 1; }
   .composer .bar:has(.access) :deep(.icon-only), .composer .bar > .el-button { flex-shrink: 0; }
   .composer :deep(.model-button) { max-width: 60%; padding-inline: 8px; }
   .composer .bar:has(.model-button) details:not([open]) summary { display: grid; place-items: center; width: 32px; height: 32px; }
   .composer details:not([open]) summary .el-icon { margin-right: 0; }
   .composer .bar:has(.model-button) details:not([open]) summary span { display: none; }
+}
+@media (max-width: 480px) {
   header.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
   header .grow { display: contents; }
   header .path { grid-area: 2 / 2; margin: 0; }
   header .status-tag { grid-area: 2 / 3; justify-self: end; }
   .tools { grid-area: 1 / 3; }
+}
+@container (max-width: 410px) {
+  /* Keep the full access warning and the send control visible alongside longer model names. */
+  .composer .bar:has(.access) :deep(.model-button) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding: 4px;
+    border-radius: var(--lab-radius);
+  }
+  .composer .bar:has(.access) :deep(.model-button .spark) { display: none; }
+  .composer :deep(.access) { gap: 4px; padding-inline: 4px; font-size: var(--lab-caption); }
+}
+@container (max-width: 310px) {
+  .composer .bar:has(.access) { flex-wrap: wrap; }
+  .composer .bar:has(.model-button) :deep(.access) { flex-basis: calc(100% - 36px); }
 }
 </style>
