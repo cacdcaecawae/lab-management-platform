@@ -38,6 +38,8 @@ class DocViewSet(viewsets.ModelViewSet):
         docs = scope_group(Doc.objects.select_related("equipment", "author"), self.request.user).prefetch_related(
             "versions__uploaded_by"
         )
+        if self.action == "partial_update":
+            return docs.select_for_update(of=("self",))
         if self.action != "list":  # list filters must not turn detail URLs into 404s
             return docs
         params = self.request.query_params
@@ -64,6 +66,10 @@ class DocViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         serializer.save(group=self.request.user.group, author=self.request.user)
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         self.check_writer(serializer.instance)
