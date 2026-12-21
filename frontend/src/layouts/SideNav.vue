@@ -83,6 +83,7 @@ async function logout() {
         <el-dropdown-menu>
           <li class="me-card" role="presentation"><AccountCard :size="56" /></li>
           <el-dropdown-item divided @click="openProfile">个人信息</el-dropdown-item>
+          <el-dropdown-item @click="router.push({ name: 'security' })">账号与安全</el-dropdown-item>
           <el-dropdown-item @click="router.push({ name: 'password' })">修改密码</el-dropdown-item>
           <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
         </el-dropdown-menu>

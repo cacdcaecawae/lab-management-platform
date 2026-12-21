@@ -34,7 +34,7 @@ export interface Me {
 }
 
 // 个人信息: what a person changes about themselves; name, login name and role are set by managers / ops.
-export type MeUpdate = Partial<Pick<Me, 'email' | 'phone' | 'wechat' | 'research_direction' | 'identity' | 'enrollment_year'>>
+export type MeUpdate = Partial<Pick<Me, 'phone' | 'wechat' | 'research_direction' | 'identity' | 'enrollment_year'>>
 
 // Same shape as the (unexported) Query in client.ts.
 export type { Query as ListQuery } from './client'
@@ -83,7 +83,7 @@ export interface MemberCreate {
 export type MemberUpdate = Partial<
   Pick<
     MemberDetail,
-    'username' | 'name' | 'identity' | 'enrollment_year' | 'member_status' | 'tags' | 'email' | 'phone' | 'wechat' | 'research_direction' | 'is_active'
+    'username' | 'name' | 'identity' | 'enrollment_year' | 'member_status' | 'tags' | 'phone' | 'wechat' | 'research_direction' | 'is_active'
   >
 >
 
@@ -934,13 +934,14 @@ export type AccountUpdate = Partial<
   Pick<
     Account,
     | 'username' | 'name' | 'role' | 'is_manager' | 'is_approver' | 'identity' | 'enrollment_year' | 'member_status' | 'tags'
-    | 'email' | 'phone' | 'wechat' | 'research_direction' | 'is_active'
+    | 'phone' | 'wechat' | 'research_direction' | 'is_active'
   >
 >
 
 export interface AccountCreate
-  extends Required<Pick<AccountUpdate, 'username' | 'name' | 'role' | 'email' | 'phone' | 'wechat' | 'research_direction'>>,
+  extends Required<Pick<AccountUpdate, 'username' | 'name' | 'role' | 'phone' | 'wechat' | 'research_direction'>>,
     Pick<AccountUpdate, 'is_manager' | 'is_approver' | 'identity' | 'enrollment_year' | 'tags'> {
+  email: string
   group_id: number
   password: string
 }

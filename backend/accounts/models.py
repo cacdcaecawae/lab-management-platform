@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -66,6 +68,7 @@ class User(AbstractUser):
     wechat = models.CharField("微信号", max_length=50, blank=True)
     avatar = models.FileField("头像", upload_to=avatar_upload_to, max_length=300, blank=True)
     must_change_password = models.BooleanField("需修改初始密码", default=True)
+    email_verified_at = models.DateTimeField("邮箱验证时间", null=True, editable=False)
     # A student who registered through the group's link; inactive until a manager approves (or deletes) it.
     pending = models.BooleanField("待审核", default=False)
 
@@ -118,6 +121,17 @@ class User(AbstractUser):
 
     def __str__(self):
         return f"{self.display_name} ({self.username})"
+
+
+class WebDevice(models.Model):
+    """Opaque browser handle. A trusted browser can outlive its Django session."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="web_devices")
+    session = models.OneToOneField("sessions.Session", null=True, on_delete=models.SET_NULL)
+    label = models.CharField(max_length=60)
+    signed_in_at = models.DateTimeField(null=True)  # Unknown for sessions opened before the upgrade.
+    trusted_until = models.DateTimeField(null=True)
 
 
 class LoginEvent(models.Model):

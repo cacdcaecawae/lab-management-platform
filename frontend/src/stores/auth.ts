@@ -31,6 +31,7 @@ export const useAuthStore = defineStore('auth', () => {
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
   function showModule(name: string, page?: string): boolean {
+    if (name === 'security') return !!user.value
     if (name === 'my-usage') return showModule('ai') || showModule('codex')
     if (name === 'ai-usage') return isSupervisor.value && (showModule('ai') || showModule('codex'))
     if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false
@@ -119,9 +120,15 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(username: string, password: string) {
+  async function login(username: string, password: string, captcha?: string) {
     await authApi.csrf()
-    user.value = await authApi.login(username, password)
+    user.value = await authApi.login(username, password, captcha)
+    verifiedToken = csrfCookie()
+    loaded.value = true
+  }
+
+  async function verifyBrowser(code: string, remember: boolean) {
+    user.value = await authApi.verifyBrowser(code, remember)
     verifiedToken = csrfCookie()
     loaded.value = true
   }
@@ -140,6 +147,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
-    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
+    load, refreshSession, login, verifyBrowser, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
   }
 })

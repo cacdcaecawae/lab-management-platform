@@ -6,7 +6,7 @@ from rest_framework import serializers
 
 from core import modules
 
-from .member_serializers import YEAR_RANGE, identity_error
+from .member_serializers import YEAR_RANGE, AccountEmailMixin, identity_error
 from .models import User
 
 
@@ -34,7 +34,7 @@ class EmailCodeSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
 
 
-class MeSerializer(serializers.ModelSerializer):
+class MeSerializer(AccountEmailMixin, serializers.ModelSerializer):
     group = serializers.SerializerMethodField()
     is_supervisor = serializers.BooleanField(read_only=True)
 

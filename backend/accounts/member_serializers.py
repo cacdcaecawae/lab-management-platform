@@ -12,7 +12,15 @@ PRIVATE_FIELDS = ["username", "email", "phone", "wechat", "must_change_password"
 LOGIN_NAME_TAKEN = "这个学号 / 工号已经有账号在用"
 
 
-class LoginNameMixin:
+class AccountEmailMixin:
+    def validate_email(self, value):
+        # Older editors send the unchanged address with every profile update.
+        if self.instance and value != self.instance.email:
+            raise serializers.ValidationError("请在「账号与安全」中验证或更换邮箱")
+        return value
+
+
+class LoginNameMixin(AccountEmailMixin):
     """Editing an account (the members page, 系统管理): the login name can be corrected, e.g. a student number mistyped
     at signup. Same format check as creating; taken by another account -> 409. Records point at the account, not the
     name, so nothing else changes; the person signs in with the new name from then on."""

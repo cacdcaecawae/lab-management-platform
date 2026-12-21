@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watchEffect } from 'vue'
+import { reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
 import type { Account, Identity, Role } from '@/api/types'
@@ -60,10 +60,10 @@ function openForm(a: Account | null) {
 async function save() {
   saving.value = true
   try {
-    const { username, password, group_id, enrollment_year, ...common } = form
+    const { username, password, email, group_id, enrollment_year, ...common } = form
     const year = enrollment_year ?? null
     if (editing.value) await systemApi.updateAccount(editing.value.id, { ...common, enrollment_year: year, username })
-    else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, group_id: group_id! })
+    else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, email, group_id: group_id! })
     ElMessage.success(editing.value ? renamedMessage(editing.value.username, username) : '已新建，对方首次登录时需修改密码')
     dialog.value = false
     load()
@@ -88,6 +88,29 @@ async function toggleActive(a: Account) {
     load()
   } catch (e) {
     showError(e)
+  }
+}
+
+const recovery = ref<Account | null>(null)
+const approval = reactive({ email: '', password: '', verified: false })
+const recoveryErrors = useFieldErrors(['email', 'password'])
+const sending = ref(false)
+watch(recovery, () => {
+  Object.assign(approval, { email: '', password: '', verified: false })
+  recoveryErrors.clear()
+})
+
+async function sendRecovery() {
+  if (!recovery.value) return
+  sending.value = true
+  try {
+    await systemApi.recoverEmail(recovery.value.id, { ...approval })
+    recovery.value = null
+    ElMessage.success('验证码已发至新邮箱，请成员本人在登录页选择「恢复邮箱」完成更换')
+  } catch (e) {
+    recoveryErrors.handle(e)
+  } finally {
+    sending.value = false
   }
 }
 
@@ -146,7 +169,12 @@ async function doReset() {
     <el-table-column label="角色" min-width="110">
       <template #default="{ row }"><span class="account-role">{{ roleText(row as Account) }}</span></template>
     </el-table-column>
-    <el-table-column prop="email" label="邮箱" min-width="142" />
+    <el-table-column prop="email" label="邮箱" min-width="142">
+      <template #default="{ row }">
+        <div>{{ row.email }}</div>
+        <el-button v-if="row.email && row.is_active && !row.pending" link type="primary" @click="recovery = row as Account">恢复邮箱</el-button>
+      </template>
+    </el-table-column>
     <el-table-column label="状态" width="136">
       <template #default="{ row }">
         <!-- one tag: 未改初始密码 is an account in use that has not signed in for real yet -->
@@ -212,7 +240,10 @@ async function doReset() {
           <el-option v-for="t in form.tags" :key="t" :label="t" :value="t" />
         </el-select>
       </el-form-item>
-      <el-form-item label="邮箱" :error="formErrors.fe('email')"><el-input v-model="form.email" /></el-form-item>
+      <el-form-item label="邮箱" :error="formErrors.fe('email')">
+        <template v-if="editing">{{ editing.email || '未绑定' }}</template>
+        <el-input v-else v-model="form.email" type="email" />
+      </el-form-item>
       <el-form-item label="电话" :error="formErrors.fe('phone')"><el-input v-model="form.phone" /></el-form-item>
       <el-form-item label="微信号" :error="formErrors.fe('wechat')"><el-input v-model="form.wechat" /></el-form-item>
       <el-form-item label="研究方向" :error="formErrors.fe('research_direction')">
@@ -223,6 +254,20 @@ async function doReset() {
       <el-input v-model="form.password" type="password" show-password autocomplete="new-password" />
     </el-form-item>
     <el-alert v-for="msg in formErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
+  </FormDialog>
+
+  <FormDialog v-if="recovery" :model-value="true" title="恢复邮箱" size="sm" confirm-text="发送恢复验证码"
+    :loading="sending" :disabled="!approval.email || !approval.password || !approval.verified"
+    :before-close="(done: () => void) => { if (!sending) done() }" @update:model-value="recovery = null" @submit="sendRecovery">
+    <p>仅限 {{ recovery.name }}（{{ recovery.username }}）无法访问原邮箱时使用。本人需在登录页输入账号密码和新邮箱验证码，确认后才会更换。</p>
+    <el-form-item label="新邮箱" :error="recoveryErrors.fe('email')" required>
+      <el-input v-model.trim="approval.email" type="email" maxlength="254" autocomplete="off" />
+    </el-form-item>
+    <el-form-item label="你的运维密码" :error="recoveryErrors.fe('password')" required>
+      <el-input v-model="approval.password" type="password" show-password autocomplete="current-password" />
+    </el-form-item>
+    <el-checkbox v-model="approval.verified">我已线下核验成员身份及新邮箱</el-checkbox>
+    <el-alert v-for="msg in recoveryErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
 
   <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">

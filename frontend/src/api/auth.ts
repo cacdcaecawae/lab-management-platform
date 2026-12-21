@@ -1,9 +1,39 @@
 import { api } from './client'
 import type { Me, MeUpdate, Registration } from './types'
 
+export interface WebDevice {
+  id: string
+  name: string
+  signed_in_at: string | null
+  current: boolean
+  active: boolean
+  trusted_until: string | null
+}
+
+export interface AccountSecurity {
+  email: string
+  verified: boolean
+  mail_enabled: boolean
+  device_verification: boolean
+  alerts: boolean
+  devices: WebDevice[]
+  audit_enabled: boolean
+  history: { at: string; ip: string | null; outcome: 'success' | 'failed' }[]
+}
+
+export type EmailStep = 'start' | 'old' | 'new'
+
 export const authApi = {
   csrf: () => api.get<void>('/api/auth/csrf/'),
-  login: (username: string, password: string) => api.post<Me>('/api/auth/login/', { username, password }),
+  login: (username: string, password: string, captcha?: string) => api.post<Me>('/api/auth/login/', { username, password, captcha }),
+  verifyBrowser: (code: string, remember: boolean) => api.post<Me>('/api/auth/login/verify/', { code, remember }),
+  security: () => api.get<AccountSecurity>('/api/auth/security/'),
+  revoke: (device?: string) => api.post<void>('/api/auth/security/logout/', device ? { device } : { all_others: true }),
+  forgetBrowser: () => api.post<void>('/api/auth/security/logout/', { forget_current: true }),
+  emailStep: (body: { step: EmailStep; email: string; password?: string; code?: string }) =>
+    api.post<{ step: 'old' | 'new' } | void>('/api/auth/security/email/', body),
+  recoverEmail: (body: { username: string; password: string; email: string; code: string }) =>
+    api.post<void>('/api/auth/security/recover/', body),
   logout: () => api.post<void>('/api/auth/logout/'),
   me: (signal?: AbortSignal) => api.get<Me>('/api/auth/me/', undefined, signal),
   updateMe: (body: MeUpdate) => api.patch<Me>('/api/auth/me/', body),

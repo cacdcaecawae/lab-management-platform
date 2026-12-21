@@ -95,4 +95,6 @@ export const systemApi = {
   createAccount: (body: AccountCreate) => api.post<Account>('/api/system/accounts/', body),
   updateAccount: (id: number, body: AccountUpdate) => api.patch<Account>(`/api/system/accounts/${id}/`, body),
   resetPassword: (id: number, password: string) => api.post<void>(`/api/system/accounts/${id}/reset-password/`, { password }),
+  recoverEmail: (id: number, body: { email: string; password: string; verified: boolean }) =>
+    api.post<void>(`/api/system/accounts/${id}/recover-email/`, body),
 }

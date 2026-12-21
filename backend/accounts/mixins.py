@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from core import audit
 
+from .devices import clear_others
 from .member_serializers import STATUSES, PasswordResetSerializer
 
 
@@ -29,7 +30,10 @@ class ManagedAccountMixin:
     def perform_update(self, serializer):
         before = permissions(serializer.instance)
         username = serializer.instance.username
+        active = serializer.instance.is_active
         user = serializer.save()
+        if active and not user.is_active:
+            clear_others(user)
         after = permissions(user)
         if before != after or username != user.username:
             audit.record(self.request.user, "account", target=user, before=before, after=after,
@@ -41,5 +45,6 @@ class ManagedAccountMixin:
         serializer = PasswordResetSerializer(self.get_object(), data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        clear_others(user)
         audit.record(request.user, "password", target=user)
         return Response(status=status.HTTP_204_NO_CONTENT)

@@ -4,6 +4,7 @@
 export interface ApiErrorBody {
   code: string
   message: string
+  site_key?: string
   // usually a list of messages per field; nested serializers send objects instead (see normalizeErrors)
   errors?: Record<string, string[]>
 }

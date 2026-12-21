@@ -63,13 +63,13 @@ function openForm(m: MemberListItem | null) {
 async function save() {
   saving.value = true
   try {
-    const { username, password, member_status, enrollment_year, ...common } = form
+    const { username, password, email, member_status, enrollment_year, ...common } = form
     const before = editing.value
     const year = enrollment_year ?? null
     if (before) {
       // one's own status stays 在籍 (the server refuses otherwise)
       await membersApi.update(before.id, { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) })
-    } else await membersApi.create({ ...common, enrollment_year: year, username, password })
+    } else await membersApi.create({ ...common, enrollment_year: year, username, password, email })
     ElMessage.success(renamedMessage(before?.username, username))
     if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
     dialog.value = false
@@ -299,7 +299,8 @@ async function doReset() {
         <el-autocomplete v-model="form.research_direction" :fetch-suggestions="suggest('member.research_direction')" />
       </el-form-item>
       <el-form-item label="邮箱" :error="formErrors.fe('email')">
-        <el-input v-model="form.email" />
+        <template v-if="editing">{{ editing.email || '未绑定' }}</template>
+        <el-input v-else v-model="form.email" type="email" />
       </el-form-item>
       <el-form-item label="电话" :error="formErrors.fe('phone')">
         <el-input v-model="form.phone" />

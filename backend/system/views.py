@@ -13,12 +13,14 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework import mixins, serializers, viewsets
+from rest_framework.decorators import action
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.mixins import ManagedAccountMixin
 from accounts.models import ResearchGroup, User
+from accounts.security_email import RecoveryApproval, SecurityRate, authorize_recovery
 from core import audit, mail
 from core.exceptions import Conflict, MailFailed
 from core.history import serialize_history
@@ -195,6 +197,16 @@ class AccountViewSet(ManagedAccountMixin, mixins.ListModelMixin, mixins.CreateMo
     permission_classes = [IsSuperuser]
     filter_backends = [SearchFilter]
     search_fields = ["username", "name", "email"]
+
+    @action(detail=True, methods=["post"], url_path="recover-email", throttle_classes=[SecurityRate])
+    def recover_email(self, request, pk=None):
+        data = RecoveryApproval(data=request.data, context={"request": request})
+        data.is_valid(raise_exception=True)
+        target = self.get_object()
+        if target.is_staff:
+            raise serializers.ValidationError("后台账号须在服务器上申请恢复")
+        authorize_recovery(request.user, target, data.validated_data["email"])
+        return Response(status=204)
 
     def get_serializer_class(self):
         if self.action == "create":

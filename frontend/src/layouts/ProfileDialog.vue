@@ -15,7 +15,7 @@ import { identitiesOf } from '@/utils/format'
 const open = defineModel<boolean>({ required: true })
 const auth = useAuthStore()
 const form = reactive({
-  email: '', phone: '', wechat: '', research_direction: '', identity: '' as Identity | '', enrollment_year: null as number | null,
+  phone: '', wechat: '', research_direction: '', identity: '' as Identity | '', enrollment_year: null as number | null,
 })
 const errors = useFieldErrors(Object.keys(form))
 const saving = ref(false)
@@ -26,9 +26,9 @@ watch(
   open,
   (shown) => {
     if (!shown || !auth.user) return
-    const { email, phone, wechat, research_direction, enrollment_year } = auth.user
+    const { phone, wechat, research_direction, enrollment_year } = auth.user
     const identity = auth.user.identity in identities.value ? auth.user.identity : '' // an old one the role cannot have
-    Object.assign(form, { email, phone, wechat, research_direction, identity, enrollment_year })
+    Object.assign(form, { phone, wechat, research_direction, identity, enrollment_year })
     errors.clear()
   },
   { immediate: true },
@@ -39,8 +39,8 @@ async function save() {
   try {
     const me = await authApi.updateMe({ ...form, enrollment_year: form.enrollment_year ?? null })
     // only what was saved here: a picture changed meanwhile came back in its own answer, possibly earlier
-    const { email, phone, wechat, research_direction, identity, enrollment_year } = me
-    auth.user = { ...(auth.user ?? me), email, phone, wechat, research_direction, identity, enrollment_year }
+    const { phone, wechat, research_direction, identity, enrollment_year } = me
+    auth.user = { ...(auth.user ?? me), phone, wechat, research_direction, identity, enrollment_year }
     ElMessage.success('已保存')
     open.value = false
   } catch (e) {
@@ -58,8 +58,9 @@ async function save() {
       <AccountCard class="head" :size="64" editable />
     </template>
     <div class="form-grid">
-      <el-form-item label="邮箱" :error="errors.fe('email')">
-        <el-input v-model="form.email" type="email" autocomplete="email" />
+      <el-form-item label="邮箱">
+        <span class="address">{{ auth.user?.email || '未绑定' }}</span>
+        <router-link :to="{ name: 'security' }" @click="open = false">账号与安全</router-link>
       </el-form-item>
       <el-form-item label="电话" :error="errors.fe('phone')">
         <el-input v-model="form.phone" type="tel" autocomplete="tel" />
@@ -86,6 +87,7 @@ async function save() {
 </template>
 
 <style scoped>
+.address { margin-right: 12px; overflow-wrap: anywhere; }
 .head {
   margin-bottom: 20px;
   padding-bottom: 20px;

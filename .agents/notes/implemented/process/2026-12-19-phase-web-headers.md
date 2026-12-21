@@ -18,6 +18,8 @@ Status: implemented
 
 ## Consequences
 
+开启[登录人机验证](../feature/2026-12-21-account-security.md)时，Nginx 模板只在脚本和框架来源中增加验证服务域名，默认配置保持原限制。
+
 应用入口拦截内联脚本，保留同站请求与文件接口原有策略。以后增加第三方资源或更改入口文件名时须复查策略。HSTS 仍采用短试运行时长，域名与续期稳定后再延长。
 
 ## Verification
