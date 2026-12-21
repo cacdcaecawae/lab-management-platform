@@ -67,6 +67,12 @@ namespace PhaseCodex
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Phase", "Remote");
             var store = new DeviceStore(folder, DeviceStore.Register);
             if (automatic && !store.Login) return;
+            if (!automatic && store.Login)
+            {
+                // Downloads carry the site in their name, so login autostart follows the copy the member opened.
+                try { DeviceStore.Register(true); }
+                catch (Exception) { }
+            }
             var home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
             var native = UsesDefaultHome(Environment.GetEnvironmentVariable("CODEX_HOME"), home);
             string url = "";
