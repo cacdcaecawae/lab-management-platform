@@ -71,7 +71,7 @@ def sample(limit, seed):
             if not isinstance(field, FileField):
                 continue
             kind = f"{upload_model._meta.label}.{field.name}"
-            size = next((c for c in ("size", f"{field.name}_size") if c in columns), None)
+            size = next((c for c in (f"{field.name}_size", "size") if c in columns), None)
             objects = upload_model._base_manager.exclude(**{field.name: ""})
             ids = list(objects.order_by("pk").values_list("pk", flat=True))
             for pk in rng.sample(ids, min(limit, len(ids))):
