@@ -617,6 +617,7 @@
 | DELETE | `/api/codex/key/` | 本人立即撤销本地密钥，返回 `{synced:true}`。网页和成员预算保留 |
 | GET | `/api/codex/assistant/` | 本地入口已开放的成员下载后端镜像自带的通用 PhaseCodex.exe，不含站点信息和凭据，不发放密钥。程序缺失、为空或超过 4 MiB 时返回 404 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部鉴权子请求校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。异机转发每个进程限 4 条并发，已满时返回 429 和 `Retry-After: 2`，不访问网关。指定账号组时，转发前还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
+| GET | `/codex/v1/responses` | 同机 HTTPS 入口。带 `X-Phase-Probe: responses-v1` 的无凭据检查在站点支持时返回 204 和 `X-Phase-Transport: responses-v1`，不调用网关。WebSocket 升级使用 Bearer 个人密钥，接受单条不超过 32 MiB 的文本消息。站点不支持时升级返回 426，Codex 在本次会话改用 POST |
 
 `quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
 
@@ -626,7 +627,9 @@
 
 网页概览和本地成员记录的 `first_use` 默认为空字符串。`retry` 允许成员重试开通，先核对原调用方和每月 10 美元上限。`review` 需运维先核对该成员。开通结果未确认时可返回 `first_use_pending` 或 `first_use_review`。其他额度或凭证写入结果不明时仍阻止重领，需运维离线核对。
 
-同机的 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
+同机 POST 由 Nginx 只把凭证交给 Django 检查，通过仅供内部子请求使用的 `/_internal/codex/check/` 取得上游授权，正文直接转到私网 Magpie。只有子请求能使用 `X-Phase-Authorization` 响应头，公开 API 不交换凭证。选择异机后，Nginx 按鉴权响应中的固定内部路由转给 `POST /api/codex/relay/`。后者重新校验个人密钥和账号组，按保存的地址验证公网 IP 与 TLS，流式发送和返回，不记录正文。仅允许 HTTPS、长度不超过 32 MiB 的请求。内部路径均禁止外部直接调用。同一站点切换网关地址或账号组后，原密钥不再通过新策略检查。
+
+仅同机的 WebSocket 由内部中继连接私网 Magpie 的固定 Responses 入口。握手和每条客户端消息均重新检查授权。无效密钥拒绝握手，已连接时撤销授权以 1008 关闭。站点不跟随网关重定向，不缓存、拼接或重放历史。禁用或使用异机网关时该 GET 入口不提供支持标志。
 
 ### 本人设备和远程连接
 
