@@ -1,12 +1,15 @@
 import io
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import patch
 
 import pytest
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection, transaction
 from openpyxl import load_workbook
 
 from achievements.models import Achievement
@@ -76,6 +79,45 @@ def test_fulltext(api, django_capture_on_commit_callbacks, student_a, student_b,
 
 
 @pytest.mark.django_db(transaction=True)  # the clean-up runs at a real commit, not in a test savepoint
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("delete", [False, True])
+def test_title_edit_during_fulltext_replacement_or_deletion(api, student_a, manager, delete):
+    author = api(student_a)
+    url = f"/api/achievements/{register(author).data['id']}/"
+    assert author.post(url + "fulltext/", {"file": pdf()}).status_code == 200
+    writing = Event()
+
+    def edit():
+        def observe(execute, sql, params, many, context):
+            # Let the other request commit once this edit reaches its lock (or, previously, its write).
+            if '"achievements_achievement"' in sql and ("FOR UPDATE" in sql or sql.startswith("UPDATE ")):
+                writing.set()
+            return execute(sql, params, many, context)
+
+        try:
+            with connection.execute_wrapper(observe):
+                return api(student_a).patch(url, {"title": "新标题"}, format="json")
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            if delete:
+                assert api(manager).delete(url).status_code == 204
+            else:
+                assert api(manager).post(url + "fulltext/", {"file": pdf(b"%PDF revised")}).status_code == 200
+            pending = pool.submit(edit)
+            assert writing.wait(10)
+        response = pending.result(timeout=10)
+    if delete:
+        assert response.status_code == 404 and not Achievement.objects.exists()
+    else:
+        assert response.status_code == 200 and response.data["title"] == "新标题"
+        download = author.get(url + "fulltext/")
+        assert download.status_code == 200
+        assert b"".join(download.streaming_content) == b"%PDF revised"
+
+
 def test_replacing_keeps_the_new_file_when_the_old_one_cannot_be_removed(api, student_a, monkeypatch):
     from django.core.files.storage import FileSystemStorage
 
