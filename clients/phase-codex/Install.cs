@@ -292,11 +292,16 @@ namespace PhaseCodex
             return result;
         }
 
+        internal static bool KeyFormat(string value)
+        {
+            return Regex.IsMatch(value ?? "", @"\A[a-zA-Z0-9_-]{43}\z");
+        }
+
         public static void Apply(string home, string site, string key, Func<string> read, Action<string> write, bool? desktopLogin = null)
         {
             var url = Origin(site) + "/codex/v1";
             var keepKey = desktopLogin.HasValue && key == "";
-            if (!Regex.IsMatch((keepKey ? read() : key) ?? "", @"\A[a-zA-Z0-9_-]{43}\z"))
+            if (!KeyFormat(keepKey ? read() : key))
                 throw new InvalidDataException("请粘贴「本地 Codex」中完整的个人密钥。");
             Directory.CreateDirectory(home);
             if ((File.GetAttributes(home) & FileAttributes.ReparsePoint) != 0)

@@ -209,9 +209,9 @@ onBeforeUnmount(() => {
       <el-icon :class="{ expanded: guide }"><ArrowRight /></el-icon>
     </button>
     <ol v-if="guide">
-      <li>在 Windows 配置助手中打开「允许远程连接」。</li>
-      <li>在网页上登录并授权，回到助手确认账号和设备。</li>
-      <li>要继续桌面上打开的对话，先保存工作，在助手中点「连接桌面版」并确认重启 ChatGPT。</li>
+      <li>打开 Windows 配置助手。只用个人订阅时，首次选「只用远程」。</li>
+      <li>核对站点，打开「远程连接」。在网页授权后，回到助手确认账号和设备。</li>
+      <li>要继续桌面上的对话，先保存工作，再点「重启 ChatGPT」。</li>
       <li>在「我的设备」点开这台电脑。</li>
     </ol>
   </el-card>

@@ -108,17 +108,21 @@ it('downloads a reusable Windows program independently of rotating the personal 
   const post = vi.spyOn(api, 'post').mockResolvedValue({ key: 'mock-private-key' })
   try {
     const download = page.get('button[aria-label="下载 Windows 配置助手"]')
+    expect(page.text()).toContain('「本地 Codex」旁的铅笔')
+    expect(page.text()).not.toContain('替换同名文件')
     for (let i = 0; i < 2; i++) {
       await download.trigger('click')
       await flushPromises()
     }
     expect(downloadAttachment).toHaveBeenCalledTimes(2)
+    expect(page.text()).toContain('替换同名文件')
     expect(downloadAttachment).toHaveBeenCalledWith('/api/codex/assistant/', 'PhaseCodex.exe')
     expect(confirm).not.toHaveBeenCalled()
     await manage('刷新密钥')
     expect(post).not.toHaveBeenCalled()
     await manage('刷新密钥')
     expect(post).toHaveBeenCalledExactlyOnceWith('/api/codex/key/', { replace: true })
+    expect(page.text()).not.toContain('替换同名文件')
     expect(downloadAttachment).toHaveBeenCalledTimes(2)
     const key = page.get<HTMLInputElement>('input[aria-label="个人密钥"]')
     expect(key.element.value).toBe('mock-private-key')

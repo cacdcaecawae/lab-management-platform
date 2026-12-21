@@ -34,6 +34,7 @@ async function discardDraft() {
 }
 const base = window.location.origin + '/codex/v1'
 const downloading = ref(false)
+const downloaded = ref(false)
 const variable = 'PHASE_CODEX_KEY'
 // Scope the key to this launch. Never include its value in a copied command.
 const macStart = `(printf 'Phase 密钥：' && read -rs ${variable} && export ${variable} && echo && test -n "$${variable}" && open -a ChatGPT)`
@@ -86,6 +87,7 @@ async function downloadAssistant() {
   downloading.value = true
   try {
     await codex.assistant()
+    downloaded.value = true
   } catch (err) {
     if (active) showActionError(err)
   } finally {
@@ -119,6 +121,7 @@ async function changeKey(action: 'issue' | 'revoke') {
         reveal.value = true
       }
     }
+    downloaded.value = false
   } catch (e) {
     // The refreshed grant shows the next step inline.
     if (active && !(e instanceof ApiError && ['first_use_pending', 'first_use_review'].includes(e.body.code))) showActionError(e)
@@ -176,7 +179,8 @@ async function changeKey(action: 'issue' | 'revoke') {
             <template v-if="isWindows && overview.windows">
               <div class="grow">
                 <h3>Windows 配置助手</h3>
-                <p v-if="own.enabled">{{ own.issued ? '换密钥时，双击原来的助手即可。' : '打开助手，填入接口地址和个人密钥。重启 ChatGPT 后，新对话默认使用 Phase。' }}</p>
+                <p v-if="downloaded" role="status">首次使用请双击打开。更新时先退出旧助手，在原位置替换同名文件，无需重新领取密钥。</p>
+                <p v-else-if="own.enabled">{{ own.issued ? '换密钥时，在原助手里点「本地 Codex」旁的铅笔。' : '打开助手，填入接口地址和个人密钥。重启 ChatGPT 后，新对话默认使用 Phase。' }}</p>
               </div>
               <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
                 :loading="downloading" @click="downloadAssistant">下载助手</el-button>
