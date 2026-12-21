@@ -100,9 +100,11 @@ const purchaseOptions = computed(() =>
 
 // Opening another record makes answers for the one before stale: they must not land on this one.
 const dialogGen = ref(0)
+const pendingPurchase = ref<ReturnType<typeof purchasesApi.get>>()
 
 function openDialog(r: Reimbursement | null) {
   dialogGen.value++
+  pendingPurchase.value = undefined
   for (const key of Object.keys(filled) as (keyof FormState)[]) delete filled[key]
   current.value = r
   Object.assign(form, blank(), r && {
@@ -119,12 +121,12 @@ function openDialog(r: Reimbursement | null) {
 // (it differs from what the form opened with and from what was filled in last time).
 const filled: Partial<FormState> = {}
 async function fillFromPurchase(id: number | null) {
-  if (!id) return
-  const gen = dialogGen.value
+  const request = id ? purchasesApi.get(id) : undefined
+  pendingPurchase.value = request
+  if (!request) return
   try {
-    const p = await purchasesApi.get(id)
-    // a late answer: another record opened meanwhile, or another purchase picked; it must not touch this form
-    if (gen !== dialogGen.value || saving.value || form.purchase_id !== id) return
+    const p = await request
+    if (pendingPurchase.value !== request || saving.value || form.purchase_id !== id) return
     linked.value = p
     const values: Partial<FormState> = { fund_id: p.fund?.id ?? null, amount: Number(p.total), description: p.purpose.slice(0, 200) }
     for (const key of ['fund_id', 'amount', 'description'] as const) {
@@ -133,7 +135,9 @@ async function fillFromPurchase(id: number | null) {
       Object.assign(filled, { [key]: values[key] })
     }
   } catch (e) {
-    if (gen === dialogGen.value) showError(e)
+    if (pendingPurchase.value === request) showError(e)
+  } finally {
+    if (pendingPurchase.value === request) pendingPurchase.value = undefined
   }
 }
 
@@ -513,7 +517,7 @@ async function editFinanceEmail() {
 
   <FormDialog
     v-model="dialogOpen" :title="current ? `报销 ${current.code}` : '登记报销'" :readonly="!editable"
-    :loading="saving" :disabled="filesBusy" :before-close="closeAfterFiles" @submit="save"
+    :loading="saving" :disabled="filesBusy || !!pendingPurchase" :before-close="closeAfterFiles" @submit="save"
   >
     <template #before>
       <template v-if="current">
@@ -581,7 +585,7 @@ async function editFinanceEmail() {
       <!-- not blue: one main button per dialog (DESIGN.md), and that is 保存 -->
       <el-button
         v-if="current && writer(current) && current.status === 'pending'"
-        :disabled="!hasInvoice(current) || saving || filesBusy"
+        :disabled="!hasInvoice(current) || saving || filesBusy || !!pendingPurchase"
         @click="advance(current, 'submitted', NEXT.pending.confirm, true)"
       >
         交财务
