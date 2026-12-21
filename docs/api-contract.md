@@ -56,22 +56,32 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/auth/csrf/` | 204，设置 `csrftoken` Cookie |
-| POST | `/api/auth/login/` | `{username, password}` → 200 `Me`；失败 403 `invalid_credentials`；待审核的账号且密码正确时 403 `pending_approval` |
+| POST | `/api/auth/login/` | `{username, password, captcha?}` → 200 `Me`。失败 403 `invalid_credentials`，待审核且密码正确时 403 `pending_approval`。配置人机验证时，连续三次输错密码返回 403 `captcha_required` 和公开的 `site_key`，重试须带 Turnstile 的一次性 `captcha`。已开启二次验证且密码正确时返回 403 `two_factor_required`，尚未登录 |
+| POST | `/api/auth/login/verify/` | 同一浏览器携带 CSRF 和待验证会话，提交 `{code}`，可用 6 位动态码或一个恢复码。成功返回 200 `Me`，用恢复码时附加 `recovery_codes_remaining`。错误返回 400 `invalid_two_factor`。5 分钟过期、输错 5 次或凭据变化后返回 403 `two_factor_expired`，须重新输入密码。同一账号跨登录连续输错 10 次后，15 分钟内返回 429 `two_factor_locked`，并通知已验证邮箱 |
+| GET | `/api/auth/security/` | 仅限已改初始密码的本人。返回 `{email, verified, mail_enabled, two_factor_enabled, recovery_codes_remaining, devices, audit_enabled, history}`。仅列有效会话 `{id, name, signed_in_at, current}`，不返回会话密钥。本人最近 180 天内最多 20 条记录含 `{at, ip, outcome}`，未启用采集时为空 |
+| POST | `/api/auth/security/logout/` | `{device: UUID}` 退出其他设备中的一台，或 `{all_others: true}` 退出全部其他设备。成功 204，他人或当前设备编号返回 404 |
+| POST | `/api/auth/security/email/` | 同一会话先提交 `{email, step: "start", password, code?}`，已开启二次验证时 `code` 必须是动态码。向目标邮箱发信并返回 `{step: "new"}`。再提交 `{email, step: "new", code}`，此处填邮件验证码。成功 204，地址变化时撤销其他网页会话并通知原邮箱 |
+| POST | `/api/auth/security/two-factor/` | `{action: "setup", password}` → `{secret, uri}` 供手填或本地生成二维码。10 分钟内在原会话提交 `{action: "enable", code}`，动态码正确才启用，并退出其他网页会话。成功返回 `{recovery_codes: string[]}` |
+| POST | `/api/auth/security/two-factor/` | `{action: "regenerate", password, code}` 作废旧恢复码，返回 `{recovery_codes: string[]}`。`{action: "disable", password, code}` 关闭二次验证并退出其他会话，返回 204。两项均可用动态码或一个恢复码 |
 | POST | `/api/auth/logout/` | 204 |
 | GET | `/api/auth/me/` | 200 `Me`（未改初始密码也可访问） |
-| PATCH | `/api/auth/me/` | 个人信息：`{email?, phone?, wechat?, research_direction?, identity?, enrollment_year?}` → 200 `Me`；身份要和本人的基础角色相符，否则 400（`errors.identity`），入学年份 1950–2100；姓名、登录名、角色只读（发了也忽略），由管理员 / 运维改；邮箱格式不对 400；未改初始密码 403 `password_change_required` |
+| PATCH | `/api/auth/me/` | `{phone?, wechat?, research_direction?, identity?, enrollment_year?}` → 200 `Me`。身份要与基础角色相符，入学年份 1950–2100。姓名、登录名和角色只读。个人、成员和系统账号编辑接口均接受原样带回的邮箱，改写或清空邮箱返回 400 `errors.email`。未改初始密码返回 403 `password_change_required` |
 | GET | `/api/auth/me/avatar/` | 本人头像图片（浏览器里直接显示，`nosniff`）；没有头像 404 |
 | POST | `/api/auth/me/avatar/` | `multipart`，字段 `file` → 200 `Me`；只收 JPG、PNG、WebP（否则 400），最大 2 MB（413）；替换的旧文件在提交后删除；未改初始密码 403 `password_change_required`。页面先在浏览器里裁成 256px 正方形 JPEG 再上传 |
-| POST | `/api/auth/password/` | `{old_password, new_password}` → 204；新密码按 Django 密码规则校验 |
+| POST | `/api/auth/password/` | `{old_password, new_password}` → 204。按 Django 密码规则校验，保留当前登录，撤销其他网页会话，二次验证设置保持不变 |
 | GET | `/api/auth/password/forgot/` | 匿名。`{available}`：站点的邮件启用时为 true，登录框据此显示"忘记密码？"。不计入限速 |
 | POST | `/api/auth/password/forgot/` | 匿名，要 CSRF。`{username, email}` → 204。学号和邮箱同属一个在籍账号（不含运维账号、待审核和已停用的账号，邮箱不分大小写）时，给该账号的邮箱发 6 位验证码，10 分钟有效。对不上、邮件没发出去也一样返回 204，不透露账号是否存在；同一学号和邮箱 60 秒内再要 429，不论对不对得上。地址不合法 400；邮件没启用 409 `mail_off`；同一来源地址每小时 30 次 |
-| POST | `/api/auth/password/reset/` | 匿名，要 CSRF。`{username, email, email_code, password}` → 204，设新密码、清除"需修改初始密码"，该账号其他已登录的会话失效，并给邮箱发"密码已修改"。验证码不对、过期、已用过，或学号和邮箱对不上，都是 400（`errors.email_code`），猜错 5 次作废；密码不合规则 400（`errors.password`），验证码仍可再用。同一来源地址每小时 30 次，和发验证码分开计数 |
+| POST | `/api/auth/password/reset/` | 匿名，要 CSRF。`{username, email, email_code, password}` → 204，设新密码、清除"需修改初始密码"，该账号其他已登录的会话失效，并给邮箱发"密码已修改"。验证码不对、过期、已用过，或学号和邮箱对不上，都是 400（`errors.email_code`），猜错 5 次作废；密码不合规则 400（`errors.password`），验证码仍可再用。同一来源地址每小时 30 次，和发验证码分开计数。重置密码不自动登录，二次验证保持开启 |
 | GET | `/api/auth/register/` | 匿名。`{verify_email}` 在启用邮件时要求邮箱和验证码。关闭成员管理时返回 `{verify_email: false, open: false}`，暂停申请和验证码发送，保留原链接。已经打开的表单请求验证码或提交时返回 403 `module_disabled`，不消耗验证码的尝试次数。不计入注册限速 |
 | GET | `/api/auth/member-options/` | 已开放表单按原角色选择成员时使用。分页，仅返回本组非待审核成员的 `{id, name}`。可传 `is_active=true` |
 | POST | `/api/auth/register/email-code/` | 匿名，要 CSRF。`{code, email}` → 204，给 `email` 发一封 6 位数字的验证码，10 分钟有效。`code` 是注册链接里的码，不对 400（`errors.code`），所以没有链接不能让站点发信；地址不合法 400（`errors.email`）；邮件没启用 409 `mail_off`；同一邮箱 60 秒内再要 429（`message` 写还要等几秒）；同一来源地址每小时 60 次，和申请分开计数；邮件没发出去 502 `mail_failed`，这个邮箱可以马上再要 |
 | POST | `/api/auth/register/` | 匿名，要 CSRF。`{code, username, name, email?, identity?, enrollment_year?, email_code?, password}` → 201。`identity` 只能是学生的身份（博士后、博士生、硕士生、本科生、科研助理），`enrollment_year` 1950–2100，都可以不填。站点的邮件启用时 `email` 必填（否则 400 `errors.email`），`email_code` 是发到这个邮箱的验证码，没带、不对、过期或已用过都是 400（`errors.email_code`），同一个验证码猜错 5 次作废；邮件没启用时两者照旧不要求。`code` 是课题组注册链接里的码，在事务里按它锁住课题组后、先于其他字段核对（链接关闭或更换与在途申请不会交错），不对 400（`errors.code`），不会提示学号是否已存在；学号已存在 409；密码按 Django 规则校验。建成该组的学生账号，`is_active=false`、`pending=true`、`must_change_password=false`，并给本组管理员发站内通知。每组已有 30 个待审核时再申请返回 409 `too_many_pending`；同一来源地址每小时 60 次，链接或表单校验未通过也占次数，超过时返回 429 和 `Retry-After` |
 
-`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, identity, enrollment_year, must_change_password, avatar_url, ai_mode, codex_enabled, modules, notice}`（`is_supervisor` 为导师或管理员，`is_superuser` 为运维账号。每次上传改变 `avatar_url`，没有头像时为 `null`。`notice` 是运维发布的公告横幅 `{text, detail, at}`，没有时为 `null`）
+安全邮箱验证码为 6 位数字字符串，10 分钟有效，猜错 5 次作废，每个账号每分钟限发一次。发信未开启返回 409 `mail_off`，发送失败返回 502 `mail_failed`，限速返回 429。注册时通过邮件验证码的账号会记为已验证。
+
+身份验证器按 [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html) 使用 SHA-1、6 位数字和 30 秒周期，容许前后各一个周期，拒绝已经用过及更早的时间片。每次生成 10 个一次性恢复码，仅在生成时返回。新浏览器提醒默认开启，成功登录后用按账号签名的 HttpOnly Cookie 去重一年。此标记不影响二次验证。
+
+`Me = {id, username, name, role, is_manager, is_approver, is_supervisor, is_superuser, group: {id, name} | null, email, phone, wechat, research_direction, identity, enrollment_year, must_change_password, avatar_url, needs_email, two_factor_enabled, ai_mode, codex_enabled, modules, notice}`（`is_supervisor` 为导师或管理员，`is_superuser` 为运维账号。每次上传改变 `avatar_url`，没有头像时为 `null`。`notice` 是运维发布的公告横幅 `{text, detail, at}`，没有时为 `null`）。`needs_email` 表示邮件服务已开启且本人尚未验证邮箱。`two_factor_enabled` 表示已开启身份验证器。
 
 `modules` 是本组有效的业务功能名数组，`codex_enabled` 与其中的 `codex` 一致。仍须逐项检查角色、对象范围与个人授权。运维保存选择后，关闭功能的业务接口返回 403 `module_disabled`，AI 接口返回 404，本地推理密钥校验返回 401。原有精简部署在未自定义时保留旧接口权限和引用详情，菜单另受 `ai_mode` 限制。
 
@@ -180,14 +190,17 @@
 `Member`（本组成员可见的公开字段）：`{id, name, role, is_manager, is_approver, identity, enrollment_year, member_status, tags, research_direction, is_active, avatar_url}`（`avatar_url` 是同组可读取的头像地址，无头像为 `null`，换图后地址随之更新。`identity`：`teacher` 教师 / `postdoc` 博士后 / `phd` 博士生 / `master` 硕士生 / `undergraduate` 本科生 / `assistant` 科研助理，可为空串，要和 `role` 相符：`teacher` 只属于 `advisor`，`phd`、`master`、`undergraduate` 只属于 `student`，另两种都可以；成员和系统管理的写接口在请求带了 `role` 或 `identity` 而两者不符时返回 400，错误在 `identity` 上；`member_status`：`active` 在籍 / `graduated` 已毕业 / `disabled` 已停用，只有在籍能登录；`tags`：本组自由填写的词条，最多 10 个、每个 20 字）
 `MemberDetail`（本组管理员/导师可见，本人看自己也返回）：在 `Member` 基础上增加 `{username, email, phone, wechat, must_change_password}`
 
+查看者是管理员且目标是本组普通学生时，`MemberDetail` 另返回只读字段 `two_factor_enabled`。
+
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
 | GET | `/api/members/?search=&role=&identity=&flag=&tag=&year=&status=&is_active=` | 本组全员 | 只返回本组成员；可排序：`name`、`enrollment_year`；`flag`：`manager` / `approver`；不认识的筛选值返回空列表；`search` 匹配姓名、研究方向，管理员/导师另外匹配学号（学生看不到学号，也不能用搜索试探） |
 | GET | `/api/members/{id}/` | 本组全员 | 外组成员 404 |
 | GET | `/api/members/{id}/avatar/` | 本组全员 | 同组成员的头像图片，每次请求核对课题组。无头像、外组成员和待审核账号返回 404。只能在个人信息里更换本人的头像 |
 | POST | `/api/members/` | 管理员 | `{username, name, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?, password}` → 201 `MemberDetail`；新账号是学生、在籍（`role` 和两个标签只读，传了也忽略）；学号 / 工号已被任何账号使用 → 409 `conflict`（"这个学号 / 工号已经有账号在用"）；课题组强制为操作者所在组；`must_change_password=true`；密码按 Django 规则校验 |
-| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, email, phone, wechat, research_direction, is_active`（本组没有标签的学生和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己 |
+| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
+| POST | `/api/members/{id}/disable-two-factor/` | 管理员 | 仅本组普通学生。`{identity_checked: true, password, code?}` 验证操作人本人，已启用二次验证时需动态码或恢复码。成功 204，退出目标账号全部网页会话，记录操作并通知其已验证邮箱 |
 | POST | `/api/members/{id}/manager/` | 终审人 | `{is_manager: bool}` → `MemberDetail`；本组任何成员（运维账号 404） |
 | GET | `/api/members/export/?<同列表筛选>` | 导师、管理员 | 花名册 `.xlsx`（姓名、学号 / 工号、基础角色、管理员、终审人、身份、入学年份、状态、词条、邮箱、电话、研究方向），与列表筛选一致 |
 | GET | `/api/members/signup/` | 管理员 | 返回本组的 `{code, version}`。码为空串表示关闭，版本只供比较本组链接状态 |
@@ -714,10 +727,11 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 | PATCH | `/api/system/groups/{id}/` | `{name?, finance_email?}`；不能删除 |
 | GET | `/api/system/accounts/?search=&group=&role=&is_active=` | 所有课题组的成员账号，分页，不含运维账号 |
 | POST | `/api/system/accounts/` | `{username, name, role, group_id, password, is_manager?, is_approver?, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?}` → 201，`must_change_password=true`；用户名重复 409 |
-| PATCH | `/api/system/accounts/{id}/` | `{username?, name?, role?, is_manager?, is_approver?, identity?, enrollment_year?, member_status?, tags?, email?, phone?, wechat?, research_direction?, is_active?}`；`username`（登录名）可以改正，已被任何账号使用 → 409 `conflict`；课题组创建后不能改；运维账号 404 |
+| PATCH | `/api/system/accounts/{id}/` | `{username?, name?, role?, is_manager?, is_approver?, identity?, enrollment_year?, member_status?, tags?, phone?, wechat?, research_direction?, is_active?}`；`username`（登录名）可以改正，已被任何账号使用 → 409 `conflict`；课题组创建后不能改；运维账号 404 |
+| POST | `/api/system/accounts/{id}/disable-two-factor/` | 仅运维。请求、通知和日志与成员代关接口一致，覆盖各课题组的成员、导师和管理员。禁止对自己、后台账号或超级用户操作，后台账号须在服务器核实后用命令处理 |
 | POST | `/api/system/accounts/{id}/reset-password/` | `{password}` → 204，对方下次登录需改密码 |
 
-`Account = {id, username, name, role, is_manager, is_approver, identity, enrollment_year, member_status, tags, group: {id, name} | null, email, phone, research_direction, is_active, must_change_password, pending, last_login}`（`pending`：学生自助注册、等待本组管理员审核；只能是未启用的学生，数据库约束保证。运维启用它即视为通过，改成别的角色则不再待审核）
+`Account = {id, username, name, role, is_manager, is_approver, identity, enrollment_year, member_status, tags, group: {id, name} | null, email, phone, wechat, research_direction, is_active, must_change_password, pending, last_login, two_factor_enabled, is_staff}`（`pending`：学生自助注册、等待本组管理员审核；只能是未启用的学生，数据库约束保证。运维启用它即视为通过，改成别的角色则不再待审核）
 
 邮件的发送失败（业务通知和测试邮件都算）记为 `last_mail_error` / `last_mail_error_at`，格式同上（原因 + 要检查什么，见 `docs/mail-setup.md`），之后发送成功一次就清空。
 

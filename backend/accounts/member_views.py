@@ -63,7 +63,7 @@ class MemberViewSet(
         return ["name", "research_direction"]
 
     def get_permissions(self):
-        if self.action in ("create", "update", "partial_update", "reset_password", *SIGNUP_ACTIONS):
+        if self.action in ("create", "update", "partial_update", "reset_password", "disable_two_factor", *SIGNUP_ACTIONS):
             return [*super().get_permissions(), IsManager()]
         if self.action == "manager":
             return [*super().get_permissions(), IsApprover()]
@@ -78,14 +78,14 @@ class MemberViewSet(
         # Applicants are not members yet: only the approval actions see them.
         pending = self.action in SIGNUP_ACTIONS
         members = scope_group(User.objects.filter(pending=pending).order_by("id"), self.request.user)
-        if self.action in ("update", "partial_update", "reset_password"):
+        if self.action in ("update", "partial_update", "reset_password", "disable_two_factor"):
             # Managers handle plain student accounts and their own profile. Advisors, other managers, approvers and ops
             # are managed in 系统管理: otherwise a manager could take one over (e.g. to pass the final approval).
             plain = Q(role=User.Role.STUDENT, is_manager=False, is_approver=False)
             members = members.filter(plain | Q(pk=self.request.user.pk), is_superuser=False, is_staff=False)
         if self.action == "manager":
             members = members.filter(is_superuser=False, is_staff=False)  # any member's 管理员 tag, never ops
-        if self.action in ("update", "partial_update", "manager", "reset_password"):
+        if self.action in ("update", "partial_update", "manager", "reset_password", "disable_two_factor"):
             return members.select_for_update()
         if self.action not in ("list", "export"):  # list filters must not turn detail URLs into 404s
             return members

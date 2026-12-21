@@ -1,9 +1,40 @@
 import { api } from './client'
 import type { Me, MeUpdate, Registration } from './types'
 
+export interface WebDevice {
+  id: string
+  name: string
+  signed_in_at: string | null
+  current: boolean
+}
+
+export interface AccountSecurity {
+  email: string
+  verified: boolean
+  mail_enabled: boolean
+  two_factor_enabled: boolean
+  recovery_codes_remaining: number
+  devices: WebDevice[]
+  audit_enabled: boolean
+  history: { at: string; ip: string | null; outcome: 'success' | 'failed' }[]
+}
+
+export type EmailStep = 'start' | 'new'
+export type TwoFactorProof = { password: string; code?: string; identity_checked: boolean }
+const twoFactorPath = '/api/auth/security/two-factor/'
+
 export const authApi = {
   csrf: () => api.get<void>('/api/auth/csrf/'),
-  login: (username: string, password: string) => api.post<Me>('/api/auth/login/', { username, password }),
+  login: (username: string, password: string, captcha?: string) => api.post<Me>('/api/auth/login/', { username, password, captcha }),
+  verifyLogin: (code: string) => api.post<Me & { recovery_codes_remaining?: number }>('/api/auth/login/verify/', { code }),
+  security: () => api.get<AccountSecurity>('/api/auth/security/'),
+  revoke: (device?: string) => api.post<void>('/api/auth/security/logout/', device ? { device } : { all_others: true }),
+  emailStep: (body: { step: EmailStep; email: string; password?: string; code?: string }) =>
+    api.post<{ step: 'new' } | void>('/api/auth/security/email/', body),
+  setupTwoFactor: (password: string) => api.post<{ secret: string; uri: string }>(twoFactorPath, { action: 'setup', password }),
+  recoveryCodes: (action: 'enable' | 'regenerate', code: string, password?: string) =>
+    api.post<{ recovery_codes: string[] }>(twoFactorPath, { action, code, password }),
+  disableTwoFactor: (password: string, code: string) => api.post<void>(twoFactorPath, { action: 'disable', password, code }),
   logout: () => api.post<void>('/api/auth/logout/'),
   me: (signal?: AbortSignal) => api.get<Me>('/api/auth/me/', undefined, signal),
   updateMe: (body: MeUpdate) => api.patch<Me>('/api/auth/me/', body),

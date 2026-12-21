@@ -86,16 +86,18 @@ def test_admin_waits_for_the_initial_password_to_be_changed(ops):
 
 def test_person_updates_own_contact_details_only(api, student_a, group):
     client = api(student_a)
-    body = {"email": "a@example.edu", "phone": "13800000000", "wechat": "a_ut", "research_direction": "导波",
+    body = {"email": student_a.email, "phone": "13800000000", "wechat": "a_ut", "research_direction": "导波",
             "name": "冒名", "username": "taken", "role": "manager"}
     r = client.patch("/api/auth/me/", body, format="json")
     assert r.status_code == 200
     assert [r.data[k] for k in ("email", "phone", "wechat", "research_direction")] == [
-        "a@example.edu", "13800000000", "a_ut", "导波"]
+        student_a.email, "13800000000", "a_ut", "导波"]
     student_a.refresh_from_db()
     # name, login name and role stay as the managers set them
     assert (student_a.name, student_a.username, student_a.role) == ("s_a", "s_a", "student")  # make_user names them after the login
     r = client.patch("/api/auth/me/", {"email": "not-an-email"}, format="json")
+    assert r.status_code == 400 and "email" in r.data["errors"]
+    r = client.patch("/api/auth/me/", {"email": "new@example.edu"}, format="json")
     assert r.status_code == 400 and "email" in r.data["errors"]
 
     # identity and year describe the person, who fills them in; the identity must go with their base role

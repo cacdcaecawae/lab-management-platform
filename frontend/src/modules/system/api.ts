@@ -1,3 +1,4 @@
+import type { TwoFactorProof } from '@/api/auth'
 import { api, type Page } from '@/api/client'
 import type { AIHealth, Probe } from '@/utils/aiStatus'
 import { opsStatusApi } from '@/api/opsStatus'
@@ -98,4 +99,6 @@ export const systemApi = {
   createAccount: (body: AccountCreate) => api.post<Account>('/api/system/accounts/', body),
   updateAccount: (id: number, body: AccountUpdate) => api.patch<Account>(`/api/system/accounts/${id}/`, body),
   resetPassword: (id: number, password: string) => api.post<void>(`/api/system/accounts/${id}/reset-password/`, { password }),
+  disableTwoFactor: (id: number, body: TwoFactorProof) =>
+    api.post<void>(`/api/system/accounts/${id}/disable-two-factor/`, body),
 }

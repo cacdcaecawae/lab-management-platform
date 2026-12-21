@@ -36,7 +36,8 @@ function setup() {
   auth.user = { ...me }
   // mounted where SideNav lives on a phone: inside the menu drawer, which closes as the dialog opens
   const drawer = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'nav-drawer' }))
-  const wrapper = mount(ProfileDialog, { props: { modelValue: true }, global: { plugins: [ElementPlus, pinia] }, attachTo: drawer })
+  const wrapper = mount(ProfileDialog, { props: { modelValue: true },
+    global: { plugins: [ElementPlus, pinia], stubs: { RouterLink: { template: '<a><slot /></a>' } } }, attachTo: drawer })
   return { calls, auth, wrapper }
 }
 
@@ -52,16 +53,18 @@ it('shows who you are and saves only your own contact details', async () => {
   for (const shown of ['学生甲', '2026017', '学生 · 超声组']) expect(text).toContain(shown)
   expect(text).not.toContain('学号 / 工号') // the login name is a tag, without a label
 
-  const email = document.querySelector('.el-dialog input[type="email"]') as HTMLInputElement
-  email.value = 'a@example.edu'
-  email.dispatchEvent(new Event('input', { bubbles: true }))
+  expect(document.querySelector('.el-dialog input[type="email"]')).toBeNull()
+  expect(text).toContain('账号与安全')
+  const phone = document.querySelector('.el-dialog input[type="tel"]') as HTMLInputElement
+  phone.value = '10086'
+  phone.dispatchEvent(new Event('input', { bubbles: true }))
   await flushPromises()
   ;(Array.from(document.querySelectorAll('.el-dialog button')).find((b) => b.textContent?.trim() === '保存') as HTMLButtonElement).click()
   await flushPromises()
   const patch = calls.find((c) => c.method === 'PATCH')!
   expect(patch.url).toBe('/api/auth/me/')
-  expect(patch.body).toEqual({ email: 'a@example.edu', phone: '', wechat: '', research_direction: '', identity: '', enrollment_year: null }) // nothing else is sent
-  expect(auth.user?.email).toBe('a@example.edu') // the sidebar and the next open see the saved values
+  expect(patch.body).toEqual({ phone: '10086', wechat: '', research_direction: '', identity: '', enrollment_year: null })
+  expect(auth.user?.phone).toBe('10086')
   wrapper.unmount()
 })
 

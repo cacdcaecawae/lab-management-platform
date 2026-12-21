@@ -69,8 +69,10 @@ async function logout() {
     </div>
     <!-- pops up above the button, over the menu; a click outside closes it -->
     <el-dropdown trigger="click" placement="top-start" :show-arrow="false" :offset="4" popper-class="me-popper" class="me-menu">
-      <button type="button" class="me" :aria-label="folded ? name : undefined">
-        <el-avatar :size="32" :src="auth.user?.avatar_url ?? undefined" aria-hidden="true">{{ name.slice(0, 1) }}</el-avatar>
+      <button type="button" class="me" :aria-label="folded ? name : undefined" :aria-description="auth.user?.needs_email ? '安全邮箱待设置' : undefined">
+        <el-badge is-dot :hidden="!auth.user?.needs_email" class="portrait">
+          <el-avatar :size="32" :src="auth.user?.avatar_url ?? undefined" aria-hidden="true">{{ name.slice(0, 1) }}</el-avatar>
+        </el-badge>
         <template v-if="!folded">
           <span class="who">
             <span class="name">{{ name }}</span>
@@ -83,6 +85,9 @@ async function logout() {
         <el-dropdown-menu>
           <li class="me-card" role="presentation"><AccountCard :size="56" /></li>
           <el-dropdown-item divided @click="openProfile">个人信息</el-dropdown-item>
+          <el-dropdown-item @click="router.push({ name: 'security' }); emit('close')" :aria-description="auth.user?.needs_email ? '安全邮箱待设置' : undefined">
+            <el-badge is-dot :hidden="!auth.user?.needs_email">账号与安全</el-badge>
+          </el-dropdown-item>
           <el-dropdown-item @click="router.push({ name: 'password' })">修改密码</el-dropdown-item>
           <el-dropdown-item divided @click="logout">退出登录</el-dropdown-item>
         </el-dropdown-menu>
@@ -197,7 +202,8 @@ async function logout() {
   background: var(--lab-bg-hover);
   outline: none;
 }
-.me .el-avatar {
+.portrait {
+  display: flex;
   flex: none;
 }
 .who {

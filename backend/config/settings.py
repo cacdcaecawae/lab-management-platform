@@ -115,6 +115,9 @@ CACHES = {
 
 # Enable only after the independent retention job is installed; see README.
 LOGIN_AUDIT_ENABLED = os.environ.get("LOGIN_AUDIT_ENABLED", "0") == "1"
+LOGIN_ALERTS_ENABLED = os.environ.get("LOGIN_ALERTS_ENABLED", "1") == "1"
+TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
+TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
 
 AUTH_USER_MODEL = "accounts.User"
 AUTH_PASSWORD_VALIDATORS = [

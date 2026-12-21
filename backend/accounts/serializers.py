@@ -4,10 +4,10 @@ from django.conf import settings
 from django.contrib.auth import password_validation
 from rest_framework import serializers
 
-from core import modules
+from core import mail, modules
 from core.models import SiteSettings
 
-from .member_serializers import YEAR_RANGE, identity_error
+from .member_serializers import YEAR_RANGE, AccountEmailMixin, identity_error
 from .models import User
 
 
@@ -35,7 +35,7 @@ class EmailCodeSerializer(serializers.Serializer):
     email = serializers.EmailField(max_length=254)
 
 
-class MeSerializer(serializers.ModelSerializer):
+class MeSerializer(AccountEmailMixin, serializers.ModelSerializer):
     group = serializers.SerializerMethodField()
     is_supervisor = serializers.BooleanField(read_only=True)
 
@@ -72,6 +72,7 @@ class MeSerializer(serializers.ModelSerializer):
             else:
                 mode = "ai-reports" if "reports" in keys else "ai"
         result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys, notice=SiteSettings.notice())
+        result.update(needs_email=not user.email_verified_at and mail.enabled(), two_factor_enabled=user.two_factor_enabled)
         return result
 
     def get_group(self, user):

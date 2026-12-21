@@ -41,8 +41,9 @@ const current = computed(() => tabs.value.find((t) => t.name === route.name)?.na
       <span>{{ t.label }}</span>
     </RouterLink>
     <!-- named like the top bar's menu button it replaces (verify-lab responsive.py finds the drawer by it) -->
-    <button type="button" class="item" :class="{ on: current === 'menu' }" aria-label="打开菜单" @click="emit('menu')">
-      <el-icon class="icon"><Menu /></el-icon>
+    <button type="button" class="item" :class="{ on: current === 'menu' }" aria-label="打开菜单"
+      :aria-description="auth.user?.needs_email ? '安全邮箱待设置' : undefined" @click="emit('menu')">
+      <el-badge is-dot :hidden="!auth.user?.needs_email"><el-icon class="icon"><Menu /></el-icon></el-badge>
       <span>菜单</span>
     </button>
   </nav>

@@ -1,10 +1,15 @@
 from django.urls import path
 
-from . import password_reset, views
+from . import devices, password_reset, security_email, sign_in, two_factor, views
 
 urlpatterns = [
     path("csrf/", views.CsrfView.as_view()),
     path("login/", views.LoginView.as_view()),
+    path("login/verify/", sign_in.VerifyLogin.as_view()),
+    path("security/", devices.SecurityOverview.as_view()),
+    path("security/email/", security_email.ChangeEmail.as_view()),
+    path("security/two-factor/", two_factor.TwoFactor.as_view()),
+    path("security/logout/", devices.RemoteLogout.as_view()),
     path("logout/", views.LogoutView.as_view()),
     path("me/", views.MeView.as_view()),
     path("member-options/", views.MemberOptions.as_view()),

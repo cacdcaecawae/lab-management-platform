@@ -11,6 +11,8 @@ class ResearchGroupAdmin(admin.ModelAdmin):
 
 @admin.register(User)
 class UserAdmin(BaseUserAdmin):
+    readonly_fields = ("email",)
+
     list_display = ["username", "name", "group", "role", "is_manager", "is_approver", "is_active", "must_change_password"]
     list_filter = ["group", "role", "is_manager", "is_approver", "is_active"]
     search_fields = ["username", "name", "email"]

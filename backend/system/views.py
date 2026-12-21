@@ -232,7 +232,7 @@ class AccountViewSet(ManagedAccountMixin, mixins.ListModelMixin, mixins.CreateMo
 
     def get_queryset(self):
         accounts = User.objects.filter(is_superuser=False).select_related("group").order_by("group_id", "id")
-        if self.action in ("partial_update", "update", "reset_password"):
+        if self.action in ("partial_update", "update", "reset_password", "disable_two_factor"):
             return accounts.select_for_update(of=("self",))
         params = self.request.query_params
         if params.get("group"):

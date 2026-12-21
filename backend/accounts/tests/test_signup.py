@@ -310,6 +310,7 @@ def test_without_mail_an_application_needs_no_code(api, manager, mailoutbox):
     assert APIClient().get("/api/auth/register/").data == {"verify_email": False}
     assert ask_code(code).status_code == 409 and not mailoutbox
     assert register(code).status_code == 201
+    assert User.objects.get(username="s_new").email_verified_at is None
 
 
 def test_with_mail_on_an_application_carries_the_code_mailed_to_its_address(api, manager, mailoutbox):
@@ -335,7 +336,8 @@ def test_with_mail_on_an_application_carries_the_code_mailed_to_its_address(api,
     assert register(code, email="other@example.edu", email_code=sent).status_code == 400  # the code is that address's
     assert not User.objects.filter(username="s_new").exists()
     assert register(code, email_code=sent).status_code == 201
-    assert User.objects.get(username="s_new").email == "new@example.edu"
+    user = User.objects.get(username="s_new")
+    assert user.email == "new@example.edu" and user.email_verified_at
     assert register(code, username="s_twice", email_code=sent).status_code == 400  # used
 
 

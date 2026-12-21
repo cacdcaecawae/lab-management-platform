@@ -5,11 +5,12 @@ import LoginView from './LoginView.vue'
 import { ApiError } from '@/api/client'
 
 const login = vi.hoisted(() => vi.fn())
+const verifyLogin = vi.hoisted(() => vi.fn())
 const signedIn = vi.hoisted(() => ({ user: null as null | { group: object | null } }))
 const forgotPassword = vi.hoisted(() => vi.fn())
 vi.mock('@/api/auth', () => ({ authApi: { forgotPassword } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
-  login, home: 'workbench', showModule: () => true, get user() { return signedIn.user },
+  login, verifyLogin, home: 'workbench', showModule: () => true, get user() { return signedIn.user },
 }) }))
 vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
 // jsdom has no modal dialogs
@@ -45,6 +46,7 @@ async function signIn(wrapper: Awaited<ReturnType<typeof show>>['wrapper']) {
 describe('LoginView (the home page)', () => {
   beforeEach(() => {
     login.mockReset()
+    verifyLogin.mockReset()
     signedIn.user = null
     forgotPassword.mockResolvedValue({ available: false })
   })
@@ -109,6 +111,73 @@ describe('LoginView (the home page)', () => {
     await signIn(wrapper)
     expect(login).toHaveBeenCalledWith('s_a', 'Verify-2026!')
     expect(router.currentRoute.value.fullPath).toBe('/datasets')
+  })
+
+  it('requires an app code even without email and offers recovery codes in the same sheet', async () => {
+    const { wrapper, router } = await show('/login?next=/datasets')
+    login.mockRejectedValue(new ApiError(403, { code: 'two_factor_required', message: '' }))
+    await signIn(wrapper)
+    expect(wrapper.get('#login-title').text()).toBe('验证您的身份')
+    expect(wrapper.find('#login-pass').exists()).toBe(false)
+    expect(wrapper.find('input[type=checkbox]').exists()).toBe(false)
+    expect(wrapper.get('#login-code').attributes('inputmode')).toBe('numeric')
+    expect(wrapper.get('dialog').text()).not.toContain('邮箱')
+    await wrapper.get('#login-code').setValue('012345')
+    verifyLogin.mockRejectedValueOnce(new ApiError(400, { code: 'invalid_two_factor', message: '请重试' }))
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(verifyLogin).toHaveBeenCalledWith('012345')
+    expect(wrapper.get('[role=alert]').text()).toBe('请重试')
+    expect(wrapper.get('.links button').text()).toBe('使用恢复码')
+    await wrapper.get('.links button').trigger('click')
+    expect(wrapper.get('#login-code').attributes('inputmode')).toBe('text')
+    expect(wrapper.get<HTMLInputElement>('#login-code').element.value).toBe('')
+    await wrapper.get('#login-code').setValue('ONE-TIME-CODE')
+    verifyLogin.mockResolvedValueOnce(0)
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(verifyLogin).toHaveBeenLastCalledWith('ONE-TIME-CODE')
+    expect(document.body.textContent).toContain('还剩 0 个恢复码')
+    expect(router.currentRoute.value.name).toBe('datasets')
+  })
+
+  it('requires the managed challenge only when requested and clears its token after failure', async () => {
+    const render = vi.fn((_el: HTMLElement, _options: { callback: (s: string) => void }) => 'widget')
+    const remove = vi.fn()
+    vi.stubGlobal('turnstile', { render, remove })
+    try {
+      const { wrapper } = await show('/login?next=/datasets')
+      expect(render).not.toHaveBeenCalled()
+      login.mockRejectedValue(new ApiError(403, { code: 'captcha_required', site_key: 'public', message: '请验证' }))
+      await signIn(wrapper)
+      expect(render).toHaveBeenCalledWith(expect.any(HTMLElement), expect.objectContaining({ sitekey: 'public', action: 'login' }))
+      expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+      const options = render.mock.calls[0][1]
+      options.callback('proof')
+      await signIn(wrapper)
+      expect(login).toHaveBeenLastCalledWith('s_a', 'Verify-2026!', 'proof')
+      expect(remove).toHaveBeenCalledWith('widget')
+      expect(wrapper.get('button[type=submit]').attributes('disabled')).toBeDefined()
+      wrapper.unmount()
+    } finally {
+      vi.stubGlobal('turnstile', undefined)
+    }
+  })
+
+  it('requires a fresh password when the challenge expires', async () => {
+    forgotPassword.mockResolvedValue({ available: true })
+    const { wrapper, router } = await show('/login?next=/datasets')
+    login.mockRejectedValue(new ApiError(403, { code: 'two_factor_required', message: '' }))
+    await signIn(wrapper)
+    verifyLogin.mockRejectedValue(new ApiError(403, { code: 'two_factor_expired', message: '请重新输入账号和密码' }))
+    await wrapper.get('#login-code').setValue('012345')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toBe('请重新输入账号和密码')
+    expect(wrapper.get<HTMLInputElement>('#login-pass').element.value).toBe('')
+    expect(wrapper.find('#login-code').exists()).toBe(false)
+    expect(wrapper.get('dialog').text()).not.toContain('无法使用原邮箱')
+    expect(router.currentRoute.value.name).toBe('login')
   })
 
   it('goes to the workbench, or says why it could not sign in', async () => {

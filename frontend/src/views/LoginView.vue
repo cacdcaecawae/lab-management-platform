@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { authApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
@@ -9,6 +10,7 @@ import icon from '@/assets/phase-icon.png'
 import GlassRing from './home/GlassRing.vue'
 import HomeApps from './home/HomeApps.vue'
 import HomeFiles from './home/HomeFiles.vue'
+import LoginChallenge from './LoginChallenge.vue'
 
 // The home page (DESIGN.md "首页"): what Phase is, and 登录 opening the sign-in sheet. Sent here from a page (the
 // session ended, a link in a notice or an email), the sheet opens straight away and signing in goes back there.
@@ -16,7 +18,12 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const next = postAuthTarget(router, route.query.next)
-const form = reactive({ username: '', password: '' })
+const form = reactive({ username: '', password: '', code: '' })
+const mode = ref<'login' | 'verify' | 'recovery'>('login')
+const siteKey = ref('')
+const token = ref('')
+const attempt = ref(0)
+const codeInput = ref<HTMLInputElement>()
 const error = ref('')
 const loading = ref(false)
 const sheet = ref<HTMLDialogElement>()
@@ -33,14 +40,39 @@ const enterLabel = computed(() => {
 })
 const enterOrSignIn = () => (auth.user ? void router.push({ name: auth.home }) : sheet.value?.showModal())
 
+function switchMode(to: typeof mode.value) {
+  mode.value = to
+  form.password = form.code = ''
+  error.value = siteKey.value = token.value = ''
+  if (to !== 'login') void nextTick(() => codeInput.value?.focus())
+}
+
 async function submit() {
+  if (loading.value || (siteKey.value && !token.value)) return
   error.value = ''
   loading.value = true
   try {
-    await auth.login(form.username, form.password)
+    if (mode.value !== 'login') {
+      const left = await auth.verifyLogin(form.code)
+      form.code = ''
+      if (left !== undefined) ElMessage.success(`已使用恢复码登录，还剩 ${left} 个恢复码`)
+    } else if (token.value) await auth.login(form.username, form.password, token.value)
+    else await auth.login(form.username, form.password)
     await router.replace(next ?? { name: auth.home })
   } catch (e) {
-    error.value = e instanceof ApiError ? e.message : '登录失败，请稍后重试'
+    if (e instanceof ApiError && e.body.code === 'two_factor_required') {
+      switchMode('verify')
+      return
+    }
+    if (e instanceof ApiError && e.body.code === 'two_factor_expired') switchMode('login')
+    if (mode.value !== 'login') {
+      form.code = ''
+      codeInput.value?.focus()
+    }
+    if (e instanceof ApiError && e.body.code === 'captcha_required') siteKey.value = e.body.site_key ?? ''
+    token.value = ''
+    attempt.value++
+    error.value = e instanceof ApiError ? Object.values(e.body.errors ?? {}).flat()[0] || e.message : '网络错误，请稍后重试'
   } finally {
     loading.value = false
   }
@@ -93,27 +125,44 @@ onBeforeUnmount(() => bar?.disconnect())
     <footer>Phase · 仅限课题组成员使用</footer>
 
     <!-- native dialog: Esc, keeping focus inside and the blurred backdrop come with it -->
-    <dialog ref="sheet" aria-labelledby="login-title" @close="error = ''">
+    <dialog ref="sheet" aria-labelledby="login-title" @close="switchMode('login')" @cancel="loading && $event.preventDefault()">
       <div class="sheet">
-        <button class="x" type="button" aria-label="关闭" @click="sheet?.close()">
+        <button class="x" type="button" aria-label="关闭" :disabled="loading" @click="sheet?.close()">
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
         </button>
         <img :src="icon" alt="" />
-        <h2 id="login-title">登录 Phase</h2>
+        <h2 id="login-title">{{ mode === 'login' ? '登录 Phase' : '验证您的身份' }}</h2>
         <form @submit.prevent="submit">
-          <div class="field">
+          <div v-if="mode === 'login'" class="field">
             <input id="login-user" v-model="form.username" placeholder=" " autocomplete="username" required autofocus />
             <label for="login-user">学号 / 工号</label>
           </div>
-          <div class="field">
+          <div v-if="mode === 'login'" class="field">
             <input id="login-pass" v-model="form.password" type="password" placeholder=" " autocomplete="current-password" required />
             <label for="login-pass">密码</label>
           </div>
-          <router-link v-if="forgot" class="forgot" :to="{ name: 'forgot-password' }">忘记密码？</router-link>
+          <div v-else class="field">
+            <input id="login-code" ref="codeInput" v-model.trim="form.code" placeholder=" " autocomplete="one-time-code"
+              :inputmode="mode === 'verify' ? 'numeric' : 'text'" :pattern="mode === 'verify' ? '[0-9]{6}' : undefined"
+              :maxlength="mode === 'verify' ? 6 : 48" :spellcheck="false" required />
+            <label for="login-code">{{ mode === 'verify' ? '身份验证器中的 6 位动态码' : '恢复码' }}</label>
+          </div>
+          <div v-if="mode !== 'login'" class="links">
+            <button type="button" class="forgot" :disabled="loading" @click="switchMode(mode === 'verify' ? 'recovery' : 'verify')">
+              {{ mode === 'verify' ? '使用恢复码' : '使用动态码' }}
+            </button>
+          </div>
+          <div v-else-if="forgot" class="links">
+            <router-link class="forgot" :to="{ name: 'forgot-password' }">忘记密码？</router-link>
+          </div>
+          <LoginChallenge v-if="siteKey" :key="attempt" v-model="token" :site-key="siteKey" />
           <p v-if="error" class="error" role="alert">{{ error }}</p>
-          <button class="dark" type="submit" :disabled="loading">{{ loading ? '正在登录…' : '登录' }}</button>
+          <button class="dark" type="submit" :disabled="loading || (!!siteKey && !token)">
+            {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '验证并登录' }}
+          </button>
         </form>
-        <p class="note">还没有账号？打开课题组管理员发的注册链接申请。</p>
+        <p v-if="mode === 'login'" class="note">还没有账号？打开课题组管理员发的注册链接申请。</p>
+        <button v-else type="button" class="forgot" :disabled="loading" @click="switchMode('login')">返回登录</button>
       </div>
     </dialog>
   </div>
@@ -383,10 +432,13 @@ dialog[open] {
   font-size: 14px;
   text-align: left;
 }
+.links { display: flex; justify-content: flex-end; }
 .forgot {
-  display: block;
-  width: fit-content;
-  margin: -4px 2px 6px auto;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
   color: var(--el-color-primary);
   font-size: 13px;
   text-decoration: none;
@@ -404,6 +456,7 @@ dialog[open] {
   margin: 18px 0 0;
   color: var(--lab-text-3);
   font-size: 13px;
+  text-wrap: balance;
 }
 
 @media (max-width: 980px) {
@@ -422,6 +475,7 @@ dialog[open] {
   }
 }
 @media (max-width: 480px) {
+  .sheet { padding: 36px 20px 24px; }
   .pic {
     height: 212px;
   }

@@ -30,6 +30,7 @@ import * as system from '@/modules/system'
 // meta.superuser: only the ops account
 // (UI only — the API enforces it).
 export const appRoutes: RouteRecordRaw[] = [
+  { path: '/security', name: 'security', component: () => import('@/views/SecurityView.vue'), meta: { title: '账号与安全' } },
   ...workbench.routes,
   ...assistant.routes,
   ...members.routes,
@@ -108,6 +109,7 @@ router.beforeEach(async (to) => {
     const next = postAuthTarget(router, to.fullPath)
     return { name: 'password', query: next ? { next } : {} }
   }
+  if (to.name === 'security') return true
   if (to.meta.supervisor && !auth.isSupervisor) return { name: auth.home }
   if (to.meta.manager && !auth.isManager) return { name: auth.home }
   if (to.meta.finance && !auth.isFinance) return { name: auth.home }

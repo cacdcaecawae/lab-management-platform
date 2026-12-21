@@ -10,6 +10,7 @@ import { suggest } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, permissionsOf, renamedMessage } from '@/utils/format'
 import { authApi } from '@/api/auth'
+import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 import { showError, useFieldErrors } from '@/utils/errors'
 import StorageUsage from '@/components/StorageUsage.vue'
 import MemberSignups from '@/modules/members/components/MemberSignups.vue'
@@ -78,13 +79,13 @@ function openForm(m: MemberListItem | null) {
 async function save() {
   saving.value = true
   try {
-    const { username, password, member_status, enrollment_year, ...common } = form
+    const { username, password, email, member_status, enrollment_year, ...common } = form
     const before = editing.value
     const year = enrollment_year ?? null
     if (before) {
       // one's own status stays 在籍 (the server refuses otherwise)
       await membersApi.update(before.id, { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) })
-    } else await membersApi.create({ ...common, enrollment_year: year, username, password })
+    } else await membersApi.create({ ...common, enrollment_year: year, username, password, email })
     ElMessage.success(renamedMessage(before?.username, username))
     if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
     dialog.value = false
@@ -136,6 +137,8 @@ async function toggleManager(m: MemberListItem) {
     showError(e)
   }
 }
+
+const disableTarget = ref<MemberListItem>()
 
 // ---- reset password ----
 const resetVisible = ref(false)
@@ -273,11 +276,12 @@ async function doReset() {
             <IconButton v-if="plain(row as MemberListItem) || row.id === auth.user?.id" label="编辑" :icon="EditPen" @click="openForm(row as MemberListItem)" />
             <template v-if="plain(row as MemberListItem)">
               <IconButton label="重置密码" :icon="Key" @click="openReset(row as MemberListItem)" />
-              <el-dropdown v-if="auth.isApprover" trigger="click">
+              <el-dropdown v-if="auth.isApprover || row.two_factor_enabled" trigger="click">
                 <el-button link type="primary">更多<el-icon><ArrowDown /></el-icon></el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item @click="toggleManager(row as MemberListItem)">设为管理员</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isApprover" @click="toggleManager(row as MemberListItem)">设为管理员</el-dropdown-item>
+                    <el-dropdown-item v-if="row.two_factor_enabled" @click="disableTarget = row as MemberListItem">关闭二次验证</el-dropdown-item>
                     <el-dropdown-item @click="toggleActive(row as MemberListItem)">{{ row.is_active ? '停用' : '启用' }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
@@ -342,7 +346,8 @@ async function doReset() {
         <el-autocomplete v-model="form.research_direction" :fetch-suggestions="suggest('member.research_direction')" />
       </el-form-item>
       <el-form-item label="邮箱" :error="formErrors.fe('email')">
-        <el-input v-model="form.email" />
+        <template v-if="editing">{{ editing.email || '未绑定' }}</template>
+        <el-input v-else v-model="form.email" type="email" />
       </el-form-item>
       <el-form-item label="电话" :error="formErrors.fe('phone')">
         <el-input v-model="form.phone" />
@@ -357,6 +362,8 @@ async function doReset() {
     <el-alert v-for="msg in formErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
 
+  <TwoFactorDialog v-if="disableTarget" mode="disable" :managed="{ account: disableTarget, disable: membersApi.disableTwoFactor }"
+    @close="disableTarget = undefined" @saved="load" />
   <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">
     <template #before>
       <p>为 {{ resetTarget?.name }} 设置新的初始密码，对方下次登录时需修改。</p>

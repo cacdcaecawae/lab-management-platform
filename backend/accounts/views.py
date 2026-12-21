@@ -1,10 +1,12 @@
 import hashlib
 from pathlib import Path
 
-from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
+from django.contrib.auth import authenticate, logout, update_session_auth_hash
+from django.core.cache import cache
 from django.db import transaction
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.utils.decorators import method_decorator
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.exceptions import AuthenticationFailed, NotFound, PermissionDenied, Throttled, ValidationError
 from rest_framework.generics import ListAPIView
@@ -18,7 +20,7 @@ from core.exceptions import Conflict, MailFailed
 from core.files import checked_upload, delete_name_on_commit, download
 from core.notifications import notify
 
-from . import email_codes
+from . import captcha, devices, email_codes, sign_in, two_factor
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
@@ -82,8 +84,12 @@ class LoginView(APIView):
         super().throttled(request, wait)
 
     def post(self, request):
+        request.session.pop(sign_in.PENDING, None)
         data = LoginSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        bucket = LoginRateThrottle().get_cache_key(request, self)
+        if captcha.enabled() and captcha.required(bucket) and not captcha.verify(request, request.data.get("captcha")):
+            return captcha.challenge("请完成人机验证后再登录")
         user = authenticate(request, **data.validated_data)
         if user is None:
             record_attempt(request, candidate=data.validated_data["username"])
@@ -91,10 +97,12 @@ class LoginView(APIView):
             waiting = User.objects.filter(username=data.validated_data["username"], pending=True).first()
             if waiting and waiting.check_password(data.validated_data["password"]):
                 raise PermissionDenied("账号正在等待管理员审核，通过后才能登录", code="pending_approval")
+            if captcha.enabled() and captcha.failed(bucket):
+                return captcha.challenge("用户名或密码错误，请完成人机验证后重试")
             raise AuthenticationFailed("用户名或密码错误", code="invalid_credentials")
-        login(request, user)
-        record_attempt(request, user=user)
-        return Response(MeSerializer(user).data)
+        if captcha.enabled():
+            cache.delete("challenge_" + bucket)
+        return sign_in.begin(request, user)
 
 
 class RegisterRateThrottle(SimpleRateThrottle):
@@ -197,7 +205,7 @@ class RegisterView(APIView):
                 raise ValidationError({"email_code": ["验证码不对或已过期，请重新获取"]})
             if User.objects.filter(group=group, pending=True).count() >= PENDING_LIMIT:
                 raise Conflict("待审核的申请太多，请联系课题组管理员先处理", code="too_many_pending")
-            user = data.save(group=group)
+            user = data.save(group=group, email_verified_at=timezone.now() if verify else None)
             email_codes.forget(user.email)  # used
             notify(group.pk, f"{user.name} 申请加入课题组，请审核", "/members", role="manager")
         return Response(status=status.HTTP_201_CREATED)
@@ -217,10 +225,12 @@ class MeView(APIView):
     def get(self, request):
         return Response(MeSerializer(request.user).data)
 
+    @transaction.atomic
     def patch(self, request):
-        if request.user.must_change_password:
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        if user.must_change_password:
             raise PermissionDenied(detail="请先修改初始密码", code="password_change_required")
-        data = MeSerializer(request.user, data=request.data, partial=True)
+        data = MeSerializer(user, data=request.data, partial=True)
         data.is_valid(raise_exception=True)
         data.save()
         return Response(data.data)
@@ -267,12 +277,18 @@ class AvatarView(APIView):
 class PasswordChangeView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request):
+        user = User.objects.select_for_update().get(pk=request.user.pk)
+        if user.password != request.user.password:
+            raise PermissionDenied("密码已变化，请重新登录")
         data = PasswordChangeSerializer(data=request.data, context={"request": request})
         data.is_valid(raise_exception=True)
-        user = request.user
         user.set_password(data.validated_data["new_password"])
         user.must_change_password = False
         user.save(update_fields=["password", "must_change_password"])
         update_session_auth_hash(request, user)
+        devices.clear_others(user, request.session.session_key)
+        devices.track_login(None, request, user)
+        two_factor.notify(user, "密码已修改", "您的 Phase 登录密码已修改。")
         return Response(status=status.HTTP_204_NO_CONTENT)

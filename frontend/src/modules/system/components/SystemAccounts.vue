@@ -11,6 +11,7 @@ import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
+import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 
 const filters = reactive({ search: '', group: '' as number | '', role: '', flag: '' })
 const keyword = useLiveSearch(filters)
@@ -60,10 +61,10 @@ function openForm(a: Account | null) {
 async function save() {
   saving.value = true
   try {
-    const { username, password, group_id, enrollment_year, ...common } = form
+    const { username, password, email, group_id, enrollment_year, ...common } = form
     const year = enrollment_year ?? null
     if (editing.value) await systemApi.updateAccount(editing.value.id, { ...common, enrollment_year: year, username })
-    else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, group_id: group_id! })
+    else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, email, group_id: group_id! })
     ElMessage.success(editing.value ? renamedMessage(editing.value.username, username) : '已新建，对方首次登录时需修改密码')
     dialog.value = false
     load()
@@ -90,6 +91,8 @@ async function toggleActive(a: Account) {
     showError(e)
   }
 }
+
+const disableTarget = ref<Account>()
 
 // ---- reset password ----
 const resetVisible = ref(false)
@@ -146,7 +149,18 @@ async function doReset() {
     <el-table-column label="角色" min-width="110">
       <template #default="{ row }"><span class="account-role">{{ roleText(row as Account) }}</span></template>
     </el-table-column>
-    <el-table-column prop="email" label="邮箱" min-width="142" />
+    <el-table-column prop="email" label="邮箱" min-width="162" />
+    <el-table-column label="二次验证" width="144">
+      <template #default="{ row }">
+        <div class="actions">
+          <el-tag class="status-tag" :type="row.two_factor_enabled ? 'success' : 'info'" disable-transitions>
+            {{ row.two_factor_enabled ? '已开启' : '未开启' }}
+          </el-tag>
+          <el-button v-if="row.two_factor_enabled && !row.is_staff" link type="primary"
+            :aria-label="'关闭' + row.name + '的二次验证'" @click="disableTarget = row as Account">关闭</el-button>
+        </div>
+      </template>
+    </el-table-column>
     <el-table-column label="状态" width="136">
       <template #default="{ row }">
         <!-- one tag: 未改初始密码 is an account in use that has not signed in for real yet -->
@@ -212,7 +226,10 @@ async function doReset() {
           <el-option v-for="t in form.tags" :key="t" :label="t" :value="t" />
         </el-select>
       </el-form-item>
-      <el-form-item label="邮箱" :error="formErrors.fe('email')"><el-input v-model="form.email" /></el-form-item>
+      <el-form-item label="邮箱" :error="formErrors.fe('email')">
+        <template v-if="editing">{{ editing.email || '未绑定' }}</template>
+        <el-input v-else v-model="form.email" type="email" />
+      </el-form-item>
       <el-form-item label="电话" :error="formErrors.fe('phone')"><el-input v-model="form.phone" /></el-form-item>
       <el-form-item label="微信号" :error="formErrors.fe('wechat')"><el-input v-model="form.wechat" /></el-form-item>
       <el-form-item label="研究方向" :error="formErrors.fe('research_direction')">
@@ -224,6 +241,9 @@ async function doReset() {
     </el-form-item>
     <el-alert v-for="msg in formErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
+
+  <TwoFactorDialog v-if="disableTarget" mode="disable" :managed="{ account: disableTarget, disable: systemApi.disableTwoFactor }"
+    @close="disableTarget = undefined" @saved="load" />
 
   <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">
     <template #before>

@@ -1,7 +1,6 @@
-"""A 6-digit code mailed to an address, to show that whoever registers (accounts.views) or resets a forgotten password
-(accounts.password_reset) reads that mailbox. Kept in the cache (the database cache, shared by every worker) under
-the hash of what it was asked for: no table to migrate or to clean up. `kind` keeps the two apart; a reset is asked
-for by student number and address together ("<username>\\n<address>")."""
+"""Six-digit mailbox codes shared across workers. Each purpose has a separate cache namespace.
+Registration uses the address, a password reset uses "<username>\\n<address>", and the security center
+binds the code to a specific operation and account state (security_email.subject)."""
 
 import hashlib
 import secrets

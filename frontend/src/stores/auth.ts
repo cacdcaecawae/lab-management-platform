@@ -34,6 +34,7 @@ export const useAuthStore = defineStore('auth', () => {
   const focused = computed(() => ['ai', 'ai-reports'].includes(user.value?.ai_mode ?? ''))
 
   function showModule(name: string, page?: string): boolean {
+    if (name === 'security') return !!user.value
     if (name === 'my-usage') return showModule('ai') || showModule('codex')
     if (name === 'ai-usage') return isSupervisor.value && (showModule('ai') || showModule('codex'))
     if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false
@@ -122,12 +123,21 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  async function login(username: string, password: string) {
+  async function login(username: string, password: string, captcha?: string) {
     await authApi.csrf()
-    user.value = await authApi.login(username, password)
+    user.value = await authApi.login(username, password, captcha)
     localStorage.removeItem(NOTICE_CLOSED) // a closed notice shows again after each sign-in
     verifiedToken = csrfCookie()
     loaded.value = true
+  }
+
+  async function verifyLogin(code: string) {
+    const { recovery_codes_remaining, ...account } = await authApi.verifyLogin(code)
+    user.value = account
+    localStorage.removeItem(NOTICE_CLOSED)
+    verifiedToken = csrfCookie()
+    loaded.value = true
+    return recovery_codes_remaining
   }
 
   async function logout() {
@@ -144,6 +154,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
-    load, refreshSession, login, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
+    load, refreshSession, login, verifyLogin, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
   }
 })
