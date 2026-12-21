@@ -8,6 +8,14 @@ from accounts.models import ResearchGroup, User
 from core.models import SiteSettings
 
 
+class NoticeSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=120, allow_blank=True)  # empty: take the banner down
+    detail = serializers.CharField(max_length=2000, allow_blank=True, required=False, default="")
+
+    def validate_text(self, value):
+        return " ".join(value.split())  # the banner is one line
+
+
 class MailSettingsSerializer(serializers.ModelSerializer):
     # Write-only: no response ever carries it. Blank keeps the stored one.
     mail_password = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=200)

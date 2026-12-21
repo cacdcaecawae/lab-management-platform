@@ -7,7 +7,7 @@ from .credentials import smtp_cipher_v1
 
 
 class SiteSettings(models.Model):
-    """Platform-wide settings, edited by the ops account in 系统管理. A single row (pk=1); only mail so far."""
+    """Platform-wide settings, edited by the ops account in 系统管理. A single row (pk=1): mail and the site notice."""
 
     class Security(models.TextChoices):
         SSL = "ssl", "SSL"
@@ -23,7 +23,14 @@ class SiteSettings(models.Model):
     mail_from = models.EmailField("发件人地址", blank=True, help_text="留空时用账号作发件人")
     last_mail_error = models.TextField("最近一次发送失败的原因", blank=True)
     last_mail_error_at = models.DateTimeField("最近一次发送失败的时间", null=True, blank=True)
-    history = HistoricalRecords(excluded_fields=["sealed_mail_password", "last_mail_error", "last_mail_error_at"])
+    # The banner every signed-in account sees at the top of the page; empty text = none. notice_at marks a new one,
+    # so a banner someone closed comes back. Changes go to the ops event log, not this row's (mail) history.
+    notice_text = models.CharField("公告", max_length=120, blank=True)
+    notice_detail = models.TextField("公告详情", blank=True)
+    notice_at = models.DateTimeField("公告发布时间", null=True, blank=True)
+    history = HistoricalRecords(excluded_fields=[
+        "sealed_mail_password", "last_mail_error", "last_mail_error_at", "notice_text", "notice_detail", "notice_at",
+    ])
 
     class Meta:
         verbose_name = verbose_name_plural = "系统设置"
@@ -31,6 +38,12 @@ class SiteSettings(models.Model):
     @classmethod
     def load(cls):
         return cls.objects.get_or_create(pk=1)[0]
+
+    @classmethod
+    def notice(cls):
+        """The banner on show as {text, detail, at}, or None."""
+        row = cls.objects.filter(pk=1).exclude(notice_text="").values("notice_text", "notice_detail", "notice_at").first()
+        return row and {"text": row["notice_text"], "detail": row["notice_detail"], "at": row["notice_at"]}
 
     @property
     def mail_password(self):

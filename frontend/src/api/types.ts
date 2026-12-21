@@ -31,6 +31,14 @@ export interface Me {
   enrollment_year: number | null
   must_change_password: boolean
   avatar_url: string | null // the person's own picture (changes with every upload); null: the name's first character
+  notice?: SiteNotice | null // the banner the ops account put up for everyone
+}
+
+// 系统管理 → 版本 → 公告. `at` changes with each new notice; no text: none on show.
+export interface SiteNotice {
+  text: string
+  detail: string
+  at: string | null
 }
 
 // 个人信息: what a person changes about themselves; name, login name and role are set by managers / ops.

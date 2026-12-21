@@ -244,7 +244,7 @@ function suggest(text: string) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  height: calc(100dvh - 76px);
+  height: calc(100dvh - 76px - var(--lab-notice-h, 0px));
   min-height: 360px;
   background: var(--lab-bg-card);
   border-radius: var(--lab-radius-lg);
@@ -383,7 +383,7 @@ function suggest(text: string) {
    middle, the suggestions and a compact input at the bottom. */
 @media (max-width: 768px) {
   .chat-card {
-    height: calc(100dvh - 56px - env(safe-area-inset-bottom));
+    height: calc(100dvh - 56px - env(safe-area-inset-bottom) - var(--lab-notice-h, 0px));
     min-height: 280px;
     border-radius: 0;
     box-shadow: none;
