@@ -71,11 +71,12 @@ async def handshake(client, request):
                 reply.headers["X-Phase-Transport"] = "responses-v1"
             return reply
         client.authorization = headers.get("Authorization", "")
-    except KeyError:  # Repeated headers are ambiguous.
+    except LookupError:  # Repeated headers are ambiguous (MultipleValuesError is not a KeyError).
         return client.respond(400, "")
     status, client.gateway_key = await access(client.authorization)
     if status != 200:
-        return client.respond(status, "")
+        # Only 426 makes Codex use HTTP for the rest of its session. It retries other refusals every few minutes.
+        return client.respond(426 if status == 404 else status, "")
 
 
 async def forward(client, gateway, idle):

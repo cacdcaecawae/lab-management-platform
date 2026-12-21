@@ -49,6 +49,7 @@ def test_capability_and_handshake_require_local_https(gateway, api, student_a):
 
             assert await probe(server) == (204, "responses-v1")
             await rejected(HEADERS, 401)
+            await rejected([*auth.items(), ("X-Forwarded-Proto", "https")], 400)
             await rejected({**auth, "X-Forwarded-Proto": "http"}, 403)
             await rejected({**auth, "Origin": "https://example.org"}, 403)
             await rejected({**auth, "Cookie": "session=invalid"}, 403)
@@ -60,7 +61,7 @@ def test_capability_and_handshake_require_local_https(gateway, api, student_a):
             await ModuleSettings.objects.aupdate(enabled=None)
             await sync_to_async(update_ai)(url="https://gateway.invalid/v1")
             assert await probe(server) == (404, None)
-            await rejected(auth, 404)
+            await rejected(auth, 426)
 
     run()
 

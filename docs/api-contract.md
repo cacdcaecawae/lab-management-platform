@@ -616,7 +616,7 @@
 | DELETE | `/api/codex/key/` | 本人立即撤销本地密钥，返回 `{synced:true}`。网页和成员预算保留 |
 | GET | `/api/codex/assistant/` | 本地入口已开放的成员下载后端镜像自带的通用 PhaseCodex.exe，不含站点信息和凭据，不发放密钥。程序缺失、为空或超过 4 MiB 时返回 404 |
 | POST | `/codex/v1/responses` | 由 Nginx 接收，Bearer 个人密钥。内部鉴权子请求校验凭证及当前组。有效为 204，凭证失效或没有本地权限为 401。异机转发每个进程限 4 条并发，已满时返回 429 和 `Retry-After: 2`，不访问网关。指定账号组时，转发前还要向网关核对调用方、模型、额度及账号组。缺少提供商、与签发范围不符或无法核实时返回 403，所有模型都暂停转发，恢复后可重试。只转发授权后的 Responses 请求，不开放管理接口 |
-| GET | `/codex/v1/responses` | 同机 HTTPS 入口。带 `X-Phase-Probe: responses-v1` 的无凭据检查在站点支持时返回 204 和 `X-Phase-Transport: responses-v1`，不调用网关。WebSocket 升级使用 Bearer 个人密钥，接受单条不超过 32 MiB 的文本消息 |
+| GET | `/codex/v1/responses` | 同机 HTTPS 入口。带 `X-Phase-Probe: responses-v1` 的无凭据检查在站点支持时返回 204 和 `X-Phase-Transport: responses-v1`，不调用网关。WebSocket 升级使用 Bearer 个人密钥，接受单条不超过 32 MiB 的文本消息。站点不支持时升级返回 426，Codex 在本次会话改用 POST |
 
 `quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
 

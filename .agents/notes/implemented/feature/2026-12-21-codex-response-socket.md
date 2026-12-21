@@ -10,7 +10,7 @@ Status: implemented
 
 保持 POST 和异机转发路径不变。同机部署的 HTTPS 入口把 Responses WebSocket 送到现有后台进程的独立监听端口。与设备连接分开限制消息大小。每轮发送前沿用本地 Codex 的成员、密钥、账号组和站点核对。撤销或更换密钥、停用成员、网关设置变化后，旧连接不能发下一轮。站点不保留对话历史、不记录密钥和消息内容。
 
-助手只查询同一入口能否提供这种连接，不带密钥，不试问模型。连接不能续接时由 Codex 和 Magpie 处理重新发送，Phase 不代用户重发请求。沿用[Magpie 对持续连接的支持](https://github.com/yetone/magpie/issues/4058)和[Responses 增量输入](https://developers.openai.com/api/docs/guides/websocket-mode/)。
+助手只查询同一入口能否提供这种连接，不带密钥，不试问模型。站点改为异机或未配置网关后，升级请求返回 426，Codex 在本次会话改用 HTTP，不再每隔几分钟重试。连接不能续接时由 Codex 和 Magpie 处理重新发送，Phase 不代用户重发请求。沿用[Magpie 对持续连接的支持](https://github.com/yetone/magpie/issues/4058)和[Responses 增量输入](https://developers.openai.com/api/docs/guides/websocket-mode/)。
 
 ## Alternatives considered
 
@@ -22,7 +22,7 @@ Status: implemented
 
 ## Verification
 
-- 测试覆盖站点开关、异机、无效授权、浏览器来源、二进制消息、网关重定向、账号组停用和保持连接时轮换个人密钥。
+- 测试覆盖站点开关、异机、无效授权、重复请求头、浏览器来源、二进制消息、网关重定向、账号组停用和保持连接时轮换个人密钥。
 - 缩短空闲计时后模拟跨越超时时间的分段回复。只按客户端消息计时会在最后一段前断开。按双向消息计时后收齐各段，随后空闲关闭。
 - 隔离 PostgreSQL、HTTPS Nginx、Phase 和 Magpie 0.1.6651 接模拟模型。同机检查通过，切换异机后不再声明支持。普通 POST 完成，撤销密钥后原连接的下一条消息以 1008 拒绝。
 - 在临时用户目录运行桌面版自带的 Codex。一次模拟长对话的三轮客户端消息分别为 86,300、19,596、19,595 字节，后两轮只有新增输入和上轮编号。模拟 HTTP 上游仍收到上下文。
