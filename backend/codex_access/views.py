@@ -45,8 +45,8 @@ def digest(key):
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def authorized(request):
-    token = re.fullmatch(r"Bearer ([!-~]{32,192})", request.headers.get("Authorization", ""), re.I)
+def authorized(authorization):
+    token = re.fullmatch(r"Bearer ([!-~]{32,192})", authorization, re.I)
     if not token or not magpie.configured():
         return None
     grant = CodexGrant.objects.select_related("member").filter(
@@ -69,7 +69,7 @@ def remote():
 @require_GET
 def check(request, *, exchange=False):
     """Nginx auth_request sends only the bearer header. No session or inference body."""
-    grant = authorized(request)
+    grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
         return HttpResponse(status=401)
     response = HttpResponse(status=204)
@@ -121,7 +121,7 @@ def relay(request):
     """Only remote Magpie traffic uses Django, so IP certificates and DNS are checked as for web chat."""
     if not request.is_secure() or not remote():
         return HttpResponse(status=404)
-    grant = authorized(request)
+    grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
         return HttpResponse(status=403)
     length = request.headers.get("Content-Length", "")
