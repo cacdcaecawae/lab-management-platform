@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ApiError } from '@/api/client'
 import { authApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
@@ -17,13 +18,11 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 const next = postAuthTarget(router, route.query.next)
-const form = reactive({ username: '', password: '', email: '', code: '' })
-const mode = ref<'login' | 'verify' | 'recover'>('login')
-const remember = ref(false)
+const form = reactive({ username: '', password: '', code: '' })
+const mode = ref<'login' | 'verify' | 'recovery'>('login')
 const siteKey = ref('')
 const token = ref('')
 const attempt = ref(0)
-const notice = ref('')
 const codeInput = ref<HTMLInputElement>()
 const error = ref('')
 const loading = ref(false)
@@ -43,33 +42,32 @@ const enterOrSignIn = () => (auth.user ? void router.push({ name: auth.home }) :
 
 function switchMode(to: typeof mode.value) {
   mode.value = to
-  form.password = form.email = form.code = ''
-  error.value = notice.value = siteKey.value = token.value = ''
-  remember.value = false
+  form.password = form.code = ''
+  error.value = siteKey.value = token.value = ''
+  if (to !== 'login') void nextTick(() => codeInput.value?.focus())
 }
 
 async function submit() {
   if (loading.value || (siteKey.value && !token.value)) return
-  error.value = notice.value = ''
+  error.value = ''
   loading.value = true
   try {
-    if (mode.value === 'recover') {
-      await authApi.csrf()
-      await authApi.recoverEmail({ ...form })
-      switchMode('login')
-      notice.value = '安全邮箱已更换，请重新登录。'
-      return
-    }
-    if (mode.value === 'verify') await auth.verifyBrowser(form.code, remember.value)
-    else if (token.value) await auth.login(form.username, form.password, token.value)
+    if (mode.value !== 'login') {
+      const left = await auth.verifyLogin(form.code)
+      form.code = ''
+      if (left !== undefined) ElMessage.success(`已使用恢复码登录，还剩 ${left} 个恢复码`)
+    } else if (token.value) await auth.login(form.username, form.password, token.value)
     else await auth.login(form.username, form.password)
     await router.replace(next ?? { name: auth.home })
   } catch (e) {
-    if (e instanceof ApiError && e.body.code === 'verify_browser') {
+    if (e instanceof ApiError && e.body.code === 'two_factor_required') {
       switchMode('verify')
-      await nextTick()
-      codeInput.value?.focus()
       return
+    }
+    if (e instanceof ApiError && e.body.code === 'two_factor_expired') switchMode('login')
+    if (mode.value !== 'login') {
+      form.code = ''
+      codeInput.value?.focus()
     }
     if (e instanceof ApiError && e.body.code === 'captcha_required') siteKey.value = e.body.site_key ?? ''
     token.value = ''
@@ -133,46 +131,38 @@ onBeforeUnmount(() => bar?.disconnect())
           <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
         </button>
         <img :src="icon" alt="" />
-        <h2 id="login-title">{{ mode === 'verify' ? '验证您的身份' : mode === 'recover' ? '更换绑定邮箱' : '登录 Phase' }}</h2>
-        <p v-if="notice" class="hint" role="status">{{ notice }}</p>
-        <p v-if="mode === 'verify'" class="hint">验证码已发至邮箱，10 分钟内有效。</p>
-        <p v-if="mode === 'recover'" class="hint">请先联系平台运维人员。核实身份后，验证码会发到您的新邮箱。</p>
+        <h2 id="login-title">{{ mode === 'login' ? '登录 Phase' : '验证您的身份' }}</h2>
         <form @submit.prevent="submit">
-          <div v-if="mode !== 'verify'" class="field">
+          <div v-if="mode === 'login'" class="field">
             <input id="login-user" v-model="form.username" placeholder=" " autocomplete="username" required autofocus />
             <label for="login-user">学号 / 工号</label>
           </div>
-          <div v-if="mode !== 'verify'" class="field">
+          <div v-if="mode === 'login'" class="field">
             <input id="login-pass" v-model="form.password" type="password" placeholder=" " autocomplete="current-password" required />
-            <label for="login-pass">{{ mode === 'recover' ? 'Phase 登录密码' : '密码' }}</label>
+            <label for="login-pass">密码</label>
           </div>
-          <div v-if="mode === 'recover'" class="field">
-            <input id="login-email" v-model.trim="form.email" type="email" placeholder=" " autocomplete="email" required />
-            <label for="login-email">新邮箱</label>
-          </div>
-          <div v-if="mode !== 'login'" class="field">
+          <div v-else class="field">
             <input id="login-code" ref="codeInput" v-model.trim="form.code" placeholder=" " autocomplete="one-time-code"
-              inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
-            <label for="login-code">{{ mode === 'verify' ? '6 位验证码' : '新邮箱验证码' }}</label>
+              :inputmode="mode === 'verify' ? 'numeric' : 'text'" :pattern="mode === 'verify' ? '[0-9]{6}' : undefined"
+              :maxlength="mode === 'verify' ? 6 : 48" :spellcheck="false" required />
+            <label for="login-code">{{ mode === 'verify' ? '身份验证器中的 6 位动态码' : '恢复码' }}</label>
           </div>
-          <label v-if="mode === 'verify'" class="remember">
-            <input v-model="remember" type="checkbox" />信任此浏览器 30 天（仅限个人设备）
-          </label>
-          <div v-if="forgot && mode === 'login'" class="links">
-            <button class="forgot" type="button" :disabled="loading" @click="switchMode('recover')">无法使用原邮箱？</button>
+          <div v-if="mode !== 'login'" class="links">
+            <button type="button" class="forgot" :disabled="loading" @click="switchMode(mode === 'verify' ? 'recovery' : 'verify')">
+              {{ mode === 'verify' ? '使用恢复码' : '使用动态码' }}
+            </button>
+          </div>
+          <div v-else-if="forgot" class="links">
             <router-link class="forgot" :to="{ name: 'forgot-password' }">忘记密码？</router-link>
           </div>
           <LoginChallenge v-if="siteKey" :key="attempt" v-model="token" :site-key="siteKey" />
           <p v-if="error" class="error" role="alert">{{ error }}</p>
           <button class="dark" type="submit" :disabled="loading || (!!siteKey && !token)">
-            {{ loading ? '请稍候…' : mode === 'verify' ? '验证并登录' : mode === 'recover' ? '确认更换邮箱' : '登录' }}
+            {{ loading ? '请稍候…' : mode === 'login' ? '登录' : '验证并登录' }}
           </button>
         </form>
         <p v-if="mode === 'login'" class="note">还没有账号？打开课题组管理员发的注册链接申请。</p>
-        <template v-else>
-          <p v-if="mode === 'verify'" class="note">没收到？请检查垃圾邮件，或 1 分钟后重新登录。</p>
-          <button type="button" class="forgot" :disabled="loading" @click="switchMode('login')">返回登录</button>
-        </template>
+        <button v-else type="button" class="forgot" :disabled="loading" @click="switchMode('login')">返回登录</button>
       </div>
     </dialog>
   </div>
@@ -442,15 +432,7 @@ dialog[open] {
   font-size: 14px;
   text-align: left;
 }
-.hint, .remember {
-  display: block;
-  margin: 0 0 14px;
-  color: var(--lab-text-2);
-  font-size: var(--lab-caption);
-  text-align: left;
-}
-.remember input { vertical-align: middle; }
-.links { display: flex; justify-content: space-between; }
+.links { display: flex; justify-content: flex-end; }
 .forgot {
   padding: 6px 0;
   border: 0;

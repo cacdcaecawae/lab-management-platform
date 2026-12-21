@@ -7,7 +7,7 @@ import type { Account } from '@/api/types'
 import FormDialog from '@/components/FormDialog.vue'
 import SystemAccounts from './SystemAccounts.vue'
 
-const api = vi.hoisted(() => ({ accounts: vi.fn(), groups: vi.fn(), updateAccount: vi.fn() }))
+const api = vi.hoisted(() => ({ accounts: vi.fn(), groups: vi.fn(), updateAccount: vi.fn(), disableTwoFactor: vi.fn() }))
 vi.mock('@/modules/system/api', () => ({ systemApi: api }))
 
 it('offers the identities of the base role, and drops one the role cannot have', async () => {
@@ -16,6 +16,7 @@ it('offers the identities of the base role, and drops one the role cannot have',
     id: 7, username: 't_old', name: '旧账号', role: 'student', is_manager: false, is_approver: false, identity: 'teacher',
     enrollment_year: null, member_status: 'active', tags: [], group: null, email: '', phone: '', wechat: '',
     research_direction: '', is_active: true, must_change_password: false, pending: false, last_login: null,
+    two_factor_enabled: false, is_staff: false,
   } as Account
   api.accounts.mockResolvedValue({ count: 1, next: null, previous: null, results: [old] })
   api.groups.mockResolvedValue({ count: 0, next: null, previous: null, results: [] })
@@ -48,5 +49,24 @@ it('offers the identities of the base role, and drops one the role cannot have',
   wrapper.findAllComponents(FormDialog)[0]!.vm.$emit('submit')
   await flushPromises()
   expect(api.updateAccount).toHaveBeenCalledWith(7, expect.objectContaining({ role: 'student', identity: '' }))
+  wrapper.unmount()
+})
+
+it('requires an identity check and the operator password before disabling an authenticator', async () => {
+  const account = { id: 7, name: '张老师', username: 'adv', role: 'advisor', two_factor_enabled: true, member_status: 'active' }
+  api.accounts.mockResolvedValue({ count: 1, results: [account] })
+  api.groups.mockResolvedValue({ count: 0, results: [] })
+  const wrapper = mount(SystemAccounts, { global: { plugins: [ElementPlus, createPinia()] }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.get('button[aria-label="关闭张老师的二次验证"]').trigger('click')
+  await flushPromises()
+  expect(wrapper.text()).toContain('我已核实 张老师（adv）的身份')
+  const confirm = wrapper.findAll('button').find(b => b.text() === '确认关闭')!
+  await wrapper.get('input[type=password]').setValue('mine')
+  expect(confirm.attributes('disabled')).toBeDefined()
+  await wrapper.get('input[type=checkbox]').setValue(true)
+  await confirm.trigger('click')
+  await flushPromises()
+  expect(api.disableTwoFactor).toHaveBeenCalledWith(7, { identity_checked: true, password: 'mine' })
   wrapper.unmount()
 })

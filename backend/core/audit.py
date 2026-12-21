@@ -7,7 +7,7 @@ from django.utils.crypto import salted_hmac
 from .models import AdminEvent
 
 ACTIONS = {
-    "email_recovery": "恢复安全邮箱",
+    "disable_two_factor": "关闭二次验证",
     "first_use": "核对 AI 首次开通",
     "budget": "AI 额度", "recover": "重建 AI 授权", "web": "网页 AI 权限", "models": "本组模型",
     "account": "账号与权限", "create": "新建账号", "password": "重置密码", "approve": "注册通过",

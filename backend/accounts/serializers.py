@@ -4,7 +4,7 @@ from django.conf import settings
 from django.contrib.auth import password_validation
 from rest_framework import serializers
 
-from core import modules
+from core import mail, modules
 
 from .member_serializers import YEAR_RANGE, AccountEmailMixin, identity_error
 from .models import User
@@ -71,6 +71,7 @@ class MeSerializer(AccountEmailMixin, serializers.ModelSerializer):
             else:
                 mode = "ai-reports" if "reports" in keys else "ai"
         result.update(modules=sorted(keys), ai_mode=mode, codex_enabled="codex" in keys)
+        result.update(needs_email=not user.email_verified_at and mail.enabled(), two_factor_enabled=user.two_factor_enabled)
         return result
 
     def get_group(self, user):

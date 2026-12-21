@@ -127,10 +127,12 @@ export const useAuthStore = defineStore('auth', () => {
     loaded.value = true
   }
 
-  async function verifyBrowser(code: string, remember: boolean) {
-    user.value = await authApi.verifyBrowser(code, remember)
+  async function verifyLogin(code: string) {
+    const { recovery_codes_remaining, ...account } = await authApi.verifyLogin(code)
+    user.value = account
     verifiedToken = csrfCookie()
     loaded.value = true
+    return recovery_codes_remaining
   }
 
   async function logout() {
@@ -147,6 +149,6 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     user, loaded, unavailable, isAdvisor, isApprover, isSupervisor, isManager, isFinance, isSuperuser,
-    load, refreshSession, login, verifyBrowser, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
+    load, refreshSession, login, verifyLogin, logout, changePassword, aiEnabled, focused, showModule, home, searchable, refreshModules, verifySession,
   }
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { reactive, ref, watch, watchEffect } from 'vue'
+import { reactive, ref, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
 import type { Account, Identity, Role } from '@/api/types'
@@ -11,6 +11,7 @@ import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
+import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 
 const filters = reactive({ search: '', group: '' as number | '', role: '', flag: '' })
 const keyword = useLiveSearch(filters)
@@ -91,28 +92,7 @@ async function toggleActive(a: Account) {
   }
 }
 
-const recovery = ref<Account | null>(null)
-const approval = reactive({ email: '', password: '', verified: false })
-const recoveryErrors = useFieldErrors(['email', 'password'])
-const sending = ref(false)
-watch(recovery, () => {
-  Object.assign(approval, { email: '', password: '', verified: false })
-  recoveryErrors.clear()
-})
-
-async function sendRecovery() {
-  if (!recovery.value) return
-  sending.value = true
-  try {
-    await systemApi.recoverEmail(recovery.value.id, { ...approval })
-    recovery.value = null
-    ElMessage.success('验证码已发至新邮箱，请成员本人在登录页选择「无法使用原邮箱？」完成更换')
-  } catch (e) {
-    recoveryErrors.handle(e)
-  } finally {
-    sending.value = false
-  }
-}
+const disableTarget = ref<Account>()
 
 // ---- reset password ----
 const resetVisible = ref(false)
@@ -169,10 +149,16 @@ async function doReset() {
     <el-table-column label="角色" min-width="110">
       <template #default="{ row }"><span class="account-role">{{ roleText(row as Account) }}</span></template>
     </el-table-column>
-    <el-table-column prop="email" label="邮箱" min-width="142">
+    <el-table-column prop="email" label="邮箱" min-width="162" />
+    <el-table-column label="二次验证" width="144">
       <template #default="{ row }">
-        <div>{{ row.email }}</div>
-        <el-button v-if="row.email && row.is_active && !row.pending" link type="primary" @click="recovery = row as Account">协助更换邮箱</el-button>
+        <div class="actions">
+          <el-tag class="status-tag" :type="row.two_factor_enabled ? 'success' : 'info'" disable-transitions>
+            {{ row.two_factor_enabled ? '已开启' : '未开启' }}
+          </el-tag>
+          <el-button v-if="row.two_factor_enabled && !row.is_staff" link type="primary"
+            :aria-label="'关闭' + row.name + '的二次验证'" @click="disableTarget = row as Account">关闭</el-button>
+        </div>
       </template>
     </el-table-column>
     <el-table-column label="状态" width="136">
@@ -256,19 +242,8 @@ async function doReset() {
     <el-alert v-for="msg in formErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
 
-  <FormDialog v-if="recovery" :model-value="true" title="协助更换邮箱" size="sm" confirm-text="发送验证码"
-    :loading="sending" :disabled="!approval.email || !approval.password || !approval.verified"
-    :before-close="(done: () => void) => { if (!sending) done() }" @update:model-value="recovery = null" @submit="sendRecovery">
-    <p>仅限 {{ recovery.name }}（{{ recovery.username }}）无法访问原邮箱时使用。本人需在登录页输入账号密码和新邮箱验证码，确认后才会更换。</p>
-    <el-form-item label="新邮箱" :error="recoveryErrors.fe('email')" required>
-      <el-input v-model.trim="approval.email" type="email" maxlength="254" autocomplete="off" />
-    </el-form-item>
-    <el-form-item label="你的运维密码" :error="recoveryErrors.fe('password')" required>
-      <el-input v-model="approval.password" type="password" show-password autocomplete="current-password" />
-    </el-form-item>
-    <el-checkbox v-model="approval.verified">我已线下核验成员身份及新邮箱</el-checkbox>
-    <el-alert v-for="msg in recoveryErrors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
-  </FormDialog>
+  <TwoFactorDialog v-if="disableTarget" mode="disable" :managed="{ account: disableTarget, disable: systemApi.disableTwoFactor }"
+    @close="disableTarget = undefined" @saved="load" />
 
   <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">
     <template #before>

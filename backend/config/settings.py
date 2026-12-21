@@ -115,8 +115,7 @@ CACHES = {
 
 # Enable only after the independent retention job is installed; see README.
 LOGIN_AUDIT_ENABLED = os.environ.get("LOGIN_AUDIT_ENABLED", "0") == "1"
-LOGIN_DEVICE_VERIFICATION = os.environ.get("LOGIN_DEVICE_VERIFICATION", "0") == "1"
-LOGIN_ALERTS_ENABLED = os.environ.get("LOGIN_ALERTS_ENABLED", "0") == "1"
+LOGIN_ALERTS_ENABLED = os.environ.get("LOGIN_ALERTS_ENABLED", "1") == "1"
 TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
 TURNSTILE_SECRET_KEY = os.environ.get("TURNSTILE_SECRET_KEY", "")
 

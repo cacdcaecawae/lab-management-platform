@@ -22,6 +22,8 @@ export interface Me {
   is_supervisor: boolean // advisor or manager
   is_superuser: boolean // the ops account: 系统管理 only, usually without a group
   codex_enabled?: boolean
+  needs_email?: boolean
+  two_factor_enabled?: boolean
   group: { id: number; name: string } | null
   email: string
   phone: string
@@ -56,6 +58,7 @@ export interface Member {
 }
 
 export interface MemberDetail extends Member {
+  two_factor_enabled?: boolean
   username: string
   email: string
   phone: string
@@ -928,6 +931,8 @@ export interface Account {
   must_change_password: boolean
   pending: boolean
   last_login: string | null
+  two_factor_enabled: boolean
+  is_staff: boolean
 }
 
 export type AccountUpdate = Partial<

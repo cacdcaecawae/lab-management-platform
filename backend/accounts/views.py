@@ -20,7 +20,7 @@ from core.exceptions import Conflict, MailFailed
 from core.files import checked_upload, delete_name_on_commit, download
 from core.notifications import notify
 
-from . import captcha, devices, email_codes, sign_in
+from . import captcha, devices, email_codes, sign_in, two_factor
 from .login_audit import record_attempt, record_throttle_minute, source_address
 from .member_serializers import RegisterSerializer
 from .models import ResearchGroup, User
@@ -84,6 +84,7 @@ class LoginView(APIView):
         super().throttled(request, wait)
 
     def post(self, request):
+        request.session.pop(sign_in.PENDING, None)
         data = LoginSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         bucket = LoginRateThrottle().get_cache_key(request, self)
@@ -214,9 +215,6 @@ class LogoutView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        if request.user.is_authenticated:
-            request.user.web_devices.filter(session_id=request.session.session_key).exclude(
-                trusted_until__gt=timezone.now()).delete()
         logout(request)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -292,4 +290,5 @@ class PasswordChangeView(APIView):
         update_session_auth_hash(request, user)
         devices.clear_others(user, request.session.session_key)
         devices.track_login(None, request, user)
+        two_factor.notify(user, "密码已修改", "您的 Phase 登录密码已修改。")
         return Response(status=status.HTTP_204_NO_CONTENT)

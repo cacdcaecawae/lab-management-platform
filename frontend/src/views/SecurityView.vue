@@ -2,8 +2,9 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Lock, Message, Monitor, Refresh } from '@element-plus/icons-vue'
+import { Cellphone, Lock, Message, Monitor, Refresh } from '@element-plus/icons-vue'
 import { authApi, type AccountSecurity, type WebDevice } from '@/api/auth'
+import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -17,19 +18,9 @@ const data = ref<AccountSecurity>()
 const busy = ref(false)
 const failure = ref('')
 const edit = ref<'bind' | 'verify' | 'change'>()
+const factor = ref<'setup' | 'regenerate' | 'disable'>()
 const devices = computed(() => [...(data.value?.devices ?? [])].sort((a, b) => Number(b.current) - Number(a.current)))
 const masked = computed(() => data.value?.email.replace(/^(.).*@/, '$1***@'))
-function protection(enabled: boolean) {
-  if (!enabled) return { type: 'info', label: '未启用' } as const
-  if (!data.value?.verified) return { type: 'warning', label: '待验证邮箱' } as const
-  if (!data.value.mail_enabled) return { type: 'warning', label: '邮件未开启' } as const
-  return { type: 'success', label: '已启用' } as const
-}
-const protections = computed(() => data.value && {
-  新浏览器验证: protection(data.value.device_verification),
-  登录邮件提醒: protection(data.value.alerts),
-})
-
 async function load() {
   const account = auth.user
   busy.value = true
@@ -39,6 +30,8 @@ async function load() {
     if (!account || auth.user !== account) return
     data.value = result
     account.email = result.email
+    account.needs_email = result.mail_enabled && !result.verified
+    account.two_factor_enabled = result.two_factor_enabled
   } catch (e) {
     failure.value = errorMessage(e)
   } finally {
@@ -48,17 +41,14 @@ async function load() {
 
 async function revoke(device?: WebDevice) {
   const name = device ? device.name : '其他所有设备'
-  const title = device && (device.current || !device.active) ? '取消信任' : '退出登录'
-  const message = device?.current ? '当前浏览器保持登录，下次登录时需要重新验证。'
-    : device && !device.active ? `下次在「${name}」登录时需要重新验证。`
-    : `将结束「${name}」的网页登录并取消信任。当前浏览器保持登录。`
+  const title = '退出登录'
+  const message = `将结束「${name}」的网页登录。当前浏览器保持登录。`
   if (!await ElMessageBox.confirm(message, title, {
     type: 'warning', confirmButtonText: title, cancelButtonText: '取消',
   }).then(() => true, () => false)) return
   busy.value = true
   try {
-    if (device?.current) await authApi.forgetBrowser()
-    else await authApi.revoke(device?.id)
+    await authApi.revoke(device?.id)
     ElMessage.success('已' + title)
   } catch (e) {
     showError(e)
@@ -94,7 +84,7 @@ onMounted(load)
           <div class="item">
             <el-icon class="symbol email"><Message /></el-icon>
             <div class="copy">
-              <strong>安全邮箱</strong>
+              <strong><el-badge is-dot :hidden="!auth.user?.needs_email">安全邮箱</el-badge></strong>
               <el-tag class="status-tag" :type="data.verified ? 'success' : 'warning'">
                 {{ data.verified ? '已验证' : data.email ? '待验证' : '未绑定' }}
               </el-tag>
@@ -108,14 +98,23 @@ onMounted(load)
             </div>
             <span v-else class="muted">邮件服务未开启</span>
           </div>
-          <div class="protection">
-            <span v-for="(status, name) in protections" :key="name">
-              {{ name }} <el-tag class="status-tag" :type="status.type">{{ status.label }}</el-tag>
-            </span>
+          <div class="item">
+            <el-icon class="symbol app"><Cellphone /></el-icon>
+            <div class="copy">
+              <strong>二次验证</strong>
+              <el-tag class="status-tag" :type="data.two_factor_enabled ? 'success' : 'info'">
+                {{ data.two_factor_enabled ? '已开启' : '未开启' }}
+              </el-tag>
+              <small v-if="data.two_factor_enabled">剩余 {{ data.recovery_codes_remaining }} 个恢复码</small>
+            </div>
+            <div class="actions">
+              <template v-if="data.two_factor_enabled">
+                <el-button @click="factor = 'regenerate'">重新生成恢复码</el-button>
+                <el-button @click="factor = 'disable'">关闭二次验证</el-button>
+              </template>
+              <el-button v-else @click="factor = 'setup'">开启二次验证</el-button>
+            </div>
           </div>
-          <p v-if="data.device_verification && data.verified && !data.mail_enabled" role="alert">
-            邮件服务未开启，新浏览器暂时无法登录。请保持当前登录并联系运维。
-          </p>
         </section>
 
         <section>
@@ -128,13 +127,9 @@ onMounted(load)
             <div class="copy">
               <strong>{{ device.name }}</strong>
               <el-tag v-if="device.current" class="status-tag" type="success">当前设备</el-tag>
-              <el-tag v-else-if="!device.active" class="status-tag" type="info">已退出</el-tag>
               <small v-if="device.signed_in_at">{{ formatTime(device.signed_in_at) }} 登录</small>
-              <small v-if="device.trusted_until">信任至 {{ formatTime(device.trusted_until) }}</small>
             </div>
-            <el-button v-if="!device.current || device.trusted_until" @click="revoke(device)">
-              {{ device.active && !device.current ? '退出登录' : '取消信任' }}
-            </el-button>
+            <el-button v-if="!device.current" @click="revoke(device)">退出登录</el-button>
           </div>
           <el-empty v-if="!devices.length" description="暂无登录设备" :image-size="64" />
         </section>
@@ -155,13 +150,15 @@ onMounted(load)
       </template>
     </div>
   </el-card>
-  <SecurityEmailDialog v-if="edit && data" :mode="edit" :current="data.email" @close="edit = undefined" @saved="load" />
+  <SecurityEmailDialog v-if="edit && data" :mode="edit" :current="data.email" :two-factor="data.two_factor_enabled"
+    @close="edit = undefined" @saved="load" />
+  <TwoFactorDialog v-if="factor" :mode="factor" @close="factor = undefined" @saved="load" />
 </template>
 
 <style scoped>
 .content { min-height: 220px; container-type: inline-size; }
 section + section { margin-top: 28px; }
-.item, .heading, .actions, .protection { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.item, .heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .item { padding: 16px 0; }
 .item + .item { border-top: 1px solid var(--lab-border); }
 .heading { justify-content: space-between; margin-bottom: 4px; }
@@ -170,18 +167,15 @@ h2 { margin: 0; font-size: var(--lab-heading); }
 .copy strong { margin-right: 8px; }
 .symbol { width: 36px; height: 36px; border-radius: 12px; background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-size: var(--lab-heading); }
 .email { background: var(--el-color-success-light-9); color: var(--el-color-success); }
+.app { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .browser { background: var(--lab-bg-subtle); color: var(--lab-text-2); }
-small, .protection { color: var(--lab-text-3); font-size: var(--lab-caption); }
+small { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .copy small { display: block; margin-top: 5px; }
-.protection { gap: 8px 24px; padding: 12px 16px; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); color: var(--lab-text-2); }
-.protection > span { display: flex; gap: 8px; align-items: center; }
-[role="alert"] { color: var(--el-color-danger); }
 .actions .el-button + .el-button { margin: 0; }
 .event { font-variant-numeric: tabular-nums; }
 .event span:nth-child(2) { flex: 1; overflow-wrap: anywhere; }
 @container (max-width: 480px) {
   .actions:has(.el-button + .el-button) { flex-basis: 100%; justify-content: flex-end; }
-  .protection > span { width: 100%; justify-content: space-between; }
   .symbol.browser { display: none; }
   .event { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
   .event .status-tag { grid-area: 1 / 2 / 3 / 3; }

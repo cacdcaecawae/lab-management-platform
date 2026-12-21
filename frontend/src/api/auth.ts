@@ -6,34 +6,35 @@ export interface WebDevice {
   name: string
   signed_in_at: string | null
   current: boolean
-  active: boolean
-  trusted_until: string | null
 }
 
 export interface AccountSecurity {
   email: string
   verified: boolean
   mail_enabled: boolean
-  device_verification: boolean
-  alerts: boolean
+  two_factor_enabled: boolean
+  recovery_codes_remaining: number
   devices: WebDevice[]
   audit_enabled: boolean
   history: { at: string; ip: string | null; outcome: 'success' | 'failed' }[]
 }
 
-export type EmailStep = 'start' | 'old' | 'new'
+export type EmailStep = 'start' | 'new'
+export type TwoFactorProof = { password: string; code?: string; identity_checked: boolean }
+const twoFactorPath = '/api/auth/security/two-factor/'
 
 export const authApi = {
   csrf: () => api.get<void>('/api/auth/csrf/'),
   login: (username: string, password: string, captcha?: string) => api.post<Me>('/api/auth/login/', { username, password, captcha }),
-  verifyBrowser: (code: string, remember: boolean) => api.post<Me>('/api/auth/login/verify/', { code, remember }),
+  verifyLogin: (code: string) => api.post<Me & { recovery_codes_remaining?: number }>('/api/auth/login/verify/', { code }),
   security: () => api.get<AccountSecurity>('/api/auth/security/'),
   revoke: (device?: string) => api.post<void>('/api/auth/security/logout/', device ? { device } : { all_others: true }),
-  forgetBrowser: () => api.post<void>('/api/auth/security/logout/', { forget_current: true }),
   emailStep: (body: { step: EmailStep; email: string; password?: string; code?: string }) =>
-    api.post<{ step: 'old' | 'new' } | void>('/api/auth/security/email/', body),
-  recoverEmail: (body: { username: string; password: string; email: string; code: string }) =>
-    api.post<void>('/api/auth/security/recover/', body),
+    api.post<{ step: 'new' } | void>('/api/auth/security/email/', body),
+  setupTwoFactor: (password: string) => api.post<{ secret: string; uri: string }>(twoFactorPath, { action: 'setup', password }),
+  recoveryCodes: (action: 'enable' | 'regenerate', code: string, password?: string) =>
+    api.post<{ recovery_codes: string[] }>(twoFactorPath, { action, code, password }),
+  disableTwoFactor: (password: string, code: string) => api.post<void>(twoFactorPath, { action: 'disable', password, code }),
   logout: () => api.post<void>('/api/auth/logout/'),
   me: (signal?: AbortSignal) => api.get<Me>('/api/auth/me/', undefined, signal),
   updateMe: (body: MeUpdate) => api.patch<Me>('/api/auth/me/', body),

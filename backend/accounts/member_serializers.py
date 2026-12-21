@@ -104,6 +104,8 @@ class MemberSerializer(LoginNameMixin, MemberDetailsMixin, serializers.ModelSeri
     def to_representation(self, member):
         data = super().to_representation(member)
         viewer = self.context["request"].user
+        if viewer.is_manager and not (member.is_supervisor or member.is_approver or member.is_staff or member.is_superuser):
+            data["two_factor_enabled"] = member.two_factor_enabled
         if not (viewer.is_supervisor or viewer.pk == member.pk):
             for field in PRIVATE_FIELDS:
                 data.pop(field)

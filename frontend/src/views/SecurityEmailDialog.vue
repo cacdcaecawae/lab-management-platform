@@ -5,7 +5,7 @@ import { authApi, type EmailStep } from '@/api/auth'
 import FormDialog from '@/components/FormDialog.vue'
 import { useFieldErrors } from '@/utils/errors'
 
-const props = defineProps<{ mode: 'bind' | 'verify' | 'change'; current: string }>()
+const props = defineProps<{ mode: 'bind' | 'verify' | 'change'; current: string; twoFactor: boolean }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const title = { bind: '绑定邮箱', verify: '验证邮箱', change: '更换邮箱' }[props.mode]
 const password = ref('')
@@ -15,9 +15,9 @@ const input = ref<InputInstance>()
 const step = ref<EmailStep>('start')
 const busy = ref(false)
 const errors = useFieldErrors(['password', 'email', 'code'])
-const destination = computed(() => step.value === 'old' ? props.current : email.value)
 const disabled = computed(() => step.value === 'start'
   ? !password.value || !email.value || (props.mode === 'change' && email.value.toLowerCase() === props.current.toLowerCase())
+    || (props.twoFactor && !/^\d{6}$/.test(code.value))
   : !/^\d{6}$/.test(code.value))
 
 function restart() {
@@ -32,7 +32,8 @@ async function submit() {
   try {
     const result = await authApi.emailStep({
       step: step.value, email: email.value,
-      ...(step.value === 'start' ? { password: password.value } : { code: code.value }),
+      password: step.value === 'start' ? password.value : undefined,
+      code: code.value || undefined,
     })
     if (!result) {
       ElMessage.success('安全邮箱已验证')
@@ -46,6 +47,7 @@ async function submit() {
     await nextTick()
     input.value?.focus()
   } catch (e) {
+    code.value = ''
     errors.handle(e)
   } finally {
     busy.value = false
@@ -55,7 +57,7 @@ async function submit() {
 
 <template>
   <FormDialog :model-value="true" size="sm" :title="title" :loading="busy" :disabled="disabled"
-    :confirm-text="step === 'start' ? '发送验证码' : step === 'old' ? '验证并发送至新邮箱' : '确认' + title"
+    :confirm-text="step === 'start' ? '发送验证码' : '确认' + title"
     :before-close="(done: () => void) => { if (!busy) done() }" @update:model-value="emit('close')" @submit="submit">
     <template #extra>
       <el-button v-if="step !== 'start'" link :disabled="busy" @click="restart">重新开始</el-button>
@@ -68,15 +70,16 @@ async function submit() {
       <el-form-item label="当前密码" required :error="errors.fe('password')">
         <el-input v-model="password" type="password" show-password autocomplete="current-password" :disabled="busy" />
       </el-form-item>
-      <p v-if="mode === 'change'" class="muted">验证码会先发到原邮箱。验证通过后，再发到新邮箱。</p>
+      <el-form-item v-if="twoFactor" label="身份验证器动态码" required :error="errors.fe('code')">
+        <el-input v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字" :disabled="busy" />
+      </el-form-item>
     </template>
     <template v-else>
-      <p class="address" role="status">验证码已发送至 {{ destination }}，10 分钟内有效。</p>
-      <el-form-item :label="step === 'old' ? '原邮箱验证码' : mode === 'change' ? '新邮箱验证码' : '邮箱验证码'"
+      <p class="address" role="status">验证码已发送至 {{ email }}，10 分钟内有效。</p>
+      <el-form-item :label="mode === 'change' ? '新邮箱验证码' : '邮箱验证码'"
         required :error="errors.fe('code')">
         <el-input ref="input" v-model.trim="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字" :disabled="busy" />
       </el-form-item>
-      <p v-if="step === 'new' && mode !== 'verify'" class="muted">确认后将退出其他网页登录，并取消浏览器信任。</p>
     </template>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>

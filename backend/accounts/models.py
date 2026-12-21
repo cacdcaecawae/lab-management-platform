@@ -69,6 +69,10 @@ class User(AbstractUser):
     avatar = models.FileField("头像", upload_to=avatar_upload_to, max_length=300, blank=True)
     must_change_password = models.BooleanField("需修改初始密码", default=True)
     email_verified_at = models.DateTimeField("邮箱验证时间", null=True, editable=False)
+    totp_secret = models.TextField(default="", editable=False)  # encrypted with the site's credential key
+    totp_enabled_at = models.DateTimeField(null=True, editable=False)
+    totp_last_step = models.BigIntegerField(null=True, editable=False)
+    recovery_hashes = ArrayField(models.CharField(max_length=64), default=list, editable=False)
     # A student who registered through the group's link; inactive until a manager approves (or deletes) it.
     pending = models.BooleanField("待审核", default=False)
 
@@ -93,6 +97,10 @@ class User(AbstractUser):
         if changed and kwargs.get("update_fields") is not None:
             kwargs["update_fields"] = {*kwargs["update_fields"], *changed}
         super().save(*args, **kwargs)
+
+    @property
+    def two_factor_enabled(self):
+        return self.totp_enabled_at is not None
 
     @property
     def is_advisor(self):
@@ -124,14 +132,13 @@ class User(AbstractUser):
 
 
 class WebDevice(models.Model):
-    """Opaque browser handle. A trusted browser can outlive its Django session."""
+    """Expose a random handle instead of the session key when listing signed-in browsers."""
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="web_devices")
-    session = models.OneToOneField("sessions.Session", null=True, on_delete=models.SET_NULL)
+    session = models.OneToOneField("sessions.Session", on_delete=models.CASCADE)
     label = models.CharField(max_length=60)
     signed_in_at = models.DateTimeField(null=True)  # Unknown for sessions opened before the upgrade.
-    trusted_until = models.DateTimeField(null=True)
 
 
 class LoginEvent(models.Model):

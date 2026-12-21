@@ -124,7 +124,10 @@ watch(
         class="topbar"
         :class="{ bare: !tabs.length && !title, 'with-tabs': tabs.length, joined: onTab, 'phone-hidden': phoneBarHidden }"
       >
-        <el-button v-if="!tabBar" class="menu-btn" :icon="Menu" text aria-label="打开菜单" @click="drawer = true" />
+        <el-button v-if="!tabBar" class="menu-btn" text aria-label="打开菜单"
+          :aria-description="auth.user?.needs_email ? '安全邮箱待设置' : undefined" @click="drawer = true">
+          <el-badge is-dot :hidden="!auth.user?.needs_email"><el-icon><Menu /></el-icon></el-badge>
+        </el-button>
         <!-- with tabs, the page name is for screen readers only: its tab (or the card header) shows it; phones have no tabs -->
         <h1 v-if="title" :class="tabs.length && !phone ? 'sr-only' : 'title'">{{ title }}</h1>
         <nav v-if="tabs.length" ref="tabsNav" class="tabs" aria-label="打开的页面">
