@@ -20,8 +20,10 @@ let timer: ReturnType<typeof setTimeout> | undefined
 const flat = computed(() => groups.value.flatMap((g) => g.items.map((item) => ({ ...item, key: `${g.module}-${item.id}` }))))
 const active = ref(-1)
 function move(step: number) {
-  if (!flat.value.length) return
-  active.value = (active.value + step + flat.value.length) % flat.value.length
+  const count = flat.value.length
+  if (!count) return
+  if (active.value === -1) active.value = step > 0 ? 0 : count - 1
+  else active.value = (active.value + step + count) % count
   void nextTick(() => document.getElementById(`search-${flat.value[active.value]!.key}`)?.scrollIntoView({ block: 'nearest' }))
 }
 function enter() {
