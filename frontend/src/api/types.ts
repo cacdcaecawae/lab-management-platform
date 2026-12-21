@@ -44,6 +44,7 @@ export type { Query as ListQuery } from './client'
 export interface Member {
   id: number
   name: string
+  avatar_url: string | null
   role: Role
   is_manager: boolean
   is_approver: boolean

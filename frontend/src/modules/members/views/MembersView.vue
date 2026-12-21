@@ -16,7 +16,7 @@ import MemberSignups from '@/modules/members/components/MemberSignups.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { ArrowDown, ChatDotRound, Download, EditPen, Key, Message, Phone, PieChart } from '@element-plus/icons-vue'
+import { ArrowDown, ChatDotRound, Download, EditPen, Key, Message, Phone, PieChart, School } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 // Base role and the 管理员 / 终审人 tags decide what one may do; identity, year, status and 词条 only describe the
@@ -24,6 +24,7 @@ import IconButton from '@/components/IconButton.vue'
 const auth = useAuthStore()
 const storageOpen = ref(false)
 const isManager = computed(() => auth.isManager)
+const memberName = (name: string, id: number) => name.trim() || `成员 ${id}`
 
 const filters = reactive({ search: '', role: '', identity: '', flag: '', tag: '', year: '' as number | '', status: 'active' })
 const keyword = useLiveSearch(filters)
@@ -35,6 +36,20 @@ function refreshMembers() {
 }
 const tagOptions = computed(() => [...new Set(everyone.value.flatMap((m) => m.tags))].sort())
 const yearOptions = computed(() => [...new Set(everyone.value.map((m) => m.enrollment_year).filter((y) => y))].sort().reverse())
+const filtered = computed(() => !!(filters.search || filters.role || filters.identity || filters.flag || filters.tag || filters.year))
+// The directory used for the filters includes every page. Never describe a partial search as the whole group.
+const composition = computed(() => {
+  if (filtered.value || filters.status !== 'active') return []
+  const active = everyone.value.filter(m => m.is_active)
+  if (active.length !== count.value) return []
+  const totals: Record<string, number> = {}
+  for (const m of active) {
+    const key = m.role === 'advisor' ? 'advisor' : m.identity || 'student'
+    totals[key] = (totals[key] ?? 0) + 1
+  }
+  return Object.entries({ advisor: ROLE_LABELS.advisor, ...IDENTITY_LABELS, student: ROLE_LABELS.student })
+    .filter(([key]) => totals[key]).map(([key, label]) => ({ key, label, total: totals[key] }))
+})
 // A plain student: the accounts a manager may edit (with their own); others are managed in 系统管理.
 const plain = (m: MemberListItem) => m.role === 'student' && !m.is_manager && !m.is_approver
 
@@ -92,7 +107,7 @@ async function toggleActive(m: MemberListItem) {
   try {
     await membersApi.update(m.id, { member_status: m.is_active ? 'disabled' : 'active' })
     ElMessage.success(m.is_active ? '已停用' : '已启用')
-    load()
+    refreshMembers()
   } catch (e) {
     showError(e)
   }
@@ -153,6 +168,16 @@ async function doReset() {
 <template>
   <MemberSignups v-if="isManager" @approved="refreshMembers" />
   <el-card class="card">
+    <template #header>
+      <div class="group-heading">
+        <el-icon class="group-icon" aria-hidden="true"><School /></el-icon>
+        <h2>{{ auth.user?.group?.name || '课题组成员' }}</h2>
+        <span class="group-count" role="status">{{ filtered ? '找到' : MEMBER_STATUS[filters.status]?.label || '共' }} {{ count }} 人</span>
+        <div v-if="composition.length" class="group-composition">
+          <span v-for="part in composition" :key="part.key" :data-identity="part.key">{{ part.label }} <b>{{ part.total }}</b></span>
+        </div>
+      </div>
+    </template>
     <PageToolbar class="member-filters">
       <el-input v-model="keyword" :placeholder="auth.isSupervisor ? '搜索姓名、学号、研究方向' : '搜索姓名、研究方向'" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.status" aria-label="状态" placeholder="全部状态" clearable>
@@ -180,18 +205,36 @@ async function doReset() {
         <el-button v-if="isManager" type="primary" @click="openForm(null)">新建成员</el-button>
       </template>
     </PageToolbar>
-    <el-table class="directory" @sort-change="sort" :empty-text="filters.status || filters.identity || filters.role || filters.flag || filters.year || filters.tag || filters.search ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
-      <el-table-column prop="name" label="姓名" sortable="custom" min-width="84" fixed="left" align="center">
-        <template #default="{ row }"><AccountLabel :name="row.name" /></template>
+    <el-table class="directory" :class="{ people: !auth.isSupervisor }" row-key="id" @sort-change="sort"
+      :empty-text="filters.status || filtered ? '没有符合条件的成员' : '暂无成员'" v-loading="loading" :data="items">
+      <el-table-column prop="name" label="姓名" sortable="custom" :min-width="auth.isSupervisor ? 120 : 188" fixed="left" class-name="member-column">
+        <template #default="{ row }">
+          <div class="member">
+            <el-avatar :size="34" aria-hidden="true" :style="{ '--avatar-tone': `var(--lab-chart-${1 + row.id % 6})` }"
+              :src="(row.id === auth.user?.id && auth.user?.avatar_url) || row.avatar_url || undefined">
+              {{ Array.from(memberName(row.name, row.id))[0] }}
+            </el-avatar>
+            <div class="member-name">
+              <AccountLabel :name="memberName(row.name, row.id)" />
+              <template v-if="!auth.isSupervisor">
+                <el-tag v-if="row.role === 'advisor' && row.identity" disable-transitions>{{ ROLE_LABELS.advisor }}</el-tag>
+                <el-tag v-for="label in permissionsOf(row)" :key="label" type="info" disable-transitions>{{ label }}</el-tag>
+              </template>
+            </div>
+          </div>
+        </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="102" align="center" />
-      <el-table-column label="角色" min-width="52" align="center">
+      <el-table-column v-if="auth.isSupervisor" prop="username" label="学号 / 工号" min-width="92" align="center" />
+      <el-table-column v-if="auth.isSupervisor" label="角色" min-width="48" align="center">
         <template #default="{ row }">{{ ROLE_LABELS[row.role] }}</template>
       </el-table-column>
-      <el-table-column label="身份" min-width="72" align="center">
-        <template #default="{ row }">{{ IDENTITY_LABELS[row.identity] }}</template>
+      <el-table-column label="身份" :min-width="auth.isSupervisor ? 80 : 100" align="center">
+        <template #default="{ row }">
+          <span v-if="row.identity" class="identity" :data-identity="row.identity">{{ IDENTITY_LABELS[row.identity] }}</span>
+          <span v-else-if="!auth.isSupervisor">{{ ROLE_LABELS[row.role] }}</span>
+        </template>
       </el-table-column>
-      <el-table-column label="权限" min-width="74" align="center">
+      <el-table-column v-if="auth.isSupervisor" label="权限" min-width="72" align="center">
         <template #default="{ row }">
           <div v-if="row.is_manager || row.is_approver" class="actions member-tags">
             <el-tag v-for="label in permissionsOf(row)" :key="label" type="info" disable-transitions>{{ label }}</el-tag>
@@ -201,7 +244,7 @@ async function doReset() {
       <el-table-column label="年级" prop="enrollment_year" sortable="custom" min-width="76" align="center">
         <template #default="{ row }">{{ row.enrollment_year ? `${row.enrollment_year}级` : '' }}</template>
       </el-table-column>
-      <el-table-column :label="tagOptions.length ? '研究方向 / 词条' : '研究方向'" min-width="116" align="center" class-name="research-column">
+      <el-table-column :label="tagOptions.length ? '研究方向 / 词条' : '研究方向'" :min-width="auth.isSupervisor ? 104 : 164" align="center" class-name="research-column">
         <template #default="{ row }">
           <span v-if="row.research_direction">{{ row.research_direction }}</span>
           <div v-if="row.tags.length" class="actions member-tags">
@@ -209,7 +252,7 @@ async function doReset() {
           </div>
         </template>
       </el-table-column>
-      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="176" class-name="contact-column" align="center">
+      <el-table-column v-if="auth.isSupervisor" label="联系方式" min-width="144" class-name="contact-column" align="center">
         <template #default="{ row }">
           <div v-if="row.email || row.phone || row.wechat" class="contact">
             <template v-if="row.email"><el-icon role="img" aria-label="邮箱" title="邮箱"><Message /></el-icon>{{ row.email }}</template>
@@ -329,6 +372,69 @@ async function doReset() {
 </template>
 
 <style scoped>
+.group-heading, .group-composition, .group-composition span, .member, .member-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.group-heading, .group-composition, .member-name {
+  flex-wrap: wrap;
+}
+.group-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--lab-radius);
+  font-size: var(--lab-heading);
+  color: var(--lab-selected-fg);
+  background: var(--lab-selected-bg);
+}
+.group-heading h2 {
+  margin: 0;
+  font-size: var(--lab-heading);
+  overflow-wrap: anywhere;
+}
+.group-count, .group-composition {
+  color: var(--lab-text-3);
+  font-weight: 400;
+  font-size: var(--lab-caption);
+}
+.group-composition {
+  margin-left: auto;
+  column-gap: 20px;
+}
+.group-composition b {
+  color: var(--lab-text-2);
+}
+.group-composition span::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tone, var(--lab-chart-8));
+}
+[data-identity="advisor"], [data-identity="teacher"] { --tone: var(--lab-chart-4); }
+[data-identity="phd"] { --tone: var(--lab-chart-3); }
+[data-identity="master"] { --tone: var(--lab-chart-1); }
+[data-identity="undergraduate"] { --tone: var(--lab-chart-2); }
+[data-identity="postdoc"] { --tone: var(--lab-chart-5); }
+[data-identity="assistant"] { --tone: var(--lab-chart-6); }
+.identity {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: 12px;
+  font-size: var(--lab-caption);
+  color: color-mix(in srgb, var(--tone) 70%, var(--lab-text));
+  background: color-mix(in srgb, var(--tone) 10%, var(--lab-bg-card));
+}
+.member-name {
+  min-width: 0;
+  gap: 4px 8px;
+}
+.member .el-avatar {
+  flex: none;
+  background: color-mix(in srgb, var(--avatar-tone) 14%, var(--lab-bg-card));
+  color: color-mix(in srgb, var(--avatar-tone) 70%, var(--lab-text));
+}
 .member-tags {
   gap: 4px;
   justify-content: center;
@@ -387,12 +493,41 @@ async function doReset() {
     justify-content: center;
     gap: 2px;
   }
-  .directory :deep(td .cell:empty)::before {
-    content: '—';
-    color: var(--lab-text-3);
+  .directory :deep(th.member-column .cell) {
+    padding-left: 48px;
+  }
+  .directory :deep(td.research-column .cell) {
+    text-wrap: balance;
   }
 }
 @media (max-width: 768px) {
+  .group-composition {
+    width: 100%;
+    column-gap: 12px;
+  }
+  .group-count {
+    margin-left: auto;
+  }
+  .member-filters:not(.filters-open):has(.filter-summary) :deep(.page-toolbar-filters) {
+    flex-basis: 164px;
+  }
+  .member-filters :deep(.el-input__inner::placeholder) {
+    font-size: var(--lab-caption);
+  }
+  .people :deep(.el-table__body tr.el-table__row) {
+    padding-left: 44px;
+  }
+  .people .member .el-avatar {
+    position: absolute;
+    top: 12px;
+    left: 0;
+  }
+  .people :deep(.el-table__body td.el-table__cell:is([data-label='身份'], [data-label='年级'])::before) {
+    display: none;
+  }
+  .directory :deep(td.member-column .cell) {
+    width: 100%;
+  }
   .directory :deep(td .cell) {
     min-width: 0;
     overflow-wrap: anywhere;
@@ -400,10 +535,6 @@ async function doReset() {
   }
   .member-tags {
     justify-content: start;
-  }
-  .directory :deep(td[data-label='角色']),
-  .directory :deep(td[data-label='身份']) {
-    flex-basis: calc(50% - 6px);
   }
   .directory :deep(td[data-label='学号 / 工号']),
   .directory :deep(td.research-column),
@@ -413,6 +544,12 @@ async function doReset() {
   }
   :deep(.el-table__body td.contact-column::before) {
     display: none;
+  }
+}
+@media (max-width: 360px) {
+  .group-composition:has(:nth-child(4)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
   }
 }
 </style>
