@@ -693,6 +693,14 @@ a:focus-visible {
   color: var(--el-color-primary);
 }
 
+/* iOS zooms into small text fields on focus, including landscape phones. Keep pinch zoom available. */
+@media (max-width: 768px), (pointer: coarse) {
+  :root :is(textarea, select, input:not([type]), input[type="text"], input[type="search"], input[type="password"],
+    input[type="email"], input[type="tel"], input[type="url"], input[type="number"]) {
+    font-size: max(16px, 1em);
+  }
+}
+
 /* ---------- Phone (DESIGN.md "手机"): up to 768px, same breakpoint as layouts/phone.ts ---------- */
 @media (max-width: 768px) {
   .auth-panel {
