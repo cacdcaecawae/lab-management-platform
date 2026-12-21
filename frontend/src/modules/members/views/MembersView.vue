@@ -525,6 +525,10 @@ async function doReset() {
     top: 12px;
     left: 0;
   }
+  /* A short role beside the name would sit under the status tag. */
+  .people :deep(.el-table__body td.el-table__cell.member-column) {
+    flex-basis: 100%;
+  }
   .people :deep(.el-table__body td.el-table__cell:is([data-label='身份'], [data-label='年级'])::before) {
     display: none;
   }
