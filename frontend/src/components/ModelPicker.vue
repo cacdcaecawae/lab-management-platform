@@ -5,7 +5,7 @@ import IconButton from '@/components/IconButton.vue'
 import type { GatewayModel } from '@/api/types'
 import { effortNames as names } from '@/utils/format'
 
-const props = defineProps<{ models: GatewayModel[]; model: string; disabled: boolean }>()
+const props = defineProps<{ models: GatewayModel[]; model: string; disabled: boolean; indicatorLabel?: string }>()
 const effort = defineModel<string>('effort', { required: true })
 const emit = defineEmits<{ select: [id: string]; reload: [] }>()
 const current = computed(() => props.models.find(item => item.id === props.model))
@@ -24,7 +24,8 @@ const keyed = ref(false)
 const edge = { modifiers: [{ name: 'preventOverflow', options: { padding: 12 } }] }
 
 function focusOption() {
-  const target = panel.value?.querySelector<HTMLElement>('input, [aria-pressed="true"]') ?? panel.value?.querySelector<HTMLElement>('.pick')
+  const target = panel.value?.querySelector<HTMLElement>('input, .models [aria-pressed="true"]')
+    ?? panel.value?.querySelector<HTMLElement>('.pick, .models button')
   target?.focus()
 }
 function choose(id: string) {
@@ -127,8 +128,9 @@ function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
     <template #reference>
       <button ref="trigger" class="model-button" type="button" :disabled="disabled" :style="accent"
               @pointerdown="keyed = false" @keydown="keyed = true"
-              aria-label="选择模型和思考深度" :aria-description="[current?.name, names[effort]].join(' ')">
-        <svg class="spark" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
+              aria-label="选择模型和思考深度" :aria-description="[current?.name, names[effort], indicatorLabel].filter(Boolean).join(' ')">
+        <slot v-if="$slots.indicator" name="indicator" />
+        <svg v-else class="spark" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
         <span>{{ current?.name || '跟随电脑' }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
       </button>
     </template>
@@ -139,6 +141,7 @@ function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
           <div v-if="choices" key="models">
             <header>
               <IconButton v-if="levels.length" :icon="ArrowLeft" label="返回思考深度" @click="browsing = false" />
+              <slot v-else name="control" />
               <strong>选择模型</strong>
               <IconButton :icon="Refresh" label="刷新模型" @click="hide(); emit('reload')" />
             </header>
@@ -152,7 +155,8 @@ function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
           </div>
           <div v-else key="depth">
             <header>
-              <svg class="spark depth" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
+              <slot v-if="$slots.control" name="control" />
+              <svg v-else class="spark depth" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
               <strong class="depth" aria-hidden="true">{{ names[effort] }}</strong>
               <IconButton v-if="levels.length > 1" :icon="RefreshLeft" label="恢复默认档位" @click="emit('select', model)" />
             </header>

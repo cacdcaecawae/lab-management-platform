@@ -49,6 +49,7 @@ const fast = computed(() => current.value?.fast &&
   (choice.value?.serviceTier === undefined ? task.value?.settings?.serviceTier : choice.value.serviceTier) === 'priority')
 
 const unknownTier = computed(() => choice.value?.serviceTier === undefined && task.value?.settings?.serviceTier === undefined)
+const fastStatus = computed(() => unknownTier.value ? 'Fast 待确认' : fast.value ? 'Fast 已开启' : 'Fast 已关闭')
 const fastLabel = computed(() => {
   if (fast.value) return '关闭 Fast · 下一轮生效'
   return unknownTier.value ? '接续时确认 Fast · 点击开启' : '开启 Fast · 下一轮生效，用量增加'
@@ -510,16 +511,17 @@ onBeforeUnmount(() => {
         <IconButton v-else-if="collapsed" :icon="Expand" label="展开历史对话" @click="collapsed = false" />
         <div class="grow">
           <h2 v-if="!fresh" :title="title">{{ title }}</h2>
-          <div v-if="!fresh && where" class="path">{{ where }}</div>
+          <div v-if="!fresh" class="subtitle">
+            <span v-if="where" class="path" :title="where">{{ where }}</span>
+            <el-tag v-if="task" class="status-tag" role="status"
+              :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
+              {{ states[task.state] }}
+            </el-tag>
+            <el-tag v-else-if="active && turns.length && !problem" class="status-tag" type="info" role="status">
+              {{ computer?.state.ready ? '正在读取' : '连接中' }}
+            </el-tag>
+          </div>
         </div>
-        <el-tag v-if="task && !fresh" class="status-tag" role="status"
-          :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
-          {{ states[task.state] }}
-        </el-tag>
-        <!-- what was read before stays on screen while the computer sends it again -->
-        <el-tag v-else-if="active && turns.length && !problem" class="status-tag" type="info" role="status">
-          {{ computer?.state.ready ? '正在读取' : '连接中' }}
-        </el-tag>
         <div class="bar tools">
           <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />
           <IconButton v-if="phone && !fresh" :icon="Plus" label="新对话" :disabled="busy" @click="newThread()" />
@@ -582,7 +584,7 @@ onBeforeUnmount(() => {
             @choose="key => newThread(device!.id, key)" />
         </div>
         <div class="composer">
-          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 2, maxRows: 6 }"
+          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: phone ? 1 : 2, maxRows: 6 }"
             :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
@@ -594,15 +596,22 @@ onBeforeUnmount(() => {
             <AccessPicker v-if="task?.access" :menu="task.access" :selected="access"
               :disabled="busy || mode !== 'start'" @choose="setAccess" />
             <span v-else-if="fresh" class="grow" />
-            <template v-if="task?.settings && models.length && mode">
-              <ModelPicker v-model:effort="effort" :models="models" :model="model" :disabled="busy"
-                @select="selectModel" @reload="reload" />
-              <IconButton v-if="current?.fast" class="fast" :icon="FastBolt" :disabled="busy"
-                :aria-pressed="unknownTier ? 'mixed' : fast" :label="fastLabel" @click="toggleFast" />
-            </template>
+            <ModelPicker v-if="task?.settings && models.length && mode" :key="active?.selection" popper-class="codex-model-menu"
+              :indicator-label="current?.fast ? fastStatus : undefined"
+              v-model:effort="effort" :models="models" :model="model" :disabled="busy" @select="selectModel" @reload="reload">
+              <template #indicator>
+                <FastBolt v-if="current?.fast && (fast || unknownTier)" class="speed" :class="{ unknown: unknownTier }" aria-hidden="true" />
+              </template>
+              <template v-if="current?.fast" #control>
+                <span class="speed-control">
+                  <IconButton class="fast" :icon="FastBolt" placement="top" :disabled="busy"
+                    :aria-pressed="unknownTier ? 'mixed' : fast" :label="fastLabel" @click="toggleFast" />
+                </span>
+              </template>
+            </ModelPicker>
             <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
-              :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
+              class="stop-task" :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
             <el-button v-if="mode" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
               circle type="primary" :icon="ArrowUp" @click="act(mode)" />
           </div>
@@ -625,7 +634,8 @@ onBeforeUnmount(() => {
 header { padding: 12px 20px; }
 h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .path, .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
-.path { margin-top: 4px; }
+.subtitle { display: flex; align-items: center; gap: 10px; }
+.subtitle .status-tag { background: transparent; padding: 0; height: 20px; flex: none; }
 header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
 .conversation, .composer { max-width: 860px; margin: auto; }
@@ -655,20 +665,47 @@ header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-o
 .actions { text-align: right; }
 code, pre { font-family: var(--lab-mono); font-size: var(--lab-caption); }
 pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-radius); background: var(--lab-bg-card); }
-.foot { padding: 8px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
-.composer { container-type: inline-size; border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); box-shadow: var(--lab-composer-shadow); padding: 12px; }
-.composer:focus-within { border-color: var(--el-color-primary-light-5); }
-.composer :deep(.el-textarea__inner) { padding: 0; box-shadow: none; resize: none; line-height: 1.65; }
-.composer .bar { margin-top: 4px; flex-wrap: wrap; }
+.foot { padding: 16px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
+.composer {
+  container-type: inline-size;
+  border: 1px solid var(--lab-border);
+  border-radius: 22px;
+  background: var(--lab-bg-card);
+  box-shadow: var(--lab-composer-shadow);
+  padding: 14px 10px 10px;
+}
+.composer:focus-within { border-color: var(--el-color-primary-light-7); }
+.composer :deep(.el-textarea__inner) { padding: 0 6px; box-shadow: none; resize: none; line-height: 1.5; color: var(--lab-text); }
+.composer .bar { margin-top: 10px; gap: 6px; }
+.composer .bar:has(details[open], [role=status]) { flex-wrap: wrap; }
+.composer .bar > .el-button { flex-shrink: 0; }
 .composer .bar:has(.access) details:not([open]) { max-width: 25%; }
-.composer .bar:has(.access) .model-button { flex: 0 1 auto; min-width: 0; }
-.composer :deep(.fast:not([aria-pressed="true"]) svg) { fill: none; }
-.composer :deep(.fast[aria-pressed="mixed"]) { outline: 1px dashed var(--lab-border); }
-.composer :deep(.fast[aria-pressed="true"]) { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
-.composer :deep(.model-button) { max-width: min(280px, 54%); margin-left: auto; }
+.composer :deep(.model-button) {
+  max-width: min(320px, 60%);
+  margin-left: auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  gap: 6px;
+  font-size: var(--el-font-size-base);
+}
+.composer :deep(.model-button strong) { color: var(--lab-text-3); font-weight: 400; }
+.composer :deep(.model-button[aria-expanded=true]) { background: var(--lab-bg-hover); }
+:global(.codex-model-menu) {
+  --lab-reasoning: var(--lab-selected-fg);
+  --lab-reasoning-track: var(--el-color-primary);
+  --lab-reasoning-glow: none;
+}
+.speed { width: 14px; flex: none; color: var(--lab-selected-fg); }
+.speed.unknown { color: var(--lab-text-3); fill: none; stroke-dasharray: 3 2; }
+.speed-control { display: flex; }
+.speed-control :deep(.fast) { border-radius: var(--lab-radius); }
+.speed-control :deep(.fast:not([aria-pressed=true]) svg) { fill: none; }
+.speed-control :deep(.fast[aria-pressed=mixed]) { outline: 1px dashed var(--lab-text-3); }
+.speed-control :deep(.fast[aria-pressed=true]) { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 .composer details[open] { flex-basis: 100%; }
-summary { cursor: pointer; display: block; }
-summary .el-icon { margin-right: 8px; vertical-align: middle; }
+summary { cursor: pointer; display: block; padding: 6px; border-radius: var(--lab-radius); color: var(--lab-text-2); }
+summary:hover { background: var(--lab-bg); }
+summary .el-icon { margin-right: 6px; vertical-align: middle; font-size: var(--lab-heading); }
 details code { display: block; padding: 8px 0; }
 @media (max-width: 768px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
@@ -677,41 +714,24 @@ details code { display: block; padding: 8px 0; }
   .pane { border-radius: 0; }
   header, .tools { gap: 4px; }
   header { padding: 8px; }
-  .history { padding: 12px; }
-  .foot { padding: 8px 12px max(12px, env(safe-area-inset-bottom)); }
+  .history { padding: 16px; }
+  .foot { padding: 12px 10px max(10px, env(safe-area-inset-bottom)); }
+  .composer { padding: 12px 8px 8px; }
 }
 @container (max-width: 560px) {
-  .composer .bar { gap: 4px; }
-  .composer .bar:has(.access) { flex-wrap: nowrap; }
-  .composer .bar:has(details[open], [role=status]) { flex-wrap: wrap; }
-  .composer .bar:has(.access) :deep(.model-button) { min-width: 0; flex-shrink: 1; }
-  .composer .bar:has(.access) :deep(.icon-only), .composer .bar > .el-button { flex-shrink: 0; }
-  .composer :deep(.model-button) { max-width: 60%; padding-inline: 8px; }
+  .composer:has(.model-button[aria-expanded=true]) :deep(textarea::placeholder) { color: transparent; }
+  .composer .bar { gap: 4px; margin-top: 12px; }
+  .composer :deep(.model-button) { font-size: var(--lab-caption); padding-inline: 9px; gap: 5px; }
+  .composer :deep(.access) { gap: 4px; padding-inline: 4px; }
+  .composer :deep(.access.full .el-icon) { display: none; }
   .composer .bar:has(.model-button) details:not([open]) summary { display: grid; place-items: center; width: 32px; height: 32px; }
   .composer details:not([open]) summary .el-icon { margin-right: 0; }
   .composer .bar:has(.model-button) details:not([open]) summary span { display: none; }
 }
-@media (max-width: 480px) {
-  header.bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 0; }
-  header .grow { display: contents; }
-  header .path { grid-area: 2 / 2; margin: 0; }
-  header .status-tag { grid-area: 2 / 3; justify-self: end; }
-  .tools { grid-area: 1 / 3; }
+@container (max-width: 370px) {
+  .composer .bar:has(.stop-task, [role=status]) :deep(.model-button strong) { display: none; }
 }
-@container (max-width: 410px) {
-  /* Keep the full access warning and the send control visible alongside longer model names. */
-  .composer .bar:has(.access) :deep(.model-button) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 0;
-    padding: 4px;
-    border-radius: var(--lab-radius);
-  }
-  .composer .bar:has(.access) :deep(.model-button .spark) { display: none; }
-  .composer :deep(.access) { gap: 4px; padding-inline: 4px; font-size: var(--lab-caption); }
-}
-@container (max-width: 310px) {
-  .composer .bar:has(.access) { flex-wrap: wrap; }
-  .composer .bar:has(.model-button) :deep(.access) { flex-basis: calc(100% - 36px); }
+@container (max-width: 320px) {
+  .composer .bar:has(.access) :deep(.model-button strong) { display: none; }
 }
 </style>

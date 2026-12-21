@@ -100,12 +100,11 @@ const timeline = computed(() => props.turns.map(turn => {
 .date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
-/* claude-multi's look: a grey bubble for you, a small labelled rule over the answer, the steps as a grey pill. */
 .question { justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
 .question:not(:first-child), .question + .author { margin-top: 12px; }
 .author, summary { display: flex; align-items: center; gap: 8px; }
-.author { gap: 6px; font-size: var(--lab-caption); font-weight: 600; color: var(--lab-text-2); padding-bottom: 7px;
-  border-bottom: 1px solid var(--lab-border); }
+.author { font-size: var(--el-font-size-base); font-weight: 600; color: var(--lab-text-2); }
+.author + .answer :deep(> :first-child) { margin-top: 0; }
 summary { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
@@ -130,7 +129,8 @@ pre { font-family: var(--lab-mono); }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 8px; text-align: start; border-top: 1px solid var(--lab-border); min-width: 80px; vertical-align: top; }
 @media (max-width: 768px) {
-  .question { max-width: 94%; padding: 8px 12px; }
+  .turn { font-size: var(--lab-heading); gap: 10px; }
+  .question { max-width: 90%; padding: 8px 14px; }
   .steps summary { min-height: 40px; }
 }
 </style>
