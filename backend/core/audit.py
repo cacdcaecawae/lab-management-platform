@@ -11,7 +11,7 @@ ACTIONS = {
     "budget": "AI 额度", "recover": "重建 AI 授权", "web": "网页 AI 权限", "models": "本组模型",
     "account": "账号与权限", "create": "新建账号", "password": "重置密码", "approve": "注册通过",
     "reject": "注册拒绝", "signup": "注册链接", "group": "课题组设置", "modules": "功能管理",
-    "ai": "AI 服务", "mail": "邮件设置",
+    "ai": "AI 服务", "mail": "邮件设置", "notice": "公告",
 }
 OUTCOMES = {"applied": "已生效", "pending": "待同步", "conflict": "冲突未修改", "failed": "失败"}
 

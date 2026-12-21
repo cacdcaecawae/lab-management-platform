@@ -7,6 +7,7 @@ import { confirmClosingTabs } from '@/composables/useUnsavedGuard'
 import { useAuthStore } from '@/stores/auth'
 import RoutePage from './RoutePage.vue'
 import SideNav from './SideNav.vue'
+import SiteNotice from './SiteNotice.vue'
 import PhoneTabBar from './PhoneTabBar.vue'
 import { labelTableCells, pageHeaders, phone } from './phone'
 import { closeAllTabs, closeOtherTabs, closeTab, neighborTab, openedTabs, pageColor, sidebarFolded, tabPath, trackTab, type OpenedTab } from './nav'
@@ -114,6 +115,7 @@ watch(
 </script>
 
 <template>
+  <SiteNotice />
   <div class="shell" :class="{ 'with-tab-bar': tabBar }">
     <aside v-if="!phone" class="sidebar" :class="{ folded: sidebarFolded }"><SideNav foldable /></aside>
     <el-drawer v-if="phone" v-model="drawer" direction="ltr" size="260px" :with-header="false" class="nav-drawer">
@@ -163,9 +165,10 @@ watch(
 
 <style scoped>
 /* DESIGN.md: one grey ground for the sidebar and the page; the content sits on it in white cards. */
+/* --lab-notice-h: the part of the notice banner above still on screen (SiteNotice.vue); 0 once scrolled away */
 .shell {
   display: flex;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--lab-notice-h, 0px));
 }
 .sidebar {
   position: sticky;
@@ -173,7 +176,7 @@ watch(
   /* sticky makes its own stacking layer: above the top bar, so the search panel opened from here covers the page */
   z-index: 20;
   flex: 0 0 240px;
-  height: 100vh;
+  height: calc(100vh - var(--lab-notice-h, 0px));
   box-sizing: border-box;
 }
 .sidebar.folded {
