@@ -305,6 +305,15 @@ namespace PhaseCodex
                     try { store.Save(device, store.Login); }
                     catch { device.permissionChanges = false; throw; }
                 }
+                if (!automatic && !renewing && device != null && !device.threadFiles &&
+                    MessageBox.Show(form, device.member + " · " + device.label + "\n" + origin + "\n\n" +
+                        BridgeMessage.FileScope + "\n\n选择“否”仍按原授权连接。", "允许远程查看对话文件？",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes)
+                {
+                    device.threadFiles = true;
+                    try { store.Save(device, store.Login); }
+                    catch { device.threadFiles = false; throw; }
+                }
                 // Only new chats without a previous project need a default directory.
                 var cwd = device == null ? Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) : device.cwd;
                 if (device == null && !Directory.Exists(cwd)) cwd = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
