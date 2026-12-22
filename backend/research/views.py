@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -83,7 +84,7 @@ class RecordViewSet(viewsets.ModelViewSet):
         # get_object() applies the scope (404) and owner/role checks (403). Lock in a separate
         # query: FOR UPDATE cannot be combined with the nullable outer joins of select_related.
         obj = self.get_object()
-        return type(obj).objects.select_for_update().get(pk=obj.pk)
+        return get_object_or_404(type(obj).objects.select_for_update(), pk=obj.pk)
 
     def lock_draft(self):
         obj = self.lock_object()

@@ -154,7 +154,8 @@ class ActionItemViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         data.is_valid(raise_exception=True)
         with transaction.atomic():
             # locked: a carry-over of this item at the same moment either goes first (then this is refused) or waits
-            item = ActionItem.objects.select_for_update(of=("self",)).select_related("carried_to").get(pk=self.get_object().pk)
+            items = ActionItem.objects.select_for_update(of=("self",)).select_related("carried_to")
+            item = get_object_or_404(items, pk=self.get_object().pk)
             if not (item.owner_id == request.user.id or is_supervisor(request.user)):
                 raise PermissionDenied("只有负责人、导师和管理员可以修改完成状态")
             if item.carried_to_id:  # its copy in the later meeting carries on; reopening this one would make two

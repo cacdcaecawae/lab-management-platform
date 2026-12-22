@@ -182,7 +182,7 @@ class PurchaseViewSet(viewsets.ModelViewSet):
 
     def lock(self):
         # get_object() applies the scope (404); lock separately so FOR UPDATE stays on this one row.
-        return PurchaseRequest.objects.select_for_update().get(pk=self.get_object().pk)
+        return get_object_or_404(PurchaseRequest.objects.select_for_update(), pk=self.get_object().pk)
 
     @action(detail=False)
     def export(self, request):
@@ -401,14 +401,14 @@ class AttachmentViewSet(mixins.DestroyModelMixin, viewsets.GenericViewSet):
         with transaction.atomic():
             # Lock the parent: an invoice must not disappear while the reimbursement is being handed to finance.
             if attachment.purchase_id:
-                parent = PurchaseRequest.objects.select_for_update().get(pk=attachment.purchase_id)
+                parent = get_object_or_404(PurchaseRequest.objects.select_for_update(), pk=attachment.purchase_id)
                 if parent.status in STAGE_OF:
                     raise Conflict("审批中的申请不能删除附件，请先撤回", code="invalid_state")
                 # After a review only what no reviewer has seen: files uploaded since the latest review.
                 if parent.status != S.DRAFT and parent.approvals.filter(created_at__gte=attachment.created_at).exists():
                     raise Conflict("审批人已经看过这份附件，不能删除", code="invalid_state")
             else:
-                parent = Reimbursement.objects.select_for_update().get(pk=attachment.reimbursement_id)
+                parent = get_object_or_404(Reimbursement.objects.select_for_update(), pk=attachment.reimbursement_id)
                 if parent.status != R.PENDING:
                     raise Conflict("已交财务的报销不能删除附件", code="invalid_state")
             delete_files_on_commit([attachment])
