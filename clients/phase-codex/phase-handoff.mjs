@@ -292,7 +292,7 @@ function* citations(text) {
     const marker = line.trimStart().match(/^(?:\x60{3,}|~{3,})/)?.[0]
     if (marker) {
       if (!fence) fence = marker
-      else if (marker.startsWith(fence)) fence = ''
+      else if (marker.startsWith(fence) && line.trim() === marker) fence = ''
     } else if (!fence) {
       for (const hit of line.matchAll(/(\x60+).*?\1|:codex-file-citation\{((?:"[^"\r\n]*"|[^"}\r\n])*)\}|\[[^\]\r\n]{1,1024}\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
         if (hit[1]) continue

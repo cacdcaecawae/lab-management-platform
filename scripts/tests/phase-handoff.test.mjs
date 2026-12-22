@@ -277,6 +277,10 @@ test('desktop output citations become authorized cards in place, even when a scr
   const skipped = (await open(web(true))).history[0]
   assert.equal(skipped.files, undefined)
   assert.equal(skipped.items.filter(i => i.role === 'attachment' && !i.ref && i.note).length, 3)
+  answer.text = ['```markdown', '```python', cite('example.pdf'), '[示例](demo.docx)', '``` ', refs[1]].join('\n')
+  const example = (await open(web(true))).history[0]
+  assert.deepEqual(example.files.map(f => f.name), [names[1]])
+  assert.ok(example.items[0].text.includes(cite('example.pdf')))
   status = 'inProgress'
   answer.text = refs[0] + '\n' + refs[1].slice(0, -6)
   const writing = (await open(web(true))).history[0]
