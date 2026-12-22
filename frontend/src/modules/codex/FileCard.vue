@@ -12,7 +12,7 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
 <template>
   <button class="file-card" type="button" :title="file.name" :aria-label="(file.change ? '查看改动 ' : '查看原件 ') + file.name">
     <span class="badge" :data-kind="kind"><component :is="icons[kind]" aria-hidden="true" /></span>
-    <span class="name"><strong>{{ file.name.split('/').at(-1) }}</strong>
+    <span class="name"><strong class="file-link">{{ file.name.split('/').at(-1) }}</strong>
       <span v-if="file.change">改动　<b>+{{ file.change.added }}</b>　<i>−{{ file.change.removed }}</i></span>
       <span v-else>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
     </span>
@@ -34,7 +34,8 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
 .badge[data-kind="PDF"] { color: var(--el-color-danger); }
 .badge svg { width: 22px; }
 .name { min-width: 0; flex: 1; display: grid; }
-.name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name strong { text-wrap: balance; word-break: break-all; }
+.name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name > span, .file-card > svg { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .file-card > svg { width: 1em; flex: none; }
 b { color: var(--lab-chart-2); }
