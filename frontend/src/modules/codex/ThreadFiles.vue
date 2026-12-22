@@ -165,7 +165,7 @@ function receive(packet: Extract<Packet, { kind: 'file' | 'error' }>) {
     }
   } catch { fail() }
 }
-defineExpose({ open, receive, shown, covers })
+defineExpose({ open, close, receive, shown, covers })
 </script>
 
 <template>

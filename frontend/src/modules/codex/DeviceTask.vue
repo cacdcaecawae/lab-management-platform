@@ -8,7 +8,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, Turn } from './handoff'
+import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, ThreadFile, Turn } from './handoff'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import ProjectPicker from './ProjectPicker.vue'
@@ -92,6 +92,10 @@ function dismissMenu(event: KeyboardEvent) {
   more.value?.handleClose()
 }
 const files = computed(() => [...new Map(turns.value.flatMap(t => t.files || []).map(f => [f.id, f])).values()])
+function preview(file: ThreadFile) {
+  if (!inspector.value) return ElMessage.info('正在连接电脑，请稍后再打开文件')
+  inspector.value.open(file)
+}
 const older = ref(false)
 const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
@@ -114,7 +118,8 @@ function jump(index?: number) {
   measure()
 }
 // Width changes can move a paragraph by several screens. Keep the visible block in place.
-watch([collapsed, () => inspector.value?.shown], () => {
+// A dropped connection only takes the closed panel away: no width change, nothing to restore.
+watch([collapsed, () => !!inspector.value?.shown], () => {
   const el = chat.value
   if (!el?.clientHeight || phone.value) return
   const top = el.getBoundingClientRect().top
@@ -145,7 +150,12 @@ const message = (d?: Draft) => d ? (prefix(d.quote) + d.text).trim() : ''
 const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + message(d)).join('\n\n'))
 const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
 useUnsavedGuard({}, () => true, () => !!held.value || listBusy.value)
-defineExpose({ draft: held, busy: listBusy, pause, resume })
+// A disabled PDF paging button can drop focus to the body, so Escape reaches the outer dialog.
+function dismiss() {
+  if (inspector.value?.shown) inspector.value.close()
+  else emit('close')
+}
+defineExpose({ draft: held, busy: listBusy, pause, resume, dismiss })
 const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'
@@ -260,7 +270,15 @@ function receive(pc: string, packet: Packet) {
   if (packet.kind === 'earlier') {
     loadingOlder.value = ''
     older.value = packet.more
-    turns.value = [...new Map([...packet.history, ...turns.value].map(t => [t.id, t])).values()]
+    // A page kept from before a reconnect comes back with working files: replace it where it stands.
+    const fresh = new Map(packet.history.map(t => [t.id, t]))
+    const kept = turns.value.map(t => {
+      const turn = fresh.get(t.id) ?? t
+      fresh.delete(t.id)
+      return turn
+    })
+    turns.value = [...fresh.values(), ...kept]
+    if (!fresh.size && packet.more) loadOlder()
     void nextTick(() => {
       if (el && el === chat.value) el.scrollTop = el.scrollHeight - offset
       measure()
@@ -291,10 +309,12 @@ function receive(pc: string, packet: Packet) {
   const before = task.value?.settings
   if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
       before.effort !== view.settings.effort || before.serviceTier !== view.settings.serviceTier)) choice.value = undefined
+  // Cached pages stay so the reading place holds, without the file handles of the previous selection.
+  let history = task.value ? turns.value : turns.value.map(({ files, ...turn }) => !files ? turn : { ...turn,
+    items: turn.items.map(({ ref, ...item }) => ref ? { ...item, note: '点「查看更早的消息」后可打开' } : item) })
   task.value = view
   problem.value = ''
   older.value = packet.more
-  let history = turns.value
   if (packet.history) {
     const first = packet.history[0]?.id
     const at = history.findIndex(t => t.id === first)
@@ -655,7 +675,7 @@ onBeforeUnmount(() => {
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
           <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" :covers="inspector?.covers"
-            :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="inspector?.open($event)" />
+            :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="preview" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>

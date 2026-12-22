@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
   </el-card>
 
   <el-dialog v-if="opened" :model-value="showing" fullscreen class="codex-history" title="远程对话" :show-close="false"
-    :close-on-click-modal="false" :before-close="closeHistory">
+    :close-on-click-modal="false" :before-close="() => panel?.dismiss()">
     <DeviceTask ref="panel" :devices="rows" :prefer="prefer" @refresh="refresh" @close="closeHistory" />
   </el-dialog>
 

@@ -79,6 +79,18 @@ it('keeps pinned chats on top, groups by ChatGPT project with loose chats last, 
   expect(list.emitted('manage')).toEqual([['pc', expect.objectContaining({ id: '老的' }), 'unpin']])
 })
 
+it('marks a folded project while a chat in it waits for you or runs', async () => {
+  const list = mountList([pc], [row('等批准', 10, 'attention', { group: '论文', groupKey: 'a' }),
+    row('在跑', 9, 'running', { group: '论文', groupKey: 'a' }), row('训练', 8, 'running', { group: '模型', groupKey: 'b' })])
+  await list.setProps({ links: new Map([[pc.id, { state: { ready: true, space: { create: true, projects: [
+    { key: 'a', name: '论文' }, { key: 'b', name: '模型' }, { key: 'c', name: '空' },
+  ] } } } as unknown as Computer]]) })
+  expect(list.findAll('.folder .live').map(e => e.attributes('aria-label'))).toEqual(['待确认', '运行中'])
+  await list.get('.folder').trigger('click')
+  expect(list.findAll('.folder .live').map(e => e.attributes('aria-label'))).toEqual(['运行中'])
+  expect(list.find('.nested .live.attention').exists()).toBe(true)
+})
+
 it('keeps pinned and same-named desktop projects separate without putting the path in the row', async () => {
   const list = mountList([pc], [
     row('旧对话', 10, 'idle', { group: '论文', groupKey: 'a' }),

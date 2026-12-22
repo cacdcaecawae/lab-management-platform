@@ -94,10 +94,12 @@ function workbook(raw: Uint8Array) {
   const shared = strings ? children(strings.documentElement, 'si').map(text) : []
   // Shared strings can expand repeatedly. Sparse coordinates must not allocate arbitrary arrays.
   let remaining = 1024 * 1024
-  return sheets.map(sheet => {
+  return sheets.flatMap(sheet => {
     const name = sheet.getAttribute('name')
     const id = [...sheet.attributes].find(a => a.localName === 'id')?.value
     const target = id && targets.get(id)
+    // A chart on its own sheet has no cells.
+    if (target?.startsWith('xl/chartsheets/')) return []
     const data = target?.startsWith('xl/worksheets/') && parts.get(target)?.getElementsByTagNameNS('*', 'sheetData')[0]
     if (!name || !data) throw Error()
     const rows: string[][] = []
@@ -130,7 +132,7 @@ function workbook(raw: Uint8Array) {
       width = Math.max(width, cells.length)
     }
     for (const row of rows) while (row.length < width) row.push('')
-    return { name, rows, clipped }
+    return [{ name, rows, clipped }]
   })
 }
 
