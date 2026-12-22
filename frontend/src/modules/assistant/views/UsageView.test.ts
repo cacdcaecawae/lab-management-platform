@@ -65,7 +65,7 @@ it('changes metrics and comparison without sending another request, preserving d
   const { wrapper } = await page(['ai'], '/')
   try {
     expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
-    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['$0.000045', '$2.000045', '$12.00'])
+    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['<$0.0001', '$2.00', '$12.00'])
     expect(wrapper.get('.stats').text()).toContain('部分未计价')
     const modelColors = () => wrapper.findAll('.models .entry').map(e => ({
       name: e.get('.usage-chip').text(), color: (e.element as HTMLElement).style.getPropertyValue('--usage-color'),
@@ -81,13 +81,13 @@ it('changes metrics and comparison without sending another request, preserving d
     expect(wrapper.get('.reading button').text()).toContain('3 小时 30 分钟后重置')
     const plot = wrapper.get('[aria-label="全组趋势"]')
     await plot.trigger('keydown', { key: 'ArrowLeft' })
-    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 $0.000045')
+    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 <$0.0001')
     await wrapper.get('input[value="tokens"]').setValue()
     expect(modelColors()).toEqual(byCost.slice().reverse())
     expect(wrapper.get('.rank button').text()).toContain('学生乙')
     expect(wrapper.findAll('.models .entry').map(e => e.text().replace(/\d.*/, ''))).toEqual(['Test A', 'b']) // the chat's names
     expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
-    expect(wrapper.get('.stats').text()).toContain('$2.000045')
+    expect(wrapper.get('.stats').text()).toContain('$2.00')
     await wrapper.get('[aria-label="隐藏学生乙"]').trigger('click')
     expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).not.toContain('乙')
     await wrapper.get('.rank button').trigger('click')

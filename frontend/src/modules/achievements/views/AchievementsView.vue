@@ -215,7 +215,7 @@ async function removeFulltext() {
     </PageToolbar>
     <el-table @sort-change="sort" v-loading="loading" :data="items" empty-text="没有符合条件的成果">
       <el-table-column label="标题" min-width="240">
-        <template #default="{ row }"><el-button link type="primary" class="title" @click="open(row as Achievement)">{{ row.title }}</el-button></template>
+        <template #default="{ row }"><el-button link type="primary" class="file-link" @click="open(row as Achievement)">{{ row.title }}</el-button></template>
       </el-table-column>
       <el-table-column label="类型" min-width="70">
         <template #default="{ row }">{{ ACHIEVEMENT_TYPE_LABELS[row.type] }}</template>

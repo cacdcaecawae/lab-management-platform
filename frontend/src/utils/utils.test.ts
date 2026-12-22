@@ -3,6 +3,7 @@ import {
   formatMoney,
   formatPeriod,
   formatSize,
+  formatUSD,
   itemsTotal,
   labDate,
   mergeById,
@@ -94,6 +95,10 @@ describe('money', () => {
   it('formats with two decimals and separators', () => {
     expect(formatMoney('2536.5')).toBe('2,536.50')
     expect(formatMoney(null)).toBe('0.00')
+  })
+  it('shows AI costs in cents, and in four decimals under a dollar', () => {
+    expect([6.373327, 10, 0.084984, 0.004355, 0.0000449, 0, null].map(formatUSD))
+      .toEqual(['$6.37', '$10.00', '$0.085', '$0.0044', '<$0.0001', '$0.00', '—'])
   })
 })
 

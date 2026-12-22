@@ -164,7 +164,12 @@ a:focus-visible {
 /* Rounded "bubbles" (DESIGN.md): buttons, tags, segmented switches and page tabs are pills; inputs stay 8px. */
 .el-button {
   border-radius: 999px;
+  font-family: inherit; /* browsers give buttons their own font: Latin letters came out in Arial */
   font-weight: 500;
+}
+/* A name that opens a dialog looks like the names that are links. */
+.el-button.is-link {
+  font-weight: inherit;
 }
 /* Tool actions (IconButton): a grey icon on nothing, a grey circle under it on hover. */
 .el-button.icon-only {

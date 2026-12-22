@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight, CopyDocument, DataAnalysis, Delete, Download, Monitor, MoreFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowRight, CopyDocument, DataAnalysis, Delete, Download, Key, Monitor, MoreFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import macDemo from '@/assets/codex-mac.mp4'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { formatTime, formatUSD } from '@/utils/format'
@@ -21,6 +21,8 @@ const pending = ref(false)
 const busy = ref(false)
 const secret = ref('')
 const reveal = ref(false)
+const copied = ref(false)
+const replaced = ref(false)
 const showMacDemo = ref(false)
 const platform = ref(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
 const isWindows = computed(() => platform.value === 'windows' || !own.value?.enabled)
@@ -45,7 +47,18 @@ let active = true
 function forget() {
   secret.value = ''
   reveal.value = false
+  copied.value = false
 }
+// The full key is never shown again, so an uncopied one is not dropped by a stray Esc.
+async function leaveKey(done: () => void) {
+  if (copied.value || await ElMessageBox.confirm('密钥还没有复制，关闭后无法再次查看。', '关闭', {
+    type: 'warning', confirmButtonText: '仍要关闭', cancelButtonText: '返回',
+  }).then(() => true, () => false)) done()
+}
+// One line is enough: the assistant and the manual steps lead through saving and restarting.
+const hint = computed(() => '只显示一次，复制后' + (hasAssistant.value
+  ? replaced.value ? '到助手里点铅笔换上。' : '回到助手粘贴。'
+  : `按「${isWindows.value ? '手动配置 Windows' : '查看 Mac 配置步骤'}」填入。`))
 onBeforeUnmount(() => { active = false; forget() })
 watch(() => auth.user?.id, forget)
 
@@ -75,12 +88,18 @@ async function copy(value: string) {
   try {
     await navigator.clipboard.writeText(value)
     ElMessage.success({ message: '已复制', grouping: true })
+    return true
   } catch {
     ElMessage.warning({ message: '请选中文字手动复制', grouping: true })
+    return false
   }
 }
 function syncMessage(synced: boolean) {
   if (!synced) ElMessage.warning('本站已阻止访问。网关暂时无法同步，请联系运维核对。')
+}
+
+async function copyKey() {
+  if (await copy(secret.value)) copied.value = true
 }
 
 async function downloadAssistant() {
@@ -102,9 +121,9 @@ async function changeKey(action: 'issue' | 'revoke') {
   const replace = own.value.issued
   const revoke = action === 'revoke'
   if (replace) {
-    const label = revoke ? '撤销密钥' : '刷新密钥'
+    const label = revoke ? '撤销密钥' : '换新密钥'
     const warning = revoke ? '所有设备上的这把密钥都会立即失效。'
-      : '旧密钥会立即失效。请在每台电脑上更新密钥，本期用量将保留。'
+      : '旧密钥会立即失效，每台电脑都要换上新的。'
     if (!await ElMessageBox.confirm(warning, label, {
       type: 'warning', confirmButtonText: label, cancelButtonText: '取消',
     }).then(() => true, () => false)) return
@@ -119,6 +138,7 @@ async function changeKey(action: 'issue' | 'revoke') {
       const result = await codex.issue(replace)
       if (active && member === auth.user?.id) {
         secret.value = result.key
+        replaced.value = replace || !!own.value?.issued_at
         reveal.value = true
       }
     }
@@ -157,7 +177,7 @@ async function changeKey(action: 'issue' | 'revoke') {
       <el-alert v-else-if="own.operator_required" :closable="false" type="warning" title="本地使用已暂停。请联系运维核对网关，再由管理员或导师保存额度。" />
       <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
       <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />
-      <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请刷新密钥后重新配置。" />
+      <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请换新密钥后重新配置。" />
       <div class="cards" :class="{ single: !own.enabled && !overview.windows }">
         <el-card v-if="own.enabled || overview.windows" class="setup">
           <template #header>
@@ -213,7 +233,7 @@ async function changeKey(action: 'issue' | 'revoke') {
                     <el-button class="icon-only" text circle :icon="MoreFilled" aria-label="管理个人密钥" :disabled="busy || pending" />
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item command="issue" :icon="Refresh" :disabled="!canIssue">刷新密钥</el-dropdown-item>
+                        <el-dropdown-item command="issue" :icon="Key" :disabled="!canIssue">换新密钥</el-dropdown-item>
                         <el-dropdown-item command="revoke" :icon="Delete" class="revoke">撤销密钥</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
@@ -305,11 +325,11 @@ async function changeKey(action: 'issue' | 'revoke') {
   <el-dialog v-model="showMacDemo" title="在 Mac 上连接 Phase" width="min(1080px, 95vw)" align-center destroy-on-close>
     <video :src="macDemo" aria-label="在 ChatGPT 的 Codex 中添加 Phase 并切回个人提供商" controls playsinline muted autoplay />
   </el-dialog>
-  <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly @update:model-value="forget">
+  <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly :before-close="leaveKey" @update:model-value="forget">
     <template #after>
-      <p>完整密钥只显示一次。请先存入自己的密码管理器。</p>
+      <p>{{ hint }}</p>
       <el-input v-if="reveal" type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
-      <el-button class="copy" type="primary" :icon="CopyDocument" @click="copy(secret)">复制密钥</el-button>
+      <el-button class="copy" type="primary" :icon="CopyDocument" @click="copyKey">复制密钥</el-button>
     </template>
   </FormDialog>
 </template>
