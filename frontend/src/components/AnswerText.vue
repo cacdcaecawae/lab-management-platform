@@ -6,11 +6,12 @@ import { copyText } from '@/utils/clipboard'
 import { highlight } from '@/utils/highlight'
 import AnswerFormula from './AnswerFormula.vue'
 
-defineProps<{ text: string; live?: boolean }>()
+type LocalFile = { id: string; name: string; refs?: string[] }
+const source = defineProps<{ text: string; live?: boolean; files?: LocalFile[] }>()
+const emit = defineEmits<{ preview: [file: LocalFile] }>()
 
 // Deliberately render a small, inert subset. No HTML, embeds or remote images from model output; links only to
-// http(s), opened in a new tab. A bare address stops before trailing punctuation. Any other target (Codex cites
-// files on the user's computer, `[a.md](F:\x\a.md:12)` or `(<path with spaces>)`) shows only its name.
+// http(s), opened in a new tab. Local citations can only open files the computer has offered for this turn.
 // One level of parentheses belongs to the address (wiki/Stress_(mechanics)); an unmatched one is the text's own.
 const stop = '\\s<>"\'`，。、；：！？）】」()'
 const paren = '\\([^' + stop + ']*\\)'
@@ -28,7 +29,10 @@ const inline = (line: string) => line.split(token).map((piece, index) => {
   if (piece.startsWith('`')) return h('code', piece.slice(1, -1))
   const named = piece.match(/^\[([^\]]+)\]\(<?(.+?)>?\)$/)
   if (!named) return link(piece, piece)
-  return /^https?:\/\//.test(named[2]!) ? link(named[2]!, named[1]!) : h('span', { class: 'file-ref', title: named[2] }, named[1])
+  if (/^https?:\/\//.test(named[2]!)) return link(named[2]!, named[1]!)
+  const file = source.files?.find(f => f.refs?.includes(named[2]!))
+  if (file) return h('button', { type: 'button', class: 'open-file', title: file.name, onClick: () => emit('preview', file) }, named[1])
+  return h('span', { class: 'file-ref', title: named[2] }, named[1])
 })
 // The line the model is still writing: close its open ** or ` and drop a half-typed marker, so `为 **52` shows
 // bold 52 instead of the raw stars. Finished answers render as written.
@@ -151,6 +155,9 @@ const blocks = (props: { value: string; live?: boolean }) => {
 .answer :deep(a) { color: var(--lab-link); text-decoration: none; }
 .answer :deep(a:hover) { text-decoration: underline; }
 .answer :deep(.file-ref) { font-family: var(--lab-mono); font-size: .92em; padding: 0 4px; border-radius: 4px; background: var(--lab-bg); }
+.answer :deep(.open-file) { background: none; border: 0; padding: 0; color: var(--lab-selected-fg); font: inherit;
+  cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.answer :deep(.open-file:hover) { text-decoration: underline; }
 .answer :deep(.code-block) { margin: 12px 0; border-radius: var(--lab-radius-lg); overflow: hidden; }
 .answer :deep(.code-block pre) { margin: 0; padding-top: 0; }
 .answer :deep(.code-head) { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; font-family: var(--lab-font); font-size: var(--lab-caption); color: var(--lab-text-3); }

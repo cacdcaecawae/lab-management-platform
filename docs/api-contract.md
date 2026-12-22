@@ -666,6 +666,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
 - 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
 - 允许读取原件时，轮次可带 `files: [{id, name}]`。标识只在当前电脑的任务内有效，name 是用于展示的相对路径。浏览器点击后发 `file`，带选择编号、文件标识 `file`、字节位置 `offset` 和上一批返回的 `version`。助手每批重新核对，单个文件上限 20 MiB。加密快照 `{kind: "file", request, selection, offset, total, version, more, data}` 的 data 是至多 48000 字节的 Base64，每批最多 4 帧，more 表示本批还有后续帧。接收方按序核对版本及总长度，未收齐再请求下一批。关闭、切换和断线均不重发。
+- 原件描述的 `refs` 列出本轮回答中指向该文件的本地链接（最多 16 条），点击后只按文件编号读取。原件描述可带 `change: {id, added, removed}`。在同一 `file` 请求中另带 `change` 编号和 `offset: 0` 只返回已记录的改动，一帧，`version` 为改动编号。助手只保留本任务最近 64 份不超过 24000 字节的文本补丁，失效则报错。操作步骤可带状态 `status`、毫秒数 `durationMs` 和退出码 `exitCode`。引用作为问题正文的一部分发送，不改变授权或正文长度上限。
 - 列表的 `space` 含这台电脑的项目、默认文件夹标识和创建能力。全局 `new` 使用设备默认位置。项目内新建另传 `project`，助手在选择和首次发送时核对项目和目录。`createProject` 用本次请求编号作为幂等键，可传名称、目录标识和作为来源的历史对话编号。验证归属并从 Codex 回读成功后，列表的 `created` 返回请求编号和项目标识。设备断开不重发。
 - `task.access` 返回当前权限 `current`、可选项 `options` 和限制原因 `reason`。新对话首次 `start` 可带 `access`，已有空闲对话用 `access` 操作。值限 `read`、`ask`、`review`、`full`，最后一项还需 `confirmed: true`。助手检查本地授权、内置权限清单、策略和沙箱，核对实际结果。网页不能传审批策略或写入目录。缺少权限选择时新任务按只读启动，既有任务保留原设置。
 - 支持选模型的助手随首屏及清单变化发送 `models`，每项包含 id、name、efforts、defaultEffort、fast 和 isDefault。快照的 `task.settings` 给出当前 model、effort 和 serviceTier。未加载的历史可能暂缺 serviceTier。只展示电脑返回的可见模型，不转发原始配置。

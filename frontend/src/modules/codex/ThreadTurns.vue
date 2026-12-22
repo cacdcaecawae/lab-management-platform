@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
-import { ArrowRight, Document } from '@element-plus/icons-vue'
+import { ArrowRight, ArrowUp, ChatLineSquare, CopyDocument, Document } from '@element-plus/icons-vue'
+import IconButton from '@/components/IconButton.vue'
+import { copyText } from '@/utils/clipboard'
 import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
 import type { ThreadFile, Turn } from './handoff'
 
-const props = defineProps<{ turns: Turn[]; live?: boolean }>()
-defineEmits<{ preview: [file: ThreadFile] }>()
-type Block = Turn['items'][number] & { steps?: string[]; rows?: string[][]; file?: string }
+const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean }>()
+defineEmits<{ preview: [file: ThreadFile]; quote: [text: string] }>()
+type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string }
 const expanded = reactive(new Set<string>())
 const today = formatTime(new Date().toISOString()).slice(0, 10)
 
@@ -28,11 +30,15 @@ function csvRows(text: string) {
   if (rows.length && rows.length <= 200 && rows.every(row => row.length <= 20)) return rows
 }
 
-// As claude-multi: 过程：3 个操作（执行命令 2、文件变更 1）. A step reads "kind" or "kind · file".
-function stepsLabel(steps: string[]) {
-  const kinds = new Map<string, number>()
-  for (const kind of steps.map(step => step.split(' · ')[0]!)) kinds.set(kind, (kinds.get(kind) ?? 0) + 1)
-  return `过程：${steps.length} 个操作（${[...kinds].map(([kind, n]) => kind + ' ' + n).join('、')}）`
+const statuses = { inProgress: '进行中', completed: '已完成', failed: '失败', declined: '已拒绝' }
+function outcome(step: Block) {
+  const ms = step.durationMs
+  return [step.status && statuses[step.status], step.exitCode == null ? '' : '退出码 ' + step.exitCode,
+    ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'].filter(Boolean).join(' · ')
+}
+function back(event: MouseEvent) {
+  const turn = (event.currentTarget as HTMLElement).closest('.turn')
+  turn?.querySelector('.question')?.scrollIntoView({ block: 'start' })
 }
 
 const timeline = computed(() => props.turns.map(turn => {
@@ -40,8 +46,8 @@ const timeline = computed(() => props.turns.map(turn => {
   for (const item of turn.items) {
     if (item.role === 'step') {
       const previous = blocks.at(-1)?.steps
-      if (previous) previous.push(item.text)
-      else blocks.push({ ...item, steps: [item.text] })
+      if (previous) previous.push(item)
+      else blocks.push({ ...item, steps: [item] })
     } else if (item.role === 'csv') {
       const file = turn.id + '/' + blocks.length
       blocks.push({ ...item, file, rows: expanded.has(file) ? csvRows(item.text) : undefined })
@@ -49,7 +55,8 @@ const timeline = computed(() => props.turns.map(turn => {
   }
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
-  return { id: turn.id, time, blocks, files: turn.files }
+  const reply = turn.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n\n')
+  return { id: turn.id, time, blocks, reply, files: turn.files }
 }).filter(turn => turn.blocks.length))
 </script>
 
@@ -62,8 +69,13 @@ const timeline = computed(() => props.turns.map(turn => {
       <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
       <template v-else>
         <details v-if="block.steps" class="steps">
-          <summary><ArrowRight aria-hidden="true" />{{ stepsLabel(block.steps) }}</summary>
-          <ol><li v-for="(step, j) in block.steps" :key="j">{{ step }}</li></ol>
+          <summary>{{ block.steps.length }} 项操作<ArrowRight aria-hidden="true" /></summary>
+          <ol>
+            <li v-for="(step, j) in block.steps" :key="j">
+              <span>{{ step.text }}</span>
+              <span :class="{ failed: step.status === 'failed' }">{{ outcome(step) }}</span>
+            </li>
+          </ol>
         </details>
         <details v-else-if="block.file" class="report" @toggle="toggle(block.file, $event)">
           <summary>
@@ -86,11 +98,17 @@ const timeline = computed(() => props.turns.map(turn => {
           <pre v-else-if="expanded.has(block.file)">{{ block.text }}</pre>
         </details>
         <AnswerText v-else-if="block.role === 'assistant'" dir="auto" role="group" aria-label="Codex" :text="block.text"
+          :files="turn.files" @preview="$emit('preview', $event)"
           :live="live && index === timeline.length - 1 && i === turn.blocks.length - 1" />
       </template>
     </template>
     <div v-if="turn.files?.length" class="cards">
       <FileCard v-for="file in turn.files" :key="file.id" :file="file" @click="$emit('preview', file)" />
+    </div>
+    <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
+      <IconButton :icon="CopyDocument" label="复制回答" @click="copyText(turn.reply)" />
+      <IconButton v-if="canQuote" :icon="ChatLineSquare" label="引用回答" @click="$emit('quote', turn.reply)" />
+      <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="ArrowUp" label="回到提问" @click="back" />
     </div>
   </article>
 </template>
@@ -106,17 +124,19 @@ const timeline = computed(() => props.turns.map(turn => {
 .date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
-.question { justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
+.answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }
+.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
 .question:not(:first-child), .question + * { margin-top: 8px; }
 summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
 details[open] > summary > svg { transform: rotate(90deg); }
-.steps summary { width: fit-content; gap: 2px; padding: 3px 10px 3px 4px; border-radius: 6px; background: var(--lab-bg);
-  color: var(--lab-text-2); font-size: var(--lab-caption); line-height: 1.5; }
+.steps summary { width: fit-content; gap: 4px; padding: 4px 2px; }
 .steps summary:hover { color: var(--lab-text); }
-.steps ol { margin: 6px 0 4px 7px; padding-left: 11px; border-left: 2px solid var(--lab-border); list-style: none;
-  color: var(--lab-text-2); }
+.steps ol { margin: 6px 0 4px 7px; padding-left: 12px; border-left: 2px solid var(--lab-border); list-style: none; }
+.steps li { display: flex; flex-wrap: wrap; gap: 0 14px; margin-block: 6px; }
+.steps li span:first-child { color: var(--lab-text-2); }
+.failed { color: var(--el-color-danger); }
 .report { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); }
 .report:not([open]) { width: min(380px, 100%); }
 .report summary { gap: 12px; padding: 12px; }

@@ -206,6 +206,59 @@ it('asks only for a selected file handle, ignores stale chunks and releases the 
   expect(create).toHaveBeenCalledTimes(1)
 })
 
+it('requests a recorded change separately and never offers patch bytes as an original download', async () => {
+  await visit()
+  const peer = await select()
+  const file = { id: 'opaque', name: 'demo.py', change: { id: 'patch', added: 1, removed: 1 } }
+  await peer.show({ latest: { id: 'one', at: 0, items: [{ role: 'step', text: '文件变更' }], files: [file] } })
+  await vi.waitFor(() => expect(page.get('.file-card').text()).toContain('+1'))
+  await page.get('.file-card').trigger('click')
+  const op = await peer.waitFor('file')
+  expect(op).toMatchObject({ change: 'patch', file: 'opaque' })
+  const diff = '@@ -1 +1 @@\n-before\n+<img src=x>'
+  const packet = { kind: 'file', request: op.id, selection: peer.selection, data: btoa(diff),
+    total: diff.length, version: 'patch', offset: 0, more: false }
+  await peer.publish(packet)
+  await vi.waitFor(() => expect(page.get('.diff .added').text()).toBe('+<img src=x>'))
+  expect(page.find('.inspector img, .inspector a').exists()).toBe(false)
+  await page.findAll('.inspector input[type="radio"]')[1]!.setValue(true)
+  const next = await peer.waitFor('file', 2)
+  expect(next.file).toBe('opaque')
+  expect(next.change).toBeUndefined()
+  await peer.publish(packet)
+  expect(page.find('.diff').exists()).toBe(false)
+})
+
+it('holds an excerpt with the original draft, limits the entire question and clears both only on receipt', async () => {
+  await visit()
+  const peer = await select()
+  const latest: Turn = { id: 'one', at: 0, items: [{ role: 'assistant', text: '参考结果\n\n' + '文'.repeat(400) }] }
+  await peer.show({ latest, state: 'done' })
+  await vi.waitFor(() => byIcon('引用回答'))
+  await input().setValue('继续核对')
+  await byIcon('引用回答').trigger('click')
+  const excerpt = page.get('.quote').text()
+  expect(excerpt).toMatch(/^参考结果 文+…$/)
+  expect(input().element.maxLength + excerpt.length + 4).toBe(800)
+  await byIcon('移除引用').trigger('click')
+  expect(input().element.value).toBe('继续核对')
+  expect(input().element.maxLength).toBe(800)
+  await input().setValue('长'.repeat(799))
+  await byIcon('引用回答').trigger('click')
+  expect(page.find('.quote').exists()).toBe(false)
+  expect(input().element.value).toHaveLength(799)
+  await input().setValue('继续核对')
+  await byIcon('引用回答').trigger('click')
+  expect(peer.sent).toHaveLength(3)
+  await byIcon('发送问题').trigger('click')
+  const op = await peer.waitFor('start')
+  expect(op.text).toBe('> ' + excerpt + '\n\n继续核对')
+  expect(page.find('.quote').exists()).toBe(true)
+  await peer.show({ latest, state: 'done', receipt: op.id, ok: true })
+  await vi.waitFor(() => expect(page.find('.quote').exists()).toBe(false))
+  expect(input().element.value).toBe('')
+})
+
 it('offers Fast in the model list when there is no effort slider', async () => {
   await visit()
   const peer = await select()

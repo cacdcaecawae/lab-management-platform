@@ -198,6 +198,48 @@ function viewer(work) {
   return { call, messages, leave: () => work.leave(name) }
 }
 
+test('a recorded text patch is separate from the original, scoped to the turn, and never in the transcript', async () => {
+  const row = { id: 'local', cwd, status: { type: 'notLoaded' } }
+  const diff = '@@ -1 +1,2 @@\n-original\n+changed\n+new line\n'
+  const update = (path, patch = diff) => ({ kind: { type: 'update' }, path, diff: patch })
+  const items = [
+    { type: 'commandExecution', command: 'hidden', aggregatedOutput: 'hidden', durationMs: 237,
+      status: 'failed', exitCode: 3 },
+    { type: 'fileChange', status: 'completed', changes: [
+      update('calc.py'), update('large.txt', diff.repeat(1024)), update('../private.txt'), update('.secret/data.csv'),
+      update('plot.png'), update('another.py', '@@ -1 +1 @@\n-one\n+two\n'),
+    ] },
+  ]
+  const rpc = async method => {
+    if (method === 'thread/list') return { data: [row] }
+    if (method === 'thread/turns/list') return { data: [{ id: 't', status: 'completed', items }] }
+    throw Error(method)
+  }
+  const connect = consent => viewer(workspace(cwd, rpc, () => {}, undefined, false, consent))
+  const old = connect(false), browser = connect(true)
+  const original = await old.call('open', { thread: row.id })
+  const view = await browser.call('open', { thread: row.id })
+  const { files, items: steps } = view.history[0]
+  assert.doesNotMatch(JSON.stringify([view, original]), /hidden|original|new line/)
+  assert.deepEqual(steps[0], { role: 'step', text: '执行命令', status: 'failed', durationMs: 237, exitCode: 3 })
+  assert.equal(original.history[0].files, undefined)
+  assert.deepEqual(files.map(f => f.name), ['calc.py', 'large.txt', 'plot.png', 'another.py'])
+  assert.deepEqual(files, view.task.latest.files)
+  assert.equal(files[1].change, undefined)
+  assert.equal(files[2].change, undefined)
+  const change = files[0].change
+  assert.equal(change.added, 2)
+  assert.equal(change.removed, 1)
+  const op = { file: files[0].id, selection: view.selection, offset: 0, change: change.id }
+  const response = await browser.call('file', op)
+  assert.equal(Buffer.from(response.data, 'base64').toString(), diff)
+  assert.equal(response.more, false)
+  for (const wrong of [{ file: files[3].id }, { change: 'missing' }, { selection: 'stale' }, { offset: 1 }]) {
+    assert.equal((await browser.call('file', { ...op, ...wrong })).kind, 'error')
+  }
+  assert.equal((await old.call('file', { ...op, selection: original.selection })).kind, 'error')
+})
+
 test('file cards fetch the current local bytes only on request and only inside the selected thread', async t => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'phase-files-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -211,7 +253,8 @@ test('file cards fetch the current local bytes only on request and only inside t
       { kind: { type: 'delete' }, path: join(dir, 'deleted.txt') },
       { kind: { type: 'update', move_path: join(root, 'private.txt') }, path: join(dir, 'moved.txt') },
     ] },
-    { type: 'agentMessage', text: '[报告](<报告%20A.docx>) [表](data.csv) [图](out/plot.svg) [pdf](large.pdf) ' +
+    { type: 'agentMessage' },
+    { type: 'agentMessage', text: '缺少标签](not-a-link.txt) [报告](<报告%20A.docx>) [表](data.csv) [图](out/plot.svg) [pdf](large.pdf) ' +
       '[外部](../out.csv) [x](https://host/log.txt) [e](.secret/log.txt) [s](doc.txt:s.txt) [key](key.pem) ' +
       '[notes](<my notes.md:3>) [code](run.py:12:5) [case](DATA.CSV)' },
   ]
@@ -228,6 +271,8 @@ test('file cards fetch the current local bytes only on request and only inside t
   const view = await browser.call('open', { thread: row.id })
   const files = view.history[0].files
   assert.deepEqual(files.map(f => f.name), ['data.csv', '报告 A.docx', 'out/plot.svg', 'large.pdf', 'my notes.md', 'run.py', 'DATA.CSV'])
+  assert.deepEqual(files[1].refs, ['报告%20A.docx'])
+  assert.deepEqual(files[5].refs, ['run.py:12:5'])
   assert.deepEqual(files, view.task.latest.files)
   const op = { file: files[0].id, selection: view.selection, offset: 0 }
   assert.equal((await old.call('file', { ...op, selection: original.selection })).kind, 'error')
