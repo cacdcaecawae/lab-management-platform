@@ -4,6 +4,7 @@ import { CopyDocument } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import { highlight } from '@/utils/highlight'
+import AnswerFormula from './AnswerFormula.vue'
 
 defineProps<{ text: string; live?: boolean }>()
 
@@ -13,11 +14,13 @@ defineProps<{ text: string; live?: boolean }>()
 // One level of parentheses belongs to the address (wiki/Stress_(mechanics)); an unmatched one is the text's own.
 const stop = '\\s<>"\'`，。、；：！？）】」()'
 const paren = '\\([^' + stop + ']*\\)'
-const token = new RegExp('(\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
+const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$])(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
+const token = new RegExp('(' + math.source + '|\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
   'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + '))', 'g')
 const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text)
 const inline = (line: string) => line.split(token).map((piece, index) => {
   if (index % 2 === 0) return piece
+  if (piece.startsWith('\\(') || piece.startsWith('$')) return h(AnswerFormula, { raw: piece })
   if (piece.startsWith('**')) return h('strong', piece.slice(2, -2))
   if (piece.startsWith('`')) return h('code', piece.slice(1, -1))
   const named = piece.match(/^\[([^\]]+)\]\(<?(.+?)>?\)$/)
@@ -48,7 +51,7 @@ const code = (language: string, text: string) => h('div', { class: 'code-block' 
     h('span', language),
     h(IconButton, { icon: CopyDocument, label: '复制代码', onClick: () => copyText(text) }),
   ]),
-  h('pre', highlight(text, language).map(token => token.kind ? h('span', { class: token.kind }, token.text) : token.text)),
+  h('pre', { tabindex: 0 }, highlight(text, language).map(token => token.kind ? h('span', { class: token.kind }, token.text) : token.text)),
 ])
 
 const listItem = /^\s*([-*+]|\d+[.)])\s+(.*)$/
@@ -58,6 +61,24 @@ const blocks = (props: { value: string; live?: boolean }) => {
   const nodes: VNode[] = []
   for (let i = 0; i < lines.length; i++) {
     let line = lines[i]
+    const start = line.trimStart().slice(0, 2)
+    if (start === '\\[' || start === '$$') {
+      const end = start === '\\[' ? '\\]' : '$$'
+      let last = i
+      while (last < lines.length && !(last === i ? line.trimStart().slice(2) : lines[last]).trimEnd().endsWith(end)) {
+        if (last > i && /^\s*(?:`{3}|~{3}|\\\[)/.test(lines[last])) break
+        last++
+      }
+      if (last < lines.length && lines[last].trimEnd().endsWith(end)) {
+        nodes.push(h(AnswerFormula, { raw: lines.slice(i, last + 1).join('\n').trim(), block: true }))
+        i = last
+        continue
+      }
+      if (props.live && last === lines.length) {
+        nodes.push(h('div', { class: 'pending-formula', role: 'status', 'aria-label': '正在排版公式' }))
+        break
+      }
+    }
     const fence = line.trimStart().match(/^(`{3,}|~{3,})(.*)/)
     if (fence) {
       const begin = ++i
@@ -72,9 +93,16 @@ const blocks = (props: { value: string; live?: boolean }) => {
       const rows: VNode[] = []
       i++
       while (/^\|.*\|\s*$/.test(lines[i + 1] ?? '')) rows.push(row(lines[++i], 'td'))
-      nodes.push(h('div', { class: 'table-scroll' }, h('table', [h('thead', [row(line, 'th')]), h('tbody', rows)])))
+      nodes.push(h('div', { class: 'table-scroll', tabindex: 0 }, h('table', [h('thead', [row(line, 'th')]), h('tbody', rows)])))
     } else if (props.live && line.startsWith('|') && lines.slice(i).every(l => l.startsWith('|'))) {
       break // a table header or row still arriving
+    } else if (/^>\s/.test(line)) {
+      const quote: VNode[] = []
+      while (i < lines.length && /^>\s/.test(lines[i])) quote.push(h('p', inline(lines[i++].slice(2))))
+      i--
+      nodes.push(h('blockquote', quote))
+    } else if (/^(?:-{3,}|\*{3,})\s*$/.test(line)) {
+      nodes.push(h('hr'))
     } else if (listItem.test(line)) {
       // Consecutive items form one list (no gaps between them); a change of bullet kind starts a new one.
       const ordered = /^\s*\d/.test(line)
@@ -87,7 +115,7 @@ const blocks = (props: { value: string; live?: boolean }) => {
       nodes.push(ordered ? h('ol', { start: parseInt(line) }, items) : h('ul', items))
     } else {
       if (props.live && i === lines.length - 1) line = settle(line)
-      if (/^#{1,6}\s/.test(line)) nodes.push(h('h3', inline(line.replace(/^#+\s+/, ''))))
+      if (/^#{1,6}\s/.test(line)) nodes.push(h('h3', { class: /^#{1,2}\s/.test(line) ? 'major' : '' }, inline(line.replace(/^#+\s+/, ''))))
       else if (line.trim()) nodes.push(h('p', inline(line)))
     }
   }
@@ -100,9 +128,15 @@ const blocks = (props: { value: string; live?: boolean }) => {
 </template>
 
 <style scoped>
-.answer { line-height: 1.8; overflow-wrap: anywhere; }
-.answer :deep(p) { margin: 8px 0; white-space: pre-wrap; }
-.answer :deep(h3) { margin: 16px 0 8px; font-size: var(--lab-heading); }
+.answer { line-height: 1.8; overflow-wrap: anywhere; min-width: 0; }
+.answer :deep(.pending-formula) { height: 3em; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
+.answer :deep(blockquote) { margin: 12px 0; padding-left: 12px; border-left: 3px solid var(--lab-border); color: var(--lab-text-2); }
+.answer :deep(hr) { border: 0; border-top: 1px solid var(--lab-border); margin: 18px 0; }
+.answer :deep(p) { margin: 12px 0; white-space: pre-wrap; text-wrap: pretty; }
+.answer :deep(h3) { margin: 22px 0 10px; line-height: 1.45; font-size: var(--lab-heading); }
+.answer :deep(h3.major) { font-size: 1.25em; letter-spacing: -.02em; }
+.answer :deep(> :first-child) { margin-top: 0; }
+.answer :deep(> :last-child) { margin-bottom: 0; }
 .answer :deep(:is(ul, ol)) { margin: 8px 0; padding-left: 1.4em; }
 .answer :deep(li) { margin: 2px 0; white-space: pre-wrap; }
 .answer :deep(pre), .answer :deep(code), .answer :deep(.code-block) { background: var(--lab-bg); font-family: var(--lab-mono); border-radius: var(--lab-radius); }
@@ -111,7 +145,7 @@ const blocks = (props: { value: string; live?: boolean }) => {
 .answer :deep(a) { color: var(--lab-link); text-decoration: none; }
 .answer :deep(a:hover) { text-decoration: underline; }
 .answer :deep(.file-ref) { font-family: var(--lab-mono); font-size: .92em; padding: 0 4px; border-radius: 4px; background: var(--lab-bg); }
-.answer :deep(.code-block) { margin: 8px 0; }
+.answer :deep(.code-block) { margin: 12px 0; border-radius: var(--lab-radius-lg); overflow: hidden; }
 .answer :deep(.code-block pre) { margin: 0; padding-top: 0; }
 .answer :deep(.code-head) { display: flex; align-items: center; justify-content: space-between; padding: 4px 4px 0 12px; font-family: var(--lab-font); font-size: var(--lab-caption); color: var(--lab-text-3); }
 /* Each colour keeps at least 4.5:1 on the code background (--lab-bg). */
@@ -119,8 +153,15 @@ const blocks = (props: { value: string; live?: boolean }) => {
 .answer :deep(.code-block .string) { color: var(--el-color-success); }
 .answer :deep(.code-block .number) { color: var(--el-color-warning); }
 .answer :deep(.code-block .keyword) { color: var(--lab-reasoning); }
-.answer :deep(.table-scroll) { max-width: 100%; overflow-x: auto; }
-.answer :deep(table) { border-collapse: collapse; min-width: 50%; }
-.answer :deep(th), .answer :deep(td) { text-align: left; border-bottom: 1px solid var(--lab-border); padding: 8px 12px; white-space: nowrap; }
-.answer :deep(th) { background: var(--lab-bg-subtle); }
+.answer :deep(.table-scroll) { max-width: 100%; overflow-x: auto; margin: 12px 0; }
+.answer :deep(table) { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.answer :deep(th), .answer :deep(td) { text-align: left; vertical-align: top; border-bottom: 1px solid var(--lab-border);
+  line-height: 1.55; padding: 10px; min-width: 4.5em; }
+.answer :deep(th) { font-weight: 600; white-space: nowrap; }
+.answer :deep(:is(th, td):first-child) { padding-left: 0; }
+.answer :deep(:is(th, td):last-child) { padding-right: 0; }
+@media (max-width: 768px) {
+  .answer :deep(table) { font-size: var(--el-font-size-base); }
+  .answer :deep(:is(th, td)) { padding-inline: 6px; }
+}
 </style>

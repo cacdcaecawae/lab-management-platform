@@ -7,7 +7,7 @@ import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
 import type { ThreadFile, Turn } from './handoff'
 
-const props = defineProps<{ turns: Turn[] }>()
+const props = defineProps<{ turns: Turn[]; live?: boolean }>()
 defineEmits<{ preview: [file: ThreadFile] }>()
 type Block = Turn['items'][number] & { steps?: string[]; rows?: string[][]; file?: string }
 const expanded = reactive(new Set<string>())
@@ -87,7 +87,8 @@ const timeline = computed(() => props.turns.map(turn => {
           </div>
           <pre v-else-if="expanded.has(block.file)">{{ block.text }}</pre>
         </details>
-        <AnswerText v-else-if="block.role === 'assistant'" dir="auto" :text="block.text" />
+        <AnswerText v-else-if="block.role === 'assistant'" dir="auto" :text="block.text"
+          :live="live && index === timeline.length - 1 && i === turn.blocks.length - 1" />
       </template>
     </template>
     <div v-if="turn.files?.length" class="cards">
