@@ -48,7 +48,8 @@ export type Turn = {
   id: string; at: number
   files?: ThreadFile[]
   items: {
-    role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string
+    role: 'assistant' | 'user' | 'step' | 'csv' | 'attachment'; text: string; name?: string
+    ref?: string; note?: string
     status?: 'inProgress' | 'completed' | 'declined' | 'failed'; durationMs?: number; exitCode?: number
   }[]
 }

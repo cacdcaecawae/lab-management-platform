@@ -284,7 +284,32 @@ function recordChange(patches, turn, file, diff) {
   file.change = { id, added: body.match(/^\+/gm)?.length ?? 0, removed: body.match(/^-/gm)?.length ?? 0 }
 }
 
+// Desktop scripts report their outputs in the answer, without a fileChange event.
+// Quoted examples inside Markdown code must stay literal.
+function* citations(text) {
+  let fence = '', offset = 0
+  for (const line of text.split('\n')) {
+    const marker = line.trimStart().match(/^(?:\x60{3,}|~{3,})/)?.[0]
+    if (marker) {
+      if (!fence) fence = marker
+      else if (marker.startsWith(fence) && line.trim() === marker) fence = ''
+    } else if (!fence) {
+      for (const hit of line.matchAll(/(\x60+).*?\1|:codex-file-citation\{((?:"[^"\r\n]*"|[^"}\r\n])*)\}|\[[^\]\r\n]{1,1024}\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
+        if (hit[1]) continue
+        if (hit[2] == null) yield { link: hit[3] || hit[4] }
+        else {
+          const path = hit[2].trim().match(/^(?:purpose="output"\s+)?path="([^"]+)"(?:\s+purpose="output")?$/)?.[1]
+          const start = offset + hit.index
+          yield { start, end: start + hit[0].length, path }
+        }
+      }
+    }
+    offset += line.length + 1
+  }
+}
+
 function transcript(turn, partial, cwd, handles) {
+  cwd = displayPath(cwd)
   const items = []
   const files = []
   function offer(raw) {
@@ -323,30 +348,44 @@ function transcript(turn, partial, cwd, handles) {
     if (Number.isSafeInteger(item.durationMs) && item.durationMs >= 0) op.durationMs = item.durationMs
     if (Number.isSafeInteger(item.exitCode)) op.exitCode = item.exitCode
   }
+  function answer(text) {
+    let start = 0
+    const complete = turn.status === 'completed'
+    for (const ref of citations(text.slice(0, left))) {
+      if (ref.link) {
+        if (!handles || !complete) continue
+        // Codex writes app.py:12, app.py:12:5 or app.py#L12.
+        const url = ref.link.replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
+        try {
+          const file = offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url))
+          if (file) {
+            file.refs ??= []
+            if (file.refs.length < 16 && !file.refs.includes(ref.link)) file.refs.push(ref.link)
+          }
+        } catch { /* malformed URL */ }
+        continue
+      }
+      const before = text.slice(start, ref.start)
+      if (before.trim()) push('assistant', before)
+      const file = complete && ref.path && offer(ref.path)
+      const name = file?.name || basename(ref.path?.replaceAll('\\', '/') ?? '').slice(0, 180) || '文件'
+      const card = push('attachment', name)
+      if (!card) return
+      if (file) card.ref = file.id
+      else card.note = !handles ? '请在电脑助手中授权查看对话文件' :
+        turn.status === 'inProgress' ? '正在生成文件' : '请在电脑上查看此文件'
+      start = ref.end
+    }
+    const tail = text.slice(start)
+    if (!start || tail.trim()) push('assistant', turn.status === 'inProgress'
+      ? tail.replace(/:codex-file-citation(?:\{[^}\n]*)?$/, '') : tail)
+  }
   for (const item of turn.items) {
     if (!left) break
     if (item.type === 'userMessage') {
       push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
-    if (item.type === 'agentMessage' && typeof item.text === 'string') {
-      const limit = left
-      push('assistant', item.text)
-      if (handles && turn.status === 'completed') {
-        const visible = item.text.slice(0, limit)
-        for (const link of visible.matchAll(/\[[^\]\r\n]{1,1024}\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
-          // Codex writes app.py:12, app.py:12:5 or app.py#L12.
-          const ref = link[1] || link[2]
-          const url = ref.replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
-          try {
-            const file = offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url))
-            if (file) {
-              file.refs ??= []
-              if (file.refs.length < 16 && !file.refs.includes(ref)) file.refs.push(ref)
-            }
-          } catch { /* malformed URL */ }
-        }
-      }
-    }
+    if (item.type === 'agentMessage' && typeof item.text === 'string') answer(item.text)
     if (item.type === 'commandExecution') step('执行命令', item)
     if (item.type === 'webSearch') step('联网搜索', item)
     if (item.type === 'fileChange') {
@@ -367,7 +406,7 @@ function transcript(turn, partial, cwd, handles) {
     }
   }
   if (partial?.turnId === turn.id && turn.status === 'inProgress' && !turn.items.some(i => i.id === partial.id)) {
-    push('assistant', partial.text)
+    answer(partial.text)
   }
   return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items,
     ...(files.length ? { files } : {}) }
@@ -675,7 +714,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       return
     }
     const path = [...handles.paths].find(([, id]) => id === op.file)?.[0]
-    const { data, total, version } = readBatch(cwd, path, op.offset, op.version)
+    const { data, total, version } = readBatch(displayPath(cwd), path, op.offset, op.version)
     // Keep each response within a single encrypted relay frame. The viewer requests the next batch.
     for (let i = 0; i < data.length || i === 0; i += 48000) {
       send({ kind: 'file', request: op.id, selection: op.selection, offset: op.offset + i, total, version,

@@ -240,6 +240,54 @@ test('a recorded text patch is separate from the original, scoped to the turn, a
   assert.equal((await old.call('file', { ...op, selection: original.selection })).kind, 'error')
 })
 
+test('desktop output citations become authorized cards in place, even when a script wrote the files', async t => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'phase (paper) ')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const names = ['对比总结.docx', '对比总结_v2.pdf']
+  const cite = path => ':codex-file-citation{path="' + path + '" purpose="output"}'
+  const refs = names.map(name => cite(join(dir, name).replaceAll('\\', '/')))
+  const row = { id: 'chat', cwd: dir, status: { type: 'notLoaded' } }
+  const answer = { type: 'agentMessage', text: '总结\n\n' + refs[0] + '\n\n另附 PDF\n\n' + refs[1] }
+  let status = 'completed'
+  const rpc = async method => {
+    if (method === 'thread/list') return { data: [row] }
+    if (method === 'thread/turns/list') return { data: [{ id: 't', status, items: [answer] }] }
+    throw Error(method)
+  }
+  const web = consent => viewer(workspace(dir, rpc, assert.fail, undefined, false, consent))
+  const open = async peer => (await peer.call('open', { thread: row.id }))
+  const denied = (await open(web(false))).history[0]
+  assert.equal(denied.files, undefined)
+  assert.match(denied.items.find(i => i.role === 'attachment').note, /授权/)
+  assert.doesNotMatch(JSON.stringify(denied), /phase \(paper\)|codex-file-citation/)
+  const peer = web(true)
+  const view = await open(peer)
+  const { files, items } = view.history[0]
+  assert.deepEqual(files.map(f => f.name), names)
+  assert.deepEqual(items.map(i => i.text.trim()), ['总结', names[0], '另附 PDF', names[1]])
+  assert.deepEqual(items.filter(i => i.role === 'attachment').map(i => i.ref), files.map(f => f.id))
+  for (const file of files) {
+    writeFileSync(join(dir, file.name), file.name)
+    const packet = await peer.call('file', { selection: view.selection, file: file.id, offset: 0 })
+    assert.equal(Buffer.from(packet.data, 'base64').toString(), file.name)
+  }
+  answer.text = [cite('../report.pdf'), cite('.secrets/report.pdf'), cite('https://example.invalid/test.pdf'),
+    '`' + cite('snippet.pdf') + '`', '```', cite('code.pdf'), '[示例](new.pdf)', '```',
+    '普通文字报告.pdf 和 `[示例](old.pdf)`'].join('\n')
+  const skipped = (await open(web(true))).history[0]
+  assert.equal(skipped.files, undefined)
+  assert.equal(skipped.items.filter(i => i.role === 'attachment' && !i.ref && i.note).length, 3)
+  answer.text = ['```markdown', '```python', cite('example.pdf'), '[示例](demo.docx)', '``` ', refs[1]].join('\n')
+  const example = (await open(web(true))).history[0]
+  assert.deepEqual(example.files.map(f => f.name), [names[1]])
+  assert.ok(example.items[0].text.includes(cite('example.pdf')))
+  status = 'inProgress'
+  answer.text = refs[0] + '\n' + refs[1].slice(0, -6)
+  const writing = (await open(web(true))).history[0]
+  assert.equal(writing.files, undefined)
+  assert.doesNotMatch(JSON.stringify(writing), /codex-file-citation/)
+})
+
 test('file cards fetch the current local bytes only on request and only inside the selected thread', async t => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'phase-files-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))

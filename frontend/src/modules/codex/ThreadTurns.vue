@@ -11,7 +11,7 @@ import type { ThreadFile, Turn } from './handoff'
 
 const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean }>()
 defineEmits<{ preview: [file: ThreadFile]; quote: [text: string] }>()
-type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string }
+type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string; attachment?: ThreadFile }
 const expanded = reactive(new Set<string>())
 const today = formatTime(new Date().toISOString()).slice(0, 10)
 
@@ -43,6 +43,7 @@ function back(event: MouseEvent) {
 
 const timeline = computed(() => props.turns.map(turn => {
   const blocks: Block[] = []
+  const embedded = new Set<string>()
   for (const item of turn.items) {
     if (item.role === 'step') {
       const previous = blocks.at(-1)?.steps
@@ -51,12 +52,24 @@ const timeline = computed(() => props.turns.map(turn => {
     } else if (item.role === 'csv') {
       const file = turn.id + '/' + blocks.length
       blocks.push({ ...item, file, rows: expanded.has(file) ? csvRows(item.text) : undefined })
+    } else if (item.role === 'attachment') {
+      const attachment = turn.files?.find(file => file.id === item.ref)
+      if (attachment) {
+        if (embedded.has(attachment.id)) continue
+        embedded.add(attachment.id)
+      }
+      blocks.push({ ...item, attachment })
+    } else if (item.role === 'assistant' && item.text.includes(':codex-file-citation{') && !/^\s*(?:\x60{3}|~~~)/m.test(item.text)) {
+      // Older helpers never offered a file handle for these lines. Do not infer one from a basename.
+      const text = item.text.replace(/^:codex-file-citation\{path="([^"\n]+)" purpose="output"\}[ \t]*$/gm,
+        (_, path: string) => (path.split(/[\\/]/).at(-1) || '文件') + '（请更新电脑助手后预览）')
+      blocks.push({ ...item, text })
     } else blocks.push(item)
   }
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
-  const reply = turn.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n\n')
-  return { id: turn.id, time, blocks, reply, files: turn.files }
+  const reply = blocks.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
+  return { id: turn.id, time, blocks, reply, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
 }).filter(turn => turn.blocks.length))
 </script>
 
@@ -77,6 +90,11 @@ const timeline = computed(() => props.turns.map(turn => {
             </li>
           </ol>
         </details>
+        <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
+          @click="$emit('preview', block.attachment)" />
+        <div v-else-if="block.role === 'attachment'" class="pending-file">
+          <Document aria-hidden="true" /><span>{{ block.text }}<small>{{ block.note || '请在电脑上查看此文件' }}</small></span>
+        </div>
         <details v-else-if="block.file" class="report" @toggle="toggle(block.file, $event)">
           <summary>
             <span class="file-icon"><Document aria-hidden="true" /></span>
@@ -102,8 +120,8 @@ const timeline = computed(() => props.turns.map(turn => {
           :live="live && index === timeline.length - 1 && i === turn.blocks.length - 1" />
       </template>
     </template>
-    <div v-if="turn.files?.length" class="cards">
-      <FileCard v-for="file in turn.files" :key="file.id" :file="file" @click="$emit('preview', file)" />
+    <div v-if="turn.extra?.length" class="cards">
+      <FileCard v-for="file in turn.extra" :key="file.id" :file="file" @click="$emit('preview', file)" />
     </div>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
       <IconButton :icon="CopyDocument" label="复制回答" @click="copyText(turn.reply)" />
@@ -120,7 +138,10 @@ const timeline = computed(() => props.turns.map(turn => {
 }
 .turn + .turn { margin-top: 24px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; }
-.cards > :only-child { max-width: 380px; }
+.cards > :only-child, .inline-result { max-width: 380px; }
+.pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
+.pending-file svg { width: 20px; flex: none; }
+.pending-file small { display: block; font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
