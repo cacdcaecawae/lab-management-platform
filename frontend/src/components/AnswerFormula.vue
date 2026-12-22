@@ -43,7 +43,9 @@ watch(() => props.raw, draw, { flush: 'post' })
 </template>
 
 <style scoped>
-.inline-math { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; }
+/* Italic subscripts can extend slightly past their TeX box and trigger a desktop scrollbar. */
+.inline-math { display: inline-block; box-sizing: border-box; max-width: 100%; padding-inline-end: .2em;
+  overflow-x: auto; vertical-align: middle; }
 .inline-math :deep(.katex) { font-size: 1.08em; }
 .formula { position: relative; display: flex; align-items: flex-start; gap: 4px; margin: 12px 0; min-width: 0; padding: 6px; }
 .equation, .terms { min-width: 0; flex: 1; }
