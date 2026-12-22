@@ -37,6 +37,7 @@ const historyOpen = ref(false)
 const testTo = ref(useAuthStore().user?.email ?? '')
 const testErrors = useFieldErrors(['to'])
 const testing = ref(false)
+const busy = computed(() => !saved.value || saving.value || testing.value)
 
 const dirty = computed(() => !!saved.value && keys.some((k) => form[k] !== (k === 'mail_password' ? '' : saved.value![k])))
 const { markSaved } = useUnsavedGuard(form, () => !!saved.value)
@@ -61,6 +62,7 @@ function securityChanged(to: MailSecurity) {
 }
 
 async function save() {
+  if (busy.value) return
   saving.value = true
   try {
     const { mail_password, ...rest } = form
@@ -75,6 +77,7 @@ async function save() {
 }
 
 async function sendTest() {
+  if (busy.value) return
   if (dirty.value) {
     ElMessage.warning('测试邮件用的是已保存的设置，请先保存')
     return
@@ -87,14 +90,14 @@ async function sendTest() {
   } catch (e) {
     testErrors.handle(e) // e.g. 发送失败：535 Error: authentication failed
   } finally {
-    testing.value = false
     saved.value = await systemApi.mail().catch(() => saved.value) // refresh the last failure
+    testing.value = false
   }
 }
 </script>
 
 <template>
-  <el-form class="mail-form" label-position="top" @submit.prevent="save">
+  <el-form class="mail-form" label-position="top" :disabled="busy" @submit.prevent="save">
     <el-form-item :error="errors.fe('mail_enabled')">
       <el-switch v-model="form.mail_enabled" active-text="启用邮件" aria-label="启用邮件" />
     </el-form-item>
@@ -137,7 +140,7 @@ async function sendTest() {
 
   <el-divider />
 
-  <el-form class="mail-form" label-position="top" @submit.prevent="sendTest">
+  <el-form class="mail-form" label-position="top" :disabled="busy" @submit.prevent="sendTest">
     <el-form-item label="收件地址" :error="testErrors.fe('to')">
       <div class="test-row">
         <el-input v-model="testTo" />

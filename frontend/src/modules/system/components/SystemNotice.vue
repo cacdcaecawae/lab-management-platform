@@ -32,6 +32,7 @@ onMounted(async () => {
 })
 
 async function save(remove: boolean) {
+  if (!saved.value || saving.value || (!remove && !form.text.trim())) return
   saving.value = remove ? 'remove' : 'publish'
   try {
     fill(await systemApi.saveNotice(remove ? { text: '', detail: '' } : { ...form }))
@@ -47,7 +48,7 @@ async function save(remove: boolean) {
 
 <template>
   <h3 class="section">公告</h3>
-  <el-form class="notice-form" label-position="top" @submit.prevent="save(false)">
+  <el-form class="notice-form" label-position="top" :disabled="!saved || !!saving" @submit.prevent="save(false)">
     <el-form-item label="横幅文字" :error="errors.fe('text')">
       <el-input v-model="form.text" maxlength="120" show-word-limit placeholder="如 Phase 已更新到 v0.6.0，今晚 22:00 停机 10 分钟" />
     </el-form-item>
