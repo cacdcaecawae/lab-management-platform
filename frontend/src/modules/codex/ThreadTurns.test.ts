@@ -57,6 +57,32 @@ it('opens only exact local links offered for this turn, even with duplicate base
   expect(page.emitted('preview')).toEqual([[second]])
 })
 
+it('puts each desktop result in place once and never resolves a missing handle from another turn', async () => {
+  const doc = { id: 'word', name: '计算 (二)/总结.docx' }
+  const pdf = { id: 'pdf', name: '计算 (二)/总结_v2.pdf' }
+  const first = turn('result', { role: 'assistant', text: '报告完成。' },
+    { role: 'attachment', text: doc.name, ref: doc.id }, { role: 'assistant', text: '另附 PDF。' },
+    { role: 'attachment', text: pdf.name, ref: pdf.id }, { role: 'attachment', text: doc.name, ref: doc.id })
+  const page = mount(ThreadTurns, { props: { turns: [
+    { ...first, files: [pdf, doc] },
+    turn('no-access', { role: 'attachment', text: '总结.docx', ref: doc.id, note: '请授权' }),
+    turn('older', { role: 'assistant', text: ':codex-file-citation{path="D:/旧项目/总结.docx" purpose="output"}' }),
+  ] }, global: { plugins: [ElementPlus] } })
+  const cards = page.findAll('.file-card')
+  expect(cards.map(c => c.attributes('title'))).toEqual([doc.name, pdf.name])
+  expect(page.findAll('.turn:first-child .answer, .turn:first-child .file-card').map(el => el.classes()[0]))
+    .toEqual(['answer', 'file-card', 'answer', 'file-card'])
+  expect(page.get('.pending-file').text()).toContain('请授权')
+  expect(page.text()).not.toContain('codex-file-citation')
+  expect(page.text()).toContain('更新电脑助手')
+  await cards[1]!.trigger('click')
+  expect(page.emitted('preview')).toEqual([[pdf]])
+  const code = ':codex-file-citation{path="demo.pdf" purpose="output"}'
+  await page.setProps({ turns: [turn('code', { role: 'assistant', text: '```\n' + code + '\n```' })] })
+  expect(page.text()).toContain(code)
+  expect(page.find('.file-card').exists()).toBe(false)
+})
+
 it('renders only expanded CSVs, preserving literal text, plus signs and quoted newlines', async () => {
   const hostile = '<img src="https://test.invalid/"><script>alert(1)</script>'
   const record = turn('csv',
