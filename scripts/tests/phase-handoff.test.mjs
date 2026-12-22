@@ -258,6 +258,30 @@ test('a started command is visible before it reaches the turn list and is never 
   assert.equal(c.view.latest.items.length, 0)
 })
 
+test('a pending command stays between the preceding and following messages when the list catches up', async () => {
+  const c = mock()
+  c.turn.items = [{ id: 'first', type: 'agentMessage', text: '先读报告' }]
+  await c.refresh()
+  const command = { type: 'commandExecution', id: 'active', status: 'inProgress', command: 'cat report.md' }
+  const params = { turnId: 'current', threadId: 'local', item: command }
+  c.observe({ method: 'item/started', params })
+  c.observe({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'next', delta: '进度' } })
+  await c.refresh()
+  const messages = () => c.view.latest.items.map(item => item.text)
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  c.turn.items.push({ id: 'next', type: 'agentMessage', text: '进度' })
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  command.status = 'completed'
+  c.observe({ method: 'item/completed', params })
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  assert.equal(c.view.latest.items[1].status, 'completed')
+  c.turn.items.splice(1, 0, command)
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+})
+
 test('viewing an image does not grant access unless the same turn also offered that exact file', async () => {
   const row = { id: 'image', cwd, status: { type: 'notLoaded' } }
   const items = ['../private.png', 'other/result.png', 'demo/result.png'].map(path => ({ type: 'imageView', path }))

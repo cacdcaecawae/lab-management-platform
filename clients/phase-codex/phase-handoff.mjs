@@ -352,7 +352,7 @@ function commandOutline(item) {
   return [text, [...tools].join('\n')]
 }
 
-function transcript(turn, partial, cwd, handles) {
+function transcript(turn, partial, cwd, handles, pending = []) {
   cwd = displayPath(cwd)
   const items = []
   const files = []
@@ -428,8 +428,21 @@ function transcript(turn, partial, cwd, handles) {
     if (!start || tail.trim()) push('assistant', turn.status === 'inProgress'
       ? tail.replace(/:codex-file-citation(?:\{[^}\n]*)?$/, '') : tail)
   }
-  for (const item of turn.items) {
+  const ordered = [...turn.items]
+  if (partial?.turnId === turn.id && turn.status === 'inProgress' && !ordered.some(i => i.id === partial.id)) {
+    ordered.push({ ...partial, type: 'agentMessage' })
+  }
+  // A progress message can arrive while the command that preceded it is still absent from the list.
+  for (const op of pending) {
+    if (op.turnId !== turn.id || ordered.some(i => i.id === op.id)) continue
+    const later = op.startedAtMs == null ? -1 : ordered.findIndex(i => i.startedAtMs > op.startedAtMs)
+    const after = op.after ? ordered.findIndex(i => i.id === op.after) : -1
+    const index = later >= 0 ? later : after >= 0 ? after + 1 : ordered.findLastIndex(i => i.type === 'userMessage') + 1
+    ordered.splice(index, 0, op)
+  }
+  for (const item of ordered) {
     if (!left) break
+    if (pending.includes(item)) step(item, 'command', item.text, item.detail)
     if (item.type === 'userMessage') {
       push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
@@ -459,9 +472,6 @@ function transcript(turn, partial, cwd, handles) {
             typeof f.diff === 'string' && f.diff.length <= 16000) push('csv', f.diff, name)
       }
     }
-  }
-  if (partial?.turnId === turn.id && turn.status === 'inProgress' && !turn.items.some(i => i.id === partial.id)) {
-    answer(partial.text)
   }
   // Viewing a picture alone never gives the web access to it.
   for (const [op, path] of images) {
@@ -558,6 +568,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   const requests = new Map()
   const patches = new Map()
   const commands = new Map()
+  let lastItem
   let startingUntil = 0, pollAfter = 0
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
   let models = []
@@ -634,6 +645,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     requests.clear()
     patches.clear()
     commands.clear()
+    lastItem = undefined
     approval = partial = view.approval = undefined
     needsInput = false
     view.approvals = 0
@@ -695,10 +707,16 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     // The desktop only includes finished commands in thread/turns/list.
     if (method === 'item/started' && p.item.type === 'commandExecution' && commands.size < 256) {
       const [text, detail] = commandOutline(p.item)
-      commands.set(p.item.id, { turnId: p.turnId, text, detail })
+      commands.set(p.item.id, { turnId: p.turnId, id: p.item.id, text, detail, startedAtMs: p.item.startedAtMs, status: 'inProgress',
+        after: lastItem?.turnId === p.turnId ? lastItem.id : undefined })
     }
+    if (method === 'item/started') lastItem = { turnId: p.turnId, id: p.item.id }
     if (method === 'item/completed') {
-      commands.delete(p.item.id)
+      const op = commands.get(p.item.id)
+      if (op && op.turnId === p.turnId) {
+        const { status, durationMs, exitCode } = p.item
+        Object.assign(op, { status, durationMs, exitCode })
+      }
       if (partial?.id === p.item.id) partial = undefined
       patches.delete(p.item.id)
       for (const [key, r] of requests) if (r.itemId === p.item.id && r.turnId === p.turnId) requests.delete(key)
@@ -762,12 +780,10 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
         ? 'saved' : finished[turn.status] ?? 'failed')
       clear()
     }
-    view.latest = transcript(turn, partial, cwd, handles)
-    for (const [id, command] of commands) {
-      if (command.turnId !== turn.id || turn.items.some(item => item.id === id) || view.latest.items.length >= 256) continue
-      if ([...requests.values()].some(r => r.itemId === id)) continue
-      view.latest.items.push({ role: 'step', activity: 'command', text: command.text, detail: command.detail, status: 'inProgress' })
-    }
+    for (const item of turn.items) commands.delete(item.id)
+    if (!commands.size) lastItem = { turnId: turn.id, id: turn.items.at(-1)?.id }
+    const pending = [...commands.values()].filter(op => ![...requests.values()].some(r => r.itemId === op.id))
+    view.latest = transcript(turn, partial, cwd, handles, pending)
   }
 
   async function history(cursor) {
