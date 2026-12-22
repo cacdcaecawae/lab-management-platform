@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
@@ -12,6 +13,20 @@ import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
 const secret = () => randomBytes(32).toString('base64url')
+
+test('the Windows bridge accepts one leading UTF-8 BOM without loosening startup validation', () => {
+  const script = join(import.meta.dirname, '../../clients/phase-codex/phase-handoff.mjs')
+  function start(prefix, site = 'https://phase.invalid') {
+    const input = prefix + JSON.stringify({ site, cwd, codex: join(cwd, 'codex.exe') }) + '\n'
+    const child = spawnSync(process.execPath, [script], { input, encoding: 'utf8', timeout: 8000, windowsHide: true })
+    assert.equal(child.status, 0, child.stderr)
+    return JSON.parse(child.stdout).type
+  }
+  assert.equal(start(''), 'authorize')
+  assert.equal(start('\uFEFF'), 'authorize')
+  assert.equal(start('\uFEFF\uFEFF'), 'status')
+  assert.equal(start('\uFEFF', 'http://phase.invalid'), 'status')
+})
 
 test('saved device authorization binds one site and canonical work directory', () => {
   const site = 'https://phase.invalid'
