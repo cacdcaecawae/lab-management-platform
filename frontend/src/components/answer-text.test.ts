@@ -7,6 +7,72 @@ afterEach(() => vi.unstubAllGlobals())
 
 const render = (text: string, live = false) => mount(AnswerText, { props: { text, live }, global: { plugins: [ElementPlus] } })
 
+it('typesets inline and display math without parsing money, escaped symbols or code', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const raw = '\\[\n\\begin{pmatrix}a & b \\\\ c & d\\end{pmatrix}\n\\]'
+  const page = render('花费 $10 到 $20，计算 $v^2$ 与 \\(x_i\\)，保留 `$x$` 和 \\$5。\n' + raw + '\n```\n$$a$$\n```')
+  expect(page.findAll('.inline-math math')).toHaveLength(2)
+  expect(page.get('p').text()).toContain('$10 到 $20')
+  expect(page.get('code').text()).toBe('$x$')
+  expect(page.get('pre').text()).toBe('$$a$$')
+  expect(page.find('.formula math mtable').exists()).toBe(true)
+  await page.get('button[aria-label="复制 LaTeX"]').trigger('click')
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith(raw)
+  page.unmount()
+})
+
+it('keeps prices beside Chinese punctuation separate from the next inline expression', () => {
+  const page = render('价格 $10、$20，公式为$x^2$。单价 $12.50每件，计算$2x+1$。')
+  expect(page.get('p').text()).toContain('价格 $10、$20，公式为')
+  expect(page.get('p').text()).toContain('单价 $12.50每件，计算')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['x^2', '2x+1'])
+  page.unmount()
+})
+
+it('ends a display formula at its closing mark, whatever follows on that line', () => {
+  const page = render('\\[ x = 1 \\]。\n中间一段\n\\[\ny = 2\n\\]\n$$E=mc^2$$，其中 $c$ 是光速。\n**能量 $E$ 守恒**')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['x = 1', 'y = 2', 'E=mc^2', 'c', 'E'])
+  expect(page.findAll('p').map(n => n.text().slice(0, 4))).toEqual(['中间一段', '，其中 ', '能量 E'])
+  page.unmount()
+})
+
+it('preserves TeX norm bars and matrix rows in a table while unescaping plain cell text', () => {
+  const page = render(String.raw`|说明|式子|
+|---|---|
+|A \| B|$\|x\|$|
+|矩阵|\(\begin{matrix}1&2\\3&4\end{matrix}\)|
+|$10|$x^2$|
+|绝对值|$|x|$|`)
+  expect(page.findAll('td')).toHaveLength(8)
+  expect(page.findAll('td')[4]!.text()).toBe('$10')
+  expect(page.get('td').text()).toBe('A | B')
+  expect(page.get('math annotation').text()).toBe(String.raw`\|x\|`)
+  expect(page.findAll('math mtr')).toHaveLength(2)
+  page.unmount()
+})
+
+it('waits for streamed formulas and wraps a text sum without changing real math', async () => {
+  const page = render('推导\n\\[\n\\boxed{\\text{减少搬运}', true)
+  expect(page.get('.pending-formula').text()).toBe('')
+  expect(page.text()).not.toContain('boxed')
+  await page.setProps({ text: '推导\n\\[\n\\boxed{\\text{减少搬运}\\quad+\\quad\\text{复用算子}\n+\\text{减少访存}}\n\\]' })
+  expect(page.findAll('.term').map(n => n.text())).toEqual(['减少搬运', '+复用算子', '+减少访存'])
+  await page.setProps({ text: '推导\n$$\\boxed{x + y}$$', live: false })
+  expect(page.get('.formula math').text()).toContain('x')
+  await page.setProps({ text: '推导\n\\[\n未闭合' })
+  expect(page.text()).toContain('未闭合')
+  page.unmount()
+})
+
+it('keeps unsafe TeX commands inert and falls back to the complete original for bad input', () => {
+  const page = render('$$\\href{javascript:alert(1)}{click}$$\n$$\\includegraphics{https://example.org/a}$$\n$$\\bad{<img onerror=alert(1)>}$$')
+  expect(page.find('a, img, script, iframe, [onerror]').exists()).toBe(false)
+  expect(page.text()).toContain('$$\\bad{<img onerror=alert(1)>}$$')
+  page.unmount()
+})
+
 it('labels a fenced code block with its language, colours it and copies the code as written', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText } })
