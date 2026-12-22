@@ -54,6 +54,9 @@ class AchievementViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         items = scope_group(Achievement.objects.select_related("created_by"), self.request.user).prefetch_related("members")
+        if self.action == "partial_update":
+            # ModelSerializer saves the whole row, including the current full text.
+            return items.select_for_update(of=("self",))
         return self.filtered(items) if self.action in ("list", "export") else items
 
     def filtered(self, items):
@@ -85,6 +88,10 @@ class AchievementViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(group=self.request.user.group, created_by=self.request.user)
 
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         self.check_writer(serializer.instance)
         serializer.save()
@@ -103,10 +110,10 @@ class AchievementViewSet(viewsets.ModelViewSet):
             if not achievement.fulltext:
                 raise NotFound("还没有上传全文")
             return download(achievement.fulltext, achievement.fulltext_name)
-        self.check_writer(achievement)
         with transaction.atomic():
             # Locked: a second upload at the same time waits and then replaces this file, instead of orphaning it.
-            achievement = Achievement.objects.select_for_update().get(pk=achievement.pk)
+            achievement = get_object_or_404(Achievement.objects.select_for_update(), pk=achievement.pk)
+            self.check_writer(achievement)
             # The name, not the FieldFile: saving a new file renames that same object.
             storage, old_name = achievement.fulltext.storage, achievement.fulltext.name
             if request.method == "POST":
