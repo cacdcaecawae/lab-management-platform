@@ -29,6 +29,7 @@ const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
 const collapsed = ref(false)
+const root = ref<HTMLElement>()
 const list = ref<InstanceType<typeof ThreadList>>()
 const more = ref<DropdownInstance>()
 const active = ref<{ pc: string; thread: string; title: string; project?: string; selection: string }>()
@@ -72,8 +73,13 @@ function toggleFast() {
 }
 const turns = shallowRef<Turn[]>([])
 const inspector = ref<InstanceType<typeof ThreadFiles>>()
+// On the document: after a click on an empty part the focus is on the dialog around this view, and on the body once
+// the list has folded with its button. A dialog on top of the view keeps its keys.
 function focusSearch(event: KeyboardEvent) {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || inspector.value?.shown) return
+  if (!['k', 'K'].includes(event.key) || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+    paused.value || inspector.value?.shown) return
+  const from = event.target as Node
+  if (!from.contains(root.value!) && !root.value!.contains(from)) return
   event.preventDefault()
   collapsed.value = false
   listOpen.value = true
@@ -589,11 +595,13 @@ function enter(e: Event) {
 onMounted(() => {
   document.addEventListener('visibilitychange', reconcile)
   document.addEventListener('selectionchange', selectText)
+  document.addEventListener('keydown', focusSearch)
 })
 onBeforeUnmount(() => {
   stopped = true
   document.removeEventListener('visibilitychange', reconcile)
   document.removeEventListener('selectionchange', selectText)
+  document.removeEventListener('keydown', focusSearch)
   clearTimeout(searching)
   clearTimeout(opening)
   clearTimeout(wait)
@@ -603,8 +611,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex"
-    @keydown.k="focusSearch">
+  <section ref="root" class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
     <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="listBusy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">

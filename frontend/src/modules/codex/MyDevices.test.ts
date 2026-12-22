@@ -445,6 +445,30 @@ it('locates questions and steers without sending an action, and offers approvals
   expect(peer.sent).toHaveLength(3)
 })
 
+it('opens the search with Ctrl K wherever the focus went, except under another dialog or once the view is closed', async () => {
+  await visit()
+  const holder = document.body.appendChild(page.element)
+  const other = document.body.appendChild(document.createElement('div'))
+  try {
+    await (await select()).show({ state: 'done' })
+    const box = page.get<HTMLInputElement>('input[aria-label="搜索对话"]').element
+    const press = (target: Element) => !target.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+    for (const target of [page.get('.codex-history').element, document.body, page.get('.entry').element]) {
+      await byIcon('收起历史对话').trigger('click')
+      expect(press(target)).toBe(true)
+      await vi.waitFor(() => expect(document.activeElement).toBe(box))
+      expect(page.find('.workspace.collapsed').exists()).toBe(false)
+      box.blur()
+    }
+    expect(press(other)).toBe(false)
+    await byIcon('关闭远程视图').trigger('click')
+    expect(press(document.body)).toBe(false)
+  } finally {
+    holder.remove()
+    other.remove()
+  }
+})
+
 it('shows the original history before continuing, pages back and never creates on an unavailable selection', async () => {
   await visit()
   const peer = await select()
@@ -504,7 +528,9 @@ it('combines two PCs with identical thread IDs, keeps drafts apart and ignores s
   await a.waitFor('open', 3)
   await a.show({ state: 'done' })
   await a.show({ state: 'command', approval }, [], false, previous)
-  await vi.waitFor(() => expect(input().element.value).toBe('实验室草稿'))
+  // The draft is back at once, the send button only after the computer has answered.
+  await vi.waitFor(() => byIcon('发送问题'))
+  expect(input().element.value).toBe('实验室草稿')
   expect(page.text()).not.toContain('允许一次')
   await byIcon('发送问题').trigger('click')
   expect(await a.last()).toMatchObject({ kind: 'start', selection: a.selection, text: '实验室草稿' })
