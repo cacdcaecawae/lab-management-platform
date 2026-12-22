@@ -1626,9 +1626,13 @@ async function main() {
   input.once('close', () => stop.abort())
   process.stdout.once('error', () => stop.abort())
   const lines = input[Symbol.asyncIterator]()
-  const read = async () => JSON.parse((await lines.next()).value)
+  const read = async (first = false) => {
+    const { value } = await lines.next()
+    // .NET Framework may preface the redirected input pipe with a BOM on code page 65001.
+    return JSON.parse(first ? value.replace(/^\uFEFF/, '') : value)
+  }
   try {
-    const { site, codex, cwd: folder, device: saved } = await read()
+    const { site, codex, cwd: folder, device: saved } = await read(true)
     if (new URL(site).origin !== site || !site.startsWith('https://') || !isAbsolute(codex) ||
         !isAbsolute(folder) || basename(codex).toLowerCase() !== 'codex.exe') throw Error('配置有误')
     const cwd = realpathSync.native(folder)
