@@ -19,20 +19,46 @@ it('keeps message order, groups adjacent operations and updates a live answer in
     { role: 'step', text: '联网搜索' },
   )
   const page = mount(ThreadTurns, { props: { turns: [first] }, global: { plugins: [ElementPlus] } })
-  expect(page.findAll('summary').map(s => s.text())).toEqual(['3 项操作', '1 项操作'])
+  expect(page.findAll('summary').map(s => s.text())).toEqual(['3 项操作 1 项失败', '1 项操作'])
   const detail = page.get<HTMLDetailsElement>('details')
   expect(detail.element.open).toBe(false)
   detail.get('summary').element.click()
   const update = turn('next', { role: 'user', text: '继续' }, { role: 'assistant', text: '已整理' })
   await page.setProps({ turns: [first, update] })
   expect(detail.element.open).toBe(true)
-  expect(page.findAll('li').map(li => li.text())).toEqual(['执行命令失败 · 退出码 3 · 1.2 s', '文件变更 · 周报.md', '执行命令', '联网搜索'])
+  expect(page.findAll('li').map(li => li.text())).toEqual(['终端命令失败 · 退出码 3 · 1.2 s', '文件变更 · 周报.md', '终端命令', '联网搜索'])
   expect(page.findAll('p').map(p => p.text())).toEqual(['整理周报', '整理中', '继续', '已整理'])
   vi.useRealTimers()
   expect(page.findAll('.date').map(d => d.text())).toEqual(['2026-12-19 14:32'])
   expect(page.findAll('[aria-label="Codex"]')).toHaveLength(2)
   await page.setProps({ turns: [] })
   expect(page.text()).toBe('')
+})
+
+it('keeps command details expanded while live steps finish and opens only offered pictures', async () => {
+  const image = { id: 'image', name: 'out/plot.png' }
+  const row = turn('live', { role: 'step', activity: 'command', status: 'inProgress', text: '读取 记录.md', detail: 'Get-Content' },
+    { role: 'step', activity: 'command', text: '运行 Python', detail: 'python' },
+    { role: 'step', activity: 'image', text: 'plot.png', ref: image.id },
+    { role: 'step', activity: 'image', text: '查看图片' },
+    { role: 'assistant', text: '分析完成。' })
+  const page = mount(ThreadTurns, { props: { turns: [{ ...row, files: [image] }], live: true }, global: { plugins: [ElementPlus] } })
+  const groups = page.findAll<HTMLDetailsElement>('.steps')
+  expect(groups.map(g => g.get('.heading').text())).toEqual(['2 条命令 进行中', '2 张图片'])
+  groups[0]!.get('summary').element.click()
+  groups[0]!.get<HTMLElement>('li summary').element.click()
+  const [first, ...rest] = row.items
+  await page.setProps({ turns: [{ ...row, files: [image], items: [
+    { ...first!, status: 'completed', exitCode: 0, durationMs: 207 }, ...rest,
+  ] }], live: false })
+  expect(groups[0]!.element.open).toBe(true)
+  expect(groups[0]!.get<HTMLDetailsElement>('li details').element.open).toBe(true)
+  expect(groups[0]!.text()).toContain('已完成 · 207 ms')
+  expect(groups[0]!.get('pre').text()).toBe('Get-Content')
+  expect(groups[0]!.text()).not.toContain('进行中')
+  expect(groups[1]!.findAll('button')).toHaveLength(1)
+  await groups[1]!.get('button').trigger('click')
+  expect(page.emitted('preview')).toEqual([[image]])
 })
 
 it('formats answers like web chat while keeping typed Markdown literal', () => {

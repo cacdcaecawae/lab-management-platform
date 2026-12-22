@@ -198,6 +198,110 @@ function viewer(work) {
   return { call, messages, leave: () => work.leave(name) }
 }
 
+test('live and historical command outlines never carry scripts, search arguments, credentials or output', async () => {
+  const c = mock()
+  const pwsh = '"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command '
+  const cmd = command => ({ type: 'commandExecution', command: pwsh + '"' + command + '"',
+    commandActions: [{ type: 'unknown', command }], aggregatedOutput: 'private-output', status: 'inProgress' })
+  c.turn.items = [
+    cmd("Get-Content -LiteralPath 'C:\\Users\\private-user\\notes\\测试报告.md' | Select-Object -First 12"),
+    cmd("$env:PRIVATE_KEY='private-value'; $script = @'\nfrom docx import Document\nprint('private-text')\n'@\npython report.py"),
+    { type: 'commandExecution', command: 'private', commandActions: [
+      { type: 'read', path: 'private/notes.txt', command: 'private' },
+      { type: 'listFiles', path: 'private' }, { type: 'search', query: 'private' },
+    ] },
+    cmd('Get-Content .env; echo private-token; git status'),
+    { type: 'webSearch', query: 'private-search' },
+    { type: 'mcpToolCall', arguments: { body: 'private-input' }, result: 'private-output', status: 'completed' },
+    { type: 'reasoning', text: 'private' },
+  ]
+  await c.refresh()
+  const steps = c.view.latest.items
+  assert.equal(steps.length, 6)
+  assert.equal(steps[0].status, 'inProgress')
+  assert.equal(steps[0].text, '读取 测试报告.md')
+  assert.match(steps[0].detail, /Get-Content.*\n.*Select-Object/)
+  assert.match(steps[1].text, /Python/)
+  assert.match(steps[1].detail, /docx/)
+  assert.match(steps[2].detail, /notes\.txt.*\n.*目录.*\n.*搜索/)
+  assert.match(steps[3].detail, /git status/)
+  assert.doesNotMatch(JSON.stringify(steps), /private|\.env|Users|system32|print\(/i)
+  c.turn.status = 'completed'
+  Object.assign(c.turn.items[0], { status: 'completed', exitCode: 0, durationMs: 232 })
+  await c.refresh()
+  const saved = (await c.history()).history[0].items
+  assert.equal(saved[0].durationMs, 232)
+  assert.deepEqual(saved, c.view.latest.items)
+})
+
+test('a started command is visible before it reaches the turn list and is never duplicated or replayed', async () => {
+  const c = mock()
+  c.turn.items = []
+  await c.refresh()
+  const command = { type: 'commandExecution', status: 'inProgress', id: 'busy', command: 'git status --private' }
+  const params = { threadId: 'local', turnId: 'current', item: command }
+  c.observe({ method: 'item/started', params })
+  c.observe({ method: 'item/started', params: { ...params, turnId: 'earlier', item: { ...command, id: 'older' } } })
+  await c.refresh()
+  assert.equal(c.view.latest.items.length, 1)
+  assert.equal(c.view.latest.items[0].status, 'inProgress')
+  assert.doesNotMatch(JSON.stringify(c.view.latest), /private/)
+  c.turn.items.push(command)
+  await c.refresh()
+  assert.equal(c.view.latest.items.length, 1)
+  command.status = 'completed'
+  c.observe({ method: 'item/completed', params })
+  await c.refresh()
+  assert.deepEqual(c.view.latest.items.map(i => i.status), ['completed'])
+  c.turn.items = []
+  await c.refresh()
+  assert.equal(c.view.latest.items.length, 0)
+})
+
+test('a pending command stays between the preceding and following messages when the list catches up', async () => {
+  const c = mock()
+  c.turn.items = [{ id: 'first', type: 'agentMessage', text: '先读报告' }]
+  await c.refresh()
+  const command = { type: 'commandExecution', id: 'active', status: 'inProgress', command: 'cat report.md' }
+  const params = { turnId: 'current', threadId: 'local', item: command }
+  c.observe({ method: 'item/started', params })
+  c.observe({ method: 'item/agentMessage/delta', params: { ...params, itemId: 'next', delta: '进度' } })
+  await c.refresh()
+  const messages = () => c.view.latest.items.map(item => item.text)
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  c.turn.items.push({ id: 'next', type: 'agentMessage', text: '进度' })
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  command.status = 'completed'
+  c.observe({ method: 'item/completed', params })
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+  assert.equal(c.view.latest.items[1].status, 'completed')
+  c.turn.items.splice(1, 0, command)
+  await c.refresh()
+  assert.deepEqual(messages(), ['先读报告', '读取 report.md', '进度'])
+})
+
+test('viewing an image does not grant access unless the same turn also offered that exact file', async () => {
+  const row = { id: 'image', cwd, status: { type: 'notLoaded' } }
+  const items = ['../private.png', 'other/result.png', 'demo/result.png'].map(path => ({ type: 'imageView', path }))
+  items.push({ type: 'agentMessage', text: '[预览](demo/result.png)' })
+  const rpc = async method => {
+    if (method === 'thread/list') return { data: [row] }
+    if (method === 'thread/turns/list') return { data: [{ id: 'turn', status: 'completed', items }] }
+    throw Error(method)
+  }
+  for (const authorized of [false, true]) {
+    const peer = viewer(workspace(cwd, rpc, assert.fail, undefined, false, authorized))
+    const turn = (await peer.call('open', { thread: row.id })).history[0]
+    const images = turn.items.filter(i => i.activity === 'image')
+    assert.equal(images.length, 3)
+    assert.doesNotMatch(JSON.stringify(images), /private|other/)
+    assert.equal(turn.files?.length ?? 0, authorized ? 1 : 0)
+    assert.deepEqual(images.map(i => i.ref), [undefined, undefined, turn.files?.[0].id])
+  }
+})
+
 test('a recorded text patch is separate from the original, scoped to the turn, and never in the transcript', async () => {
   const row = { id: 'local', cwd, status: { type: 'notLoaded' } }
   const diff = '@@ -1 +1,2 @@\n-original\n+changed\n+new line\n'
@@ -221,7 +325,7 @@ test('a recorded text patch is separate from the original, scoped to the turn, a
   const view = await browser.call('open', { thread: row.id })
   const { files, items: steps } = view.history[0]
   assert.doesNotMatch(JSON.stringify([view, original]), /hidden|original|new line/)
-  assert.deepEqual(steps[0], { role: 'step', text: '执行命令', status: 'failed', durationMs: 237, exitCode: 3 })
+  assert.deepEqual(steps[0], { role: 'step', activity: 'command', text: '终端命令', status: 'failed', durationMs: 237, exitCode: 3 })
   assert.equal(original.history[0].files, undefined)
   assert.deepEqual(files.map(f => f.name), ['calc.py', 'large.txt', 'plot.png', 'another.py'])
   assert.deepEqual(files, view.task.latest.files)

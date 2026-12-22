@@ -50,6 +50,7 @@ export type Turn = {
   items: {
     role: 'assistant' | 'user' | 'step' | 'csv' | 'attachment'; text: string; name?: string
     ref?: string; note?: string
+    activity?: 'command' | 'file' | 'search' | 'image' | 'tool'; detail?: string
     status?: 'inProgress' | 'completed' | 'declined' | 'failed'; durationMs?: number; exitCode?: number
   }[]
 }
