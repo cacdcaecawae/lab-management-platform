@@ -974,7 +974,7 @@ class UpdateAgent(unittest.TestCase):
 
     def test_install_recognises_lines_written_by_hand(self):
         for job in (f'cd {self.root} && bash scripts/backup.sh', f'cd "{self.root}/"; bash scripts/backup.sh',
-                    f'/bin/bash {self.root}/scripts/backup.sh >> /var/log/lab.log'):
+                    f'/bin/bash {self.root}/scripts/backup.sh >> /var/log/lab.log', f'\t{self.root}/scripts/backup.sh'):
             with self.subTest(job=job):
                 (self.root / 'crontab').write_text(f'30 2 * * * {job}\n')
                 self.run_agent('--install')
