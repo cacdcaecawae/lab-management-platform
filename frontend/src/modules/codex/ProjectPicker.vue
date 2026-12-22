@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus'
 import FormDialog from '@/components/FormDialog.vue'
 import { phone } from '@/layouts/phone'
 import type { Computer } from './computer'
+import ProjectInfo from './ProjectInfo.vue'
 
 const props = defineProps<{ link: Computer; device: string; selected?: string; disabled: boolean }>()
 const emit = defineEmits<{ choose: [key?: string] }>()
@@ -17,7 +18,7 @@ const space = computed(() => props.link.state.space)
 const selected = computed(() => space.value?.projects.find(p => p.key === props.selected))
 const matches = computed(() => {
   const term = search.value.trim().toLowerCase()
-  return space.value?.projects.filter(p => p.name.toLowerCase().includes(term)) ?? []
+  return space.value?.projects.filter(p => p.name.toLowerCase().includes(term) || (p.path ?? p.hint)?.toLowerCase().includes(term)) ?? []
 })
 const options = computed(() => {
   const choices = new Map<string, { name: string; parent?: string; thread?: string }>()
@@ -78,11 +79,13 @@ async function create() {
       <div ref="panel" tabindex="-1" class="choices" @keydown.esc.stop.prevent="hide(); trigger?.focus()">
         <el-input v-model="search" :prefix-icon="Search" aria-label="搜索项目" placeholder="搜索项目" clearable />
         <div class="projects">
-          <button v-for="item in matches" :key="item.key" type="button" :aria-pressed="item.key === props.selected"
-            @click="hide(); emit('choose', item.key)">
-            <el-icon><Folder /></el-icon><span>{{ item.name }}<small v-if="item.hint">{{ item.hint }}</small></span>
-            <el-icon v-if="item.key === props.selected"><Check /></el-icon>
-          </button>
+          <ProjectInfo v-for="item in matches" :key="item.key" :project="item">
+            <button type="button" :aria-pressed="item.key === props.selected" :aria-description="item.path || item.hint"
+              @click="hide(); emit('choose', item.key)">
+              <el-icon><Folder /></el-icon><span>{{ item.name }}</span>
+              <el-icon v-if="item.key === props.selected"><Check /></el-icon>
+            </button>
+          </ProjectInfo>
           <div v-if="!matches.length" class="empty">{{ search ? '没有匹配的项目' : '暂无项目' }}</div>
         </div>
         <button v-if="space?.create" type="button" @click="hide(); creating = true">
@@ -119,7 +122,7 @@ button:not(:disabled):hover { background: var(--lab-bg-hover); }
 button span, small { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 button.project { min-width: 0; gap: 6px; padding: 6px 8px; }
 .choices { display: flex; flex-direction: column; max-height: min(60dvh, 420px); }
-.choices button { width: 100%; }
+.choices button { width: 100%; min-width: 0; }
 .choices :deep(.el-input__wrapper) { box-shadow: none; }
 .projects { overflow: auto; border-block: 1px solid var(--lab-border); padding: 4px 0; margin-block: 4px; }
 .choices button[aria-pressed=true] .el-icon:last-child { color: var(--lab-selected-fg); }

@@ -6,12 +6,13 @@ import IconButton from '@/components/IconButton.vue'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import type { Computer } from './computer'
-import type { Manage, Thread } from './handoff'
+import type { Manage, RemoteProject, Thread } from './handoff'
+import ProjectInfo from './ProjectInfo.vue'
 
 type Row = { pc: Device; row: Thread }
 const props = defineProps<{
   computers: Device[]; links: Map<string, Computer>; filter: string; rows: Row[]
-  active?: { pc: string; thread: string }; busy: boolean
+  active?: { pc: string; thread: string; project?: string }; busy: boolean
 }>()
 const emit = defineEmits<{
   filter: [id: string]; choose: [id: string, row: Thread]; manage: [id: string, row: Thread, kind: Manage]
@@ -23,8 +24,8 @@ const shortcut = /Macintosh/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'
 // select() alone does not move the focus in Safari.
 defineExpose({ focusSearch() { search.value?.focus(); search.value?.select() } })
 const byProject = ref<boolean>()
-const collapsed = ref(new Set<string>())
-watch([query, () => props.filter], () => collapsed.value.clear())
+const expanded = ref(new Map<string, boolean>())
+watch([query, () => props.filter], () => expanded.value.clear())
 const showing = computed(() => props.computers.filter(pc => !props.filter || pc.id === props.filter))
 const grouped = computed(() => byProject.value ?? showing.value.some(pc => props.links.get(pc.id)?.state.space))
 const creator = computed(() => showing.value.find(pc => pc.id === props.active?.pc) ?? showing.value[0])
@@ -40,38 +41,48 @@ const status = computed(() => {
 })
 // Like ChatGPT: pinned first, then what needs you and the rest by time; or ChatGPT's projects as folders and the
 // chats in none (an older helper names no project: its chat's folder stands in). Device names tell computers apart.
-type Group = { name: string; entries: Row[]; folder: boolean; id?: string; pc?: string; key?: string; hint?: string }
+type Group = { name: string; entries: Row[]; folder?: RemoteProject; id?: string; pc?: Device; count?: number }
 const groups = computed(() => {
   const rest = props.rows.filter(item => !item.row.pinned)
-  const result: Group[] = [{ name: '置顶', entries: props.rows.filter(item => item.row.pinned), folder: false }]
+  const result: Group[] = [{ name: '置顶', entries: props.rows.filter(item => item.row.pinned) }]
   if (!grouped.value) {
-    result.push({ name: '进行中', entries: rest.filter(item => item.row.state !== 'idle'), folder: false },
-      { name: '最近', entries: rest.filter(item => item.row.state === 'idle'), folder: false })
+    result.push({ name: '进行中', entries: rest.filter(item => item.row.state !== 'idle') },
+      { name: '最近', entries: rest.filter(item => item.row.state === 'idle') })
   } else {
     const folders = new Map<string, Group>(), loose: Row[] = []
     for (const pc of showing.value) {
       const space = props.links.get(pc.id)?.state.space
       for (const p of space?.projects ?? []) {
-        const hint = [showing.value.length > 1 ? pc.label : '', p.hint].filter(Boolean).join(' · ')
         const id = pc.id + '/' + p.key
-        folders.set(id, { id, name: p.name, pc: pc.id, key: p.key, hint, folder: true, entries: [] })
+        folders.set(id, { id, name: p.name, pc, folder: p, entries: [], count: 0 })
       }
     }
-    for (const item of rest) {
+    for (const item of props.rows) {
       const name = item.row.group ?? item.row.project
-      if (!name) loose.push(item)
-      else {
-        const key = item.pc.id + '/' + (item.row.groupKey ?? name)
-        if (!folders.has(key)) folders.set(key, { id: key, name, entries: [], folder: true,
-          hint: showing.value.length > 1 ? item.pc.label : '' })
-        folders.get(key)!.entries.push(item)
+      const key = item.pc.id + '/' + (item.row.groupKey ?? name)
+      // A stale row from a previous page must not re-create a project removed on the desktop.
+      if (!name || (item.row.groupKey && !folders.has(key))) {
+        if (!item.row.pinned) loose.push(item)
+        continue
       }
+      if (!folders.has(key)) folders.set(key, { id: key, name, entries: [], folder: { key: '', name }, pc: item.pc })
+      const group = folders.get(key)!
+      group.count = (group.count ?? 0) + 1
+      if (!item.row.pinned) group.entries.push(item)
     }
-    result.push(...folders.values(), { name: '对话', entries: loose, folder: false })
+    const ordered = [...folders.values()]
+    result.push(...ordered.filter(g => g.folder?.pinned), ...ordered.filter(g => !g.folder?.pinned),
+      { name: '最近', entries: loose })
   }
-  return result.filter(group => group.entries.length || (group.key && !query.value.trim()))
+  return result.filter(group => group.entries.length || (group.folder?.key && !query.value.trim()))
 })
 const groupId = (g: Group) => g.id ?? g.name
+function isOpen(group: Group) {
+  return expanded.value.get(groupId(group)) ?? (!group.folder?.key || !!query.value.trim() ||
+    (group.pc?.id === props.active?.pc && (group.folder.key === props.active?.project ||
+      group.entries.some(item => item.row.id === props.active?.thread))))
+}
+const section = (group?: Group) => group?.folder ? (group.folder.pinned ? '置顶' : '项目') : group?.name
 
 function when(value: number) {
   if (!value) return ''
@@ -83,10 +94,6 @@ function when(value: number) {
   if (days < 7) return days === 1 ? '昨天' : days + ' 天前'
   const date = new Date(value * 1000)
   return date.getMonth() + 1 + '/' + date.getDate()
-}
-function toggle(name: string) {
-  if (collapsed.value.has(name)) collapsed.value.delete(name)
-  else collapsed.value.add(name)
 }
 </script>
 
@@ -119,7 +126,7 @@ function toggle(name: string) {
         <template v-if="!phone && !query" #suffix><kbd>{{ shortcut }}</kbd></template>
       </el-input>
       <IconButton :icon="grouped ? List : FolderOpened" :label="grouped ? '按最近更新排序' : '按项目分组'"
-        @click="byProject = !grouped; collapsed.clear()" />
+        @click="byProject = !grouped; expanded.clear()" />
     </div>
     <div class="scroll">
       <template v-for="pc in showing" :key="'problem-' + pc.id">
@@ -132,22 +139,28 @@ function toggle(name: string) {
       <div v-else-if="!rows.length && loading" class="empty" role="status">正在读取对话…</div>
       <div v-else-if="!groups.length && enabled && (query || !grouped || !canCreate)" class="empty">{{ query ? '没有符合条件的对话' : '暂无历史对话' }}</div>
       <div v-for="(group, i) in groups" :key="(group.folder ? 'folder/' : '') + groupId(group)" :class="{ dir: group.folder }">
-        <div v-if="group.folder && !groups[i - 1]?.folder" class="section bar">
-          <span class="grow">项目</span>
-          <IconButton v-if="canCreate" label="新建项目" :icon="Plus" :disabled="busy" @click="emit('new', creator?.id, undefined, true)" />
+        <div v-if="group.folder && section(group) !== section(groups[i - 1])" class="section bar">
+          <span class="grow">{{ section(group) }}</span>
+          <IconButton v-if="canCreate && !group.folder.pinned" label="新建项目" :icon="Plus" :disabled="busy" @click="emit('new', creator?.id, undefined, true)" />
         </div>
         <div v-if="group.folder" class="folder-line">
-          <button type="button" class="folder bar row grow" :aria-expanded="group.entries.length ? !collapsed.has(groupId(group)) : undefined"
-            :disabled="busy && !group.entries.length" @click="group.entries.length ? toggle(groupId(group)) : emit('new', group.pc, group.key)">
-            <el-icon><Folder v-if="collapsed.has(groupId(group)) || !group.entries.length" /><FolderOpened v-else /></el-icon>
-            <span class="title">{{ group.name }}<small v-if="group.hint">{{ group.hint }}</small></span>
-            <ArrowDown v-if="group.entries.length" class="chevron" aria-hidden="true" />
-          </button>
-          <IconButton v-if="group.key" :label="'在「' + group.name + '」中新建对话'" :icon="EditPen"
-            :disabled="busy" @click="emit('new', group.pc, group.key)" />
+          <ProjectInfo :project="group.folder" :count="group.count" :device="showing.length > 1 ? group.pc?.label : undefined"
+            :partial="!!query.trim() || (group.pc && links.get(group.pc.id)?.state.more)">
+            <button type="button" class="folder bar row grow" :aria-expanded="group.entries.length ? isOpen(group) : undefined"
+              :disabled="busy && !group.entries.length" :aria-description="showing.length > 1 ? group.pc?.label : undefined"
+              @click="group.entries.length ? expanded.set(groupId(group), !isOpen(group)) : emit('new', group.pc?.id, group.folder.key)">
+              <el-icon><FolderOpened v-if="group.entries.length && isOpen(group)" /><Folder v-else /></el-icon>
+              <span class="title">{{ group.name }}</span>
+              <ArrowDown v-if="group.entries.length" class="chevron" aria-hidden="true" />
+            </button>
+            <template v-if="group.folder.key" #action>
+              <IconButton :label="'在「' + group.name + '」中新建对话'" :icon="EditPen"
+                :disabled="busy" @click="emit('new', group.pc?.id, group.folder.key)" />
+            </template>
+          </ProjectInfo>
         </div>
         <h3 v-else class="section">{{ group.name }}</h3>
-        <template v-if="!group.folder || !collapsed.has(groupId(group))">
+        <template v-if="!group.folder || isOpen(group)">
           <div v-for="{ row, pc } in group.entries" :key="pc.id + '/' + row.id" class="item" :class="{ nested: group.folder }">
             <button type="button" class="entry bar row" :disabled="busy"
               :aria-busy="links.get(pc.id)?.state.managing?.thread === row.id"
@@ -179,7 +192,7 @@ function toggle(name: string) {
           </div>
         </template>
       </div>
-      <button v-if="grouped && canCreate && !query && !groups.some(g => g.folder)" type="button" class="bar row"
+      <button v-if="grouped && canCreate && !query && !groups.some(g => g.folder && !g.folder.pinned)" type="button" class="bar row"
         :disabled="busy" @click="emit('new', creator?.id, undefined, true)"><el-icon><Plus /></el-icon>新建项目</button>
       <template v-for="pc in showing" :key="'more-' + pc.id">
         <el-button v-if="links.get(pc.id)?.state.more" text class="more" :loading="links.get(pc.id)?.state.loading"
@@ -227,20 +240,19 @@ kbd { font: var(--lab-caption) var(--lab-font); color: var(--lab-text-3); }
 /* The menu is teleported and its items take no scope id. */
 :global(.el-dropdown-menu__item.thread-delete:not(.is-disabled)) { color: var(--el-color-danger); }
 @media (hover: hover) {
-  .folder-line:not(:hover, :focus-within) > :last-child:not(.folder) { opacity: 0; }
+  .folder-line:not(:hover, :focus-within) .chevron { opacity: 0; }
   .aside { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); visibility: hidden; }
   .item:is(:hover, :focus-within, :has(.entry[aria-busy=true])) .aside { visibility: visible; }
   .item:is(:hover, :focus-within) .entry > :is(time, .live), .entry[aria-busy=true] > :is(time, .live) { visibility: hidden; }
   .item:hover .entry:not(:disabled, [aria-pressed=true]) { background: var(--lab-bg); }
 }
 .section { margin: 12px 10px 4px; font-size: var(--lab-caption); font-weight: 500; color: var(--lab-text-3); }
-/* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
-.folder-line { display: flex; align-items: center; }
-.dir + .dir { margin-top: 2px; }
+.folder-line { display: flex; align-items: center; border-radius: 10px; }
+.folder-line:hover { background: var(--lab-bg-hover); }
 .scroll .row { min-height: 36px; padding-block: 6px; }
-.scroll .folder { min-height: 32px; padding-block: 4px; font-weight: 600; }
-.folder.row:hover { background: none; }
-.chevron { width: .8em; flex: none; color: var(--lab-text-3); }
+.scroll .folder { min-height: 32px; padding-block: 4px; color: var(--lab-text-2); }
+.folder.row:hover:not(:disabled) { background: none; }
+.chevron { width: .8em; flex: none; margin-left: auto; color: var(--lab-text-3); }
 [aria-expanded=false] .chevron { transform: rotate(-90deg); }
 .nested .entry { padding-left: 36px; }
 .nested .entry:not([aria-pressed=true])::before { content: ''; position: absolute; inset: -1px auto 0 18px;

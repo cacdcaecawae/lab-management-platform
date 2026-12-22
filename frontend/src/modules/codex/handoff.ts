@@ -40,7 +40,7 @@ export type Thread = {
   id: string; title: string; project: string; updated: number; state: 'idle' | 'running' | 'attention'
   group?: string; groupKey?: string; pinned?: boolean; folder?: string; parent?: string
 }
-export type RemoteProject = { key: string; name: string; hint: string }
+export type RemoteProject = { key: string; name: string; path?: string; pinned?: boolean; hint?: string }
 export type ProjectSpace = { create: boolean; home: string; folder: string; projects: RemoteProject[] }
 export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
 export type ThreadFile = { id: string; name: string; refs?: string[]; change?: { id: string; added: number; removed: number } }
