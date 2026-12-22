@@ -34,9 +34,15 @@ const refsFailed = ref(false) // 被引用处 unknown: not offered for deletion 
 const canDelete = computed(() => isOwner.value && dataset.value?.file_count === 0 && !refsFailed.value && !hasReferences.value)
 // ?version=<code>: the file list a submitted record pinned; files uploaded later are marked.
 const version = computed(() => (typeof route.query.version === 'string' ? route.query.version : ''))
+const downloadableVersion = ref('')
 
 const filesApi: DataFilesApi = {
-  files: datasetsApi.files,
+  async files(datasetId, code) {
+    const files = await datasetsApi.files(datasetId, code)
+    // The current file count includes uploads made after an empty snapshot was pinned.
+    if (code && code === version.value) downloadableVersion.value = files.length ? code : ''
+    return files
+  },
   upload: (datasetId, file, onProgress, path) => datasetsApi.uploadFile(datasetId, file, onProgress, path),
   remove: datasetsApi.removeFile,
   zipUrl: datasetsApi.downloadZipUrl,
@@ -132,7 +138,7 @@ load()
         <PageHeader :back="back">
           <template #title><span class="code">{{ dataset.code }}</span> {{ dataset.name }}</template>
           <IconButton
-            v-if="dataset.file_count > 0"
+            v-if="version ? version === downloadableVersion : dataset.file_count > 0"
             :icon="Download"
             :label="version ? '打包下载这一版本 ZIP' : '打包下载 ZIP'"
             tag="a"
