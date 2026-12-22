@@ -142,11 +142,11 @@ const months = computed(() => usage.value?.month_keys.filter((m) => usage.value!
         <template #default="{ row }">{{ size(row.months[m] ?? 0) }}</template>
       </el-table-column>
     </el-table>
-    <p v-else class="muted">近 12 个月没有上传过文件</p>
+    <p v-else class="muted">近 12 个月暂无可按月统计的文件用量</p>
     <p v-if="usage.projection" class="muted">
       按 {{ usage.projection.basis_months.join('、') }} 估算，一年约 {{ size(usage.projection.annual_retained_known_bytes) }}
     </p>
-    <p v-else-if="months.length" class="muted">不满三个完整月份，暂不估算一年的用量</p>
+    <p v-else-if="months.length" class="muted">过去三个完整月份的用量数据不全，暂不估算一年的用量</p>
   </template>
 </template>
 

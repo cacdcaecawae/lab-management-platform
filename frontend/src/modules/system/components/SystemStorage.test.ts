@@ -124,8 +124,11 @@ describe('SystemStorage', () => {
     expect(wrapper.text()).toContain('甲组')
     expect(wrapper.text()).toContain('另 2 个大小未知')
     expect(wrapper.text()).toContain('暂不估算')
-    wrapper = await show()
-    expect(wrapper.text()).toContain('近 12 个月没有上传过文件')
+    wrapper = await show({}, {
+      groups: [{ id: 1, name: '甲组', ...usage(0, 1), modules: { achievements: usage(0, 1) }, months: { '2026-11': 0 } }],
+    })
+    expect(wrapper.text()).toContain('另 1 个大小未知')
+    expect(wrapper.text()).toContain('近 12 个月暂无可按月统计的文件用量')
     expect(wrapper.text()).not.toContain('暂不估算')
   })
 
