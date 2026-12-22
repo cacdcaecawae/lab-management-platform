@@ -40,7 +40,7 @@ function workbook(cells: string, target = '/xl/worksheets/sheet2.xml') {
     'xl/workbook.xml': strToU8('<workbook xmlns:r="rel"><sheets>' + sheets + '</sheets></workbook>'),
     'xl/_rels/workbook.xml.rels': strToU8('<Relationships><Relationship Id="a" Target="worksheets/sheet1.xml"/>' +
       '<Relationship Id="b" Target="' + target + '"/></Relationships>'),
-    'xl/sharedStrings.xml': strToU8('<sst><si><r><t>峰</t></r><r><t>值</t></r></si></sst>'),
+    'xl/sharedStrings.xml': strToU8('<sst><si><r><t>峰</t></r><r><t>值</t></r><rPh><t>fēngzhí</t></rPh></si></sst>'),
     'xl/worksheets/sheet1.xml': sheet('<row><c t="inlineStr"><is><t>&lt;script&gt;</t></is></c></row>'),
     'xl/worksheets/sheet2.xml': sheet(cells),
   }))
@@ -54,6 +54,12 @@ it('shows visible Excel sheets in workbook order, keeps coordinates and reads on
     { name: '摘要', rows: [['', '', ''], ['峰值', '', '2.71'], ['TRUE', '2', '未缓存']], clipped: false },
     { name: '数据', rows: [['<script>']], clipped: false },
   ])
+})
+
+it('separates saved blank formulas from missing values and never appends phonetic guides', () => {
+  const data = workbook('<row><c t="str"><f>IF(A2=0,"",A2)</f><v/></c><c t="str"><f>TEXT(A2,0)</f></c>' +
+    '<c t="inlineStr"><is><t>测试</t><rPh><t>cèshì</t></rPh></is></c></row>')
+  expect(preview('样例.xlsx', data).sheets?.[0]?.rows).toEqual([['', '未缓存', '测试']])
 })
 
 it('bounds sparse and malformed Excel data and never follows external paths', () => {

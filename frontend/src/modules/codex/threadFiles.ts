@@ -84,7 +84,12 @@ function workbook(raw: Uint8Array) {
       targets.set(id, target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, ''))
     }
   }
-  const text = (el: Element) => [...el.getElementsByTagNameNS('*', 't')].map(t => t.textContent).join('')
+  // Phonetic guides (rPh) have their own text nodes, separate from the cell value.
+  const text = (el?: Element) => el ? [...el.children].map(part => {
+    if (part.localName === 't') return part.textContent
+    if (part.localName === 'r') return children(part, 't').map(t => t.textContent).join('')
+    return ''
+  }).join('') : ''
   const strings = parts.get('xl/sharedStrings.xml')
   const shared = strings ? children(strings.documentElement, 'si').map(text) : []
   // Shared strings can expand repeatedly. Sparse coordinates must not allocate arbitrary arrays.
@@ -114,8 +119,9 @@ function workbook(raw: Uint8Array) {
           while (cells.length < column - 1) cells.push('')
         }
         if (cells.length >= 50) { clipped = true; break }
-        const type = cell.getAttribute('t'), value = children(cell, 'v')[0]?.textContent ?? ''
-        const shown = type === 'inlineStr' ? text(cell)
+        const type = cell.getAttribute('t'), cached = children(cell, 'v')[0], value = cached?.textContent ?? ''
+        const shown = type === 'inlineStr' ? text(children(cell, 'is')[0])
+          : type === 'str' && cached ? value
           : !value ? (children(cell, 'f').length ? '未缓存' : '')
           : type === 's' ? shared[Number(value)] : type === 'b' ? (value === '1' ? 'TRUE' : 'FALSE') : value
         if (shown === undefined || (remaining -= shown.length) < 0) throw Error()
