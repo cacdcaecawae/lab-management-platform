@@ -1,5 +1,5 @@
 import { mount } from '@vue/test-utils'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import ThreadTurns from './ThreadTurns.vue'
 import type { Turn } from './handoff'
 
@@ -8,6 +8,7 @@ function turn(id: string, ...items: Turn['items']): Turn {
 }
 
 it('keeps message order, groups adjacent operations and updates a live answer in place', async () => {
+  vi.setSystemTime(new Date(2026, 11, 20))
   const first = turn('first',
     { role: 'user', text: '整理周报' },
     { role: 'step', text: '执行命令' },
@@ -26,8 +27,9 @@ it('keeps message order, groups adjacent operations and updates a live answer in
   expect(detail.element.open).toBe(true)
   expect(page.findAll('li').map(li => li.text())).toEqual(['执行命令', '文件变更 · 周报.md', '执行命令', '联网搜索'])
   expect(page.findAll('p').map(p => p.text())).toEqual(['整理周报', '整理中', '继续', '已整理'])
-  expect(page.text().match(/2026-12-19 14:32/g)).toHaveLength(1)
-  expect(page.findAll('img')).toHaveLength(2)
+  vi.useRealTimers()
+  expect(page.findAll('.date').map(d => d.text())).toEqual(['2026-12-19 14:32'])
+  expect(page.findAll('[aria-label="Codex"]')).toHaveLength(2)
   await page.setProps({ turns: [] })
   expect(page.text()).toBe('')
 })
@@ -54,7 +56,7 @@ it('renders only expanded CSVs, preserving literal text, plus signs and quoted n
   expect(page.findAll('script, iframe, embed')).toHaveLength(0)
   // Only plain http(s) links the page builds itself, opened in a new tab.
   expect(page.findAll('a').every(a => /^https:\/\//.test(a.attributes('href')!) && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
-  expect(page.findAll('img')).toHaveLength(1)
+  expect(page.findAll('img')).toHaveLength(0)
   expect(page.findAll('p').map(p => p.text())).toEqual([hostile, hostile])
   expect(page.find('table, pre').exists()).toBe(false)
   for (const card of page.findAll<HTMLDetailsElement>('details')) {

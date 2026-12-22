@@ -131,7 +131,9 @@ function sparkle(box: HTMLElement, sky: HTMLCanvasElement) {
               aria-label="选择模型和思考深度" :aria-description="[current?.name, names[effort], indicatorLabel].filter(Boolean).join(' ')">
         <slot v-if="$slots.indicator" name="indicator" />
         <svg v-else class="spark" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 2Q8.6 9.4 16 10Q8.6 10.6 8 18Q7.4 10.6 0 10Q7.4 9.4 8 2M15 0Q15.4 3.6 19 4Q15.4 4.4 15 8Q14.6 4.4 11 4Q14.6 3.6 15 0"/></svg>
-        <span>{{ current?.name || '跟随电脑' }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
+        <slot name="summary">
+          <span>{{ current?.name || '跟随电脑' }}</span><strong v-if="names[effort]">{{ names[effort] }}</strong>
+        </slot>
       </button>
     </template>
     <template #default="{ hide }">
