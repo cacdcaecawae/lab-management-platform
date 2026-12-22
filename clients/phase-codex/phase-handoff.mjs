@@ -308,10 +308,55 @@ function* citations(text) {
   }
 }
 
+// Command lines can contain credentials, scripts and private prompts. Only keep known
+// operations and the basename of an explicit read, never arbitrary argument values.
+function commandOutline(item) {
+  function read(path) {
+    const name = typeof path === 'string' && basename(path.replaceAll('\\', '/'))
+    return name && /^[\p{L}\p{N}_][\p{L}\p{N}_. ()-]{0,100}\.(?:txt|md|csv|py|mjs|js|ts|vue|json|toml|css|rs|cpp|c|h|go|ps1|sh|tex)$/iu.test(name) &&
+      !/(?:secret|token|passwd|password|credential|auth\.json)/i.test(name) ? '读取 ' + name : '读取文件'
+  }
+  const actions = []
+  for (const action of item.commandActions ?? []) {
+    if (action.type === 'read') actions.push(read(action.path || action.name))
+    if (action.type === 'listFiles') actions.push('列出目录')
+    if (action.type === 'search') actions.push('搜索文件')
+    if (actions.length === 6) break
+  }
+  if (actions.length) return [actions[0], actions.length > 1 ? actions.join('\n') : undefined]
+
+  // Windows frequently reports every PowerShell invocation as "unknown".
+  const source = String(item.command ?? '').slice(0, 24000)
+  const shell = source.match(/^(?:"[^"\n]*\\)?(?:powershell|pwsh)(?:\.exe)?"?\s+(?:-\w+\s+)*?-command\s+"?/i)
+  const body = source.slice(shell?.[0].length ?? 0)
+  const first = body.match(/^(Get-Content|Get-Item|cat|type)\s+(?:-(?:Literal)?Path\s+)?(?:'([^']+)'|"([^"]+)"|([^\s|;"]+))/i)
+  const name = first && read(first[2] || first[3] || first[4])
+  const tools = new Set()
+  for (const hit of body.matchAll(/\b(?:Get-(?:Content|ChildItem|Command|Item|Location|Process)|Select-(?:Object|String)|(?:Copy|Remove|Move|New)-Item|(?:Set|Add)-Content|Test-Path|Measure-Object|Out-File|Expand-Archive|Compress-Archive|Word\.Application|git (?:status|diff|log|show|branch|add|commit|push)|(?:npm|pnpm) (?:run|test|install)|python3?|pytest|node|cmd|where|rg|grep|cat|ls|cargo|soffice|libreoffice|pdftoppm|magick|make)\b/gi)) {
+    let step = hit[0]
+    if (hit.index === 0 && name?.startsWith('读取 ')) step += ' ' + name.slice(3)
+    if (/^Select-Object$/i.test(step)) step += body.slice(hit.index + step.length).match(/^ -(?:First|Last) \d{1,4}\b/i)?.[0] ?? ''
+    tools.add(step)
+    if (tools.size === 8) break
+  }
+  const library = body.match(/^\s*(?:from|import)\s+(docx|openpyxl|PIL|fitz|pypdf|reportlab|numpy|matplotlib|pandas)\b/im)?.[1]
+  if (library) tools.add('import ' + library)
+  const tool = [...tools][0]
+  const text = name || (
+      /^Get-ChildItem\b/i.test(body) ? '列出目录'
+    : /^Get-Command\b/i.test(body) ? '查找程序'
+    : tools.has('Word.Application') ? 'Word 自动化'
+    : library ? 'Python 脚本 · ' + library
+    : tools.has('pdftoppm') ? 'pdftoppm'
+    : tool || (shell ? 'PowerShell 脚本' : '终端命令'))
+  return [text, [...tools].join('\n')]
+}
+
 function transcript(turn, partial, cwd, handles) {
   cwd = displayPath(cwd)
   const items = []
   const files = []
+  const images = new Map()
   function offer(raw) {
     if (!handles) return
     const path = filePath(cwd, raw)
@@ -341,12 +386,15 @@ function transcript(turn, partial, cwd, handles) {
     items.push(item)
     return item
   }
-  function step(text, item) {
+  function step(item, activity, text, detail) {
     const op = push('step', text)
     if (!op) return
+    op.activity = activity
+    if (detail) op.detail = detail
     if (['inProgress', 'completed', 'declined', 'failed'].includes(item.status)) op.status = item.status
     if (Number.isSafeInteger(item.durationMs) && item.durationMs >= 0) op.durationMs = item.durationMs
     if (Number.isSafeInteger(item.exitCode)) op.exitCode = item.exitCode
+    return op
   }
   function answer(text) {
     let start = 0
@@ -386,15 +434,22 @@ function transcript(turn, partial, cwd, handles) {
       push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
     if (item.type === 'agentMessage' && typeof item.text === 'string') answer(item.text)
-    if (item.type === 'commandExecution') step('执行命令', item)
-    if (item.type === 'webSearch') step('联网搜索', item)
+    if (item.type === 'commandExecution') step(item, 'command', ...commandOutline(item))
+    if (item.type === 'webSearch') step(item, 'search', item.action?.type === 'openPage' ? '查看网页' : '联网搜索')
+    if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') step(item, 'tool', item.type === 'mcpToolCall' ? '调用 MCP 工具' : '调用工具')
+    if (item.type === 'imageView') {
+      const op = step(item, 'image', '查看图片')
+      if (op && handles && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(item.path)) images.set(op, filePath(cwd, item.path))
+    }
     if (item.type === 'fileChange') {
       for (const f of item.changes || []) {
         const name = basename(f.path).slice(0, 180)
-        step('文件变更 · ' + name, item)
+        const verb = f.kind?.type === 'add' ? '新增' : f.kind?.type === 'delete' ? '删除' : '修改'
+        const op = step(item, 'file', verb + ' ' + name)
         if (item.status === 'completed' && ['add', 'update'].includes(f.kind?.type)) {
           const file = offer(f.kind.move_path || f.kind.movePath || f.path)
           if (file) {
+            if (op) op.ref = file.id
             delete file.change
             if (f.kind.type === 'update' && filePath(cwd, f.path)) recordChange(handles.patches, turn.id, file, f.diff)
           }
@@ -407,6 +462,14 @@ function transcript(turn, partial, cwd, handles) {
   }
   if (partial?.turnId === turn.id && turn.status === 'inProgress' && !turn.items.some(i => i.id === partial.id)) {
     answer(partial.text)
+  }
+  // Viewing a picture alone never gives the web access to it.
+  for (const [op, path] of images) {
+    const file = path && files.find(f => f.id === handles.paths.get(path))
+    if (file) {
+      op.ref = file.id
+      op.text = basename(path)
+    }
   }
   return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items,
     ...(files.length ? { files } : {}) }
@@ -494,6 +557,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   if (project) view.project = project.key
   const requests = new Map()
   const patches = new Map()
+  const commands = new Map()
   let startingUntil = 0, pollAfter = 0
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
   let models = []
@@ -569,6 +633,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   function clear() {
     requests.clear()
     patches.clear()
+    commands.clear()
     approval = partial = view.approval = undefined
     needsInput = false
     view.approvals = 0
@@ -627,7 +692,13 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     if (method === 'item/started' && p.item.type === 'fileChange') {
       patches.set(p.item.id, { turnId: p.turnId, changes: p.item.changes })
     }
+    // The desktop only includes finished commands in thread/turns/list.
+    if (method === 'item/started' && p.item.type === 'commandExecution' && commands.size < 256) {
+      const [text, detail] = commandOutline(p.item)
+      commands.set(p.item.id, { turnId: p.turnId, text, detail })
+    }
     if (method === 'item/completed') {
+      commands.delete(p.item.id)
       if (partial?.id === p.item.id) partial = undefined
       patches.delete(p.item.id)
       for (const [key, r] of requests) if (r.itemId === p.item.id && r.turnId === p.turnId) requests.delete(key)
@@ -692,6 +763,11 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       clear()
     }
     view.latest = transcript(turn, partial, cwd, handles)
+    for (const [id, command] of commands) {
+      if (command.turnId !== turn.id || turn.items.some(item => item.id === id) || view.latest.items.length >= 256) continue
+      if ([...requests.values()].some(r => r.itemId === id)) continue
+      view.latest.items.push({ role: 'step', activity: 'command', text: command.text, detail: command.detail, status: 'inProgress' })
+    }
   }
 
   async function history(cursor) {

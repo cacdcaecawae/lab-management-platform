@@ -7,6 +7,7 @@ import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
+import ThreadSteps from './ThreadSteps.vue'
 import type { ThreadFile, Turn } from './handoff'
 
 const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean }>()
@@ -30,12 +31,6 @@ function csvRows(text: string) {
   if (rows.length && rows.length <= 200 && rows.every(row => row.length <= 20)) return rows
 }
 
-const statuses = { inProgress: '进行中', completed: '已完成', failed: '失败', declined: '已拒绝' }
-function outcome(step: Block) {
-  const ms = step.durationMs
-  return [step.status && statuses[step.status], step.exitCode == null ? '' : '退出码 ' + step.exitCode,
-    ms == null ? '' : ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(1) + ' s'].filter(Boolean).join(' · ')
-}
 function back(event: MouseEvent) {
   const turn = (event.currentTarget as HTMLElement).closest('.turn')
   turn?.querySelector('.question')?.scrollIntoView({ block: 'start' })
@@ -47,7 +42,7 @@ const timeline = computed(() => props.turns.map(turn => {
   for (const item of turn.items) {
     if (item.role === 'step') {
       const previous = blocks.at(-1)?.steps
-      if (previous) previous.push(item)
+      if (previous && (previous[0]?.activity === 'image') === (item.activity === 'image')) previous.push(item)
       else blocks.push({ ...item, steps: [item] })
     } else if (item.role === 'csv') {
       const file = turn.id + '/' + blocks.length
@@ -81,15 +76,7 @@ const timeline = computed(() => props.turns.map(turn => {
     <template v-for="(block, i) in turn.blocks" :key="i">
       <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
       <template v-else>
-        <details v-if="block.steps" class="steps">
-          <summary>{{ block.steps.length }} 项操作<ArrowRight aria-hidden="true" /></summary>
-          <ol>
-            <li v-for="(step, j) in block.steps" :key="j">
-              <span>{{ step.text }}</span>
-              <span :class="{ failed: step.status === 'failed' }">{{ outcome(step) }}</span>
-            </li>
-          </ol>
-        </details>
+        <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" @preview="$emit('preview', $event)" />
         <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
           @click="$emit('preview', block.attachment)" />
         <div v-else-if="block.role === 'attachment'" class="pending-file">
@@ -142,7 +129,7 @@ const timeline = computed(() => props.turns.map(turn => {
 .pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
 .pending-file svg { width: 20px; flex: none; }
 .pending-file small { display: block; font-size: var(--lab-caption); color: var(--lab-text-3); }
-.date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
+.date, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }
@@ -152,12 +139,6 @@ summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-st
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
 details[open] > summary > svg { transform: rotate(90deg); }
-.steps summary { width: fit-content; gap: 4px; padding: 4px 2px; }
-.steps summary:hover { color: var(--lab-text); }
-.steps ol { margin: 6px 0 4px 7px; padding-left: 12px; border-left: 2px solid var(--lab-border); list-style: none; }
-.steps li { display: flex; flex-wrap: wrap; gap: 0 14px; margin-block: 6px; }
-.steps li span:first-child { color: var(--lab-text-2); }
-.failed { color: var(--el-color-danger); }
 .report { border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); }
 .report:not([open]) { width: min(380px, 100%); }
 .report summary { gap: 12px; padding: 12px; }
@@ -175,6 +156,5 @@ td { padding: 8px; text-align: start; border-top: 1px solid var(--lab-border); m
 @media (max-width: 768px) {
   .turn { gap: 10px; }
   .question { max-width: 90%; padding: 8px 14px; }
-  .steps summary { min-height: 40px; }
 }
 </style>
