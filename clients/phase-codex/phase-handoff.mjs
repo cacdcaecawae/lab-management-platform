@@ -902,7 +902,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const item = source.projects.find(p => p.id === project.id && p.roots[0] === root && p.name === name)
     if (!item) return error(peer, op, '电脑尚未确认新项目，请刷新后核对')
     listDue = 0
-    publishList(peer, await catalog(undefined, peer.query, source), 'replace', { request: op.id, project: item.key })
+    publishList(peer, await catalog(undefined, peer.query, source), 'replace', { created: { request: op.id, project: item.key } })
   }
   const verbs = { pin: '置顶', unpin: '取消置顶', archive: '归档', delete: '删除' }
   // Archive and delete are Codex's own (ChatGPT shows archived chats and can restore them). Never on a running chat.
@@ -928,6 +928,9 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         if (target.status?.type === 'active' || held.some(work => !idle(work.view.state))) {
           return error(peer, op, '对话正在运行，请先停止再' + verbs[op.kind])
         }
+        // Unsubscribing first unloads the thread and can race Codex's archive lookup.
+        await rpc(op.kind === 'archive' ? 'thread/archive' : 'thread/delete', { threadId: target.id })
+        if (changedAccount) return
         for (const work of held) {
           for (const other of peers.values()) {
             if (other.work !== work) continue
@@ -937,15 +940,13 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
           await release(work)
         }
         if (stale()) return
-        await rpc(op.kind === 'archive' ? 'thread/archive' : 'thread/delete', { threadId: target.id })
-        if (stale()) return
       }
       files.savePins(pins)
     }
     listDue = 0
-    publishList(peer, await catalog(undefined, peer.query), 'replace')
+    publishList(peer, await catalog(undefined, peer.query), 'replace', { managed: op.id })
   }
-  function publishList(peer, page, mode, created) {
+  function publishList(peer, page, mode, receipt) {
     const rows = JSON.stringify([page.rows, page.space])
     if (mode === 'update' && rows === peer.first) return
     if (mode === 'update' && (!peer.paged || !page.cursor)) mode = 'replace'
@@ -956,7 +957,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     }
     // manage: this helper takes pin, unpin, archive and delete (an older one ignores them, so the page offers none).
     peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next, manage: true,
-      space: page.space, created })
+      space: page.space, managed: '', ...receipt })
   }
   async function publish(peer, page) {
     const view = peer.work.view

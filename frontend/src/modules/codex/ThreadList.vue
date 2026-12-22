@@ -149,6 +149,7 @@ function toggle(name: string) {
         <template v-if="!group.folder || !collapsed.has(groupId(group))">
           <div v-for="{ row, pc } in group.entries" :key="pc.id + '/' + row.id" class="item" :class="{ nested: group.folder }">
             <button type="button" class="entry bar row" :disabled="busy"
+              :aria-busy="links.get(pc.id)?.state.managing?.thread === row.id"
               :aria-pressed="active?.pc === pc.id && active.thread === row.id" :title="row.title" @click="emit('choose', pc.id, row)">
               <el-icon v-if="!group.folder" aria-hidden="true"><CollectionTag v-if="row.pinned" /><ChatRound v-else /></el-icon>
               <span class="grow">
@@ -161,7 +162,8 @@ function toggle(name: string) {
             </button>
             <el-dropdown v-if="links.get(pc.id)?.state.manage" trigger="click" placement="bottom-end" class="aside"
               :disabled="busy" @command="(kind: Manage) => emit('manage', pc.id, row, kind)">
-              <el-button class="icon-only" text circle :icon="MoreFilled" :aria-label="'管理「' + row.title + '」'" :disabled="busy" />
+              <el-button class="icon-only" text circle :icon="MoreFilled" :aria-label="'管理「' + row.title + '」'"
+                :loading="links.get(pc.id)?.state.managing?.thread === row.id" :disabled="busy" />
               <template #dropdown>
                 <el-dropdown-menu>
                   <el-dropdown-item :command="row.pinned ? 'unpin' : 'pin'">{{ row.pinned ? '取消置顶' : '置顶' }}</el-dropdown-item>
@@ -226,8 +228,8 @@ kbd { font: var(--lab-caption) var(--lab-font); color: var(--lab-text-3); }
 @media (hover: hover) {
   .folder-line:not(:hover, :focus-within) > :last-child:not(.folder) { opacity: 0; }
   .aside { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); visibility: hidden; }
-  .item:is(:hover, :focus-within) .aside { visibility: visible; }
-  .item:is(:hover, :focus-within) .entry > :is(time, .live) { visibility: hidden; }
+  .item:is(:hover, :focus-within, :has(.entry[aria-busy=true])) .aside { visibility: visible; }
+  .item:is(:hover, :focus-within) .entry > :is(time, .live), .entry[aria-busy=true] > :is(time, .live) { visibility: hidden; }
   .item:hover .entry:not(:disabled, [aria-pressed=true]) { background: var(--lab-bg); }
 }
 .section { margin: 12px 10px 4px; font-size: var(--lab-caption); font-weight: 500; color: var(--lab-text-3); }

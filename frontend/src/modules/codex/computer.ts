@@ -16,10 +16,11 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   const retryMs = 4000
   let localFailures = 0, nextAccountRetry = 0
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
-  const managing = new Set<string>()
+  let manageTimer: number | undefined
   let creating: { id: string; finish: (project?: string, message?: string) => void } | undefined
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
+    managing: undefined as { id: string; thread: string; kind: Manage } | undefined,
     manage: false, space: undefined as ProjectSpace | undefined,
   })
 
@@ -40,7 +41,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     state.more = false
     state.manage = false
     state.loading = false
-    managing.clear()
+    if (state.managing && !stopped) ElMessage.warning('电脑尚未确认操作，重连后请核对对话列表')
+    finishManage()
   }
 
   function lost(invalid = false, reason = '连接中断，正在重连…') {
@@ -77,11 +79,28 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     })
   }
 
-  // Shown at once; the computer's next list (or its refusal and a fresh list) settles it.
+  function finishManage() {
+    clearTimeout(manageTimer)
+    state.managing = undefined
+  }
+
   async function manage(kind: Manage, thread: string) {
+    if (state.managing) return
     const id = crypto.randomUUID()
-    managing.add(id)
-    await send({ id, kind, thread }).catch(err => { managing.delete(id); throw err })
+    state.managing = { id, kind, thread }
+    manageTimer = window.setTimeout(() => {
+      finishManage()
+      ElMessage.warning('电脑尚未确认操作，请核对对话列表')
+      list()
+    }, 21000)
+    try { await send({ id, kind, thread }, () => state.managing?.id === id) }
+    catch (err) {
+      if (state.managing?.id === id) finishManage()
+      throw err
+    }
+  }
+
+  function confirmed(kind: Manage, thread: string) {
     const apply = (rows: Thread[]) => kind === 'pin' || kind === 'unpin'
       ? rows.map(row => row.id === thread ? { ...row, pinned: kind === 'pin' } : row)
       : rows.filter(row => row.id !== thread)
@@ -109,6 +128,15 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     if (packet.kind === 'catalog') {
       // The site handshake can succeed while the local Codex is still unreachable.
       localFailures = 0
+      const op = state.managing
+      if (op && packet.managed === op.id) {
+        // Search also shows matches from the recent list, which the filtered reply won't replace.
+        confirmed(op.kind, op.thread)
+        finishManage()
+      } else if (packet.managed === undefined && packet.mode === 'replace') {
+        // Older helpers only return the refreshed list. Never infer success from it.
+        finishManage()
+      }
       state.manage = packet.manage === true
       state.space = packet.space
       if (packet.created && creating?.id === packet.created.request) creating.finish(packet.created.project)
@@ -130,7 +158,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
       clearTimeout(listTimer)
       state.loading = false
       state.problem = packet.note
-    } else if (packet.kind === 'error' && managing.delete(packet.request)) {
+    } else if (packet.kind === 'error' && state.managing && packet.request === state.managing.id) {
+      finishManage()
       ElMessage.warning(packet.note)
       list()
     } else receive(packet)
