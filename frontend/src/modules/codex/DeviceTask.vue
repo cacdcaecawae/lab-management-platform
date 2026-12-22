@@ -118,7 +118,8 @@ function jump(index?: number) {
   measure()
 }
 // Width changes can move a paragraph by several screens. Keep the visible block in place.
-watch([collapsed, () => inspector.value?.shown], () => {
+// A dropped connection only takes the closed panel away: no width change, nothing to restore.
+watch([collapsed, () => !!inspector.value?.shown], () => {
   const el = chat.value
   if (!el?.clientHeight || phone.value) return
   const top = el.getBoundingClientRect().top
@@ -269,7 +270,15 @@ function receive(pc: string, packet: Packet) {
   if (packet.kind === 'earlier') {
     loadingOlder.value = ''
     older.value = packet.more
-    turns.value = [...new Map([...packet.history, ...turns.value].map(t => [t.id, t])).values()]
+    // A page kept from before a reconnect comes back with working files: replace it where it stands.
+    const fresh = new Map(packet.history.map(t => [t.id, t]))
+    const kept = turns.value.map(t => {
+      const turn = fresh.get(t.id) ?? t
+      fresh.delete(t.id)
+      return turn
+    })
+    turns.value = [...fresh.values(), ...kept]
+    if (!fresh.size && packet.more) loadOlder()
     void nextTick(() => {
       if (el && el === chat.value) el.scrollTop = el.scrollHeight - offset
       measure()
@@ -300,8 +309,9 @@ function receive(pc: string, packet: Packet) {
   const before = task.value?.settings
   if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
       before.effort !== view.settings.effort || before.serviceTier !== view.settings.serviceTier)) choice.value = undefined
-  // Cached pages can contain file handles from a previous selection. Only merge live updates.
-  let history = task.value ? turns.value : []
+  // Cached pages stay so the reading place holds, without the file handles of the previous selection.
+  let history = task.value ? turns.value : turns.value.map(({ files, ...turn }) => !files ? turn : { ...turn,
+    items: turn.items.map(({ ref, ...item }) => ref ? { ...item, note: '点「查看更早的消息」后可打开' } : item) })
   task.value = view
   problem.value = ''
   older.value = packet.more

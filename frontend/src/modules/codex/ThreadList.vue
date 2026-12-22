@@ -82,6 +82,9 @@ function isOpen(group: Group) {
     (group.pc?.id === props.active?.pc && (group.folder.key === props.active?.project ||
       group.entries.some(item => item.row.id === props.active?.thread))))
 }
+// A folded project must still show that a chat in it waits for you or runs.
+const hidden = (group: Group) => isOpen(group) ? undefined
+  : ['attention', 'running'].find(state => group.entries.some(item => item.row.state === state))
 const section = (group?: Group) => group?.folder ? (group.folder.pinned ? '置顶' : '项目') : group?.name
 
 function when(value: number) {
@@ -151,6 +154,8 @@ function when(value: number) {
               @click="group.entries.length ? expanded.set(groupId(group), !isOpen(group)) : emit('new', group.pc?.id, group.folder.key)">
               <el-icon><FolderOpened v-if="group.entries.length && isOpen(group)" /><Folder v-else /></el-icon>
               <span class="title">{{ group.name }}</span>
+              <span v-if="hidden(group)" class="live" :class="hidden(group)" role="img"
+                :aria-label="hidden(group) === 'attention' ? '待确认' : '运行中'" :title="hidden(group) === 'attention' ? '待确认' : '运行中'" />
               <ArrowDown v-if="group.entries.length" class="chevron" aria-hidden="true" />
             </button>
             <template v-if="group.folder.key" #action>
