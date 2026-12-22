@@ -104,6 +104,8 @@ async function lookup(rpc, id) {
 // Names can collide, and a project can move between selection and the first send.
 const locationKey = value => createHash('sha256').update(value).digest('base64url')
 const folderName = path => (basename(path) || path).slice(0, 180)
+// The desktop writes drive paths; older Codex records may include the Windows namespace prefix.
+const displayPath = path => process.platform === 'win32' ? path.replace(/^\\\\\?\\(?=[a-z]:\\)/i, '') : path
 async function projectCatalog(rpc, files) {
   const items = []
   let create = false
@@ -113,7 +115,8 @@ async function projectCatalog(rpc, files) {
       const page = await rpc('project/list', { cursor, limit: 100 })
       for (const p of page.data) {
         if (!p.id || !p.name?.trim() || !p.roots.every(r => isAbsolute(r.path))) continue
-        items.push({ id: p.id, name: p.name.trim(), roots: p.roots.map(r => r.path) })
+        items.push({ id: p.id, name: p.name.trim(), roots: p.roots.map(r => r.path),
+          native: p.recencyAt != null || p.metadata?.phaseSource === 'remote' })
       }
       cursor = page.nextCursor
     } while (cursor)
@@ -122,25 +125,36 @@ async function projectCatalog(rpc, files) {
     // The project API is experimental. Do not present a partial list as an authoritative one.
     items.length = 0
   }
-  // Some desktop projects exist only in the desktop sidebar. Never write to its database.
-  for (const p of await files.projects()) {
-    if (!p.roots.length) continue
-    const match = items.find(i => i.roots.some(r => p.roots.includes(r)))
-    if (match) match.desktop = true
-    else items.push({ ...p, desktop: true })
+  // Migration can leave several server ids for the very same folder. Only the desktop knows which it kept.
+  const desktop = await files.projects()
+  const matched = new Set()
+  const projects = desktop.projects.map(p => {
+    const candidates = items.filter(item => (p.serverId ? item.id === p.serverId : p.roots.length && item.name === p.name) &&
+      item.roots.length === p.roots.length && item.roots.every((r, i) => !relative(displayPath(r), displayPath(p.roots[i]))))
+    const id = candidates.length === 1 ? candidates[0].id : undefined
+    if (id) matched.add(id)
+    return { ...p, id, desktop: true }
+  })
+  for (const item of items) {
+    if (!matched.has(item.id) && (!desktop.projects.length || item.native)) projects.push(item)
   }
-  const projects = items.map(p => ({ ...p, key: locationKey(JSON.stringify([p.id ?? p.name, p.roots])) }))
-  return { projects, create }
+  for (const p of projects) p.key = locationKey(JSON.stringify([p.id ?? p.localId ?? p.name, p.roots]))
+  return { projects, create, assignments: desktop.assignments }
 }
 
-function projectOf({ projectId, cwd }, projects) {
+function projectOf({ id, projectId, cwd }, { projects, assignments }) {
+  if (assignments?.has(id)) {
+    const localId = assignments.get(id)
+    return localId ? projects.find(p => p.localId === localId) : undefined
+  }
   if (projectId) return projects.find(p => p.id === projectId)
   let best, depth = -1
   for (const project of projects) {
-    if (!project.desktop) continue
+    // A desktop-only project has no server id to attach on start, only its working folder.
+    if (!project.desktop || (assignments && project.id)) continue
     const { roots } = project
     for (const root of roots) {
-      const part = relative(root, cwd)
+      const part = relative(displayPath(root), displayPath(cwd))
       if (isAbsolute(part) || part === '..' || part.startsWith('..' + sep) || root.length <= depth) continue
       best = project
       depth = root.length
@@ -149,10 +163,10 @@ function projectOf({ projectId, cwd }, projects) {
   return best
 }
 
-function summary(t, projects = [], pins = []) {
+function summary(t, source, pins) {
   const name = t.name?.trim() || t.preview?.trim() || '未命名对话'
   const active = t.status?.type === 'active'
-  const group = projectOf(t, projects)
+  const group = projectOf(t, source)
   return {
     id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: folderName(t.cwd),
     folder: locationKey(t.cwd), parent: basename(dirname(t.cwd)).slice(0, 120),
@@ -167,12 +181,13 @@ const pinId = /^[\w-]{1,128}$/
 const cleanPins = ids => Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && pinId.test(id)))].slice(0, 50) : []
 export function memoryFiles(projects = []) {
   let pins = []
-  return { projects: async () => projects, pins: () => pins, savePins: ids => { pins = cleanPins(ids) } }
+  return { projects: async () => ({ projects }), pins: () => pins, savePins: ids => { pins = cleanPins(ids) } }
 }
 export function desktopFiles(env = process.env) {
-  const state = join(env.CODEX_HOME || join(homedir(), '.codex'), '.codex-global-state.sqlite')
+  const home = env.CODEX_HOME || join(homedir(), '.codex')
+  const state = join(home, '.codex-global-state.sqlite')
   const file = join(env.LOCALAPPDATA || homedir(), 'Phase', 'Remote', 'pins.json')
-  let known = []
+  let known = { projects: [] }
   return {
     // ChatGPT's sidebar projects, opened read-only. Unreadable (busy, or a ChatGPT that stores them elsewhere): the last list.
     async projects() {
@@ -181,10 +196,25 @@ export function desktopFiles(env = process.env) {
         const db = new DatabaseSync(state, { readOnly: true })
         try {
           const get = key => JSON.parse(db.prepare("select value from settings where scope = 'global' and key = ?").get(key)?.value ?? 'null')
-          const all = get('local-projects') ?? {}, order = get('project-order') ?? []
-          known = [...new Set([...order, ...Object.keys(all)])].map(id => all[id])
-            .filter(p => typeof p?.name === 'string' && p.name.trim() && Array.isArray(p.rootPaths))
-            .map(p => ({ name: p.name.trim(), roots: p.rootPaths.filter(root => typeof root === 'string' && isAbsolute(root)) }))
+          db.exec('BEGIN')
+          const all = get('local-projects') ?? {}, order = get('project-order') ?? [], pins = get('pinned-project-ids') ?? []
+          const ids = get('app-server-project-id-by-legacy-project-id-by-host')?.['local:' + home] ?? {}
+          const projects = []
+          for (const localId of new Set([...pins, ...order, ...Object.keys(all)])) {
+            const p = all[localId]
+            if (typeof p?.name !== 'string' || !p.name.trim() || !Array.isArray(p.rootPaths)) continue
+            const roots = p.rootPaths.filter(root => typeof root === 'string' && isAbsolute(root))
+            if (p.rootPaths.length && !roots.length) continue
+            projects.push({ localId, serverId: ids[localId], name: p.name.trim(), roots, pinned: pins.includes(localId) })
+          }
+          const links = get('thread-project-assignments'), hosts = get('thread-project-membership-host-ids') ?? {}
+          const assignments = new Map()
+          for (const [id, link] of Object.entries(links ?? {})) {
+            const local = link?.projectKind === 'local' && (!hosts[id] || hosts[id] === 'local')
+            assignments.set(id, local && all[link.projectId] ? link.projectId : null)
+          }
+          for (const id of get('projectless-thread-ids') ?? []) assignments.set(id, null)
+          known = { projects, assignments: links || assignments.size ? assignments : undefined }
         } finally { db.close() }
       } catch {}
       return known
@@ -850,19 +880,14 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     for (const work of tasks) work.observe(packet)
   }
   async function catalog(cursor, query = '', source) {
-    const { projects, create } = source ?? await projectCatalog(rpc, files)
-    const names = new Set(), duplicates = new Set()
-    for (const { name } of projects) {
-      if (names.has(name)) duplicates.add(name)
-      names.add(name)
-    }
+    source ??= await projectCatalog(rpc, files)
+    const { projects, create, assignments } = source
     const space = { create, home: folderName(cwd), folder: locationKey(cwd),
-      projects: projects.map(({ key, name, roots }) => ({
-        key, name: name.slice(0, 180), hint: !duplicates.has(name) ? ''
-          : roots.length ? [basename(dirname(roots[0])), folderName(roots[0])].join('/') : key.slice(0, 6),
+      projects: projects.map(({ key, name, roots, pinned }) => ({
+        key, name: name.slice(0, 180), path: displayPath(roots[0] ?? ''), pinned,
       })) }
     const pins = files.pins()
-    const row = t => summary(t, projects, pins)
+    const row = t => summary(t, source, pins)
     if (query) {
       const page = await rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'updated_at',
         cursor, limit: 40, searchTerm: query })
@@ -870,8 +895,21 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     }
     const page = await rpc('thread/list', { ...scope, cursor, limit: 40 })
     const rows = page.data.filter(visible).map(row)
-    // Pinned chats lead the first page even when older than it. A later page may repeat one: the page keeps one per id.
-    const missing = cursor ? [] : pins.filter(id => !rows.some(r => r.id === id))
+    // A desktop assignment can be older than the first page. Recheck visibility through the account-scoped index.
+    const wanted = new Set(cursor ? [] : pins)
+    if (!cursor && page.nextCursor && assignments) {
+      // One representative per folder first so a large folder cannot crowd out the rest.
+      const first = new Set(), other = []
+      for (const [id, project] of assignments) {
+        if (!project || !uuid.test(id)) continue
+        if (first.has(project)) other.push(id)
+        else { first.add(project); wanted.add(id) }
+      }
+      for (const id of other) wanted.add(id)
+    }
+    for (const r of rows) wanted.delete(r.id)
+    // includedThreadIds accepts at most 100. Further entries are still reachable through normal pagination.
+    const missing = [...wanted].slice(0, 100)
     if (missing.length) {
       const extra = await rpc('thread/list', { ...scope, includedThreadIds: missing, limit: missing.length })
       rows.unshift(...extra.data.filter(t => missing.includes(t.id) && visible(t)).map(row))
@@ -880,7 +918,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
   }
   async function resolveProject(key) {
     const project = (await projectCatalog(rpc, files)).projects.find(p => p.key === key)
-    if (!project || !directory(project.roots[0] ?? cwd)) throw Error('项目或目录不可用')
+    if (!project || (!project.id && (project.serverId || !project.roots.length)) ||
+        !directory(project.roots[0] ?? cwd)) throw Error('项目或目录不可用')
     return project
   }
   async function createProject(peer, op, signal) {
@@ -896,7 +935,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const name = op.text.trim() || (root && basename(root))
     if (!name || name.length > 120) return error(peer, op, '请填写项目名称')
     if (changedAccount || !validAction(op, signal)) return
-    const { project } = await rpc('project/create', { name, roots: root ? [{ path: root }] : [], idempotencyKey: op.id })
+    const { project } = await rpc('project/create', { name, roots: root ? [{ path: root }] : [],
+      idempotencyKey: op.id, metadata: { phaseSource: 'remote' } })
     if (changedAccount || signal?.aborted) return
     const source = await projectCatalog(rpc, files)
     const item = source.projects.find(p => p.id === project.id && p.roots[0] === root && p.name === name)

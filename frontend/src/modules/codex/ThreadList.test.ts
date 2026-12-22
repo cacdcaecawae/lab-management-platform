@@ -50,7 +50,8 @@ it('collapses a same-named folder on just the chosen computer even without proje
   const list = mountList([pc, other], [row('甲', 10), { ...row('乙', 20), pc: other }])
   await list.get('[aria-label="按项目分组"]').trigger('click')
   const folders = list.findAll('.folder')
-  expect(folders.map(f => f.text())).toEqual(['paper实验室电脑', 'paper宿舍'])
+  expect(folders.map(f => f.text())).toEqual(['paper', 'paper'])
+  expect(folders.map(f => f.attributes('aria-description'))).toEqual(['实验室电脑', '宿舍'])
   await folders[0]!.trigger('click')
   expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['乙'])
   expect(folders[1]!.attributes('aria-expanded')).toBe('true')
@@ -70,10 +71,32 @@ it('keeps pinned chats on top, groups by ChatGPT project with loose chats last, 
   expect(list.findAll('.section').map(h => h.text())).toEqual(['置顶', '进行中', '最近'])
   expect(list.get('.entry').text()).toContain('老的')
   await list.get('[aria-label="按项目分组"]').trigger('click')
-  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '项目', '论文', '周报', '对话'])
+  expect(list.findAll('.section, .folder').map(h => h.text())).toEqual(['置顶', '项目', '论文', '周报', '最近'])
   expect(list.findAll('.entry .title').map(t => t.text())).toEqual(['老的', '第一章', '跑着', '新聊天'])
   const menus = list.findAllComponents({ name: 'ElDropdown' })
   expect(menus).toHaveLength(4)
   menus[0]!.vm.$emit('command', 'unpin')
   expect(list.emitted('manage')).toEqual([['pc', expect.objectContaining({ id: '老的' }), 'unpin']])
+})
+
+it('keeps pinned and same-named desktop projects separate without putting the path in the row', async () => {
+  const list = mountList([pc], [
+    row('旧对话', 10, 'idle', { group: '论文', groupKey: 'a' }),
+    row('主目录', 8, 'idle', { group: '论文', groupKey: 'b' }),
+    row('移出项目', 7, 'idle', { group: '旧项目', groupKey: 'gone' }),
+  ])
+  await list.setProps({ links: new Map([[pc.id, { state: { ready: true, space: { create: true, projects: [
+    { key: 'a', name: '论文', path: 'D:/旧稿/论文' },
+    { key: 'b', name: '论文', path: 'D:/工作/论文', pinned: true },
+    { key: 'c', name: '旧助手', hint: '/旧助手' },
+  ] } } } as unknown as Computer]]) })
+  expect(list.findAll('.section, .folder').map(e => e.text())).toEqual(['置顶', '论文', '项目', '论文', '旧助手', '最近'])
+  expect(list.findAll('.folder-line small')).toHaveLength(0)
+  expect(list.findAll('.entry .title').map(e => e.text())).toEqual(['移出项目'])
+  await list.get('.folder').trigger('click')
+  expect(list.get('.nested .entry .title').text()).toBe('主目录')
+  await list.get('[aria-label="在「论文」中新建对话"]').trigger('click')
+  expect(list.emitted('new')).toEqual([[pc.id, 'b']])
+  await list.setProps({ query: '论文' })
+  expect(list.findAll('.nested .entry')).toHaveLength(2)
 })

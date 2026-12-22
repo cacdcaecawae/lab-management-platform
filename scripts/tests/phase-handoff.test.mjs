@@ -1069,7 +1069,8 @@ test('the project picker includes empty projects, checks the selected root again
   const { rows, space } = await web.call('list')
   const [a, b] = space.projects
   assert.notEqual(a.key, b.key)
-  assert.notEqual(a.hint, b.hint)
+  assert.equal(a.path, folder)
+  assert.equal(b.path, '')
   assert.equal(rows[0].groupKey, b.key)
   assert.equal((await web.call('new', { project: folder })).kind, 'error')
   assert.equal((await web.call('new')).task.cwd, cwd)
@@ -1110,7 +1111,7 @@ test('creates only at the default or a currently visible folder, verifies the re
   assert.equal(writes.length, 0)
   visible = true
   const result = await web.call('createProject', op)
-  assert.deepEqual(writes[0], { idempotencyKey: op.id, name: 'frontend', roots: [{ path: folder }] })
+  assert.deepEqual(writes[0], { idempotencyKey: op.id, name: 'frontend', roots: [{ path: folder }], metadata: { phaseSource: 'remote' } })
   assert.deepEqual(result.created, { request: op.id, project: result.space.projects[0].key })
   await web.call('createProject', { text: '独立项目' })
   assert.deepEqual(writes.at(-1).roots, [])
@@ -1215,6 +1216,94 @@ test('archive and delete never act after the account changes, and stale pins nev
   assert.ok(threads.has('a'))
 })
 
+test('uses the desktop order, migration ids and memberships even when the only chat is beyond page one', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'phase-projects-'))
+  try {
+    const old = randomUUID(), hidden = randomUUID(), recent = randomUUID(), moved = randomUUID()
+    const db = new DatabaseSync(join(dir, '.codex-global-state.sqlite'))
+    const paper = join(cwd, 'frontend')
+    db.exec('create table settings (scope text, key text, value text)')
+    const put = (key, value) => db.prepare('insert into settings values (?, ?, ?)').run('global', key, JSON.stringify(value))
+    put('local-projects', {
+      a: { name: '论文', rootPaths: [paper] }, b: { name: '空项目', rootPaths: [] },
+      c: { name: '论文', rootPaths: [cwd] },
+    })
+    put('project-order', ['c', 'a'])
+    put('pinned-project-ids', ['b'])
+    put('app-server-project-id-by-legacy-project-id-by-host', {
+      'local:other': { a: 'obsolete' }, ['local:' + dir]: { a: 'current', c: 'other' },
+    })
+    put('thread-project-assignments', {
+      [old]: { projectId: 'a', projectKind: 'local' }, [hidden]: { projectId: 'a', projectKind: 'local' },
+      [moved]: { projectId: 'c', projectKind: 'local' },
+    })
+    put('projectless-thread-ids', [recent])
+    db.close()
+    const files = desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })
+    const api = (id, name, path) => ({ id, name, roots: [{ path }] })
+    const projects = [
+      api('ghost', '历史目录', dir), api('obsolete', '论文', paper), api('current', '旧名称', paper),
+      api('other', '论文', cwd), { ...api('new', '网页新建', dir), metadata: { phaseSource: 'remote' } },
+    ]
+    const calls = []
+    const web = viewer(workspace(cwd, async (method, params) => {
+      if (method === 'project/list') return { data: projects }
+      if (method === 'thread/list') {
+        assert.equal(params.currentAccountOnly, true)
+        if (params.includedThreadIds) {
+          calls.push(params.includedThreadIds)
+          return { data: [{ id: old, cwd: paper }, { id: hidden, cwd: paper, archived: true }, { id: 'unrequested', cwd }] }
+        }
+        return { data: [{ id: recent, cwd: paper }, { id: moved, cwd: paper }], nextCursor: 'later' }
+      }
+      if (method === 'thread/start') {
+        assert.equal(params.projectId, 'current')
+        return { cwd: paper, thread: { id: 'new-chat', cwd: paper, projectId: params.projectId }, sandbox: { type: 'readOnly' } }
+      }
+      if (method === 'turn/start') return { turn: { id: 'new-turn' } }
+      throw Error(method)
+    }, assert.fail, files))
+    const { space, rows } = await web.call('list')
+    assert.deepEqual(space.projects.map(p => p.name), ['空项目', '论文', '论文', '网页新建'])
+    const [pin, other, selected] = space.projects
+    assert.equal(pin.pinned, true)
+    assert.equal(selected.path, paper)
+    assert.notEqual(selected.key, other.key)
+    assert.deepEqual(calls, [[old, hidden]])
+    assert.deepEqual(rows.map(r => r.id).sort(), [old, recent, moved].sort())
+    assert.equal(rows.find(r => r.id === old).groupKey, selected.key)
+    assert.equal(rows.find(r => r.id === recent).group, '')
+    assert.equal(rows.find(r => r.id === moved).groupKey, other.key)
+    const open = await web.call('new', { project: selected.key })
+    assert.equal(open.task.cwd, paper)
+    const sent = await web.call('start', { selection: open.selection, revision: open.task.revision, text: 'test' })
+    assert.equal(sent.task.ok, true)
+    projects.find(p => p.id === 'current').roots = [{ path: dir }]
+    const changed = (await web.call('list')).space.projects.find(p => p.path === paper)
+    assert.notEqual(changed.key, selected.key)
+    for (const project of [changed, selected, pin]) assert.equal((await web.call('new', { project: project.key })).kind, 'error')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('fills older projects fairly without exceeding the indexed lookup limit or advancing the page', async () => {
+  const ids = Array.from({ length: 120 }, () => randomUUID())
+  const data = {
+    projects: [{ localId: 'a', name: '甲', roots: [cwd] }, { localId: 'b', name: '乙', roots: [join(cwd, 'frontend')] }],
+    assignments: new Map(ids.map((id, i) => [id, i === ids.length - 1 ? 'b' : 'a'])),
+  }
+  const web = viewer(workspace(cwd, async (method, params) => {
+    if (method === 'project/list') return { data: [] }
+    if (params.includedThreadIds) {
+      assert.equal(params.includedThreadIds.length, 100)
+      return { data: [{ id: ids.at(-1), cwd }] }
+    }
+    return params.cursor === 'two' ? { data: [{ id: ids[115], cwd }] } : { data: [], nextCursor: 'two' }
+  }, assert.fail, { ...memoryFiles(), projects: async () => data }))
+  assert.equal((await web.call('list')).rows[0].group, '乙')
+  assert.equal((await web.call('more')).rows[0].group, '甲')
+})
+
 test('reads ChatGPT\'s project list read-only in its order, and keeps pins in the helper\'s folder', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   const dir = mkdtempSync(join(tmpdir(), 'phase-pins-'))
@@ -1228,12 +1317,12 @@ test('reads ChatGPT\'s project list read-only in its order, and keeps pins in th
     put.run('global', 'project-order', JSON.stringify(['p', 'gone']))
     db.close()
     const files = desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })
-    const projects = [{ name: '论文', roots: [join(dir, 'p')] }, { name: '周报', roots: [join(dir, 'w')] }]
-    assert.deepEqual(await files.projects(), projects)
+    const { projects } = await files.projects()
+    assert.deepEqual(projects.map(p => [p.name, p.roots]), [['论文', [join(dir, 'p')]], ['周报', [join(dir, 'w')]]])
     files.savePins(['a', 'a', '../x', 'b'])
     assert.deepEqual(desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir }).pins(), ['a', 'b'])
     rmSync(join(dir, '.codex-global-state.sqlite'))
-    assert.deepEqual(await files.projects(), projects) // unreadable now: the last list read
+    assert.deepEqual((await files.projects()).projects, projects) // unreadable now: the last list read
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
