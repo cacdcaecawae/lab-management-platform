@@ -59,8 +59,12 @@ it('copies the open items of the latest meeting and sends where they came from',
 it('lets the recorder write only the minutes and action items', async () => {
   const meeting: Meeting = { ...last, time: '19:00', location: '腾讯会议 123', recorder: { id: 2, name: '学生甲' } }
   const patches: unknown[] = []
+  let saved!: (response: Response) => void
   vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
-    if (init.method === 'PATCH') patches.push(JSON.parse(init.body as string))
+    if (init.method === 'PATCH') {
+      patches.push(JSON.parse(init.body as string))
+      return new Promise<Response>(resolve => { saved = resolve })
+    }
     const page = { count: 0, next: null, previous: null, results: [] }
     return Promise.resolve(new Response(JSON.stringify(url === '/api/meetings/7/' ? meeting : page), { status: 200 }))
   }))
@@ -84,6 +88,9 @@ it('lets the recorder write only the minutes and action items', async () => {
   expect(wrapper.text()).not.toContain('添加汇报') // the agenda, date and title stay with supervisors
   await wrapper.find('textarea').setValue('讨论了重复性')
   await wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.get<HTMLTextAreaElement>('textarea').element.disabled).toBe(true)
+  saved(Response.json({ ...meeting, minutes: '讨论了重复性' }))
   await flushPromises()
   expect(patches).toHaveLength(1)
   expect(Object.keys(patches[0] as object).sort()).toEqual(['actions', 'minutes'])

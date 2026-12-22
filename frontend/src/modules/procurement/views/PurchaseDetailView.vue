@@ -114,12 +114,16 @@ const rowError = (i: number) =>
     .map(([k, msgs]) => `${ITEM_FIELDS[k] ?? k}：${msgs.join('')}`)
     .join('；')
 
-async function load(id: number) {
+async function load(id: number, refreshFiles = false) {
+  const editing = refreshFiles && editable.value ? record.value : null
   loading.value = true
   try {
-    fill(await purchasesApi.get(id))
+    const fresh = await purchasesApi.get(id)
+    if (editing) editing.attachments = fresh.attachments
+    else fill(fresh)
   } catch (e) {
-    loadError.value = errorMessage(e)
+    if (editing) showError(e)
+    else loadError.value = errorMessage(e)
   } finally {
     loading.value = false
   }
@@ -248,7 +252,7 @@ async function review(verdict: 'approve' | 'return') {
   }
 }
 
-const reload = () => record.value && load(record.value.id)
+const reloadFiles = () => record.value && load(record.value.id, true)
 
 if (route.params.id) load(Number(route.params.id))
 </script>
@@ -329,7 +333,7 @@ if (route.params.id) load(Number(route.params.id))
         <div class="total"><span>合计</span><span class="amount">¥ {{ formatMoney(record.total) }}</span></div>
       </template>
 
-      <el-form v-else-if="editable" class="form-page" label-position="top" @submit.prevent>
+      <el-form v-else-if="editable" class="form-page" label-position="top" :disabled="busy" @submit.prevent>
         <div class="form-grid">
           <el-form-item class="span-2" label="经费来源" :error="errors.fe('fund_id')" required>
             <el-select v-model="form.fund_id" filterable placeholder="选择经费来源">
@@ -361,7 +365,8 @@ if (route.params.id) load(Number(route.params.id))
                   class="price"
                 />
                 <el-input v-model="row.link" placeholder="购买链接（可不填）" aria-label="链接" />
-                <el-button :icon="Delete" text aria-label="删除这一行" :disabled="form.items.length === 1" @click="removeRow(i)" />
+                <!-- a control's own disabled wins over the form's, so busy is repeated here -->
+                <el-button :icon="Delete" text aria-label="删除这一行" :disabled="busy || form.items.length === 1" @click="removeRow(i)" />
               </div>
               <div v-if="rowError(i)" class="row-error">{{ rowError(i) }}</div>
             </template>
@@ -378,9 +383,10 @@ if (route.params.id) load(Number(route.params.id))
       <AttachmentList
         :remove="attachmentsApi.remove"
         :attachments="record.attachments"
+        :hold="busy || loading"
         :upload="mine || auth.isManager ? (file, kind) => purchasesApi.upload(record!.id, file, kind) : undefined"
         :can-delete="(a) => purchaseFileDeletable(record!, a) && (a.uploaded_by.id === auth.user?.id || auth.isManager)"
-        @changed="reload"
+        @changed="reloadFiles"
       />
     </el-card>
 
