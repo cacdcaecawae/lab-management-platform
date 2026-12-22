@@ -7,6 +7,11 @@ echo 'server { listen 127.0.0.1:8000; add_header Content-Security-Policy sandbox
 /docker-entrypoint.d/20-envsubst-on-templates.sh
 nginx -t
 nginx
+# The application policy only permits same-origin fonts.
+if grep -qi 'data:font/' /usr/share/nginx/html/assets/*.css; then
+    echo 'Inline font blocked by the application CSP' >&2
+    exit 1
+fi
 for path in / /projects/1; do
     headers=$(curl -fsSI "http://127.0.0.1$path" | tr -d '\r')
     echo "$headers" | grep -Fx 'Server: nginx'
