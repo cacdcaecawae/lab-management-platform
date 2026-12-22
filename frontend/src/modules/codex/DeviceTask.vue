@@ -145,7 +145,12 @@ const message = (d?: Draft) => d ? (prefix(d.quote) + d.text).trim() : ''
 const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + message(d)).join('\n\n'))
 const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
 useUnsavedGuard({}, () => true, () => !!held.value || listBusy.value)
-defineExpose({ draft: held, busy: listBusy, pause, resume })
+// A disabled PDF paging button can drop focus to the body, so Escape reaches the outer dialog.
+function dismiss() {
+  if (inspector.value?.shown) inspector.value.close()
+  else emit('close')
+}
+defineExpose({ draft: held, busy: listBusy, pause, resume, dismiss })
 const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'

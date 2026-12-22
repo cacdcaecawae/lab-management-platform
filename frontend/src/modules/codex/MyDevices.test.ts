@@ -170,6 +170,25 @@ it('keeps offline computers visible, renames and revokes only the chosen device 
   expect(devices.connect).not.toHaveBeenCalled()
 })
 
+it('dismisses the file panel first when Escape reaches the outer dialog after focus is lost', async () => {
+  await visit()
+  const peer = await select()
+  const file = { id: 'report', name: '报告.pdf' }
+  await peer.show({ latest: { id: 'one', at: 0, items: [{ role: 'assistant', text: '报告' }], files: [file] } })
+  await vi.waitFor(() => expect(page.find('.file-card').exists()).toBe(true))
+  await byIcon('对话文件').trigger('click')
+  expect(page.find('.inspector').exists()).toBe(true)
+  const dialog = page.findComponent({ name: 'ElDialog' })
+  const escape = dialog.props('beforeClose') as () => void
+  escape()
+  await flushPromises()
+  expect(page.find('.inspector').exists()).toBe(false)
+  expect(dialog.props('modelValue')).toBe(true)
+  escape()
+  await flushPromises()
+  expect(dialog.props('modelValue')).toBe(false)
+})
+
 it('asks only for a selected file handle, ignores stale chunks and releases the original on close', async () => {
   const create = vi.fn(() => 'blob:local'), revoke = vi.fn()
   vi.stubGlobal('URL', class extends URL {
