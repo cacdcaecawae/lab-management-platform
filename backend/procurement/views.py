@@ -1,8 +1,9 @@
 import re
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count, Exists, F, OuterRef, ProtectedError, Q, Subquery, Sum
-from django.db.models.functions import TruncMonth
+from django.db.models.functions import Coalesce, TruncMonth
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -175,9 +176,8 @@ class PurchaseViewSet(viewsets.ModelViewSet):
             purchases = purchases.filter(returned=returned == "1") if returned in ("0", "1") else purchases.none()
         # the total is not stored (PurchaseRequest.total); a subquery, so that joins from the search cannot multiply it
         line_totals = PurchaseItem.objects.filter(request=OuterRef("pk")).values("request")
-        purchases = purchases.annotate(
-            total_amount=Subquery(line_totals.annotate(sum=Sum(F("quantity") * F("unit_price"))).values("sum"))
-        )
+        totals = line_totals.annotate(sum=Sum(F("quantity") * F("unit_price"))).values("sum")
+        purchases = purchases.annotate(total_amount=Coalesce(Subquery(totals), Decimal("0.00")))
         return equal(purchases, params, fund="fund_id", owner="owner_id")
 
     def lock(self):

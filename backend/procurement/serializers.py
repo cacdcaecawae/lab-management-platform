@@ -89,6 +89,14 @@ class PurchaseItemSerializer(serializers.ModelSerializer):
     def get_subtotal(self, item):
         return f"{item.quantity * item.unit_price:.2f}"
 
+    def validate(self, attrs):
+        # PATCH skips required checks, but every supplied row replaces a whole item.
+        missing = {name: [field.error_messages["required"]] for name, field in self.fields.items()
+                   if field.required and name not in attrs}
+        if missing:
+            raise serializers.ValidationError(missing, code="required")
+        return attrs
+
 
 class ApprovalSerializer(serializers.ModelSerializer):
     reviewer = UserBriefSerializer(read_only=True)
