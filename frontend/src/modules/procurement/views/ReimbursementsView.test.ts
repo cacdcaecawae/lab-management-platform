@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { reactive } from 'vue'
-import ElementPlus, { ElRadioGroup, ElTable, ElTabs } from 'element-plus'
+import ElementPlus, { ElRadioGroup, ElSelect, ElTable, ElTabs } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import type { Me, Reimbursement } from '@/api/types'
@@ -164,6 +164,44 @@ it('发起报销 from a purchase request opens a new one linked to it and filled
   await flushPromises()
   expect(document.querySelector<HTMLInputElement>('input[placeholder="如 耦合剂 3 瓶、会议差旅"]')!.value).toBe('探头')
   expect(document.querySelector<HTMLInputElement>('.amount-input input')!.value).toBe('2400.00')
+  wrapper.unmount()
+  document.body.innerHTML = ''
+})
+
+it('waits for the selected purchase before saving or confirming the reimbursement amount', async () => {
+  const pending: ((r: Response) => void)[] = []
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (/^\/api\/purchases\/\d+\/$/.test(url)) return new Promise<Response>(resolve => pending.push(resolve))
+    const results = url.startsWith('/api/reimbursements/') ? [record] : []
+    return Promise.resolve(Response.json({ count: results.length, results }))
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { ...me, role: 'student', is_supervisor: false } as Me
+  const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] }, attachTo: document.body })
+  await flushPromises()
+  await wrapper.findAll('button').find(b => b.text() === record.code)!.trigger('click')
+  await flushPromises()
+  const purchase = wrapper.findAllComponents(ElSelect).find(c => c.props('placeholder') === '可不选，可搜编号、用途')!
+  const pick = async (id: number) => {
+    purchase.vm.$emit('update:modelValue', id)
+    purchase.vm.$emit('change', id)
+    await flushPromises()
+  }
+  const button = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('.el-dialog button')].find(b => b.textContent?.trim() === label)!
+  await pick(5)
+  await pick(6)
+  pending[0]!(Response.json({ id: 5, owner: me, purpose: '旧申请', total: '15.00', fund: record.fund }))
+  await flushPromises()
+  expect(button('交财务').disabled).toBe(true)
+  expect(button('保存').disabled).toBe(true)
+  pending[1]!(Response.json({ id: 6, owner: me, purpose: '探头', total: '420.00', fund: record.fund }))
+  await flushPromises()
+  expect(button('保存').disabled).toBe(false)
+  ask.mockRejectedValueOnce('cancel')
+  button('交财务').click()
+  await flushPromises()
+  expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('420.00'), `报销 ${record.code}`, expect.any(Object))
   wrapper.unmount()
   document.body.innerHTML = ''
 })
