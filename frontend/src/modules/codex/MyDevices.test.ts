@@ -206,6 +206,40 @@ it('asks only for a selected file handle, ignores stale chunks and releases the 
   expect(create).toHaveBeenCalledTimes(1)
 })
 
+it('zooms only the open picture, resets on reopen and highlights source without interpreting HTML', async () => {
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = () => 'blob:local'
+    static revokeObjectURL = vi.fn()
+  })
+  await visit()
+  const peer = await select()
+  const files = [{ id: 'image', name: 'plot.png' }, { id: 'code', name: 'run.py' }]
+  await peer.show({ latest: { id: 'one', at: 0, items: [{ role: 'assistant', text: '检查结果' }], files } })
+  const open = async (index: number, n: number, text: string) => {
+    await vi.waitFor(() => expect(page.findAll('.file-card')).toHaveLength(2))
+    await page.findAll('.file-card')[index]!.trigger('click')
+    const op = await peer.waitFor('file', n)
+    await peer.publish({ kind: 'file', request: op.id, selection: peer.selection, data: btoa(text),
+      total: text.length, offset: 0, more: false, version: 'v' })
+    await vi.waitFor(() => expect(page.find('.inspector a').exists()).toBe(true))
+  }
+  await open(0, 1, 'image')
+  await byIcon('放大').trigger('click')
+  expect(page.get('.zoom').text()).toBe('125%')
+  await byIcon('缩小').trigger('click')
+  expect(page.get('.zoom').text()).toBe('100%')
+  await byIcon('放大').trigger('click')
+  await byIcon('关闭文件预览').trigger('click')
+  await open(0, 2, 'image')
+  expect(page.get('.zoom').text()).toBe('100%')
+  await byIcon('关闭文件预览').trigger('click')
+  const python = 'def render():\n    return "<img src=x>"'
+  await open(1, 3, python)
+  expect(page.get('.source .keyword').text()).toBe('def')
+  expect(page.get('.source pre').text()).toBe(python)
+  expect(page.find('.source img').exists()).toBe(false)
+})
+
 it('requests a recorded change separately and never offers patch bytes as an original download', async () => {
   await visit()
   const peer = await select()

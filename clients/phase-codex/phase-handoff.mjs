@@ -233,7 +233,7 @@ export function desktopFiles(env = process.env) {
 // The browser gets opaque handles for this task, never a path to send back.
 function filePath(cwd, path) {
   if (typeof path !== 'string' || path.length > 1024 || /^[\\/]{2}/.test(path) ||
-      /[\p{Cc}\p{Cf}]/u.test(path) || !/\.(?:docx|pdf|png|jpe?g|gif|webp|svg|csv|tsv|txt|md|py|js|ts|vue|css|m|c|h|cpp|rs|go|java|tex)$/i.test(path)) return
+      /[\p{Cc}\p{Cf}]/u.test(path) || !/\.(?:docx|xlsx|pdf|png|jpe?g|gif|webp|svg|csv|tsv|txt|md|py|js|ts|vue|css|m|c|h|cpp|rs|go|java|tex)$/i.test(path)) return
   if (path.replace(/^[a-z]:[\\/]/i, '').includes(':') || path.split(/[\\/]/).includes('..')) return
   const full = resolve(cwd, path)
   const local = relative(cwd, full)
@@ -274,7 +274,7 @@ function readBatch(cwd, path, offset, expected) {
 // Only completed text updates. Keep small hunks on the computer until the viewer requests one.
 function recordChange(patches, turn, file, diff) {
   if (typeof diff !== 'string' || diff.length > 24000 || Buffer.byteLength(diff) > 24000 ||
-      /\.(?:docx|pdf|png|jpe?g|gif|webp|svg)$/i.test(file.name) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(diff)) return
+      /\.(?:docx|xlsx|pdf|png|jpe?g|gif|webp|svg)$/i.test(file.name) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(diff)) return
   const start = diff.search(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m)
   if (start < 0) return
   const body = diff.slice(start)

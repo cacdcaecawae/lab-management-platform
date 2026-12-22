@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef } from 'vue'
 import { ArrowLeft, Close, CopyDocument, Download, Refresh } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import { formatSize } from '@/utils/format'
+import { highlight } from '@/utils/highlight'
 import { MAX_PDF_PREVIEW_BYTES } from '@/utils/preview'
 import type { Computer } from './computer'
 import type { Packet, ThreadFile } from './handoff'
 import { fileKind, preview } from './threadFiles'
 import FileCard from './FileCard.vue'
 import PdfPages from './PdfPages.vue'
+import PreviewZoom from './PreviewZoom.vue'
 
 const props = defineProps<{ files: ThreadFile[]; send: Computer['send']; selection: string }>()
 const shown = ref(false)
@@ -18,6 +20,20 @@ const file = shallowRef<ThreadFile>()
 const changes = ref(false)
 const diff = ref('')
 const content = shallowRef<ReturnType<typeof preview>>()
+const sheetAt = ref(0)
+const sheet = computed(() => content.value?.sheets?.[sheetAt.value])
+const rows = computed(() => sheet.value?.rows ?? content.value?.rows)
+const copy = computed(() => sheet.value ? sheet.value.rows.map(row => row.join('\t')).join('\n') : content.value?.text)
+const code = computed(() => {
+  if (!file.value || !content.value?.text || fileKind(file.value.name) !== '代码') return
+  const tokens = highlight(content.value.text, file.value.name.split('.').pop()!)
+  // shortcut: keep dense generated sources as plain text until the preview supports virtual scrolling.
+  if (tokens.length <= 8000) return tokens
+})
+const zoom = ref(100)
+const aspect = ref(1)
+// Only files the user has opened. The inspector is keyed to a single selection.
+const covers = shallowReactive(new Map<string, string>())
 const error = ref('')
 const url = ref('')
 const image = ref('')
@@ -41,6 +57,8 @@ function clear() {
   content.value = undefined
   pdfBytes.value = undefined
   received.value = size.value = 0
+  sheetAt.value = 0
+  zoom.value = 100
 }
 onBeforeUnmount(clear)
 function close() {
@@ -68,11 +86,32 @@ function open(item?: ThreadFile, compare = !!item?.change) {
   clear()
   shown.value = true
   file.value = item
+  if (item) covers.delete(item.id)
   changes.value = compare
   void nextTick(() => panel.value?.focus({ preventScroll: true }))
   if (item) fetchBatch()
 }
 
+function remember(sample: string) {
+  if (!file.value) return
+  if (covers.size >= 16) covers.delete(covers.keys().next().value!)
+  covers.set(file.value.id, sample)
+}
+function cover(source: HTMLImageElement | HTMLCanvasElement) {
+  if (source instanceof HTMLImageElement && source.src !== image.value) return
+  const width = source instanceof HTMLImageElement ? source.naturalWidth : source.width
+  const height = source instanceof HTMLImageElement ? source.naturalHeight : source.height
+  if (!width || !height) return
+  if (source instanceof HTMLImageElement) aspect.value = width / height
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(128 / width, 128 / height, 1)
+  canvas.width = Math.max(1, width * scale)
+  canvas.height = Math.max(1, height * scale)
+  try {
+    canvas.getContext('2d')!.drawImage(source, 0, 0, canvas.width, canvas.height)
+    remember(canvas.toDataURL())
+  } catch { /* An unavailable thumbnail must not interrupt the full preview. */ }
+}
 function display(data: Uint8Array<ArrayBuffer>) {
   const name = file.value!.name
   const kind = fileKind(name)
@@ -93,6 +132,7 @@ function display(data: Uint8Array<ArrayBuffer>) {
       reader.readAsDataURL(new Blob([data], { type: 'image/svg+xml' }))
     } else if (kind === '图片') image.value = url.value
     content.value = preview(name, data)
+    if (content.value.paragraphs) remember(content.value.text.slice(0, 260))
   } catch { error.value = '无法预览此文件，请下载原件' }
 }
 
@@ -125,7 +165,7 @@ function receive(packet: Extract<Packet, { kind: 'file' | 'error' }>) {
     }
   } catch { fail() }
 }
-defineExpose({ open, receive, shown })
+defineExpose({ open, receive, shown, covers })
 </script>
 
 <template>
@@ -134,9 +174,9 @@ defineExpose({ open, receive, shown })
       <IconButton v-if="file" :icon="ArrowLeft" label="文件列表" @click="open()" />
       <div class="title">
         <strong class="file-link" :title="file?.name">{{ file?.name.split('/').at(-1) || '本次对话的文件' }}</strong>
-        <span v-if="url && file">{{ fileKind(file.name) === 'Word' ? 'Word 正文' : '电脑原件' }} · {{ formatSize(size) }}</span>
+        <span v-if="url && file">{{ content?.paragraphs ? 'Word 正文' : sheet ? 'Excel 原始值' : '电脑原件' }} · {{ formatSize(size) }}</span>
       </div>
-      <IconButton v-if="content?.text" :icon="CopyDocument" label="复制预览内容" @click="copyText(content.text)" />
+      <IconButton v-if="copy" :icon="CopyDocument" label="复制预览内容" @click="copyText(copy)" />
       <IconButton v-if="diff" :icon="CopyDocument" label="复制改动" @click="copyText(diff)" />
       <IconButton v-if="url" :icon="Download" label="下载原件" tag="a" :href="url" :download="file?.name.split('/').at(-1)" />
       <IconButton :icon="Close" label="关闭文件预览" @click="close" />
@@ -148,7 +188,7 @@ defineExpose({ open, receive, shown })
       </el-radio-group>
     </nav>
     <div v-if="!file" class="list">
-      <FileCard v-for="item in files" :key="item.id" :file="item" @click="open(item)" />
+      <FileCard v-for="item in files" :key="item.id" :file="item" :cover="covers.get(item.id)" @click="open(item)" />
     </div>
     <div v-else-if="error" class="message" role="status">
       {{ error }} <IconButton v-if="!url" :icon="Refresh" label="重新读取文件" @click="open(file, changes)" />
@@ -171,21 +211,30 @@ defineExpose({ open, receive, shown })
         </template>
       </article>
     </div>
-    <div v-else-if="content?.rows" class="sheet" tabindex="0">
-      <table><tbody>
-        <tr v-for="(row, i) in content.rows" :key="i">
+    <div v-else-if="rows" :key="sheetAt" class="sheet" tabindex="0" role="region" :aria-label="sheet?.name || '表格'">
+      <p v-if="sheet?.clipped" class="limit">仅预览前 500 行、50 列，下载原件可查看完整工作表。</p>
+      <p v-if="!rows.length && !sheet?.clipped" class="message">此工作表为空</p>
+      <table v-else><tbody>
+        <tr v-for="(row, i) in rows" :key="i">
           <th scope="row">{{ i + 1 }}</th><td v-for="(cell, j) in row" :key="j">{{ cell }}</td>
         </tr>
       </tbody></table>
     </div>
     <div v-else-if="content?.text !== undefined" class="source">
-      <pre>{{ content.text }}</pre>
+      <pre v-if="code"><span v-for="(token, i) in code" :key="i" :class="token.kind">{{ token.text }}</span></pre>
+      <pre v-else>{{ content.text }}</pre>
       <p v-if="content.truncated">仅显示前 128 KB，下载原件可查看全文。</p>
     </div>
-    <PdfPages v-else-if="pdfBytes" :data="pdfBytes" @error="error = '无法预览 PDF，请下载原件'" />
+    <PdfPages v-else-if="pdfBytes" :data="pdfBytes" @cover="cover" @error="error = '无法预览 PDF，请下载原件'" />
     <div v-else class="image">
-      <img v-if="image" :src="image" :alt="file.name" @error="error = '无法预览图片，请下载原件'" />
+      <img v-if="image" :src="image" :alt="file.name" :style="{ width: 'min(' + zoom + 'cqw, ' + zoom * aspect + 'cqh)' }"
+        @load="cover($event.target as HTMLImageElement)" @error="error = '无法预览图片，请下载原件'" />
     </div>
+    <nav v-if="content?.sheets" class="sheets" aria-label="工作表">
+      <button v-for="(tab, i) in content.sheets" :key="i" type="button" :aria-pressed="i === sheetAt"
+        @click="sheetAt = i">{{ tab.name }}</button>
+    </nav>
+    <nav v-if="image && !error" aria-label="图片预览"><PreviewZoom v-model="zoom" /></nav>
   </aside>
 </template>
 
@@ -198,7 +247,7 @@ strong { max-height: 35dvh; overflow: auto; text-wrap: balance; word-break: brea
 .title span { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .inspector > div { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .list { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
-.message, .image { display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; }
+.message { display: grid; place-content: center; justify-items: center; gap: 12px; padding: 16px; }
 .paper { padding: 16px; background: var(--lab-bg); }
 article { box-sizing: border-box; min-height: 100%; padding: 10%; line-height: 1.85; overflow-wrap: anywhere;
   background: var(--lab-bg-card); box-shadow: var(--lab-shadow-card); }
@@ -210,8 +259,18 @@ table { font-variant-numeric: tabular-nums; border-collapse: collapse; width: 10
 th, td { vertical-align: top; text-align: start; padding: 8px; border: 1px solid var(--lab-border); white-space: pre-wrap; }
 th { color: var(--lab-text-3); font-weight: 400; position: sticky; left: 0; background: var(--lab-bg-subtle); }
 .sheet td { min-width: 80px; }
+.limit { margin: 0; padding: 12px; font-size: var(--lab-caption); }
 .sheet tr:first-child td { background: var(--lab-bg-subtle); font-weight: 600; }
+.sheets { display: flex; gap: 4px; overflow-x: auto; flex: none; border-top: 1px solid var(--lab-border); }
+.sheets button { flex: none; font: inherit; padding: 8px 12px; border: none; color: var(--lab-text-2);
+  background: none; border-radius: var(--lab-radius); cursor: pointer; }
+.sheets button:hover { background: var(--lab-bg-subtle); }
+.sheets [aria-pressed="true"] { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 .source { padding: 16px; }
+.comment { color: var(--lab-text-3); font-style: italic; }
+.string { color: var(--el-color-success); }
+.number { color: var(--el-color-warning); }
+.keyword { color: var(--lab-reasoning); }
 nav { text-align: center; padding: 10px; }
 .diff pre { min-width: 100%; width: max-content; }
 .diff span { display: block; padding: 0 12px; min-height: 1.7em; }
@@ -219,7 +278,8 @@ nav { text-align: center; padding: 10px; }
 .removed { background: var(--el-color-danger-light-9); }
 .hunk { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 pre { font: var(--lab-caption)/1.7 var(--lab-mono); margin: 0; tab-size: 4; }
-.image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.image { display: flex; container-type: size; padding: 12px; background: var(--lab-bg); }
+.image img { flex: none; margin: auto; max-width: none; height: auto; }
 @container (max-width: 480px) {
   header { flex-wrap: wrap; }
   .title:has(span) { display: contents; }

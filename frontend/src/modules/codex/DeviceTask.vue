@@ -654,7 +654,7 @@ onBeforeUnmount(() => {
           <div v-if="older" class="earlier">
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
-          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns"
+          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" :covers="inspector?.covers"
             :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="inspector?.open($event)" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
