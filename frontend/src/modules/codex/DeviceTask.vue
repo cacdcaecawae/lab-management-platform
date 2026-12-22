@@ -8,7 +8,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, Turn } from './handoff'
+import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, ThreadFile, Turn } from './handoff'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import ProjectPicker from './ProjectPicker.vue'
@@ -92,6 +92,10 @@ function dismissMenu(event: KeyboardEvent) {
   more.value?.handleClose()
 }
 const files = computed(() => [...new Map(turns.value.flatMap(t => t.files || []).map(f => [f.id, f])).values()])
+function preview(file: ThreadFile) {
+  if (!inspector.value) return ElMessage.info('正在连接电脑，请稍后再打开文件')
+  inspector.value.open(file)
+}
 const older = ref(false)
 const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
@@ -296,10 +300,11 @@ function receive(pc: string, packet: Packet) {
   const before = task.value?.settings
   if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
       before.effort !== view.settings.effort || before.serviceTier !== view.settings.serviceTier)) choice.value = undefined
+  // Cached pages can contain file handles from a previous selection. Only merge live updates.
+  let history = task.value ? turns.value : []
   task.value = view
   problem.value = ''
   older.value = packet.more
-  let history = turns.value
   if (packet.history) {
     const first = packet.history[0]?.id
     const at = history.findIndex(t => t.id === first)
@@ -660,7 +665,7 @@ onBeforeUnmount(() => {
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
           <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" :covers="inspector?.covers"
-            :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="inspector?.open($event)" />
+            :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="preview" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>

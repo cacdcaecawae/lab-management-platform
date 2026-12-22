@@ -1,6 +1,6 @@
 import { webcrypto } from 'node:crypto'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import ElementPlus, { ElMessageBox } from 'element-plus'
+import ElementPlus, { ElMessage, ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
@@ -187,6 +187,36 @@ it('dismisses the file panel first when Escape reaches the outer dialog after fo
   escape()
   await flushPromises()
   expect(dialog.props('modelValue')).toBe(false)
+})
+
+it('waits for a fresh file handle when reopening a conversation with older pages', async () => {
+  const notice = vi.spyOn(ElMessage, 'info')
+  await visit()
+  const peer = await select()
+  const recent: Turn = { id: 'recent', at: 0, items: [{ role: 'user', text: '最近的问题' }] }
+  const older = (id: string): Turn => ({ id: 'older', at: 0, items: [{ role: 'assistant', text: '报告' }],
+    files: [{ id, name: '报告.pdf' }] })
+  await peer.show({}, [older('old'), recent])
+  await vi.waitFor(() => expect(page.find('.file-card').exists()).toBe(true))
+  peer.close(1006)
+  await flushPromises()
+  await page.get('.file-card').trigger('click')
+  expect(notice).toHaveBeenCalledTimes(1)
+  await byIcon('重新连接').trigger('click')
+  await flushPromises()
+  const next = Peer.all.at(-1)!
+  await next.ready()
+  await next.list()
+  await next.waitFor('open')
+  await next.show({}, [recent], true)
+  await vi.waitFor(() => expect(page.find('.file-card').exists()).toBe(false))
+  expect((await next.actions()).some(op => op.kind === 'file')).toBe(false)
+  await byText('查看更早的消息').trigger('click')
+  await next.waitFor('earlier')
+  await next.publish({ kind: 'earlier', selection: next.selection, history: [older('new')], more: false })
+  await vi.waitFor(() => expect(page.find('.file-card').exists()).toBe(true))
+  await page.get('.file-card').trigger('click')
+  expect((await next.waitFor('file')).file).toBe('new')
 })
 
 it('asks only for a selected file handle, ignores stale chunks and releases the original on close', async () => {
