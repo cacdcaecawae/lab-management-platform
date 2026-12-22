@@ -156,6 +156,7 @@ describe('PurchaseDetailView items', () => {
     await wrapper.findAll('input[aria-label="品名"]')[1].setValue('探头支架')
     await click('保存草稿')
     expect(wrapper.get<HTMLInputElement>('input[aria-label="品名"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('button[aria-label="删除这一行"]').element.disabled).toBe(true)
     rejectSave()
     await flushPromises()
     expect(wrapper.get<HTMLInputElement>('input[aria-label="品名"]').element.disabled).toBe(false)

@@ -365,7 +365,8 @@ if (route.params.id) load(Number(route.params.id))
                   class="price"
                 />
                 <el-input v-model="row.link" placeholder="购买链接（可不填）" aria-label="链接" />
-                <el-button :icon="Delete" text aria-label="删除这一行" :disabled="form.items.length === 1" @click="removeRow(i)" />
+                <!-- a control's own disabled wins over the form's, so busy is repeated here -->
+                <el-button :icon="Delete" text aria-label="删除这一行" :disabled="busy || form.items.length === 1" @click="removeRow(i)" />
               </div>
               <div v-if="rowError(i)" class="row-error">{{ rowError(i) }}</div>
             </template>
