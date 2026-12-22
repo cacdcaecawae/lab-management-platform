@@ -132,7 +132,7 @@ it('downloads a reusable Windows program independently of rotating the personal 
     expect(downloadAttachment).toHaveBeenCalledTimes(2)
     const key = page.get<HTMLInputElement>('input[aria-label="个人密钥"]')
     expect(key.element.value).toBe('mock-private-key')
-    expect(page.text()).toContain('旧密钥已失效。在助手里点「本地 Codex」旁的铅笔，粘贴新密钥，点「下一步」，再重启 ChatGPT。')
+    expect(page.text()).toContain('只显示一次，复制后到助手里点铅笔换上。')
     const close = page.findAll('button').find(b => b.text() === '关闭')!
     confirm.mockClear().mockRejectedValueOnce('cancel')
     await close.trigger('click')
@@ -159,7 +159,7 @@ it('keeps one grant across systems and opens the personal usage page with a retu
     await flushPromises()
     expect(post).toHaveBeenCalledExactlyOnceWith('/api/codex/key/', { replace: false })
     expect(page.get('input[aria-label="个人密钥"]').attributes('type')).toBe('password')
-    expect(page.text()).toContain('照「查看 Mac 配置步骤」填入，再重启 ChatGPT。')
+    expect(page.text()).toContain('只显示一次，复制后按「查看 Mac 配置步骤」填入。')
     vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn() } })
     const confirm = vi.spyOn(ElMessageBox, 'confirm')
     await page.findAll('button').find(b => b.text() === '复制密钥')!.trigger('click')

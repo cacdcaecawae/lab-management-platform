@@ -55,11 +55,10 @@ async function leaveKey(done: () => void) {
     type: 'warning', confirmButtonText: '仍要关闭', cancelButtonText: '返回',
   }).then(() => true, () => false)) done()
 }
-const nextStep = computed(() => {
-  const old = replaced.value ? '旧密钥已失效。' : ''
-  if (!hasAssistant.value) return `${old}照「${isWindows.value ? '手动配置 Windows' : '查看 Mac 配置步骤'}」填入，再重启 ChatGPT。`
-  return old + (replaced.value ? '在助手里点「本地 Codex」旁的铅笔，粘贴新密钥' : '回到助手粘贴') + '，点「下一步」，再重启 ChatGPT。'
-})
+// One line is enough: the assistant and the manual steps lead through saving and restarting.
+const hint = computed(() => '只显示一次，复制后' + (hasAssistant.value
+  ? replaced.value ? '到助手里点铅笔换上。' : '回到助手粘贴。'
+  : `按「${isWindows.value ? '手动配置 Windows' : '查看 Mac 配置步骤'}」填入。`))
 onBeforeUnmount(() => { active = false; forget() })
 watch(() => auth.user?.id, forget)
 
@@ -124,7 +123,7 @@ async function changeKey(action: 'issue' | 'revoke') {
   if (replace) {
     const label = revoke ? '撤销密钥' : '换新密钥'
     const warning = revoke ? '所有设备上的这把密钥都会立即失效。'
-      : '旧密钥会立即失效，每台电脑都要换上新密钥才能继续使用。本期用量保留。'
+      : '旧密钥会立即失效，每台电脑都要换上新的。'
     if (!await ElMessageBox.confirm(warning, label, {
       type: 'warning', confirmButtonText: label, cancelButtonText: '取消',
     }).then(() => true, () => false)) return
@@ -328,10 +327,9 @@ async function changeKey(action: 'issue' | 'revoke') {
   </el-dialog>
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly :before-close="leaveKey" @update:model-value="forget">
     <template #after>
-      <p>完整密钥只显示一次，请先复制保存。</p>
+      <p>{{ hint }}</p>
       <el-input v-if="reveal" type="password" aria-label="个人密钥" show-password :model-value="secret" readonly autocomplete="off" />
       <el-button class="copy" type="primary" :icon="CopyDocument" @click="copyKey">复制密钥</el-button>
-      <p class="next">{{ nextStep }}</p>
     </template>
   </FormDialog>
 </template>
@@ -384,7 +382,7 @@ ol { margin: 12px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap
 .usage .quota :deep(b) { color: var(--lab-text); font-size: var(--lab-display); font-weight: 600; }
 .stats { flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
 video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 132px); border-radius: var(--lab-radius); }
-.copy, .next { margin-top: 16px; }
+.copy { margin-top: 16px; }
 @container (max-width: 480px) {
   .system { flex-wrap: wrap; gap: 12px; margin: 0 0 16px; }
   .system .el-button { width: 100%; }
