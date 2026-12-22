@@ -16,13 +16,15 @@ const stop = '\\s<>"\'`，。、；：！？）】」()'
 const paren = '\\([^' + stop + ']*\\)'
 // A price followed by prose (e.g. $20，公式为$x$) must not consume the next opening delimiter.
 const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|\d[\d.,]*[，。、；：！？\u3400-\u9fff])(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
+const formula = new RegExp('(' + math.source + ')')
 const token = new RegExp('(' + math.source + '|\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
   'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + '))', 'g')
 const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text)
 const inline = (line: string) => line.split(token).map((piece, index) => {
   if (index % 2 === 0) return piece
   if (piece.startsWith('\\(') || piece.startsWith('$')) return h(AnswerFormula, { raw: piece })
-  if (piece.startsWith('**')) return h('strong', piece.slice(2, -2))
+  // Bold text stays plain but for its formulas.
+  if (piece.startsWith('**')) return h('strong', piece.slice(2, -2).split(formula).map((part, i) => i % 2 ? h(AnswerFormula, { raw: part }) : part))
   if (piece.startsWith('`')) return h('code', piece.slice(1, -1))
   const named = piece.match(/^\[([^\]]+)\]\(<?(.+?)>?\)$/)
   if (!named) return link(piece, piece)
@@ -65,14 +67,13 @@ const blocks = (props: { value: string; live?: boolean }) => {
     const start = line.trimStart().slice(0, 2)
     if (start === '\\[' || start === '$$') {
       const end = start === '\\[' ? '\\]' : '$$'
-      let last = i
-      while (last < lines.length && !(last === i ? line.trimStart().slice(2) : lines[last]).trimEnd().endsWith(end)) {
-        if (last > i && /^\s*(?:`{3}|~{3}|\\\[)/.test(lines[last])) break
-        last++
-      }
-      if (last < lines.length && lines[last].trimEnd().endsWith(end)) {
-        nodes.push(h(AnswerFormula, { raw: lines.slice(i, last + 1).join('\n').trim(), block: true }))
-        i = last
+      // It ends at the first closing mark: a full stop or more text may follow on that line.
+      let last = i, at = line.indexOf(end, line.indexOf(start) + 2)
+      while (at < 0 && ++last < lines.length && !/^\s*(?:`{3}|~{3}|\\\[)/.test(lines[last])) at = lines[last].indexOf(end)
+      if (at >= 0) {
+        nodes.push(h(AnswerFormula, { raw: [...lines.slice(i, last), lines[last].slice(0, at + 2)].join('\n').trim(), block: true }))
+        lines[last] = lines[last].slice(at + 2)
+        i = /^[\s，。、；,.;]*$/.test(lines[last]) ? last : last - 1
         continue
       }
       if (props.live && last === lines.length) {
