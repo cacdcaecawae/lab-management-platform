@@ -152,7 +152,14 @@ class ProjectLogViewSet(mixins.UpdateModelMixin, mixins.DestroyModelMixin, views
     permission_classes = [IsActiveMember, LogPermission]
 
     def get_queryset(self):
-        return scope_group(ProjectLog.objects.select_related("author", "project"), self.request.user, "project__group")
+        logs = scope_group(ProjectLog.objects.select_related("author", "project"), self.request.user, "project__group")
+        if self.action == "partial_update":
+            return logs.select_for_update(of=("self",))
+        return logs
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
 
 
 class ProjectFileViewSet(mixins.DestroyModelMixin, viewsets.GenericViewSet):
