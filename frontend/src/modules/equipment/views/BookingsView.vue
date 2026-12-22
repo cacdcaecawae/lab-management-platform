@@ -216,14 +216,30 @@ watch(detail, (current, previous) => {
   }
 })
 const detailOpen = computed({ get: () => !!detail.value, set: (v) => !v && (detail.value = null) })
-const mine = computed(() => detail.value?.user.id === auth.user?.id)
-const started = computed(() => !!detail.value && new Date(detail.value.start_at).getTime() <= Date.now())
-const canCancel = computed(() => !!detail.value && !detail.value.report && (auth.isManager || (mine.value && !started.value)))
-const canReport = computed(() => !!detail.value && mine.value && detail.value.kind === 'use' && started.value && !detail.value.report)
+const booking = computed(() => detail.value?.cancelled_at ? null : detail.value)
+const now = ref(Date.now())
+watch(booking, (b, _, onCleanup) => {
+  if (!b) return
+  const start = Date.parse(b.start_at)
+  const end = Date.parse(b.end_at)
+  let timer: number
+  function tick() {
+    now.value = Date.now()
+    const delay = (now.value < start ? start : end) - now.value
+    // A future booking may be farther away than the browser's maximum timeout.
+    if (delay > 0) timer = window.setTimeout(tick, Math.min(delay, 2_147_483_647))
+  }
+  tick()
+  onCleanup(() => window.clearTimeout(timer))
+})
+const mine = computed(() => booking.value?.user.id === auth.user?.id)
+const started = computed(() => !!booking.value && Date.parse(booking.value.start_at) <= now.value)
+const canCancel = computed(() => !!booking.value && !booking.value.report && (auth.isManager || (mine.value && !started.value)))
+const canReport = computed(() => !!booking.value && mine.value && booking.value.kind === 'use' && started.value && !booking.value.report)
 // Under way (started, not over): the booker or a manager can end it now and free the rest of the time.
 const canEnd = computed(() => {
-  const b = detail.value
-  return !!b && b.kind === 'use' && !b.planned_end_at && started.value && new Date(b.end_at).getTime() > Date.now() && (mine.value || auth.isManager)
+  const b = booking.value
+  return !!b && b.kind === 'use' && !b.planned_end_at && started.value && Date.parse(b.end_at) > now.value && (mine.value || auth.isManager)
 })
 
 const reportForm = reactive({ condition: 'normal' as Condition, description: '', photo: null as File | null })
@@ -388,6 +404,7 @@ async function submitReport() {
           {{ formatPeriod(detail.start_at, detail.end_at) }}
           <span v-if="detail.planned_end_at" class="muted">（提前结束，原定到 {{ formatTime(detail.planned_end_at).slice(11) }}）</span>
         </el-descriptions-item>
+        <el-descriptions-item v-if="detail.cancelled_at" label="状态">已取消 · {{ formatTime(detail.cancelled_at) }}</el-descriptions-item>
         <el-descriptions-item label="预约人">{{ detail.user.name }}</el-descriptions-item>
         <el-descriptions-item label="类型">{{ BOOKING_KIND_LABELS[detail.kind] }}</el-descriptions-item>
         <el-descriptions-item label="项目">{{ detail.project?.name }}</el-descriptions-item>
