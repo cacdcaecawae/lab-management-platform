@@ -15,7 +15,7 @@ defineProps<{ text: string; live?: boolean }>()
 const stop = '\\s<>"\'`，。、；：！？）】」()'
 const paren = '\\([^' + stop + ']*\\)'
 // A price followed by prose (e.g. $20，公式为$x$) must not consume the next opening delimiter.
-const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|\d[\d.,]*[，。、；：！？\u3400-\u9fff])(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
+const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|\d[\d.,]*(?:[，。、；：！？\u3400-\u9fff]|\|\$))(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
 const formula = new RegExp('(' + math.source + ')')
 const token = new RegExp('(' + math.source + '|\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
   'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + '))', 'g')
@@ -43,9 +43,13 @@ function settle(line: string) {
 }
 function cells(line: string) {
   const result = ['']
-  for (const token of line.trim().slice(1, -1).match(/\\[|\\]|[^\\|]+|./g) ?? []) {
-    if (token === '|') result.push('')
-    else result[result.length - 1] += token.startsWith('\\') && token.length === 2 ? token.slice(1) : token
+  // TeX owns its bars and escapes, including \| for a norm and \\ between matrix rows.
+  for (const [i, part] of line.trim().slice(1, -1).split(formula).entries()) {
+    if (i % 2) result[result.length - 1] += part
+    else for (const token of part.match(/\\[|\\]|[^\\|]+|./g) ?? []) {
+      if (token === '|') result.push('')
+      else result[result.length - 1] += token.startsWith('\\') && token.length === 2 ? token.slice(1) : token
+    }
   }
   return result
 }
