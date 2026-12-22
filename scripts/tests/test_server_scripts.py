@@ -962,6 +962,16 @@ class UpdateAgent(unittest.TestCase):
         self.assertEqual(len(lines), 4)
         self.assertIn('已经有了', r.stdout)
 
+    def test_install_recognises_its_own_lines_whatever_the_directory_is_called(self):
+        odd = self.root / 'lab&co; "x"'
+        shutil.copytree(self.root / 'scripts', odd / 'scripts')
+        shutil.copy(self.root / '.env', odd)
+        for _ in range(2):
+            r = subprocess.run(['bash', str(odd / 'scripts/update-agent.sh'), '--install'],
+                               env=self.env, text=True, capture_output=True, timeout=20)
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len((self.root / 'crontab').read_text().splitlines()), 2)
+
     def test_install_recognises_lines_written_by_hand(self):
         for job in (f'cd {self.root} && bash scripts/backup.sh', f'cd "{self.root}/"; bash scripts/backup.sh',
                     f'/bin/bash {self.root}/scripts/backup.sh >> /var/log/lab.log'):

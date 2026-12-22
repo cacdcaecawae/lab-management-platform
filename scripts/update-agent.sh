@@ -78,8 +78,10 @@ install_cron() {
     name=${line##* scripts/} name=scripts/${name%% *}
     # Already there, perhaps added by hand from the old install message: the same script in this very directory,
     # not in one whose name only starts the same (/srv/lab-old).
-    if awk -v d="$PWD" -v s="$name" '/^[[:space:]]*#/ {next}
-      {gsub(/[\047"]/, ""); gsub(/[;&]/, " "); l = " " $0 " "}
+    if awk -v d="$PWD" -v s="$name" 'function plain(t) {gsub(/[\047"]/, "", t); gsub(/[;&]/, " ", t); return t}
+      BEGIN {d = plain(d)}
+      /^[[:space:]]*#/ {next}
+      {l = " " plain($0) " "}
       (index(l, " " d " ") || index(l, " " d "/ ")) && index(l, s) || index(l, " " d "/" s " ") {f = 1}
       END {exit !f}' <<<"$current"
     then continue; fi
