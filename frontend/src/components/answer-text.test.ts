@@ -23,6 +23,14 @@ it('typesets inline and display math without parsing money, escaped symbols or c
   page.unmount()
 })
 
+it('keeps prices beside Chinese punctuation separate from the next inline expression', () => {
+  const page = render('价格 $10、$20，公式为$x^2$。单价 $12.50每件，计算$2x+1$。')
+  expect(page.get('p').text()).toContain('价格 $10、$20，公式为')
+  expect(page.get('p').text()).toContain('单价 $12.50每件，计算')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['x^2', '2x+1'])
+  page.unmount()
+})
+
 it('waits for streamed formulas and wraps a text sum without changing real math', async () => {
   const page = render('推导\n\\[\n\\boxed{\\text{减少搬运}', true)
   expect(page.get('.pending-formula').text()).toBe('')

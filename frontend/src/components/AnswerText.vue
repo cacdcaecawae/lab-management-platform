@@ -14,7 +14,8 @@ defineProps<{ text: string; live?: boolean }>()
 // One level of parentheses belongs to the address (wiki/Stress_(mechanics)); an unmatched one is the text's own.
 const stop = '\\s<>"\'`，。、；：！？）】」()'
 const paren = '\\([^' + stop + ']*\\)'
-const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$])(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
+// A price followed by prose (e.g. $20，公式为$x$) must not consume the next opening delimiter.
+const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|\d[\d.,]*[，。、；：！？\u3400-\u9fff])(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/
 const token = new RegExp('(' + math.source + '|\\*\\*[^*]+\\*\\*|`[^`]+`|\\[[^\\]\\n]+\\]\\((?:<[^>\\n]+>|(?:[^\\s()]|\\([^\\s()]*\\))+)\\)|' +
   'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + '))', 'g')
 const link = (href: string, text: string) => h('a', { href, target: '_blank', rel: 'noopener noreferrer' }, text)
