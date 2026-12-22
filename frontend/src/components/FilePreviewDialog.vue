@@ -52,14 +52,15 @@ const parsedTable = computed(() => {
   if (!delimiter.value || !textContent.value) return null
   const rows = parseDelimitedRows(textContent.value, delimiter.value)
   if (!rows.length) return null
-  const maxCols = Math.min(20, Math.max(...rows.map((r) => r.length)))
-  const headers = rows[0].slice(0, maxCols).map((h, i) => h.trim() || `列 ${i + 1}`)
+  const width = Math.max(...rows.map((r) => r.length))
+  const maxCols = Math.min(20, width)
+  const headers = Array.from({ length: maxCols }, (_, i) => rows[0][i]?.trim() || `列 ${i + 1}`)
   const data = rows.slice(1).map((r) => {
     const obj: Record<string, string> = {}
     for (let i = 0; i < maxCols; i++) obj[`c${i}`] = r[i] ?? ''
     return obj
   })
-  return { headers, data }
+  return { headers, data, clippedColumns: width > maxCols }
 })
 
 function revokeBlob() {
@@ -331,6 +332,14 @@ onBeforeUnmount(() => {
           show-icon
           class="trunc-alert"
           title="文件较大，仅展示前 200 行（最多 256 KB），完整内容请点击右上角下载。"
+        />
+        <el-alert
+          v-if="textView === 'table' && parsedTable?.clippedColumns"
+          type="info"
+          :closable="false"
+          show-icon
+          class="trunc-alert"
+          :title="`表格只显示前 ${parsedTable.headers.length} 列，可切换到「原文」查看其余列。`"
         />
         <el-table v-if="textView === 'table' && parsedTable" :data="parsedTable.data" max-height="62vh" border size="small" empty-text="暂无内容">
           <el-table-column v-for="(h, idx) in parsedTable.headers" :key="idx" :label="h" min-width="120">

@@ -45,6 +45,20 @@ describe('preview utils', () => {
 })
 
 describe('FilePreviewDialog', () => {
+  it.each([3, 20, 21])('shows %i columns after a short first row, up to the table limit', async (width) => {
+    const cells = Array.from({ length: width }, (_, i) => String(i + 1))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('波形数据\n' + cells.join('\t'))))
+    const wrapper = mount(FilePreviewDialog, {
+      props: { modelValue: true, target: { name: 'wave.tsv', url: '/api/files/1/download/' } },
+      global: { plugins: [ElementPlus], stubs: { teleport: true } },
+    })
+    await flushPromises()
+    expect(wrapper.text()).toContain('列 2')
+    expect(wrapper.findAll('.csv-cell').map(cell => cell.text())).toEqual(cells.slice(0, 20))
+    expect(wrapper.text().includes('表格只显示前 20 列')).toBe(width > 20)
+    wrapper.unmount()
+  })
+
   it('decodes GB18030 text from a regular attachment', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(Uint8Array.of(0xd6, 0xd0, 0xce, 0xc4))))
     const wrapper = mount(FilePreviewDialog, {
