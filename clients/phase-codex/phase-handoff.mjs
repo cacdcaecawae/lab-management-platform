@@ -593,7 +593,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
           await attach(true)
         } catch (error) {
           view.note = error.message === 'active writer'
-            ? '对话仍被其他进程占用。请在电脑助手的「远程连接」中点「连接桌面版」，或退出占用对话的客户端后重试。'
+            ? '对话被占用，请先保存工作。若 Windows 助手显示「ChatGPT 未连接」，点「重启 ChatGPT」。若是其他客户端占用，请退出该客户端后重试。'
             : error.message === 'timeout' ? '连接电脑上的 Codex 超时，请刷新后重试'
               : '无法接续这条对话，请在电脑上核对账号与工作目录'
           return

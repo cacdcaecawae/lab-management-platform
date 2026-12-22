@@ -518,7 +518,7 @@ test('only the selected original thread can be resumed, and a busy writer never 
   assert.equal((await browser.call('earlier', { selection: other.selection })).history[0].id, 'past')
   const result = await phone.call('start', op)
   assert.equal(result.task.ok, false)
-  assert.match(result.task.note, /占用.*连接桌面版/)
+  assert.match(result.task.note, /占用.*保存.*重启 ChatGPT/)
   assert.deepEqual(calls, [['thread/resume', 'original']])
   phone.leave()
   browser.leave()
