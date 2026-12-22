@@ -5,6 +5,18 @@ import IconButton from '@/components/IconButton.vue'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 
+// A Chinese PDF may name a standard encoding instead of embedding its font (reportlab does). Without these its text is blank.
+const maps = import.meta.glob<string>('/node_modules/pdfjs-dist/cmaps/{Adobe-GB1-UCS2,GB*,UniGB*}.bcmap',
+  { query: '?url&no-inline', import: 'default', eager: true })
+class FontMaps {
+  async fetch({ filename }: { filename: string }) {
+    const url = maps['/node_modules/pdfjs-dist/cmaps/' + filename]
+    const reply = url ? await fetch(url) : undefined
+    if (!reply?.ok) throw Error(filename)
+    return new Uint8Array(await reply.arrayBuffer())
+  }
+}
+
 const props = defineProps<{ data: Uint8Array<ArrayBuffer> }>()
 const emit = defineEmits<{ error: [] }>()
 const canvas = ref<HTMLCanvasElement>()
@@ -40,7 +52,7 @@ onMounted(async () => {
     const pdf = await import('pdfjs-dist')
     if (closed) return
     pdf.GlobalWorkerOptions.workerSrc = worker
-    task = pdf.getDocument({ data: props.data, useWorkerFetch: false, useWasm: false, maxImageSize: 24000000 })
+    task = pdf.getDocument({ data: props.data, BinaryDataFactory: FontMaps, useWorkerFetch: false, useWasm: false, maxImageSize: 24000000 })
     doc = await task.promise
     pages.value = doc.numPages
     await show(1)

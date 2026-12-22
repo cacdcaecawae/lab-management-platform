@@ -5,6 +5,7 @@ import IconButton from '@/components/IconButton.vue'
 import { formatSize } from '@/utils/format'
 import {
   MAX_PDF_PREVIEW_BYTES,
+  decodePreviewText,
   isDelimitedFile,
   parseDelimitedRows,
   previewKindOf,
@@ -83,17 +84,6 @@ function cancelActive() {
 
 function isAbortError(e: unknown, signal: AbortSignal): boolean {
   return signal.aborted || (e instanceof DOMException && e.name === 'AbortError')
-}
-
-function decodePreviewText(bytes: Uint8Array, truncated: boolean) {
-  for (const encoding of ['utf-8', 'gb18030']) {
-    try {
-      return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: truncated })
-    } catch {
-      // Try the next encoding for instrument exports.
-    }
-  }
-  return new TextDecoder().decode(bytes, { stream: truncated })
 }
 
 async function readCappedStream(response: Response, signal: AbortSignal, maxBytes = 256 * 1024, maxLines = 200) {

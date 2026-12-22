@@ -20,5 +20,6 @@ it('reads Word paragraphs and cells as inert text and rejects excessive or inval
 it('keeps uneven table rows intact and does not present a partial table as complete', () => {
   const bytes = (text: string) => new Uint8Array(strToU8(text))
   expect(preview('a.csv', bytes('标题\n1,"2,3",4')).rows).toEqual([['标题'], ['1', '2,3', '4']])
+  expect(preview('gbk.csv', Uint8Array.of(0xd6, 0xd0, 0x2c, 0xce, 0xc4)).rows).toEqual([['中', '文']])
   expect(preview('b.tsv', bytes('0\t1\n'.repeat(40000)))).toMatchObject({ rows: null, truncated: true })
 })

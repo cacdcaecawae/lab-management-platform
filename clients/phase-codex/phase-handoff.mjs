@@ -211,6 +211,11 @@ function filePath(cwd, path) {
   return full
 }
 
+// Windows ignores case, and a link need not match the name on disk.
+const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+// Four frames. The relay drops a browser that takes over 2 s for a frame, and a longer burst does that to a slow phone.
+const BATCH = 4 * 48000
+
 function readBatch(cwd, path, offset, expected) {
   if (!path || !Number.isSafeInteger(offset) || offset < 0 || !directory(cwd)) throw Error()
   let current = cwd
@@ -223,15 +228,15 @@ function readBatch(cwd, path, offset, expected) {
     return locationKey([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/'))
   }
   const before = version(lstatSync(path, { bigint: true }))
-  if (realpathSync.native(path) !== path || (offset && before !== expected)) throw Error()
+  if (!samePath(realpathSync.native(path), path) || (offset && before !== expected)) throw Error()
   const fd = openSync(path, 'r')
   try {
     const stat = fstatSync(fd, { bigint: true })
     const total = Number(stat.size)
     if (version(stat) !== before || offset > total) throw Error()
-    const data = Buffer.allocUnsafe(Math.min(total - offset, 32 * 48000))
+    const data = Buffer.allocUnsafe(Math.min(total - offset, BATCH))
     if (readSync(fd, data, 0, data.length, offset) !== data.length ||
-        version(fstatSync(fd, { bigint: true })) !== before || realpathSync.native(path) !== path) throw Error()
+        version(fstatSync(fd, { bigint: true })) !== before || !samePath(realpathSync.native(path), path)) throw Error()
     return { data, total, version: before }
   } finally { closeSync(fd) }
 }
@@ -270,7 +275,8 @@ function transcript(turn, partial, cwd, handles) {
       push('assistant', item.text)
       if (handles && turn.status === 'completed') {
         for (const link of item.text.slice(0, 64000).matchAll(/\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
-          const url = (link[1] || link[2]).replace(/#L\d+(?:-L?\d+)?$/, '')
+          // Codex writes app.py:12, app.py:12:5 or app.py#L12.
+          const url = (link[1] || link[2]).replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
           try { offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url)) } catch { /* malformed URL */ }
         }
       }
