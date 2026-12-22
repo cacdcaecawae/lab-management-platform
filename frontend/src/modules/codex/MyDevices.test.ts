@@ -170,6 +170,42 @@ it('keeps offline computers visible, renames and revokes only the chosen device 
   expect(devices.connect).not.toHaveBeenCalled()
 })
 
+it('asks only for a selected file handle, ignores stale chunks and releases the original on close', async () => {
+  const create = vi.fn(() => 'blob:local'), revoke = vi.fn()
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = create
+    static revokeObjectURL = revoke
+  })
+  await visit()
+  const peer = await select()
+  const file = { id: 'temporary', name: 'results/表格.csv' }
+  await peer.show({ latest: { id: 'one', at: 0, items: [{ role: 'assistant', text: '生成完毕' }], files: [file] } })
+  await vi.waitFor(() => expect(page.find('.file-card').exists()).toBe(true))
+  expect((await peer.actions()).some(op => op.kind === 'file')).toBe(false)
+  await page.get('.file-card').trigger('click')
+  const op = await peer.waitFor('file')
+  expect(op).toMatchObject({ selection: peer.selection, file: file.id, offset: 0 })
+  expect(JSON.stringify(op)).not.toContain(file.name)
+  const head = { kind: 'file', request: op.id, selection: peer.selection, data: btoa('1,'), total: 3,
+    version: 'first', offset: 0, more: false }
+  await peer.publish({ ...head, selection: 'old' })
+  await peer.publish(head)
+  const rest = await peer.waitFor('file', 2)
+  expect(rest).toMatchObject({ version: 'first', offset: 2 })
+  await peer.publish({ ...head, request: rest.id, offset: 2, data: btoa('2') })
+  await vi.waitFor(() => expect(page.findAll('.inspector td').map(cell => cell.text())).toEqual(['1', '2']))
+  expect(page.get('.inspector a').attributes('download')).toBe('表格.csv')
+  expect(create).toHaveBeenCalledTimes(1)
+  await byIcon('关闭文件预览').trigger('click')
+  expect(revoke).toHaveBeenCalledWith('blob:local')
+  await byIcon('对话文件').trigger('click')
+  await page.get('.inspector .file-card').trigger('click')
+  const retry = await peer.waitFor('file', 3)
+  await peer.publish({ ...head, request: retry.id, offset: 2 })
+  await vi.waitFor(() => expect(page.get('.inspector').text()).toContain('未能传回'))
+  expect(create).toHaveBeenCalledTimes(1)
+})
+
 it('offers Fast in the model list when there is no effort slider', async () => {
   await visit()
   const peer = await select()

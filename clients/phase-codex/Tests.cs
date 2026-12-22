@@ -453,7 +453,7 @@ namespace PhaseCodex
                         var first = remote.Connect(true);
                         await WaitFor(() => open.IsVisible && share.IsVisible && share.IsEnabled);
                         Check(launches == 0 && starts == 1 && desktop.Text == "ChatGPT 未连接", "login restarted the desktop");
-                        Check(!store.Bound.permissionChanges, "login upgraded an old remote grant");
+                        Check(!store.Bound.permissionChanges && !store.Bound.threadFiles, "login upgraded an old remote grant");
                         Check(!await remote.Restart(false) && launches == 0, "regular restart bypassed remote sharing");
                         var connect = (CheckBox)dialog.FindName("Connect");
                         connect.IsChecked = false;
@@ -586,6 +586,7 @@ namespace PhaseCodex
             device.history = true;
             Check(receipt.Matches(device, Site) && receipt.Confirmation(Site).Contains(root), "confirmation");
             Check(receipt.Confirmation(Site).Contains("个人订阅"), "scope must include personal history");
+            Check(receipt.Confirmation(Site).Contains("预览和下载"), "scope must explain file reads");
             Check(receipt.Confirmation(Site).Contains("完全访问"), "scope must explain permission changes");
             Check(receipt.Confirmation(Site).Contains("沿用本机权限"), "authority on existing threads");
             receipt.cwd = folder;
@@ -601,8 +602,10 @@ namespace PhaseCodex
             var content = Encoding.UTF8.GetString(File.ReadAllBytes(data));
             Check(!content.Contains(device.token) && !content.Contains(device.key), "unprotected device");
             device.permissionChanges = true;
+            device.threadFiles = true;
             store.Save(device, true);
             var loaded = new DeviceStore(folder, startup);
+            Check(loaded.Bound.threadFiles, "lost local file consent");
             Check(loaded.Bound.permissionChanges, "lost local consent for permission changes");
             Check(registered && loaded.Login && loaded.Bound.token == device.token && loaded.Bound.label == device.label,
                 "saved login state");

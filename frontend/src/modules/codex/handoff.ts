@@ -43,8 +43,10 @@ export type Thread = {
 export type RemoteProject = { key: string; name: string; hint: string }
 export type ProjectSpace = { create: boolean; home: string; folder: string; projects: RemoteProject[] }
 export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
+export type ThreadFile = { id: string; name: string }
 export type Turn = {
   id: string; at: number
+  files?: ThreadFile[]
   items: { role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string }[]
 }
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean }
@@ -63,13 +65,15 @@ export type Task = {
 }
 export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
-  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject'
+  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject' | 'file'
+  file?: string; offset?: number; version?: string
   project?: string; folder?: string
   access?: Access; confirmed?: boolean
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
 }
 export type Packet =
+  | { kind: 'file'; selection: string; request: string; data: string; total: number; version: string; offset: number; more: boolean }
   | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean
       space?: ProjectSpace; created?: { request: string; project: string } }
   | { kind: 'view'; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
@@ -113,7 +117,7 @@ export function reader(key: string, id: string, viewer: string) {
       index = 0
       partial = stream = ''
     }
-    if (index || !['catalog', 'view', 'earlier', 'error', 'unavailable', 'reconnect'].includes(data.kind)) throw new Error('消息无效')
+    if (index || !['catalog', 'view', 'earlier', 'file', 'error', 'unavailable', 'reconnect'].includes(data.kind)) throw new Error('消息无效')
     if (data.kind === 'view') {
       const task = data.task
       if (!Object.hasOwn(states, task.state) || !task.revision || typeof task.revision !== 'string' ||

@@ -2,13 +2,13 @@
 import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { homedir } from 'node:os'
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
 const nonce = () => randomBytes(16).toString('base64url')
@@ -200,8 +200,61 @@ export function desktopFiles(env = process.env) {
 }
 
 // Whitelist visible messages, never include reasoning, environment, shell output or image bytes.
-function transcript(turn, partial) {
+// The browser gets opaque handles for this task, never a path to send back.
+function filePath(cwd, path) {
+  if (typeof path !== 'string' || path.length > 1024 || /^[\\/]{2}/.test(path) ||
+      /[\p{Cc}\p{Cf}]/u.test(path) || !/\.(?:docx|pdf|png|jpe?g|gif|webp|svg|csv|tsv|txt|md|py|js|ts|vue|css|m|c|h|cpp|rs|go|java|tex)$/i.test(path)) return
+  if (path.replace(/^[a-z]:[\\/]/i, '').includes(':') || path.split(/[\\/]/).includes('..')) return
+  const full = resolve(cwd, path)
+  const local = relative(cwd, full)
+  if (!local || isAbsolute(local) || local.split(sep).some(name => name.startsWith('.') || /[. ]$/.test(name))) return
+  return full
+}
+
+// Windows ignores case, and a link need not match the name on disk.
+const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+// Four frames. The relay drops a browser that takes over 2 s for a frame, and a longer burst does that to a slow phone.
+const BATCH = 4 * 48000
+
+function readBatch(cwd, path, offset, expected) {
+  if (!path || !Number.isSafeInteger(offset) || offset < 0 || !directory(cwd)) throw Error()
+  let current = cwd
+  for (const part of relative(cwd, path).split(sep)) {
+    current = join(current, part)
+    if (lstatSync(current).isSymbolicLink()) throw Error()
+  }
+  function version(stat) {
+    if (!stat.isFile() || stat.nlink !== 1n || stat.size > 20n * 1024n * 1024n) throw Error()
+    return locationKey([stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/'))
+  }
+  const before = version(lstatSync(path, { bigint: true }))
+  if (!samePath(realpathSync.native(path), path) || (offset && before !== expected)) throw Error()
+  const fd = openSync(path, 'r')
+  try {
+    const stat = fstatSync(fd, { bigint: true })
+    const total = Number(stat.size)
+    if (version(stat) !== before || offset > total) throw Error()
+    const data = Buffer.allocUnsafe(Math.min(total - offset, BATCH))
+    if (readSync(fd, data, 0, data.length, offset) !== data.length ||
+        version(fstatSync(fd, { bigint: true })) !== before || !samePath(realpathSync.native(path), path)) throw Error()
+    return { data, total, version: before }
+  } finally { closeSync(fd) }
+}
+
+function transcript(turn, partial, cwd, handles) {
   const items = []
+  const files = []
+  function offer(raw) {
+    if (!handles || files.length >= 16) return
+    const path = filePath(cwd, raw)
+    if (!path) return
+    if (!handles.has(path)) {
+      if (handles.size >= 1024) handles.delete(handles.keys().next().value)
+      handles.set(path, nonce())
+    }
+    const id = handles.get(path)
+    if (!files.some(file => file.id === id)) files.push({ id, name: relative(cwd, path).replaceAll(sep, '/') })
+  }
   let left = 64000
   const push = (role, text, name) => {
     if (!text || !left) return
@@ -218,14 +271,24 @@ function transcript(turn, partial) {
     if (item.type === 'userMessage') {
       push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
-    if (item.type === 'agentMessage') push('assistant', item.text)
+    if (item.type === 'agentMessage') {
+      push('assistant', item.text)
+      if (handles && turn.status === 'completed') {
+        for (const link of item.text.slice(0, 64000).matchAll(/\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
+          // Codex writes app.py:12, app.py:12:5 or app.py#L12.
+          const url = (link[1] || link[2]).replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
+          try { offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url)) } catch { /* malformed URL */ }
+        }
+      }
+    }
     if (item.type === 'commandExecution') push('step', '执行命令')
     if (item.type === 'webSearch') push('step', '联网搜索')
     if (item.type === 'fileChange') {
       for (const f of item.changes || []) {
         const name = basename(f.path).slice(0, 180)
         push('step', '文件变更 · ' + name)
-        // Preview the recorded addition, never read a path mentioned in a message.
+        if (item.status === 'completed' && ['add', 'update'].includes(f.kind?.type)) offer(f.kind.move_path || f.kind.movePath || f.path)
+        // Keep the recorded addition even if the original changes or disappears.
         if (item.status === 'completed' && f.kind?.type === 'add' && /\.csv$/i.test(name) &&
             typeof f.diff === 'string' && f.diff.length <= 16000) push('csv', f.diff, name)
       }
@@ -234,7 +297,8 @@ function transcript(turn, partial) {
   if (partial?.turnId === turn.id && turn.status === 'inProgress' && !turn.items.some(i => i.id === partial.id)) {
     push('assistant', partial.text)
   }
-  return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items }
+  return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items,
+    ...(files.length ? { files } : {}) }
 }
 
 function turns(rpc, threadId, cursor, limit, itemsView = 'full') {
@@ -312,7 +376,8 @@ async function accessOptions(rpc, cwd) {
   } catch { return { options: [], reason: 'unavailable' } }
 }
 
-export function task(cwd, rpc, reply, target = '', project, permissionChanges = false) {
+export function task(cwd, rpc, reply, target = '', project, permissionChanges = false, threadFiles = false) {
+  const handles = threadFiles ? new Map() : null
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   if (project) view.project = project.key
@@ -515,14 +580,27 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
         ? 'saved' : finished[turn.status] ?? 'failed')
       clear()
     }
-    view.latest = transcript(turn, partial)
+    view.latest = transcript(turn, partial, cwd, handles)
   }
 
   async function history(cursor) {
     await check()
     const page = await turns(rpc, threadId, cursor, 8)
     if (invalid) throw Error('对话已变化')
-    return { history: page.data.map(t => transcript(t, partial)).reverse(), cursor: page.nextCursor }
+    return { history: page.data.map(t => transcript(t, partial, cwd, handles)).reverse(), cursor: page.nextCursor }
+  }
+
+  async function file(op, send, signal) {
+    if (!handles) throw Error()
+    await check()
+    if (!validAction(op, signal)) return
+    const path = [...handles].find(([, id]) => id === op.file)?.[0]
+    const { data, total, version } = readBatch(cwd, path, op.offset, op.version)
+    // Keep each response within a single encrypted relay frame. The viewer requests the next batch.
+    for (let i = 0; i < data.length || i === 0; i += 48000) {
+      send({ kind: 'file', request: op.id, selection: op.selection, offset: op.offset + i, total, version,
+        more: i + 48000 < data.length, data: data.subarray(i, i + 48000).toString('base64') })
+    }
   }
 
   async function release() {
@@ -675,7 +753,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     } else return
     view.ok = true
   }
-  return { view, observe, refresh, apply, history, release, invalidate, loadModels, get models() { return models } }
+  return { view, observe, refresh, apply, history, file, release, invalidate, loadModels, get models() { return models } }
 }
 
 function validAction(action, connection) {
@@ -705,7 +783,7 @@ export function packets(payload) {
 
 // One local App Server client. Browsers have independent page cursors and selections,
 // but observing the same thread shares its live approval and single-use revision.
-export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChanges = false) {
+export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChanges = false, threadFiles = false) {
   const peers = new Map()
   const tasks = new Set()
   let listDue = 0, changedAccount = false
@@ -889,7 +967,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         if (signal?.aborted || changedAccount) return
         let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
         if (!work) {
-          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project, permissionChanges)
+          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project, permissionChanges, threadFiles)
           tasks.add(work)
         }
         await work.loadModels(fresh ? null : original)
@@ -902,6 +980,11 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       }
       const work = peer.work
       if (!work || op.selection !== peer.selection) return error(peer, op, '对话已切换，请重新核对')
+      if (op.kind === 'file') {
+        try { await work.file(op, peer.send, signal) }
+        catch { error(peer, op, '无法读取原件。请核对电脑上的文件是否已移动、变更或超过 20 MB。') }
+        return
+      }
       if (op.kind === 'earlier') {
         if (!peer.older) return error(peer, op, '已到最早一条消息')
         const page = await work.history(peer.older)
@@ -1028,9 +1111,10 @@ async function runtime(endpoint, signal, observe) {
   }
 }
 
-async function local(cwd, endpoint, signal, permissionChanges) {
+async function local(cwd, endpoint, signal, device) {
   let client
-  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles(), permissionChanges)
+  const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles(),
+    device.permissionChanges === true, device.threadFiles === true)
   client = await runtime(endpoint, signal, packet => {
     work.observe(packet)
     if (work.changedAccount) client?.close()
@@ -1183,7 +1267,7 @@ async function bind(site, cwd, read, signal) {
     if (response.status === 202) { await response.body?.cancel(); continue }
     if (response.status !== 200) throw Error('设备授权失败')
     const { id, token, key, member, label } = await response.json()
-    device = checkDevice({ site, cwd, id, token, key, member, label, history: true, permissionChanges: true }, site, cwd)
+    device = checkDevice({ site, cwd, id, token, key, member, label, history: true, permissionChanges: true, threadFiles: true }, site, cwd)
   }
   try {
     output({ type: 'confirm', cwd, member: device.member, label: device.label })
@@ -1275,7 +1359,7 @@ async function run(device, codex, stop) {
       if (event.data.length > 128 || JSON.parse(event.data).ready !== true) throw Error('未授权')
       const viewers = viewerSession(device, active, frame => {
         if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
-      }, () => local(cwd, endpoint, active, device.permissionChanges === true))
+      }, () => local(cwd, endpoint, active, device))
       ws.onmessage = e => {
         try {
           if (e.data.length > 13312) return close()

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -197,6 +197,79 @@ function viewer(work) {
   }
   return { call, messages, leave: () => work.leave(name) }
 }
+
+test('file cards fetch the current local bytes only on request and only inside the selected thread', async t => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'phase-files-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const dir = join(root, 'project')
+  mkdirSync(dir)
+  const row = { id: 'session', cwd: dir, status: { type: 'notLoaded' } }
+  const items = [
+    { type: 'userMessage', content: [{ type: 'text', text: '[not authorized](private.csv)' }] },
+    { type: 'fileChange', status: 'completed', changes: [
+      { kind: { type: 'add' }, path: join(dir, 'data.csv'), diff: 'history' },
+      { kind: { type: 'delete' }, path: join(dir, 'deleted.txt') },
+      { kind: { type: 'update', move_path: join(root, 'private.txt') }, path: join(dir, 'moved.txt') },
+    ] },
+    { type: 'agentMessage', text: '[报告](<报告%20A.docx>) [表](data.csv) [图](out/plot.svg) [pdf](large.pdf) ' +
+      '[外部](../out.csv) [x](https://host/log.txt) [e](.secret/log.txt) [s](doc.txt:s.txt) [key](key.pem) ' +
+      '[notes](<my notes.md:3>) [code](run.py:12:5) [case](DATA.CSV)' },
+  ]
+  const rpc = async method => {
+    if (method === 'thread/list') return { data: [row] }
+    if (method === 'thread/turns/list') return { data: [{ id: 'turn', status: 'completed', items }] }
+    throw Error(method)
+  }
+  const connect = consent => viewer(workspace(dir, rpc, () => {}, undefined, false, consent))
+  const old = connect(false), browser = connect(true)
+  const original = await old.call('open', { thread: row.id })
+  assert.equal(original.history[0].files, undefined)
+  assert.equal(original.history[0].items.find(i => i.role === 'csv').text, 'history')
+  const view = await browser.call('open', { thread: row.id })
+  const files = view.history[0].files
+  assert.deepEqual(files.map(f => f.name), ['data.csv', '报告 A.docx', 'out/plot.svg', 'large.pdf', 'my notes.md', 'run.py', 'DATA.CSV'])
+  assert.deepEqual(files, view.task.latest.files)
+  const op = { file: files[0].id, selection: view.selection, offset: 0 }
+  assert.equal((await old.call('file', { ...op, selection: original.selection })).kind, 'error')
+  assert.equal((await browser.call('file', { ...op, selection: 'stale' })).kind, 'error')
+  assert.equal((await browser.call('file', { ...op, file: 'data.csv' })).kind, 'error')
+  assert.equal((await browser.call('file', op)).kind, 'error')
+  const data = join(dir, 'data.csv')
+  writeFileSync(data, '新数据')
+  const response = await browser.call('file', op)
+  assert.equal(Buffer.from(response.data, 'base64').toString(), '新数据')
+  assert.equal((await browser.call('file', { ...op, file: files[6].id })).kind, process.platform === 'win32' ? 'file' : 'error')
+  const large = join(dir, 'large.pdf')
+  const bytes = randomBytes(1600000)
+  writeFileSync(large, bytes)
+  const start = browser.messages.length
+  const download = { ...op, file: files[3].id }
+  const packet = await browser.call('file', download)
+  const batch = browser.messages.slice(start)
+  assert.ok(batch.length === 4 && batch.every(p => packets(p).length === 1))
+  assert.equal(batch.at(-1).more, false)
+  const collect = () => Buffer.concat(browser.messages.slice(start).map(p => Buffer.from(p.data, 'base64')))
+  let received = collect(), rest
+  while (received.length < bytes.length) {
+    rest = { ...download, version: packet.version, offset: received.length }
+    assert.equal((await browser.call('file', rest)).kind, 'file')
+    received = collect()
+  }
+  assert.ok(received.equals(bytes))
+  truncateSync(large, bytes.length + 1)
+  assert.equal((await browser.call('file', rest)).kind, 'error')
+  truncateSync(large, 20 * 1024 * 1024 + 1)
+  assert.equal((await browser.call('file', download)).kind, 'error')
+  linkSync(data, join(root, 'link.csv'))
+  assert.equal((await browser.call('file', op)).kind, 'error')
+  const outside = join(root, 'other')
+  mkdirSync(outside)
+  symlinkSync(outside, join(dir, 'out'), 'junction')
+  writeFileSync(join(outside, 'plot.svg'), 'private')
+  assert.equal((await browser.call('file', { ...op, file: files[2].id })).kind, 'error')
+  row.archived = true
+  assert.equal((await browser.call('file', download)).kind, 'error')
+})
 
 test('routing discovery for the same account preserves the first list and the active task', async () => {
   const ready = { method: 'account/updated', params: {

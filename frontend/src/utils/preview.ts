@@ -20,6 +20,17 @@ export function isDelimitedFile(name: string): ',' | '\t' | null {
   return null
 }
 
+export function decodePreviewText(bytes: Uint8Array, truncated: boolean) {
+  for (const encoding of ['utf-8', 'gb18030']) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes, { stream: truncated })
+    } catch {
+      // Try the next encoding for instrument exports.
+    }
+  }
+  return new TextDecoder().decode(bytes, { stream: truncated })
+}
+
 // Single-pass RFC-4180 CSV/TSV parser supporting quoted newlines, escaped quotes (""), and CRLF/LF.
 export function parseDelimitedRows(content: string, delimiter: ',' | '\t'): string[][] {
   if (!content) return []

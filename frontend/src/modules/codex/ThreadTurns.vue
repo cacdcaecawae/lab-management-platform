@@ -4,9 +4,11 @@ import { ArrowRight, Document } from '@element-plus/icons-vue'
 import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
-import type { Turn } from './handoff'
+import FileCard from './FileCard.vue'
+import type { ThreadFile, Turn } from './handoff'
 
 const props = defineProps<{ turns: Turn[] }>()
+defineEmits<{ preview: [file: ThreadFile] }>()
 type Block = Turn['items'][number] & { steps?: string[]; rows?: string[][]; file?: string }
 const expanded = reactive(new Set<string>())
 
@@ -46,7 +48,7 @@ const timeline = computed(() => props.turns.map(turn => {
   }
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
-  return { id: turn.id, time, blocks }
+  return { id: turn.id, time, blocks, files: turn.files }
 }).filter(turn => turn.blocks.length))
 </script>
 
@@ -70,7 +72,7 @@ const timeline = computed(() => props.turns.map(turn => {
             <span class="file-icon"><Document aria-hidden="true" /></span>
             <span class="file-link">
               <strong>{{ block.name || 'CSV' }}</strong>
-              <span>{{ block.rows ? '表格 · ' + block.rows.length + ' 行' : '查看内容' }}</span>
+              <span>{{ block.rows ? '生成时 · ' + block.rows.length + ' 行' : '查看生成时的内容' }}</span>
             </span>
             <ArrowRight aria-hidden="true" />
           </summary>
@@ -88,6 +90,9 @@ const timeline = computed(() => props.turns.map(turn => {
         <AnswerText v-else-if="block.role === 'assistant'" dir="auto" :text="block.text" />
       </template>
     </template>
+    <div v-if="turn.files?.length" class="cards">
+      <FileCard v-for="file in turn.files" :key="file.id" :file="file" @click="$emit('preview', file)" />
+    </div>
   </article>
 </template>
 
@@ -97,6 +102,8 @@ const timeline = computed(() => props.turns.map(turn => {
   color: var(--lab-text); line-height: 1.7; overflow-wrap: anywhere;
 }
 .turn + .turn { margin-top: 24px; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; }
+.cards > :only-child { max-width: 380px; }
 .date, .steps, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }

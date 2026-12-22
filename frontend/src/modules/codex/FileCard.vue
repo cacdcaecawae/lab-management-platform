@@ -1,0 +1,39 @@
+<script setup lang="ts">
+import { ArrowRight, Document, Grid, Picture, Tickets } from '@element-plus/icons-vue'
+import { computed } from 'vue'
+import { fileKind } from './threadFiles'
+import type { ThreadFile } from './handoff'
+
+const props = defineProps<{ file: ThreadFile }>()
+const kind = computed(() => fileKind(props.file.name))
+const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, 文本: Tickets, 代码: Tickets }
+</script>
+
+<template>
+  <button class="file-card" type="button" :title="file.name" :aria-label="'查看原件 ' + file.name">
+    <span class="badge" :data-kind="kind"><component :is="icons[kind]" aria-hidden="true" /></span>
+    <span class="name"><strong>{{ file.name.split('/').at(-1) }}</strong>
+      <span>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
+    </span>
+    <ArrowRight aria-hidden="true" />
+  </button>
+</template>
+
+<style scoped>
+.file-card {
+  font: inherit; font-size: var(--el-font-size-base); text-align: left; line-height: 1.5; cursor: pointer;
+  display: flex; align-items: center; gap: 12px; min-width: 0; width: 100%; padding: 12px;
+  color: var(--lab-text); background: var(--lab-bg-card); border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg);
+}
+.file-card:hover { background: var(--lab-bg-subtle); }
+.badge { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+  color: var(--lab-selected-fg); background: color-mix(in srgb, currentColor 10%, transparent); }
+.badge[data-kind="表格"] { color: var(--lab-chart-2); }
+.badge[data-kind="图片"] { color: var(--lab-chart-3); }
+.badge[data-kind="PDF"] { color: var(--el-color-danger); }
+.badge svg { width: 22px; }
+.name { min-width: 0; flex: 1; display: grid; }
+.name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name > span, .file-card > svg { font-size: var(--lab-caption); color: var(--lab-text-3); }
+.file-card > svg { width: 1em; flex: none; }
+</style>

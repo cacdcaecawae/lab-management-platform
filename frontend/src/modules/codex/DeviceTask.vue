@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, FolderOpened, Monitor, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
+import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, Files, FolderOpened, Monitor, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
@@ -13,6 +13,7 @@ import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import ThreadTurns from './ThreadTurns.vue'
+import ThreadFiles from './ThreadFiles.vue'
 import ThreadList from './ThreadList.vue'
 
 const props = defineProps<{ devices: Device[]; prefer?: string }>()
@@ -65,6 +66,8 @@ function toggleFast() {
   choice.value = { ...choice.value, serviceTier: fast.value ? null : 'priority' }
 }
 const turns = shallowRef<Turn[]>([])
+const inspector = ref<InstanceType<typeof ThreadFiles>>()
+const files = computed(() => [...new Map(turns.value.flatMap(t => t.files || []).map(f => [f.id, f])).values()])
 const older = ref(false)
 const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
@@ -140,7 +143,9 @@ function closeSelection(message = '') {
 function receive(pc: string, packet: Packet) {
   const target = active.value
   if (!target || target.pc !== pc || packet.kind === 'catalog') return
+  if (packet.kind === 'file') return inspector.value?.receive(packet)
   if (packet.kind === 'error') {
+    inspector.value?.receive(packet)
     if (packet.request === target.selection) closeSelection(packet.note)
     else if (packet.request === loadingOlder.value) {
       loadingOlder.value = ''
@@ -505,7 +510,7 @@ onBeforeUnmount(() => {
   <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
     <ThreadList v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
-    <section class="pane" aria-label="当前对话">
+    <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
         <IconButton v-else-if="collapsed" :icon="Expand" label="展开历史对话" @click="collapsed = false" />
@@ -523,6 +528,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="bar tools">
+          <IconButton v-if="task && files.length" :icon="Files" label="对话文件" @click="inspector?.open()" />
           <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />
           <IconButton v-if="phone && !fresh" :icon="Plus" label="新对话" :disabled="busy" @click="newThread()" />
           <IconButton :icon="Close" label="关闭远程视图" @click="emit('close')" />
@@ -543,7 +549,8 @@ onBeforeUnmount(() => {
           <div v-if="older" class="earlier">
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
-          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" />
+          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns"
+            @preview="inspector?.open($event)" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
@@ -618,6 +625,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </section>
+    <ThreadFiles v-if="task && active && computer && files.length" ref="inspector" :key="active.selection"
+      :files="files" :selection="active.selection" :send="computer.send" />
   </section>
 </template>
 
@@ -628,6 +637,17 @@ onBeforeUnmount(() => {
 .workspace > :first-child { background: var(--lab-bg-subtle); border-right: 1px solid var(--lab-border); }
 .workspace.collapsed { grid-template-columns: minmax(0, 1fr); }
 .workspace.collapsed > :first-child { display: none; }
+.workspace:has(.inspector) { grid-template-columns: clamp(240px, 20vw, 300px) minmax(0, 1fr) 36%; }
+.workspace.collapsed:has(.inspector) { grid-template-columns: minmax(0, 1fr) 42%; }
+@media (max-width: 1180px) {
+  .workspace:has(.inspector) { grid-template-columns: minmax(0, 1fr) 44%; }
+  .workspace:has(.inspector) > :first-child { display: none; }
+}
+@media (max-width: 768px) {
+  .workspace:has(.inspector) { grid-template-columns: minmax(0, 1fr); }
+  .workspace { position: relative; }
+  .inspector { position: absolute; inset: 0; z-index: 3; }
+}
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
