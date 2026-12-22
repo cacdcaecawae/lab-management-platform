@@ -906,6 +906,26 @@ it('waits for the correct archive receipt in folder search, even if a newer list
   await vi.waitFor(() => expect(page.find('.entry').exists()).toBe(false))
 })
 
+it('refreshes recent conversations before restoring a folder search after a legacy archive', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await page.get('input[aria-label="搜索对话"]').setValue('工作目录')
+  await peer.waitFor('list', 2)
+  const result = { kind: 'catalog', mode: 'replace', rows: [], query: '工作目录', more: false, manage: true }
+  await peer.publish(result)
+  await vi.waitFor(() => expect(page.find('.aside').exists()).toBe(true))
+  page.get('.thread-list').getComponent({ name: 'ElDropdown' }).vm.$emit('command', 'archive')
+  await peer.waitFor('archive')
+  await peer.publish(result)
+  expect((await peer.waitFor('list', 3)).text).toBe('')
+  await peer.list(['t2'])
+  expect((await peer.waitFor('list', 4)).text).toBe('工作目录')
+  await peer.publish(result)
+  await vi.waitFor(() => expect(page.findAll('.entry .title').map(t => t.text())).toEqual(['first-t2']))
+  expect((await peer.actions()).filter(op => op.kind === 'list')).toHaveLength(4)
+})
+
 it('does not retry archive after a timeout or disconnect', async () => {
   await visit()
   const peer = await select()

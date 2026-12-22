@@ -79,6 +79,15 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     })
   }
 
+  // A filtered list only searches message text. Folder and device matches come from the recent list.
+  async function reloadLists() {
+    const current = socket
+    try {
+      if (state.query) await send({ id: crypto.randomUUID(), kind: 'list', text: '' })
+      if (current === socket) list()
+    } catch { if (current === socket) lost() }
+  }
+
   function finishManage() {
     clearTimeout(manageTimer)
     state.managing = undefined
@@ -91,7 +100,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     manageTimer = window.setTimeout(() => {
       finishManage()
       ElMessage.warning('电脑尚未确认操作，请核对对话列表')
-      list()
+      void reloadLists()
     }, 21000)
     try { await send({ id, kind, thread }, () => state.managing?.id === id) }
     catch (err) {
@@ -130,12 +139,12 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
       localFailures = 0
       const op = state.managing
       if (op && packet.managed === op.id) {
-        // Search also shows matches from the recent list, which the filtered reply won't replace.
         confirmed(op.kind, op.thread)
         finishManage()
-      } else if (packet.managed === undefined && packet.mode === 'replace') {
-        // Older helpers only return the refreshed list. Never infer success from it.
+      } else if (op && packet.managed === undefined && packet.mode === 'replace') {
+        // Older helpers only return the refreshed list, which may be filtered.
         finishManage()
+        if (packet.query) void reloadLists()
       }
       state.manage = packet.manage === true
       state.space = packet.space
@@ -200,10 +209,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
             decode = reader(key, id, link.viewer)
             clearTimeout(timer)
             state.ready = true
-            // Restore device/folder matches when reconnecting with a full-text search open.
-            if (state.query) await send({ id: crypto.randomUUID(), kind: 'list', text: '' })
-            if (current.signal.aborted) return
-            list()
+            await reloadLists()
             return
           }
           if (typeof data.snapshot !== 'string') throw new Error()
