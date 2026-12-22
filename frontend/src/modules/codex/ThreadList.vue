@@ -20,7 +20,8 @@ const emit = defineEmits<{
 const query = defineModel<string>('query', { required: true })
 const search = ref<InputInstance>()
 const shortcut = /Macintosh/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'
-defineExpose({ focusSearch: () => search.value?.select() })
+// select() alone does not move the focus in Safari.
+defineExpose({ focusSearch() { search.value?.focus(); search.value?.select() } })
 const byProject = ref<boolean>()
 const collapsed = ref(new Set<string>())
 watch([query, () => props.filter], () => collapsed.value.clear())
@@ -244,11 +245,11 @@ kbd { font: var(--lab-caption) var(--lab-font); color: var(--lab-text-3); }
 .nested .entry { padding-left: 36px; }
 .nested .entry:not([aria-pressed=true])::before { content: ''; position: absolute; inset: -1px auto 0 18px;
   border-left: 1px solid var(--lab-border); }
-.row[aria-pressed=true], .row[aria-pressed=true]:hover:not(:disabled) {
-  background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-weight: 500;
-}
-.entry[aria-pressed=true] .el-icon { color: inherit; }
-.live { flex: none; width: 12px; height: 12px; margin-right: 2px; border-radius: 50%; border: 2px solid var(--lab-selected-fg);
+/* Selected in grey, not blue (claude-multi, ChatGPT). */
+.row[aria-pressed=true], .row[aria-pressed=true]:hover:not(:disabled) { background: var(--lab-bg-hover); }
+.entry[aria-pressed=true] .title { font-weight: 600; }
+/* Running: an orange ring that turns; waiting on you: an orange dot. */
+.live { flex: none; width: 12px; height: 12px; margin-right: 2px; border-radius: 50%; border: 2px solid var(--el-color-warning);
   border-right-color: transparent; animation: spin .8s linear infinite; box-sizing: border-box; }
 .live.attention { width: 8px; height: 8px; border: 0; background: var(--el-color-warning); animation: none; }
 @keyframes spin { to { transform: rotate(360deg); } }

@@ -29,6 +29,7 @@ const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
 const collapsed = ref(false)
+const root = ref<HTMLElement>()
 const list = ref<InstanceType<typeof ThreadList>>()
 const more = ref<DropdownInstance>()
 const active = ref<{ pc: string; thread: string; title: string; project?: string; selection: string }>()
@@ -72,8 +73,13 @@ function toggleFast() {
 }
 const turns = shallowRef<Turn[]>([])
 const inspector = ref<InstanceType<typeof ThreadFiles>>()
+// On the document: after a click on an empty part the focus is on the dialog around this view, and on the body once
+// the list has folded with its button. A dialog on top of the view keeps its keys.
 function focusSearch(event: KeyboardEvent) {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || inspector.value?.shown) return
+  if (!['k', 'K'].includes(event.key) || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
+    paused.value || inspector.value?.shown) return
+  const from = event.target as Node
+  if (!from.contains(root.value!) && !root.value!.contains(from)) return
   event.preventDefault()
   collapsed.value = false
   listOpen.value = true
@@ -589,11 +595,13 @@ function enter(e: Event) {
 onMounted(() => {
   document.addEventListener('visibilitychange', reconcile)
   document.addEventListener('selectionchange', selectText)
+  document.addEventListener('keydown', focusSearch)
 })
 onBeforeUnmount(() => {
   stopped = true
   document.removeEventListener('visibilitychange', reconcile)
   document.removeEventListener('selectionchange', selectText)
+  document.removeEventListener('keydown', focusSearch)
   clearTimeout(searching)
   clearTimeout(opening)
   clearTimeout(wait)
@@ -603,8 +611,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex"
-    @keydown.k="focusSearch">
+  <section ref="root" class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
     <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="listBusy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
@@ -766,7 +773,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .back > * { border: 1px solid var(--lab-border); background: var(--lab-bg-card); border-radius: 30px;
   box-shadow: var(--lab-shadow-card); }
 .history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
-.conversation, .composer { max-width: 780px; margin: auto; }
+.conversation, .composer { max-width: 840px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
 .welcome { display: grid; align-items: center; }
@@ -778,7 +785,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 @media (prefers-reduced-motion: no-preference) {
   .welcome .blank { transition: transform .18s ease; }
 }
-.location { margin: auto; max-width: 780px; box-sizing: border-box; padding: 6px 10px 18px;
+.location { margin: auto; max-width: 840px; box-sizing: border-box; padding: 6px 10px 18px;
   border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 0 0; background: var(--lab-bg); color: var(--lab-text); }
 .device { position: relative; display: flex; gap: 6px; align-items: center; padding: 6px 8px; min-width: 0;
   max-width: 48%; border-radius: var(--lab-radius); }

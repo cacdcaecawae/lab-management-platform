@@ -133,7 +133,7 @@ defineExpose({ open, receive, shown })
     <header>
       <IconButton v-if="file" :icon="ArrowLeft" label="文件列表" @click="open()" />
       <div class="title">
-        <strong :title="file?.name">{{ file?.name.split('/').at(-1) || '本次对话的文件' }}</strong>
+        <strong class="file-link" :title="file?.name">{{ file?.name.split('/').at(-1) || '本次对话的文件' }}</strong>
         <span v-if="url && file">{{ fileKind(file.name) === 'Word' ? 'Word 正文' : '电脑原件' }} · {{ formatSize(size) }}</span>
       </div>
       <IconButton v-if="content?.text" :icon="CopyDocument" label="复制预览内容" @click="copyText(content.text)" />
@@ -190,11 +190,11 @@ defineExpose({ open, receive, shown })
 </template>
 
 <style scoped>
-.inspector { display: flex; flex-direction: column; min-height: 0; min-width: 0; outline: none;
+.inspector { display: flex; container-type: inline-size; flex-direction: column; min-height: 0; min-width: 0; outline: none;
   border-left: 1px solid var(--lab-border); background: var(--lab-bg-card); }
 header { display: flex; align-items: center; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--lab-border); }
 .title { display: grid; flex: 1; min-width: 0; gap: 3px; margin-left: 4px; }
-strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+strong { max-height: 35dvh; overflow: auto; text-wrap: balance; word-break: break-all; }
 .title span { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .inspector > div { flex: 1; overflow: auto; overscroll-behavior: contain; }
 .list { display: flex; flex-direction: column; gap: 10px; padding: 16px; }
@@ -220,6 +220,12 @@ nav { text-align: center; padding: 10px; }
 .hunk { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 pre { font: var(--lab-caption)/1.7 var(--lab-mono); margin: 0; tab-size: 4; }
 .image img { max-width: 100%; max-height: 100%; object-fit: contain; }
+@container (max-width: 480px) {
+  header { flex-wrap: wrap; }
+  .title:has(span) { display: contents; }
+  .title span { flex: 1; }
+  .title:has(span) strong { order: 1; width: 100%; padding-inline: 6px; }
+}
 @media (max-width: 768px) {
   .inspector { border-left: none; padding-bottom: env(safe-area-inset-bottom); }
   .paper { padding: 10px; }
