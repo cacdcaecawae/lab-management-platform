@@ -1151,11 +1151,40 @@ test('lists chats under ChatGPT\'s projects, pins on this computer, and archives
   for (const kind of ['archive', 'delete']) {
     assert.equal((await a.call(kind, { thread: 'c' })).kind, 'error')
   }
-  assert.equal((await a.call('archive', { thread: 'old' })).kind, 'catalog')
+  const request = randomUUID()
+  const archived = await a.call('archive', { thread: 'old', id: request })
+  assert.equal(archived.kind, 'catalog')
+  assert.equal(archived.managed, request)
   assert.deepEqual(files.pins(), [])
   assert.deepEqual((await a.call('delete', { thread: 'b' })).rows.map(r => r.id), ['a', 'c'])
   assert.deepEqual(changes, [['thread/archive', 'old'], ['thread/delete', 'b']])
   assert.match((await a.call('pin', { thread: 'gone' })).note, /无法置顶/)
+})
+
+test('an attached conversation stays usable on refusal and is only released after Codex accepts archiving', async () => {
+  const thread = { id: 'last', cwd, status: { type: 'active' } }
+  const calls = []
+  let archived = false
+  const work = workspace(cwd, async method => {
+    if (method === 'thread/list') return { data: archived ? [] : [thread] }
+    if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+    if (method === 'thread/resume') return { thread, cwd }
+    if (method === 'project/list') return { data: [] }
+    calls.push(method)
+    if (method === 'thread/archive') {
+      if (calls.length === 1) throw Error('refused')
+      archived = true
+    }
+    return {}
+  })
+  const a = viewer(work)
+  const view = await a.call('open', { thread: 'last' })
+  thread.status.type = 'idle'
+  assert.equal((await a.call('archive', { thread: 'last' })).kind, 'error')
+  assert.deepEqual(calls, ['thread/archive'])
+  assert.equal((await a.call('archive', { thread: 'last' })).selection, view.selection)
+  assert.deepEqual(calls, ['thread/archive', 'thread/archive', 'thread/unsubscribe'])
+  assert.deepEqual(a.messages.at(-1).rows, [])
 })
 
 test('archive and delete never act after the account changes, and stale pins never block pinning', async () => {

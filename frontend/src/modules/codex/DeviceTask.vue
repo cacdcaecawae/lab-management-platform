@@ -126,15 +126,20 @@ watch([collapsed, () => inspector.value?.shown], () => {
 const problem = ref('')
 const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
 const confirming = ref(false)
-const busy = computed(() => !!pending.value || confirming.value)
+const removing = computed(() => {
+  const op = computer.value?.state.managing
+  return !!op && op.thread === active.value?.thread && (op.kind === 'delete' || op.kind === 'archive')
+})
+const busy = computed(() => !!pending.value || confirming.value || removing.value)
 type Draft = { text: string; quote: string; scope: string; label: string }
 const drafts = reactive(new Map<string, Draft>())
 const draftKey = computed(() => active.value ? active.value.pc + '/' + active.value.thread : '')
 const prefix = (q: string) => q ? '> ' + q + '\n\n' : ''
 const message = (d?: Draft) => d ? (prefix(d.quote) + d.text).trim() : ''
 const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + message(d)).join('\n\n'))
-useUnsavedGuard({}, () => true, () => !!held.value || busy.value)
-defineExpose({ draft: held, busy, pause, resume })
+const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
+useUnsavedGuard({}, () => true, () => !!held.value || listBusy.value)
+defineExpose({ draft: held, busy: listBusy, pause, resume })
 const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'
@@ -237,7 +242,13 @@ function receive(pc: string, packet: Packet) {
     return
   }
   if (!packet.selection || packet.selection !== target.selection) return
-  if (packet.kind === 'unavailable') return closeSelection(packet.note)
+  if (packet.kind === 'unavailable') {
+    if (!removing.value) return closeSelection(packet.note)
+    closeSelection()
+    seen.delete(pc + '/' + target.thread)
+    active.value = undefined
+    return
+  }
   const el = chat.value
   const offset = el ? el.scrollHeight - el.scrollTop : 0
   if (packet.kind === 'earlier') {
@@ -331,7 +342,7 @@ function choose(pc: string, row?: Thread, project?: string) {
 }
 
 function pause() {
-  if (busy.value || paused.value) return
+  if (listBusy.value || paused.value) return
   paused.value = true
   const target = active.value
   if (target?.selection) void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: target.selection }).catch(() => {})
@@ -491,18 +502,10 @@ function confirm(message: string, title: string, action: string, danger = false)
 
 async function manage(pc: string, row: Thread, kind: Manage) {
   const link = links.get(pc)
-  if (!link?.state.ready || busy.value) return
+  if (!link?.state.ready || listBusy.value) return
   const viewer = link.viewer
   if (kind === 'delete' && !await confirm('删除后无法恢复，电脑上的 ChatGPT 里也会一起删除。', '删除「' + row.title + '」', '删除')) return
   if (link.viewer !== viewer || links.get(pc) !== link) return
-  // Leave it first, so the computer has no viewer on a chat it archives or deletes.
-  const target = active.value
-  if (kind !== 'pin' && kind !== 'unpin' && target?.pc === pc && target.thread === row.id) {
-    if (target.selection) void link.send({ kind: 'leave', id: crypto.randomUUID(), selection: target.selection }).catch(() => {})
-    closeSelection()
-    seen.delete(pc + '/' + row.id)
-    active.value = undefined
-  }
   try {
     await link.manage(kind, row.id)
   } catch {
@@ -602,7 +605,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex"
     @keydown.k="focusSearch">
-    <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
+    <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="listBusy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
       <header class="bar">

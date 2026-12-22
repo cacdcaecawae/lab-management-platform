@@ -77,7 +77,7 @@ export type Operation = {
 }
 export type Packet =
   | { kind: 'file'; selection: string; request: string; data: string; total: number; version: string; offset: number; more: boolean }
-  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean
+  | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean; managed?: string
       space?: ProjectSpace; created?: { request: string; project: string } }
   | { kind: 'view'; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
