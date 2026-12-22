@@ -43,11 +43,14 @@ export type Thread = {
 export type RemoteProject = { key: string; name: string; hint: string }
 export type ProjectSpace = { create: boolean; home: string; folder: string; projects: RemoteProject[] }
 export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
-export type ThreadFile = { id: string; name: string }
+export type ThreadFile = { id: string; name: string; refs?: string[]; change?: { id: string; added: number; removed: number } }
 export type Turn = {
   id: string; at: number
   files?: ThreadFile[]
-  items: { role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string }[]
+  items: {
+    role: 'assistant' | 'user' | 'step' | 'csv'; text: string; name?: string
+    status?: 'inProgress' | 'completed' | 'declined' | 'failed'; durationMs?: number; exitCode?: number
+  }[]
 }
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean }
 export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean }
@@ -66,7 +69,7 @@ export type Task = {
 export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
   id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject' | 'file'
-  file?: string; offset?: number; version?: string
+  file?: string; change?: string; offset?: number; version?: string
   project?: string; folder?: string
   access?: Access; confirmed?: boolean
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean

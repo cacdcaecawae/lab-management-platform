@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
-import { ElMessage, ElMessageBox, type DropdownInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type DropdownInstance, type InputInstance } from 'element-plus'
 import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, Files, Monitor, MoreFilled, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
@@ -127,9 +127,12 @@ const problem = ref('')
 const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
 const confirming = ref(false)
 const busy = computed(() => !!pending.value || confirming.value)
-const drafts = reactive(new Map<string, { text: string; scope: string; label: string }>())
+type Draft = { text: string; quote: string; scope: string; label: string }
+const drafts = reactive(new Map<string, Draft>())
 const draftKey = computed(() => active.value ? active.value.pc + '/' + active.value.thread : '')
-const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + d.text).join('\n\n'))
+const prefix = (q: string) => q ? '> ' + q + '\n\n' : ''
+const message = (d?: Draft) => d ? (prefix(d.quote) + d.text).trim() : ''
+const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + message(d)).join('\n\n'))
 useUnsavedGuard({}, () => true, () => !!held.value || busy.value)
 defineExpose({ draft: held, busy, pause, resume })
 const mode = computed(() => {
@@ -144,15 +147,36 @@ watch([choice, busy, mode], ([value, saving, action], _, cleanup) => {
   cleanup(() => clearTimeout(timer))
 })
 const scope = computed(() => [task.value?.thread, task.value?.cwd, active.value?.project, mode.value, task.value?.turn].join('/'))
-const draft = computed({
-  get: () => drafts.get(draftKey.value)?.text || '',
-  set(text: string) {
-    const key = draftKey.value
-    if (!text) drafts.delete(key)
-    else if (key) drafts.set(key, { text, scope: drafts.get(key)?.scope ?? scope.value,
-      label: device.value?.label + ' · ' + active.value!.title })
-  },
-})
+const input = ref<InputInstance>()
+const selected = ref('')
+const quoted = computed(() => drafts.get(draftKey.value)?.quote || '')
+const maxText = computed(() => 800 - prefix(quoted.value).length)
+function updateDraft(text: string, quote = quoted.value) {
+  const key = draftKey.value
+  if (!text && !quote) drafts.delete(key)
+  else if (key) drafts.set(key, { text, quote, scope: drafts.get(key)?.scope ?? scope.value,
+    label: device.value?.label + ' · ' + active.value!.title })
+}
+const draft = computed({ get: () => drafts.get(draftKey.value)?.text || '', set: updateDraft })
+function selectText() {
+  selected.value = ''
+  const selection = window.getSelection()
+  if (!selection?.rangeCount || selection.isCollapsed || !mode.value) return
+  const node = selection.getRangeAt(0).commonAncestorContainer
+  const answer = (node instanceof Element ? node : node.parentElement)?.closest('.answer')
+  if (answer && chat.value?.contains(answer)) selected.value = selection.toString().trim()
+}
+function quote(text: string) {
+  if (!mode.value || busy.value) return
+  const limit = Math.min(320, 800 - draft.value.length - 4)
+  if (limit < 2) return ElMessage.warning('草稿已接近字数上限，请先精简内容')
+  const excerpt = text.trim().replace(/\s+/g, ' ')
+  const short = excerpt.slice(0, limit - 1).replace(/[\uD800-\uDBFF]$/, '')
+  updateDraft(draft.value, excerpt.length > limit ? short + '…' : excerpt)
+  window.getSelection()?.removeAllRanges()
+  selected.value = ''
+  void nextTick(() => input.value?.focus())
+}
 const needsReview = computed(() => task.value?.state === 'command' || task.value?.state === 'file')
 const approval = computed(() => {
   const a = task.value?.approval
@@ -180,6 +204,7 @@ function closeSelection(message = '') {
   clearTimeout(wait)
   remember()
   above.value = false
+  selected.value = ''
   if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
   pending.value = undefined
   task.value = undefined
@@ -276,7 +301,7 @@ function receive(pc: string, packet: Packet) {
   clearTimeout(wait)
   pending.value = undefined
   if (op.kind === 'start' || op.kind === 'settings') choice.value = undefined
-  if (receipt.ok && op.text && drafts.get(op.key)?.text.trim() === op.text) drafts.delete(op.key)
+  if (receipt.ok && op.text && message(drafts.get(op.key)) === op.text) drafts.delete(op.key)
   if (!receipt.ok) ElMessage.warning(receipt.note || '操作未确认，请核对电脑')
 }
 
@@ -501,7 +526,7 @@ async function setAccess(value: Access) {
 
 async function act(kind: Action, permission?: Access) {
   const link = computer.value, target = active.value, view = task.value, review = approval.value
-  const text = kind === 'start' || kind === 'steer' ? draft.value.trim() : ''
+  const text = (kind === 'start' || kind === 'steer') && draft.value.trim() ? message(drafts.get(draftKey.value)) : ''
   if (!link?.state.ready || !view || !target?.selection || busy.value ||
     (kind === 'accept' && !canAccept.value) || (['start', 'steer'].includes(kind) && (!text || kind !== mode.value))) return
   const selection = target.selection, key = draftKey.value
@@ -558,10 +583,14 @@ function enter(e: Event) {
   void act(mode.value)
 }
 
-onMounted(() => document.addEventListener('visibilitychange', reconcile))
+onMounted(() => {
+  document.addEventListener('visibilitychange', reconcile)
+  document.addEventListener('selectionchange', selectText)
+})
 onBeforeUnmount(() => {
   stopped = true
   document.removeEventListener('visibilitychange', reconcile)
+  document.removeEventListener('selectionchange', selectText)
   clearTimeout(searching)
   clearTimeout(opening)
   clearTimeout(wait)
@@ -616,7 +645,7 @@ onBeforeUnmount(() => {
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
           <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns"
-            :live="task?.state === 'running'" @preview="inspector?.open($event)" />
+            :live="task?.state === 'running'" :can-quote="!!mode && !busy" @quote="quote" @preview="inspector?.open($event)" />
           <div v-else class="blank">
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
@@ -639,11 +668,12 @@ onBeforeUnmount(() => {
           <el-alert v-else-if="task?.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
         </div>
       </div>
-      <div v-if="above && task" class="back">
-        <el-button v-if="approval" round :icon="ArrowDown" @click="jump()">前往审批</el-button>
+      <div v-if="task && (above || selected)" class="back">
+        <el-button v-if="selected && mode && !busy" round @pointerdown.prevent @click="quote(selected)">引用选中内容</el-button>
+        <el-button v-else-if="approval" round :icon="ArrowDown" @click="jump()">前往审批</el-button>
         <IconButton v-else :icon="ArrowDown" label="回到最新" @click="jump()" />
       </div>
-      <div v-if="task || draft || fresh" class="foot">
+      <div v-if="task || draft || quoted || fresh" class="foot">
         <div v-if="fresh && active && device" class="location bar">
           <label class="device" :title="device.label">
             <el-icon><Monitor /></el-icon><span>{{ device.label }}</span>
@@ -661,8 +691,12 @@ onBeforeUnmount(() => {
             @choose="key => newThread(device!.id, key)" />
         </div>
         <div class="composer">
-          <el-input v-if="mode || draft" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: phone ? 1 : 2, maxRows: 6 }"
-            :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" maxlength="800"
+          <div v-if="quoted" class="quote">
+            <span>{{ quoted }}</span>
+            <IconButton :icon="Close" label="移除引用" :disabled="busy" @click="updateDraft(draft, '')" />
+          </div>
+          <el-input v-if="mode || draft" ref="input" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: phone ? 1 : 2, maxRows: 6 }"
+            :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" :maxlength="maxText"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
@@ -725,7 +759,7 @@ onBeforeUnmount(() => {
 header { min-height: 44px; padding: 10px 22px; }
 h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
-.back { display: flex; justify-content: center; align-items: flex-end; height: 0; z-index: 2; }
+.back { display: flex; justify-content: center; flex: none; }
 .back > * { border: 1px solid var(--lab-border); background: var(--lab-bg-card); border-radius: 30px;
   box-shadow: var(--lab-shadow-card); }
 .history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
@@ -766,6 +800,9 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
   padding: 14px 10px 10px;
 }
 .composer:focus-within { border-color: var(--el-color-primary-light-7); }
+.quote { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; padding-left: 10px;
+  color: var(--lab-text-2); line-height: 1.6; border-left: 2px solid var(--lab-selected-fg); }
+.quote span { flex: 1; max-height: 4.8em; overflow-y: auto; overflow-wrap: anywhere; }
 .composer :deep(.el-textarea__inner) { padding: 0 6px; box-shadow: none; resize: none; line-height: 1.5; color: var(--lab-text); }
 .composer .bar { margin-top: 10px; gap: 6px; }
 .composer .bar:has([role=status]) { flex-wrap: wrap; }

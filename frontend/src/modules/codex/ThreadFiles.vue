@@ -15,6 +15,8 @@ const props = defineProps<{ files: ThreadFile[]; send: Computer['send']; selecti
 const shown = ref(false)
 const panel = ref<HTMLElement>()
 const file = shallowRef<ThreadFile>()
+const changes = ref(false)
+const diff = ref('')
 const content = shallowRef<ReturnType<typeof preview>>()
 const error = ref('')
 const url = ref('')
@@ -35,6 +37,7 @@ function clear() {
   stop()
   if (url.value) URL.revokeObjectURL(url.value)
   url.value = image.value = error.value = ''
+  diff.value = ''
   content.value = undefined
   pdfBytes.value = undefined
   received.value = size.value = 0
@@ -57,13 +60,15 @@ function fetchBatch() {
   const id = request = crypto.randomUUID()
   deadline()
   void props.send({ kind: 'file', id, selection: props.selection, file: file.value!.id,
+    change: changes.value ? file.value!.change!.id : undefined,
     offset: received.value, version }, () => request === id).catch(() => { if (id === request) fail() })
 }
-function open(item?: ThreadFile) {
+function open(item?: ThreadFile, compare = !!item?.change) {
   if (!shown.value) opener = document.activeElement as HTMLElement
   clear()
   shown.value = true
   file.value = item
+  changes.value = compare
   void nextTick(() => panel.value?.focus({ preventScroll: true }))
   if (item) fetchBatch()
 }
@@ -100,6 +105,11 @@ function receive(packet: Extract<Packet, { kind: 'file' | 'error' }>) {
       !packet.version || (bytes && (size.value !== total || version !== packet.version))) return fail()
   try {
     const part = atob(data)
+    if (changes.value) {
+      if (packet.version !== file.value?.change?.id || more || total > 24000 || !total || part.length !== total) return fail()
+      diff.value = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(part, c => c.charCodeAt(0)))
+      return stop()
+    }
     if ((!part.length && total) || offset + part.length > total || (more && offset + part.length >= total)) return fail()
     bytes ??= new Uint8Array(total)
     size.value = total
@@ -127,14 +137,26 @@ defineExpose({ open, receive, shown })
         <span v-if="url && file">{{ fileKind(file.name) === 'Word' ? 'Word 正文' : '电脑原件' }} · {{ formatSize(size) }}</span>
       </div>
       <IconButton v-if="content?.text" :icon="CopyDocument" label="复制预览内容" @click="copyText(content.text)" />
+      <IconButton v-if="diff" :icon="CopyDocument" label="复制改动" @click="copyText(diff)" />
       <IconButton v-if="url" :icon="Download" label="下载原件" tag="a" :href="url" :download="file?.name.split('/').at(-1)" />
       <IconButton :icon="Close" label="关闭文件预览" @click="close" />
     </header>
+    <nav v-if="file?.change" aria-label="查看文件">
+      <el-radio-group size="small" :model-value="changes" @change="value => open(file, value === true)">
+        <el-radio-button :value="true">本轮改动</el-radio-button>
+        <el-radio-button :value="false">电脑原件</el-radio-button>
+      </el-radio-group>
+    </nav>
     <div v-if="!file" class="list">
       <FileCard v-for="item in files" :key="item.id" :file="item" @click="open(item)" />
     </div>
     <div v-else-if="error" class="message" role="status">
-      {{ error }} <IconButton v-if="!url" :icon="Refresh" label="重新读取文件" @click="open(file)" />
+      {{ error }} <IconButton v-if="!url" :icon="Refresh" label="重新读取文件" @click="open(file, changes)" />
+    </div>
+    <div v-else-if="diff" class="diff" tabindex="0" role="region" aria-label="文件改动">
+      <pre><span v-for="(line, i) in diff.split('\n')" :key="i" :class="{
+        added: line.startsWith('+'), removed: line.startsWith('-'), hunk: line.startsWith('@@'),
+      }">{{ line }}</span></pre>
     </div>
     <div v-else-if="!url" class="message" role="status">
       正在从电脑读取{{ size ? ' · ' + Math.round(100 * received / size) + '%' : '…' }}
@@ -182,12 +204,20 @@ article { box-sizing: border-box; min-height: 100%; padding: 10%; line-height: 1
   background: var(--lab-bg-card); box-shadow: var(--lab-shadow-card); }
 article p { white-space: pre-wrap; margin: 0 0 .8em; }
 article p:first-child, .heading { font-weight: 600; font-size: var(--lab-heading); }
+article p.heading:first-child { text-align: center; font-size: var(--el-font-size-large); margin-bottom: 1.4em; }
+article table + p { margin-top: 1.2em; }
 table { font-variant-numeric: tabular-nums; border-collapse: collapse; width: 100%; }
 th, td { vertical-align: top; text-align: start; padding: 8px; border: 1px solid var(--lab-border); white-space: pre-wrap; }
 th { color: var(--lab-text-3); font-weight: 400; position: sticky; left: 0; background: var(--lab-bg-subtle); }
 .sheet td { min-width: 80px; }
 .sheet tr:first-child td { background: var(--lab-bg-subtle); font-weight: 600; }
 .source { padding: 16px; }
+nav { text-align: center; padding: 10px; }
+.diff pre { min-width: 100%; width: max-content; }
+.diff span { display: block; padding: 0 12px; min-height: 1.7em; }
+.added { background: var(--el-color-success-light-9); }
+.removed { background: var(--el-color-danger-light-9); }
+.hunk { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 pre { font: var(--lab-caption)/1.7 var(--lab-mono); margin: 0; tab-size: 4; }
 .image img { max-width: 100%; max-height: 100%; object-fit: contain; }
 @media (max-width: 768px) {

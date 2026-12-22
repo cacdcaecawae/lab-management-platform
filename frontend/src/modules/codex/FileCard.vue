@@ -10,10 +10,11 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
 </script>
 
 <template>
-  <button class="file-card" type="button" :title="file.name" :aria-label="'查看原件 ' + file.name">
+  <button class="file-card" type="button" :title="file.name" :aria-label="(file.change ? '查看改动 ' : '查看原件 ') + file.name">
     <span class="badge" :data-kind="kind"><component :is="icons[kind]" aria-hidden="true" /></span>
     <span class="name"><strong>{{ file.name.split('/').at(-1) }}</strong>
-      <span>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
+      <span v-if="file.change">改动　<b>+{{ file.change.added }}</b>　<i>−{{ file.change.removed }}</i></span>
+      <span v-else>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
     </span>
     <ArrowRight aria-hidden="true" />
   </button>
@@ -36,4 +37,6 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
 .name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name > span, .file-card > svg { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .file-card > svg { width: 1em; flex: none; }
+b { color: var(--lab-chart-2); }
+i { font-style: normal; font-weight: 600; color: var(--el-color-danger); }
 </style>

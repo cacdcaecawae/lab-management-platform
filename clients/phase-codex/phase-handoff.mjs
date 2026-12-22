@@ -241,19 +241,37 @@ function readBatch(cwd, path, offset, expected) {
   } finally { closeSync(fd) }
 }
 
+// Only completed text updates. Keep small hunks on the computer until the viewer requests one.
+function recordChange(patches, turn, file, diff) {
+  if (typeof diff !== 'string' || diff.length > 24000 || Buffer.byteLength(diff) > 24000 ||
+      /\.(?:docx|pdf|png|jpe?g|gif|webp|svg)$/i.test(file.name) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(diff)) return
+  const start = diff.search(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/m)
+  if (start < 0) return
+  const body = diff.slice(start)
+  const id = locationKey(file.id + '/' + turn + '/' + body)
+  if (patches.size >= 64 && !patches.has(id)) patches.delete(patches.keys().next().value)
+  patches.set(id, { file: file.id, body })
+  file.change = { id, added: body.match(/^\+/gm)?.length ?? 0, removed: body.match(/^-/gm)?.length ?? 0 }
+}
+
 function transcript(turn, partial, cwd, handles) {
   const items = []
   const files = []
   function offer(raw) {
-    if (!handles || files.length >= 16) return
+    if (!handles) return
     const path = filePath(cwd, raw)
     if (!path) return
-    if (!handles.has(path)) {
-      if (handles.size >= 1024) handles.delete(handles.keys().next().value)
-      handles.set(path, nonce())
+    const { paths } = handles
+    const existing = files.find(file => file.id === paths.get(path))
+    if (existing) return existing
+    if (files.length >= 16) return
+    if (!paths.has(path)) {
+      if (paths.size >= 1024) paths.delete(paths.keys().next().value)
+      paths.set(path, nonce())
     }
-    const id = handles.get(path)
-    if (!files.some(file => file.id === id)) files.push({ id, name: relative(cwd, path).replaceAll(sep, '/') })
+    const file = { id: paths.get(path), name: relative(cwd, path).replaceAll(sep, '/') }
+    files.push(file)
+    return file
   }
   let left = 64000
   const push = (role, text, name) => {
@@ -264,30 +282,54 @@ function transcript(turn, partial, cwd, handles) {
       return
     }
     left -= text.length
-    items.push({ role, text, name })
+    const item = { role, text, ...(name ? { name } : {}) }
+    items.push(item)
+    return item
+  }
+  function step(text, item) {
+    const op = push('step', text)
+    if (!op) return
+    if (['inProgress', 'completed', 'declined', 'failed'].includes(item.status)) op.status = item.status
+    if (Number.isSafeInteger(item.durationMs) && item.durationMs >= 0) op.durationMs = item.durationMs
+    if (Number.isSafeInteger(item.exitCode)) op.exitCode = item.exitCode
   }
   for (const item of turn.items) {
     if (!left) break
     if (item.type === 'userMessage') {
       push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
-    if (item.type === 'agentMessage') {
+    if (item.type === 'agentMessage' && typeof item.text === 'string') {
+      const limit = left
       push('assistant', item.text)
       if (handles && turn.status === 'completed') {
-        for (const link of item.text.slice(0, 64000).matchAll(/\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
+        const visible = item.text.slice(0, limit)
+        for (const link of visible.matchAll(/\[[^\]\r\n]{1,1024}\]\((?:<([^<>\r\n]{1,1024})>|([^()\r\n]{1,1024}))\)/g)) {
           // Codex writes app.py:12, app.py:12:5 or app.py#L12.
-          const url = (link[1] || link[2]).replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
-          try { offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url)) } catch { /* malformed URL */ }
+          const ref = link[1] || link[2]
+          const url = ref.replace(/(?:#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?|:\d+(?::\d+)?(?:[-–]\d+(?::\d+)?)?)$/, '')
+          try {
+            const file = offer(/^file:\/\/\/(?!\/)/i.test(url) ? fileURLToPath(url) : decodeURIComponent(url))
+            if (file) {
+              file.refs ??= []
+              if (file.refs.length < 16 && !file.refs.includes(ref)) file.refs.push(ref)
+            }
+          } catch { /* malformed URL */ }
         }
       }
     }
-    if (item.type === 'commandExecution') push('step', '执行命令')
-    if (item.type === 'webSearch') push('step', '联网搜索')
+    if (item.type === 'commandExecution') step('执行命令', item)
+    if (item.type === 'webSearch') step('联网搜索', item)
     if (item.type === 'fileChange') {
       for (const f of item.changes || []) {
         const name = basename(f.path).slice(0, 180)
-        push('step', '文件变更 · ' + name)
-        if (item.status === 'completed' && ['add', 'update'].includes(f.kind?.type)) offer(f.kind.move_path || f.kind.movePath || f.path)
+        step('文件变更 · ' + name, item)
+        if (item.status === 'completed' && ['add', 'update'].includes(f.kind?.type)) {
+          const file = offer(f.kind.move_path || f.kind.movePath || f.path)
+          if (file) {
+            delete file.change
+            if (f.kind.type === 'update' && filePath(cwd, f.path)) recordChange(handles.patches, turn.id, file, f.diff)
+          }
+        }
         // Keep the recorded addition even if the original changes or disappears.
         if (item.status === 'completed' && f.kind?.type === 'add' && /\.csv$/i.test(name) &&
             typeof f.diff === 'string' && f.diff.length <= 16000) push('csv', f.diff, name)
@@ -377,7 +419,7 @@ async function accessOptions(rpc, cwd) {
 }
 
 export function task(cwd, rpc, reply, target = '', project, permissionChanges = false, threadFiles = false) {
-  const handles = threadFiles ? new Map() : null
+  const handles = threadFiles ? { paths: new Map(), patches: new Map() } : null
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   if (project) view.project = project.key
@@ -594,7 +636,15 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     if (!handles) throw Error()
     await check()
     if (!validAction(op, signal)) return
-    const path = [...handles].find(([, id]) => id === op.file)?.[0]
+    if (op.change !== undefined) {
+      const patch = handles.patches.get(op.change)
+      if (!patch || patch.file !== op.file || op.offset !== 0) throw Error()
+      const data = Buffer.from(patch.body)
+      send({ kind: 'file', request: op.id, selection: op.selection, offset: 0, total: data.length,
+        version: op.change, more: false, data: data.toString('base64') })
+      return
+    }
+    const path = [...handles.paths].find(([, id]) => id === op.file)?.[0]
     const { data, total, version } = readBatch(cwd, path, op.offset, op.version)
     // Keep each response within a single encrypted relay frame. The viewer requests the next batch.
     for (let i = 0; i < data.length || i === 0; i += 48000) {
@@ -982,7 +1032,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       if (!work || op.selection !== peer.selection) return error(peer, op, '对话已切换，请重新核对')
       if (op.kind === 'file') {
         try { await work.file(op, peer.send, signal) }
-        catch { error(peer, op, '无法读取原件。请核对电脑上的文件是否已移动、变更或超过 20 MB。') }
+        catch { error(peer, op, op.change !== undefined ? '改动已不可用，请重新打开对话。' :
+          '无法读取原件。请核对电脑上的文件是否已移动、变更或超过 20 MB。') }
         return
       }
       if (op.kind === 'earlier') {
