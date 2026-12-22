@@ -48,7 +48,10 @@ it('teleports the search overlay to body and closes on Escape', async () => {
   }
 })
 
-it('moves through the results with the arrow keys and opens one with Enter', async () => {
+it.each([
+  { keys: ['ArrowDown', 'ArrowDown'] },
+  { keys: ['ArrowUp'] },
+])('moves to the last result with $keys and opens it with Enter', async ({ keys }) => {
   vi.useFakeTimers()
   lookup.mockResolvedValueOnce([
     { module: 'reports', label: '周报', items: [{ id: 1, title: '2026-11-16', subtitle: '学生甲', link: '/reports/1' }] },
@@ -61,8 +64,7 @@ it('moves through the results with the arrow keys and opens one with Enter', asy
     await input().setValue('学生甲')
     await vi.advanceTimersByTimeAsync(300)
     await flushPromises()
-    await input().trigger('keydown', { key: 'ArrowDown' })
-    await input().trigger('keydown', { key: 'ArrowDown' })
+    for (const key of keys) await input().trigger('keydown', { key })
     expect(input().attributes('aria-activedescendant')).toBe('search-actions-2')
     expect(wrapper.get('#search-actions-2').attributes('aria-selected')).toBe('true')
     await wrapper.get('form').trigger('submit')
