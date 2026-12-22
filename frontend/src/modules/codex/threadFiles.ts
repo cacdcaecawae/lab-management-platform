@@ -1,5 +1,5 @@
 import { Unzip, UnzipInflate } from 'fflate'
-import { isDelimitedFile, parseDelimitedRows, previewKindOf } from '@/utils/preview'
+import { decodePreviewText, isDelimitedFile, parseDelimitedRows, previewKindOf } from '@/utils/preview'
 
 export function fileKind(name: string) {
   if (/\.docx$/i.test(name)) return 'Word'
@@ -38,7 +38,18 @@ function word(raw: Uint8Array): Paragraph[] {
   const body = doc.getElementsByTagNameNS('*', 'body')[0]
   if (!body || doc.querySelector('parsererror')) throw Error()
   const children = (node: Element, tag: string) => [...node.children].filter(c => c.localName === tag)
-  const text = (node: Element) => Array.from(node.getElementsByTagNameNS('*', 't'), t => t.textContent).join('')
+  function text(node: Element) {
+    let result = '', paragraph = false
+    for (const el of node.querySelectorAll('*')) {
+      if (el.localName === 'p') {
+        if (paragraph) result += '\n'
+        paragraph = true
+      } else if (el.localName === 't') result += el.textContent
+      else if (el.localName === 'tab' && el.parentElement?.localName === 'r') result += '\t'
+      else if (el.localName === 'br' || el.localName === 'cr') result += '\n'
+    }
+    return result
+  }
   const content: Paragraph[] = []
   for (const block of body.children) {
     if (block.localName === 'p') {
@@ -61,7 +72,7 @@ export function preview(name: string, data: Uint8Array<ArrayBuffer>) {
   }
   if (kind === '图片' || kind === 'PDF') return {}
   const truncated = data.length > 128 * 1024
-  const text = new TextDecoder('utf-8', { fatal: true }).decode(data.subarray(0, 128 * 1024), { stream: truncated })
+  const text = decodePreviewText(data.subarray(0, 128 * 1024), truncated)
   const delimiter = isDelimitedFile(name)
   const rows = delimiter && !truncated ? parseDelimitedRows(text, delimiter) : null
   return { text, truncated, rows: rows?.length && rows.length <= 500 && rows.every(r => r.length <= 50) ? rows : null }

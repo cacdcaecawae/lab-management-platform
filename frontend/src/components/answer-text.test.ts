@@ -31,6 +31,28 @@ it('keeps prices beside Chinese punctuation separate from the next inline expres
   page.unmount()
 })
 
+it('ends a display formula at its closing mark, whatever follows on that line', () => {
+  const page = render('\\[ x = 1 \\]。\n中间一段\n\\[\ny = 2\n\\]\n$$E=mc^2$$，其中 $c$ 是光速。\n**能量 $E$ 守恒**')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['x = 1', 'y = 2', 'E=mc^2', 'c', 'E'])
+  expect(page.findAll('p').map(n => n.text().slice(0, 4))).toEqual(['中间一段', '，其中 ', '能量 E'])
+  page.unmount()
+})
+
+it('preserves TeX norm bars and matrix rows in a table while unescaping plain cell text', () => {
+  const page = render(String.raw`|说明|式子|
+|---|---|
+|A \| B|$\|x\|$|
+|矩阵|\(\begin{matrix}1&2\\3&4\end{matrix}\)|
+|$10|$x^2$|
+|绝对值|$|x|$|`)
+  expect(page.findAll('td')).toHaveLength(8)
+  expect(page.findAll('td')[4]!.text()).toBe('$10')
+  expect(page.get('td').text()).toBe('A | B')
+  expect(page.get('math annotation').text()).toBe(String.raw`\|x\|`)
+  expect(page.findAll('math mtr')).toHaveLength(2)
+  page.unmount()
+})
+
 it('waits for streamed formulas and wraps a text sum without changing real math', async () => {
   const page = render('推导\n\\[\n\\boxed{\\text{减少搬运}', true)
   expect(page.get('.pending-formula').text()).toBe('')
