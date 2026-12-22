@@ -142,7 +142,7 @@ async function saveBatchMode() {
 const txnTarget = ref<Consumable | null>(null)
 const txnOpen = ref(false)
 const txnForm = reactive({
-  kind: 'out' as TxnKind, quantity: 1, counted: 0, batch_id: null as number | null, batch_no: '', expires_on: '', project_id: null as number | null, purchase_id: null as number | null, note: '',
+  kind: 'out' as TxnKind, quantity: 1, counted: 0 as number | null, batch_id: null as number | null, batch_no: '', expires_on: '', project_id: null as number | null, purchase_id: null as number | null, note: '',
 })
 const txnErrors = useFieldErrors(['kind', 'quantity', 'stock_version_seen', 'batch_id', 'batch_no', 'expires_on', 'project_id', 'purchase_id', 'note'])
 // Stocktaking: enter what is on the shelf; the API takes the difference from the book stock.
@@ -150,7 +150,7 @@ const batchOptions = computed(() => (txnTarget.value?.batches ?? []).filter(b =>
 const bookStock = computed(() => txnTarget.value?.tracks_batches
   ? batchOptions.value.find(b => b.id === txnForm.batch_id)?.stock
   : txnTarget.value?.stock)
-const diff = computed(() => bookStock.value === undefined ? 0 : txnForm.counted - bookStock.value)
+const diff = computed(() => bookStock.value === undefined || txnForm.counted == null ? 0 : txnForm.counted - bookStock.value)
 function resetCounted() {
   txnForm.counted = bookStock.value ?? 0
 }
@@ -443,7 +443,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
       </template>
       <el-form-item v-if="txnForm.kind === 'adjust'" label="盘点实际数量" :error="txnErrors.fe('quantity')" required>
         <el-input-number v-model="txnForm.counted" :min="0" controls-position="right" />
-        <span class="diff">差额 {{ signed(diff) }}</span>
+        <span v-if="txnForm.counted != null" class="diff">差额 {{ signed(diff) }}</span>
       </el-form-item>
       <el-form-item v-else :label="`数量（${txnTarget.unit}）`" :error="txnErrors.fe('quantity')" required>
         <el-input-number v-model="txnForm.quantity" :min="1" controls-position="right" />

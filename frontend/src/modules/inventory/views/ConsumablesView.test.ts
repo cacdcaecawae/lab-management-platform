@@ -33,11 +33,20 @@ it('sends the displayed ledger version and reloads without retrying a stale stoc
   ;(Array.from(document.querySelectorAll('.el-dropdown-menu__item')).find((i) => i.textContent?.trim() === '盘点') as HTMLElement).click()
   await flushPromises()
   const input = document.querySelector('.el-dialog input[role="spinbutton"]') as HTMLInputElement
-  input.value = '8'
-  input.dispatchEvent(new Event('input', { bubbles: true }))
-  input.dispatchEvent(new Event('change', { bubbles: true }))
-  await flushPromises()
   const submit = Array.from(document.querySelectorAll('.el-dialog button')).find((b) => b.textContent?.trim() === '登记') as HTMLButtonElement
+  async function count(value: string) {
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushPromises()
+  }
+  await count('')
+  expect(submit.disabled).toBe(true)
+  expect(document.querySelector('.el-dialog')?.textContent).not.toContain('差额 -10')
+  await count('0')
+  expect(submit.disabled).toBe(false)
+  expect(document.querySelector('.el-dialog')?.textContent).toContain('差额 -10')
+  await count('8')
   expect(submit.disabled).toBe(false)
   submit.click()
   await flushPromises()
