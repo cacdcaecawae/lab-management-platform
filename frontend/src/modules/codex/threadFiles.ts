@@ -38,7 +38,18 @@ function word(raw: Uint8Array): Paragraph[] {
   const body = doc.getElementsByTagNameNS('*', 'body')[0]
   if (!body || doc.querySelector('parsererror')) throw Error()
   const children = (node: Element, tag: string) => [...node.children].filter(c => c.localName === tag)
-  const text = (node: Element) => Array.from(node.getElementsByTagNameNS('*', 't'), t => t.textContent).join('')
+  function text(node: Element) {
+    let result = '', paragraph = false
+    for (const el of node.querySelectorAll('*')) {
+      if (el.localName === 'p') {
+        if (paragraph) result += '\n'
+        paragraph = true
+      } else if (el.localName === 't') result += el.textContent
+      else if (el.localName === 'tab' && el.parentElement?.localName === 'r') result += '\t'
+      else if (el.localName === 'br' || el.localName === 'cr') result += '\n'
+    }
+    return result
+  }
   const content: Paragraph[] = []
   for (const block of body.children) {
     if (block.localName === 'p') {
