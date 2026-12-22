@@ -364,6 +364,34 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   expect(input().element.value).toBe('补充图例')
 })
 
+it('locates questions and steers without sending an action, and offers approvals while reading earlier answers', async () => {
+  await visit()
+  const peer = await select()
+  const latest: Turn = { id: 'one', at: 0, items: [
+    { role: 'user', text: '初次提问' }, { role: 'assistant', text: '回答' }, { role: 'user', text: '追加要求' },
+  ] }
+  await peer.show({ state: 'done', latest })
+  await vi.waitFor(() => expect(page.findAll('.question')).toHaveLength(2))
+  expect(page.find('.pane .status-tag').exists()).toBe(false)
+  const chat = page.get<HTMLElement>('.history')
+  Object.defineProperties(chat.element, { clientHeight: { value: 300 }, scrollHeight: { value: 1200 } })
+  Object.defineProperty(page.findAll('.question')[1]!.element, 'getBoundingClientRect', { value: () => ({ top: 212 }) })
+  chat.element.scrollTop = 0
+  await byIcon('定位提问').trigger('click')
+  const prompts = () => [...document.querySelectorAll<HTMLButtonElement>('.questions button')]
+  await vi.waitFor(() => expect(prompts().map(b => b.textContent)).toEqual(['1初次提问', '2追加要求']))
+  prompts()[1]!.click()
+  await flushPromises()
+  expect(chat.element.scrollTop).toBe(200)
+  expect(byIcon('回到最新').attributes('disabled')).toBeUndefined()
+  await peer.show({ state: 'command', approval, latest })
+  await vi.waitFor(() => expect(byText('前往审批')).toBeDefined())
+  expect(chat.element.scrollTop).toBe(200)
+  await byText('前往审批').trigger('click')
+  expect(chat.element.scrollTop).not.toBe(200)
+  expect(peer.sent).toHaveLength(3)
+})
+
 it('shows the original history before continuing, pages back and never creates on an unavailable selection', async () => {
   await visit()
   const peer = await select()
@@ -550,8 +578,8 @@ it('renews just the viewer on provider change and discards a delete confirmation
     rows: [{ id: 't1', title: '原记录', project: '工作目录', updated: 1, state: 'idle' }] })
   let accept!: () => void
   vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(confirmed) }))
-  await vi.waitFor(() => page.getComponent({ name: 'ElDropdown' }))
-  page.getComponent({ name: 'ElDropdown' }).vm.$emit('command', 'delete')
+  await vi.waitFor(() => page.get('.thread-list').getComponent({ name: 'ElDropdown' }))
+  page.get('.thread-list').getComponent({ name: 'ElDropdown' }).vm.$emit('command', 'delete')
   await vi.waitFor(() => expect(accept).toBeTypeOf('function'))
   await peer.publish({ kind: 'reconnect', retry: false })
   await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
@@ -814,7 +842,7 @@ it('pins, archives and deletes through the computer, leaving the open chat first
   await peer.publish({ kind: 'catalog', query: '', mode: 'replace', more: false, manage: true, rows: ['t1', 't2'].map((id, i) => ({
     id, title: 'first-' + id, project: '工作目录', updated: 100 - i, state: 'idle',
   })) })
-  const menus = () => page.findAllComponents({ name: 'ElDropdown' })
+  const menus = () => page.get('.thread-list').findAllComponents({ name: 'ElDropdown' })
   await vi.waitFor(() => expect(menus()).toHaveLength(2))
   menus()[1]!.vm.$emit('command', 'pin')
   expect((await peer.waitFor('pin')).thread).toBe('t2')

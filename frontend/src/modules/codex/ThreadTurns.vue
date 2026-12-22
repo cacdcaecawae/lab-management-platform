@@ -11,6 +11,7 @@ const props = defineProps<{ turns: Turn[]; live?: boolean }>()
 defineEmits<{ preview: [file: ThreadFile] }>()
 type Block = Turn['items'][number] & { steps?: string[]; rows?: string[][]; file?: string }
 const expanded = reactive(new Set<string>())
+const today = formatTime(new Date().toISOString()).slice(0, 10)
 
 // Avoid building thousands of table cells for collapsed files on each streamed update.
 function toggle(key: string, event: Event) {
@@ -54,15 +55,12 @@ const timeline = computed(() => props.turns.map(turn => {
 
 <template>
   <article v-for="(turn, index) in timeline" :key="turn.id" class="turn">
-    <div v-if="turn.time && turn.time.slice(0, 10) !== timeline[index - 1]?.time.slice(0, 10)" class="date">
-      本机历史 · {{ turn.time }}
+    <div v-if="turn.time && turn.time.slice(0, 10) !== (timeline[index - 1]?.time.slice(0, 10) ?? today)" class="date">
+      {{ turn.time }}
     </div>
     <template v-for="(block, i) in turn.blocks" :key="i">
       <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
       <template v-else>
-        <strong v-if="i === 0 || turn.blocks[i - 1].role === 'user'" class="author">
-          <img src="@/assets/phase-codex.svg" alt="" width="16" height="16" />Codex
-        </strong>
         <details v-if="block.steps" class="steps">
           <summary><ArrowRight aria-hidden="true" />{{ stepsLabel(block.steps) }}</summary>
           <ol><li v-for="(step, j) in block.steps" :key="j">{{ step }}</li></ol>
@@ -87,7 +85,7 @@ const timeline = computed(() => props.turns.map(turn => {
           </div>
           <pre v-else-if="expanded.has(block.file)">{{ block.text }}</pre>
         </details>
-        <AnswerText v-else-if="block.role === 'assistant'" dir="auto" :text="block.text"
+        <AnswerText v-else-if="block.role === 'assistant'" dir="auto" role="group" aria-label="Codex" :text="block.text"
           :live="live && index === timeline.length - 1 && i === turn.blocks.length - 1" />
       </template>
     </template>
@@ -100,7 +98,7 @@ const timeline = computed(() => props.turns.map(turn => {
 <style scoped>
 .turn {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
-  color: var(--lab-text); line-height: 1.7; overflow-wrap: anywhere;
+  color: var(--lab-text); font-size: var(--lab-heading); line-height: 1.7; overflow-wrap: anywhere;
 }
 .turn + .turn { margin-top: 24px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; }
@@ -109,11 +107,8 @@ const timeline = computed(() => props.turns.map(turn => {
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .question { justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
-.question:not(:first-child), .question + .author { margin-top: 12px; }
-.author, summary { display: flex; align-items: center; gap: 8px; }
-.author { font-size: var(--el-font-size-base); font-weight: 600; color: var(--lab-text-2); }
-.author + .answer :deep(> :first-child) { margin-top: 0; }
-summary { cursor: pointer; list-style: none; }
+.question:not(:first-child), .question + * { margin-top: 8px; }
+summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }
 details[open] > summary > svg { transform: rotate(90deg); }
@@ -137,7 +132,7 @@ pre { font-family: var(--lab-mono); }
 table { width: 100%; border-collapse: collapse; }
 td { padding: 8px; text-align: start; border-top: 1px solid var(--lab-border); min-width: 80px; vertical-align: top; }
 @media (max-width: 768px) {
-  .turn { font-size: var(--lab-heading); gap: 10px; }
+  .turn { gap: 10px; }
   .question { max-width: 90%; padding: 8px 14px; }
   .steps summary { min-height: 40px; }
 }

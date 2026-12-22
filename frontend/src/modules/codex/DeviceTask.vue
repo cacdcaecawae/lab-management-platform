@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, Files, FolderOpened, Monitor, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox, type DropdownInstance } from 'element-plus'
+import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, Files, Monitor, MoreFilled, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type Turn } from './handoff'
+import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, Turn } from './handoff'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import ProjectPicker from './ProjectPicker.vue'
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadFiles from './ThreadFiles.vue'
+import ThreadHeading from './ThreadHeading.vue'
 import ThreadList from './ThreadList.vue'
 
 const props = defineProps<{ devices: Device[]; prefer?: string }>()
@@ -22,12 +23,14 @@ const links = shallowReactive(new Map<string, Computer>())
 const online = computed(() => props.devices.filter(d => d.online))
 const filter = ref(props.prefer ?? '')
 // Conversations already read in this visit, shown at once while the computer sends the current page.
-const seen = new Map<string, Turn[]>()
+const seen = new Map<string, { turns: Turn[]; top?: number }>()
 // Hidden (the view stays loaded between visits): keep the list, release the open conversation.
 const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
 const collapsed = ref(false)
+const list = ref<InstanceType<typeof ThreadList>>()
+const more = ref<DropdownInstance>()
 const active = ref<{ pc: string; thread: string; title: string; project?: string; selection: string }>()
 const fresh = computed(() => active.value?.thread === '')
 const creating = ref(false)
@@ -42,6 +45,8 @@ const models = shallowRef<RemoteModel[]>([])
 const choice = ref<Partial<Task['settings']>>()
 const model = computed(() => choice.value?.model ?? task.value?.settings?.model ?? '')
 const current = computed(() => models.value.find(m => m.id === model.value))
+const shortModel = computed(() => current.value?.name.replace(/^GPT[- ](?=\d)/i, '').replace(/-astra$/i, ' Astra'))
+const strength: Record<string, string> = { none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: 'Max', ultra: 'Ultra' }
 const effort = computed({
   get: () => choice.value?.effort ?? task.value?.settings?.effort ?? '',
   set(value: string) { choice.value = { ...choice.value, effort: value } },
@@ -67,10 +72,57 @@ function toggleFast() {
 }
 const turns = shallowRef<Turn[]>([])
 const inspector = ref<InstanceType<typeof ThreadFiles>>()
+function focusSearch(event: KeyboardEvent) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || inspector.value?.shown) return
+  event.preventDefault()
+  collapsed.value = false
+  listOpen.value = true
+  void nextTick(() => list.value?.focusSearch())
+}
+function dismissMenu(event: KeyboardEvent) {
+  // Escape can arrive before the dropdown has taken focus, while the full-screen dialog still owns it.
+  if ((event.currentTarget as HTMLElement).getAttribute('aria-expanded') !== 'true') return
+  event.stopPropagation()
+  more.value?.handleClose()
+}
 const files = computed(() => [...new Map(turns.value.flatMap(t => t.files || []).map(f => [f.id, f])).values()])
 const older = ref(false)
 const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
+const above = ref(false)
+let readingTop = 0
+function measure() {
+  const el = chat.value
+  if (!el?.clientHeight || !task.value) return
+  // A phone hides the chat before a new selection. Hidden elements report scrollTop zero.
+  readingTop = el.scrollTop
+  above.value = el.scrollHeight - readingTop - el.clientHeight > 64
+}
+function jump(index?: number) {
+  const el = chat.value
+  if (!el) return
+  const anchor = index !== undefined ? el.querySelectorAll<HTMLElement>('.question')[index]
+    : el.querySelector<HTMLElement>('.review')
+  if (anchor) el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - 12
+  else el.scrollTop = el.scrollHeight
+  measure()
+}
+// Width changes can move a paragraph by several screens. Keep the visible block in place.
+watch([collapsed, () => inspector.value?.shown], () => {
+  const el = chat.value
+  if (!el?.clientHeight || phone.value) return
+  const top = el.getBoundingClientRect().top
+  const block = [...el.querySelectorAll<HTMLElement>('.question, .answer > *, .cards, .review')]
+    .find(child => child.getBoundingClientRect().bottom > top)
+  const before = block?.getBoundingClientRect().top
+  const follow = !above.value && el.scrollTop > 0
+  void nextTick(() => {
+    if (el !== chat.value) return
+    if (follow) el.scrollTop = el.scrollHeight
+    else if (block?.isConnected && before !== undefined) el.scrollTop += block.getBoundingClientRect().top - before
+    measure()
+  })
+})
 const problem = ref('')
 const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
 const confirming = ref(false)
@@ -118,7 +170,7 @@ function remember() {
   if (!target?.thread || !turns.value.length) return
   const key = target.pc + '/' + target.thread
   seen.delete(key)
-  seen.set(key, turns.value)
+  seen.set(key, { turns: turns.value, top: above.value ? readingTop : undefined })
   if (seen.size > 20) seen.delete(seen.keys().next().value!)
 }
 
@@ -127,6 +179,7 @@ function closeSelection(message = '') {
   clearTimeout(opening)
   clearTimeout(wait)
   remember()
+  above.value = false
   if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
   pending.value = undefined
   task.value = undefined
@@ -166,7 +219,10 @@ function receive(pc: string, packet: Packet) {
     loadingOlder.value = ''
     older.value = packet.more
     turns.value = [...new Map([...packet.history, ...turns.value].map(t => [t.id, t])).values()]
-    void nextTick(() => { if (el && el === chat.value) el.scrollTop = el.scrollHeight - offset })
+    void nextTick(() => {
+      if (el && el === chat.value) el.scrollTop = el.scrollHeight - offset
+      measure()
+    })
     return
   }
 
@@ -187,7 +243,8 @@ function receive(pc: string, packet: Packet) {
     computer.value?.list()
   }
   clearTimeout(opening)
-  const follow = !el || offset - el.clientHeight < 96 || !task.value
+  const savedTop = !task.value ? seen.get(draftKey.value)?.top : undefined
+  const follow = !task.value || !el || offset - el.clientHeight <= 64
   if (packet.models) models.value = packet.models
   const before = task.value?.settings
   if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
@@ -207,7 +264,11 @@ function receive(pc: string, packet: Packet) {
     const at = history.findIndex(turn => turn.id === latest.id)
     turns.value = [...(at < 0 ? history : history.slice(0, at)), latest]
   }
-  if (follow) void nextTick(() => { if (chat.value) chat.value.scrollTop = chat.value.scrollHeight })
+  void nextTick(() => {
+    if (active.value !== target || !chat.value) return
+    if (follow) chat.value.scrollTop = savedTop ?? chat.value.scrollHeight
+    measure()
+  })
   const op = pending.value
   if (!op) return
   const receipt = op.id === view.receipt ? view : view.receipts?.find(r => r.id === op.id)
@@ -239,7 +300,7 @@ function choose(pc: string, row?: Thread, project?: string) {
   }
   closeSelection()
   active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', project, selection: '' }
-  turns.value = (row && seen.get(pc + '/' + row.id)) || []
+  turns.value = (row && seen.get(pc + '/' + row.id)?.turns) || []
   listOpen.value = false
   openCurrent()
 }
@@ -256,7 +317,7 @@ function resume() {
   if (!paused.value) return
   paused.value = false
   const target = active.value
-  if (target?.thread) turns.value = seen.get(target.pc + '/' + target.thread) || []
+  if (target?.thread) turns.value = seen.get(target.pc + '/' + target.thread)?.turns || []
   for (const link of links.values()) link.list(query.value.trim())
   openCurrent()
 }
@@ -381,8 +442,11 @@ function changeDevice(id: string) {
 
 watch(() => props.prefer, id => { if (id !== undefined && id !== filter.value) changeDevice(id) })
 // Where the open conversation runs: its folder, and the computer only when several are online.
-const where = computed(() => [online.value.length > 1 ? device.value?.label : '',
-  task.value ? task.value.cwd.split(/[\\/]/).pop() || task.value.cwd : ''].filter(Boolean).join(' · '))
+const where = computed(() => {
+  const row = computer.value?.state.rows.find(item => item.id === active.value?.thread)
+  const folder = row?.group || (task.value ? task.value.cwd.split(/[\\/]/).pop() || task.value.cwd : '')
+  return [online.value.length > 1 ? device.value?.label : '', folder].filter(Boolean).join(' · ')
+})
 
 function reload() {
   const link = computer.value
@@ -507,34 +571,36 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
-    <ThreadList v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
+  <section class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex"
+    @keydown.k="focusSearch">
+    <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="busy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
       <header class="bar">
         <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
         <IconButton v-else-if="collapsed" :icon="Expand" label="展开历史对话" @click="collapsed = false" />
-        <div class="grow">
-          <h2 v-if="!fresh" :title="title">{{ title }}</h2>
-          <div v-if="!fresh" class="subtitle">
-            <span v-if="where" class="path" :title="where">{{ where }}</span>
-            <el-tag v-if="task" class="status-tag" role="status"
-              :type="needsReview || task.state === 'attention' ? 'warning' : task.state === 'failed' ? 'danger' : task.state === 'running' ? 'success' : 'info'">
-              {{ states[task.state] }}
-            </el-tag>
-            <el-tag v-else-if="active && turns.length && !problem" class="status-tag" type="info" role="status">
-              {{ computer?.state.ready ? '正在读取' : '连接中' }}
-            </el-tag>
-          </div>
-        </div>
+        <ThreadHeading v-if="active && !fresh" :key="active.selection" :title="title" :task="task"
+          :turns="turns" :device="device?.label" :where="where" @jump="jump"
+          :connecting="!task && turns.length && !problem ? (computer?.state.ready ? '正在读取' : '连接中') : ''" />
+        <div v-else class="grow" />
         <div class="bar tools">
-          <IconButton v-if="task && files.length" :icon="Files" label="对话文件" @click="inspector?.open()" />
-          <IconButton v-if="computer" :icon="Refresh" label="刷新对话" :disabled="busy" @click="reload" />
-          <IconButton v-if="phone && !fresh" :icon="Plus" label="新对话" :disabled="busy" @click="newThread()" />
-          <IconButton :icon="Close" label="关闭远程视图" @click="emit('close')" />
+          <IconButton v-if="task && files.length && !phone" :icon="Files" label="对话文件" :aria-pressed="!!inspector?.shown"
+            @click="inspector?.open()" />
+          <el-dropdown v-if="computer && !paused" ref="more" trigger="click" placement="bottom-end" :show-arrow="false">
+            <el-button class="icon-only" text circle :icon="MoreFilled" aria-label="更多操作" @keydown.esc="dismissMenu" />
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-if="!fresh" :icon="Plus" :disabled="busy" @click="newThread()">新对话</el-dropdown-item>
+                <el-dropdown-item v-if="phone && task && files.length" :icon="Files" @click="inspector?.open()">对话文件</el-dropdown-item>
+                <el-dropdown-item :icon="Refresh" :disabled="busy" @click="reload">刷新对话</el-dropdown-item>
+                <el-dropdown-item v-if="phone" divided :icon="Close" @click="emit('close')">关闭远程视图</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <IconButton v-if="!phone || !computer" :icon="Close" label="关闭远程视图" @click="emit('close')" />
         </div>
       </header>
-      <div ref="chat" class="history" :class="{ welcome: fresh && !problem }" tabindex="0" aria-label="对话记录">
+      <div ref="chat" class="history" @scroll.passive="measure" :class="{ welcome: fresh && !problem }" tabindex="0" aria-label="对话记录">
         <div v-if="problem" class="blank">
           <p role="status">{{ problem }}</p>
           <el-button v-if="computer" @click="reload">重新连接</el-button>
@@ -573,6 +639,10 @@ onBeforeUnmount(() => {
           <el-alert v-else-if="task?.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
         </div>
       </div>
+      <div v-if="above && task" class="back">
+        <el-button v-if="approval" round :icon="ArrowDown" @click="jump()">前往审批</el-button>
+        <IconButton v-else :icon="ArrowDown" label="回到最新" @click="jump()" />
+      </div>
       <div v-if="task || draft || fresh" class="foot">
         <div v-if="fresh && active && device" class="location bar">
           <label class="device" :title="device.label">
@@ -596,16 +666,17 @@ onBeforeUnmount(() => {
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
-            <details v-if="task && !fresh" :class="{ grow: !task.access }">
-              <summary :title="task.cwd" :aria-label="'工作目录 ' + task.cwd"><el-icon><FolderOpened /></el-icon><span>{{ task.cwd.split(/[\\/]/).pop() || task.cwd }}</span></summary>
-              <code>{{ task.cwd }}</code>
-            </details>
             <AccessPicker v-if="task?.access" :menu="task.access" :selected="access"
               :disabled="busy || mode !== 'start'" @choose="setAccess" />
-            <span v-else-if="fresh" class="grow" />
-            <ModelPicker v-if="task?.settings && models.length && mode" :key="active?.selection" popper-class="codex-model-menu"
+            <span class="grow" />
+            <ModelPicker v-if="task?.settings && models.length && mode" :key="active?.selection"
               :indicator-label="current?.fast ? fastStatus : undefined"
               v-model:effort="effort" :models="models" :model="model" :disabled="busy" @select="selectModel" @reload="reload">
+              <template #summary>
+                <span>{{ phone ? shortModel || '跟随电脑' : current?.name || '跟随电脑' }}</span>
+                <strong v-if="effort">{{ strength[effort] || effort }}</strong>
+                <ArrowDown class="selector-arrow" aria-hidden="true" />
+              </template>
               <template #indicator>
                 <FastBolt v-if="current?.fast && (fast || unknownTier)" class="speed" :class="{ unknown: unknownTier }" aria-hidden="true" />
               </template>
@@ -619,7 +690,7 @@ onBeforeUnmount(() => {
             <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
               class="stop-task" :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
-            <el-button v-if="mode" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
+            <el-button v-if="mode && (mode === 'start' || draft.trim())" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
               circle type="primary" :icon="ArrowUp" @click="act(mode)" />
           </div>
         </div>
@@ -651,14 +722,14 @@ onBeforeUnmount(() => {
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
-header { padding: 12px 20px; }
+header { min-height: 44px; padding: 10px 22px; }
 h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
-.path, .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
-.subtitle { display: flex; align-items: center; gap: 10px; }
-.subtitle .status-tag { background: transparent; padding: 0; height: 20px; flex: none; }
-header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
+.back { display: flex; justify-content: center; align-items: flex-end; height: 0; z-index: 2; }
+.back > * { border: 1px solid var(--lab-border); background: var(--lab-bg-card); border-radius: 30px;
+  box-shadow: var(--lab-shadow-card); }
 .history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
-.conversation, .composer { max-width: 860px; margin: auto; }
+.conversation, .composer { max-width: 780px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
 .welcome { display: grid; align-items: center; }
@@ -670,7 +741,7 @@ header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-o
 @media (prefers-reduced-motion: no-preference) {
   .welcome .blank { transition: transform .18s ease; }
 }
-.location { margin: auto; max-width: 860px; box-sizing: border-box; padding: 6px 10px 18px;
+.location { margin: auto; max-width: 780px; box-sizing: border-box; padding: 6px 10px 18px;
   border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 0 0; background: var(--lab-bg); color: var(--lab-text); }
 .device { position: relative; display: flex; gap: 6px; align-items: center; padding: 6px 8px; min-width: 0;
   max-width: 48%; border-radius: var(--lab-radius); }
@@ -679,7 +750,7 @@ header h2, header .path, summary { white-space: nowrap; overflow: hidden; text-o
 .device:has(select):hover { background: var(--lab-bg-hover); }
 .device:focus-within { outline: 2px solid var(--el-color-primary); }
 .location + .composer { position: relative; margin-top: -14px; background: var(--lab-bg-card); }
-.review, .blank, details { overflow-wrap: anywhere; }
+.review, .blank { overflow-wrap: anywhere; }
 .review { padding: 16px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); display: grid;
   gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
 .actions { text-align: right; }
@@ -697,24 +768,20 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 .composer:focus-within { border-color: var(--el-color-primary-light-7); }
 .composer :deep(.el-textarea__inner) { padding: 0 6px; box-shadow: none; resize: none; line-height: 1.5; color: var(--lab-text); }
 .composer .bar { margin-top: 10px; gap: 6px; }
-.composer .bar:has(details[open], [role=status]) { flex-wrap: wrap; }
+.composer .bar:has([role=status]) { flex-wrap: wrap; }
 .composer .bar > .el-button { flex-shrink: 0; }
-.composer .bar:has(.access) details:not([open]) { max-width: 25%; }
 .composer :deep(.model-button) {
   max-width: min(320px, 60%);
-  margin-left: auto;
+  min-width: 0;
+  background: transparent;
   min-height: 32px;
   padding: 5px 10px;
   gap: 6px;
   font-size: var(--el-font-size-base);
 }
-.composer :deep(.model-button strong) { color: var(--lab-text-3); font-weight: 400; }
+.composer :deep(.model-button strong) { color: var(--lab-text-2); font-weight: 400; }
+.selector-arrow { width: .8em; flex: none; color: var(--lab-text-3); }
 .composer :deep(.model-button[aria-expanded=true]) { background: var(--lab-bg-hover); }
-:global(.codex-model-menu) {
-  --lab-reasoning: var(--lab-selected-fg);
-  --lab-reasoning-track: var(--el-color-primary);
-  --lab-reasoning-glow: none;
-}
 .speed { width: 14px; flex: none; color: var(--lab-selected-fg); }
 .speed.unknown { color: var(--lab-text-3); fill: none; stroke-dasharray: 3 2; }
 .speed-control { display: flex; }
@@ -722,17 +789,13 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 .speed-control :deep(.fast:not([aria-pressed=true]) svg) { fill: none; }
 .speed-control :deep(.fast[aria-pressed=mixed]) { outline: 1px dashed var(--lab-text-3); }
 .speed-control :deep(.fast[aria-pressed=true]) { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
-.composer details[open] { flex-basis: 100%; }
-summary { cursor: pointer; display: block; padding: 6px; border-radius: var(--lab-radius); color: var(--lab-text-2); }
-summary:hover { background: var(--lab-bg); }
-summary .el-icon { margin-right: 6px; vertical-align: middle; font-size: var(--lab-heading); }
-details code { display: block; padding: 8px 0; }
 @media (max-width: 768px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .workspace > :first-child { background: var(--lab-bg-card); border-right: 0; }
   .show-list .pane, .workspace:not(.show-list) > :first-child { display: none; }
   .pane { border-radius: 0; }
   header, .tools { gap: 4px; }
+  header.bar { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; }
   header { padding: 8px; }
   .history { padding: 16px; }
   .foot { padding: 12px 10px max(10px, env(safe-area-inset-bottom)); }
@@ -743,15 +806,11 @@ details code { display: block; padding: 8px 0; }
   .composer .bar { gap: 4px; margin-top: 12px; }
   .composer :deep(.model-button) { font-size: var(--lab-caption); padding-inline: 9px; gap: 5px; }
   .composer :deep(.access) { gap: 4px; padding-inline: 4px; }
+}
+@container (max-width: 330px) {
+  .composer .bar { gap: 2px; }
+  .composer :deep(.model-button) { padding-inline: 3px; gap: 4px; }
+  .selector-arrow { display: none; }
   .composer :deep(.access.full .el-icon) { display: none; }
-  .composer .bar:has(.model-button) details:not([open]) summary { display: grid; place-items: center; width: 32px; height: 32px; }
-  .composer details:not([open]) summary .el-icon { margin-right: 0; }
-  .composer .bar:has(.model-button) details:not([open]) summary span { display: none; }
-}
-@container (max-width: 370px) {
-  .composer .bar:has(.stop-task, [role=status]) :deep(.model-button strong) { display: none; }
-}
-@container (max-width: 320px) {
-  .composer .bar:has(.access) :deep(.model-button strong) { display: none; }
 }
 </style>

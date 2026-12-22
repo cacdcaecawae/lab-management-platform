@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowDown, Close, EditPen, Fold, Folder, FolderOpened, List, Monitor, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import type { InputInstance } from 'element-plus'
+import { ArrowDown, ChatRound, Close, CollectionTag, EditPen, Fold, Folder, FolderOpened, List, Monitor, MoreFilled, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
@@ -17,6 +18,9 @@ const emit = defineEmits<{
   new: [pc?: string, project?: string, create?: boolean]; close: []; collapse: []
 }>()
 const query = defineModel<string>('query', { required: true })
+const search = ref<InputInstance>()
+const shortcut = /Macintosh/.test(navigator.userAgent) ? '⌘ K' : 'Ctrl K'
+defineExpose({ focusSearch: () => search.value?.select() })
 const byProject = ref<boolean>()
 const collapsed = ref(new Set<string>())
 watch([query, () => props.filter], () => collapsed.value.clear())
@@ -109,7 +113,10 @@ function toggle(name: string) {
       <el-icon><EditPen /></el-icon><span>新对话</span>
     </button>
     <div class="bar search">
-      <el-input v-model="query" :prefix-icon="Search" placeholder="搜索对话" aria-label="搜索对话" clearable maxlength="120" />
+      <el-input ref="search" v-model="query" :prefix-icon="Search" placeholder="搜索对话" aria-label="搜索对话"
+        aria-keyshortcuts="Control+K Meta+K" clearable maxlength="120">
+        <template v-if="!phone && !query" #suffix><kbd>{{ shortcut }}</kbd></template>
+      </el-input>
       <IconButton :icon="grouped ? List : FolderOpened" :label="grouped ? '按最近更新排序' : '按项目分组'"
         @click="byProject = !grouped; collapsed.clear()" />
     </div>
@@ -132,7 +139,8 @@ function toggle(name: string) {
           <button type="button" class="folder bar row grow" :aria-expanded="group.entries.length ? !collapsed.has(groupId(group)) : undefined"
             :disabled="busy && !group.entries.length" @click="group.entries.length ? toggle(groupId(group)) : emit('new', group.pc, group.key)">
             <el-icon><Folder v-if="collapsed.has(groupId(group)) || !group.entries.length" /><FolderOpened v-else /></el-icon>
-            <span class="grow title">{{ group.name }}<small v-if="group.hint">{{ group.hint }}</small></span>
+            <span class="title">{{ group.name }}<small v-if="group.hint">{{ group.hint }}</small></span>
+            <ArrowDown v-if="group.entries.length" class="chevron" aria-hidden="true" />
           </button>
           <IconButton v-if="group.key" :label="'在「' + group.name + '」中新建对话'" :icon="EditPen"
             :disabled="busy" @click="emit('new', group.pc, group.key)" />
@@ -142,6 +150,7 @@ function toggle(name: string) {
           <div v-for="{ row, pc } in group.entries" :key="pc.id + '/' + row.id" class="item" :class="{ nested: group.folder }">
             <button type="button" class="entry bar row" :disabled="busy"
               :aria-pressed="active?.pc === pc.id && active.thread === row.id" :title="row.title" @click="emit('choose', pc.id, row)">
+              <el-icon v-if="!group.folder" aria-hidden="true"><CollectionTag v-if="row.pinned" /><ChatRound v-else /></el-icon>
               <span class="grow">
                 <span class="title">{{ row.title }}</span>
                 <small v-if="computers.length > 1">{{ pc.label }}</small>
@@ -199,10 +208,12 @@ small, time { font-size: var(--lab-caption); color: var(--lab-text-3); flex: non
 .row:hover:not(:disabled) { background: var(--lab-bg); }
 .row:disabled { cursor: default; }
 .new { font-weight: 500; }
-.new[aria-pressed=true] { background: var(--lab-bg-hover); }
-.new .el-icon { font-size: var(--lab-heading); }
+.row .el-icon { font-size: var(--lab-heading); color: var(--lab-text-2); }
 .search { padding: 4px 0 8px; }
-.search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: var(--lab-bg-hover); padding: 2px 10px; }
+kbd { font: var(--lab-caption) var(--lab-font); color: var(--lab-text-3); }
+.search:focus-within kbd { display: none; }
+.search :deep(.el-input__wrapper) { box-shadow: none; border-radius: 10px; background: transparent; padding: 2px 10px; }
+.search :deep(.el-input__wrapper:hover) { background: var(--lab-bg); }
 .search :deep(.el-input__wrapper.is-focus) { box-shadow: inset 0 0 0 1px var(--el-color-primary); background: var(--lab-bg-card); }
 .scroll { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .item + .item { margin-top: 1px; }
@@ -223,16 +234,19 @@ small, time { font-size: var(--lab-caption); color: var(--lab-text-3); flex: non
 /* As claude-multi: a folder is a bold heading, not a tile; its chats sit under its name along a thin line. */
 .folder-line { display: flex; align-items: center; }
 .dir + .dir { margin-top: 2px; }
-.scroll .row { min-height: 34px; padding-block: 6px; }
+.scroll .row { min-height: 36px; padding-block: 6px; }
 .scroll .folder { min-height: 32px; padding-block: 4px; font-weight: 600; }
 .folder.row:hover { background: none; }
-.folder .el-icon { font-size: var(--lab-heading); color: var(--lab-text-2); }
-.nested { margin-left: 18px; padding-left: 8px; border-left: 1px solid var(--lab-border); }
-/* Selected in grey, not blue (claude-multi, ChatGPT). */
-.entry[aria-pressed=true], .entry[aria-pressed=true]:hover { background: var(--lab-bg-hover); }
-.entry[aria-pressed=true] .title { font-weight: 600; }
-/* Running: an orange ring that turns; waiting on you: an orange dot. */
-.live { flex: none; width: 12px; height: 12px; margin-right: 2px; border-radius: 50%; border: 2px solid var(--el-color-warning);
+.chevron { width: .8em; flex: none; color: var(--lab-text-3); }
+[aria-expanded=false] .chevron { transform: rotate(-90deg); }
+.nested .entry { padding-left: 36px; }
+.nested .entry:not([aria-pressed=true])::before { content: ''; position: absolute; inset: -1px auto 0 18px;
+  border-left: 1px solid var(--lab-border); }
+.row[aria-pressed=true], .row[aria-pressed=true]:hover:not(:disabled) {
+  background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-weight: 500;
+}
+.entry[aria-pressed=true] .el-icon { color: inherit; }
+.live { flex: none; width: 12px; height: 12px; margin-right: 2px; border-radius: 50%; border: 2px solid var(--lab-selected-fg);
   border-right-color: transparent; animation: spin .8s linear infinite; box-sizing: border-box; }
 .live.attention { width: 8px; height: 8px; border: 0; background: var(--el-color-warning); animation: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
