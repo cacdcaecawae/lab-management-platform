@@ -408,7 +408,7 @@ test('file cards fetch the current local bytes only on request and only inside t
     { type: 'agentMessage' },
     { type: 'agentMessage', text: '缺少标签](not-a-link.txt) [报告](<报告%20A.docx>) [表](data.csv) [图](out/plot.svg) [pdf](large.pdf) ' +
       '[外部](../out.csv) [x](https://host/log.txt) [e](.secret/log.txt) [s](doc.txt:s.txt) [key](key.pem) ' +
-      '[notes](<my notes.md:3>) [code](run.py:12:5) [case](DATA.CSV)' },
+      '[notes](<my notes.md:3>) [code](run.py:12:5) [case](DATA.CSV) [book](实验.xlsx) [macro](unsafe.xlsm)' },
   ]
   const rpc = async method => {
     if (method === 'thread/list') return { data: [row] }
@@ -422,7 +422,7 @@ test('file cards fetch the current local bytes only on request and only inside t
   assert.equal(original.history[0].items.find(i => i.role === 'csv').text, 'history')
   const view = await browser.call('open', { thread: row.id })
   const files = view.history[0].files
-  assert.deepEqual(files.map(f => f.name), ['data.csv', '报告 A.docx', 'out/plot.svg', 'large.pdf', 'my notes.md', 'run.py', 'DATA.CSV'])
+  assert.deepEqual(files.map(f => f.name), ['data.csv', '报告 A.docx', 'out/plot.svg', 'large.pdf', 'my notes.md', 'run.py', 'DATA.CSV', '实验.xlsx'])
   assert.deepEqual(files[1].refs, ['报告%20A.docx'])
   assert.deepEqual(files[5].refs, ['run.py:12:5'])
   assert.deepEqual(files, view.task.latest.files)

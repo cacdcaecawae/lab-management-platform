@@ -4,14 +4,16 @@ import { computed } from 'vue'
 import { fileKind } from './threadFiles'
 import type { ThreadFile } from './handoff'
 
-const props = defineProps<{ file: ThreadFile }>()
+const props = defineProps<{ file: ThreadFile; cover?: string }>()
 const kind = computed(() => fileKind(props.file.name))
 const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, 文本: Tickets, 代码: Tickets }
 </script>
 
 <template>
   <button class="file-card" type="button" :title="file.name" :aria-label="(file.change ? '查看改动 ' : '查看原件 ') + file.name">
-    <span class="badge" :data-kind="kind"><component :is="icons[kind]" aria-hidden="true" /></span>
+    <span v-if="cover && kind === 'Word'" class="cover" aria-hidden="true">{{ cover }}</span>
+    <img v-else-if="cover" :src="cover" alt="" />
+    <span v-else class="badge" :data-kind="kind"><component :is="icons[kind]" aria-hidden="true" /></span>
     <span class="name"><strong class="file-link">{{ file.name.split('/').at(-1) }}</strong>
       <span v-if="file.change">改动　<b>+{{ file.change.added }}</b>　<i>−{{ file.change.removed }}</i></span>
       <span v-else>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
@@ -33,6 +35,10 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
 .badge[data-kind="图片"] { color: var(--lab-chart-3); }
 .badge[data-kind="PDF"] { color: var(--el-color-danger); }
 .badge svg { width: 22px; }
+img, .cover { width: 40px; height: 40px; flex: none; object-fit: contain; }
+.cover { box-sizing: border-box; margin: 0 5px; padding: 4px 3px; width: 30px; font-size: .18em;
+  white-space: pre-wrap; overflow: hidden; overflow-wrap: anywhere; line-height: 1.5;
+  border: 1px solid var(--lab-border); border-radius: 2px; background: var(--lab-bg-card); }
 .name { min-width: 0; flex: 1; display: grid; }
 .name strong { text-wrap: balance; word-break: break-all; }
 .name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

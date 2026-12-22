@@ -3,7 +3,7 @@ import { computed } from 'vue'
 import { ArrowRight, Document, Monitor, Picture, Search, Tools } from '@element-plus/icons-vue'
 import type { ThreadFile, Turn } from './handoff'
 
-const props = defineProps<{ steps: Turn['items']; files?: ThreadFile[] }>()
+const props = defineProps<{ steps: Turn['items']; files?: ThreadFile[]; covers?: ReadonlyMap<string, string> }>()
 defineEmits<{ preview: [file: ThreadFile] }>()
 
 const icons = { command: Monitor, file: Document, search: Search, image: Picture, tool: Tools }
@@ -38,7 +38,8 @@ const group = computed(() => {
         <component :is="row.detail ? 'details' : 'div'">
           <component :is="row.detail ? 'summary' : row.file ? 'button' : 'div'" class="operation"
             :type="row.file ? 'button' : undefined" @click="row.file && $emit('preview', row.file)">
-            <component :is="icons[row.activity ?? 'command']" aria-hidden="true" />
+            <img v-if="row.file && row.activity === 'image' && covers?.has(row.file.id)" :src="covers.get(row.file.id)" alt="" />
+            <component v-else :is="icons[row.activity ?? 'command']" aria-hidden="true" />
             <span class="label">{{ row.text === '执行命令' ? '终端命令' : row.text }}</span>
             <span v-if="row.outcome" :class="{ failed: row.status === 'failed', running: row.status === 'inProgress' }">{{ row.outcome }}</span>
             <ArrowRight v-if="row.file || row.detail" class="arrow" aria-hidden="true" />
@@ -55,6 +56,7 @@ const group = computed(() => {
 summary, button { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 svg { width: 1.12em; flex: none; }
+.operation img { width: 36px; height: 36px; object-fit: contain; }
 .arrow { width: .9em; }
 details[open] > summary .arrow { transform: rotate(90deg); }
 .heading, .operation { display: flex; align-items: center; gap: 8px; min-height: 32px; }

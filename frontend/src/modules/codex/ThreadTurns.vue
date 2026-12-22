@@ -10,7 +10,7 @@ import FileCard from './FileCard.vue'
 import ThreadSteps from './ThreadSteps.vue'
 import type { ThreadFile, Turn } from './handoff'
 
-const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean }>()
+const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean; covers?: ReadonlyMap<string, string> }>()
 defineEmits<{ preview: [file: ThreadFile]; quote: [text: string] }>()
 type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string; attachment?: ThreadFile }
 const expanded = reactive(new Set<string>())
@@ -76,9 +76,9 @@ const timeline = computed(() => props.turns.map(turn => {
     <template v-for="(block, i) in turn.blocks" :key="i">
       <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
       <template v-else>
-        <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" @preview="$emit('preview', $event)" />
+        <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" :covers="covers" @preview="$emit('preview', $event)" />
         <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
-          @click="$emit('preview', block.attachment)" />
+          :cover="covers?.get(block.attachment.id)" @click="$emit('preview', block.attachment)" />
         <div v-else-if="block.role === 'attachment'" class="pending-file">
           <Document aria-hidden="true" /><span>{{ block.text }}<small>{{ block.note || '请在电脑上查看此文件' }}</small></span>
         </div>
@@ -108,7 +108,7 @@ const timeline = computed(() => props.turns.map(turn => {
       </template>
     </template>
     <div v-if="turn.extra?.length" class="cards">
-      <FileCard v-for="file in turn.extra" :key="file.id" :file="file" @click="$emit('preview', file)" />
+      <FileCard v-for="file in turn.extra" :key="file.id" :file="file" :cover="covers?.get(file.id)" @click="$emit('preview', file)" />
     </div>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
       <IconButton :icon="CopyDocument" label="复制回答" @click="copyText(turn.reply)" />
