@@ -17,8 +17,18 @@ it('reads Word paragraphs and cells as inert text and rejects excessive or inval
   expect(() => preview('报告.docx', docx('<w:p><w:t>' + 'a'.repeat(3200000) + '</w:t></w:p>'))).toThrow()
 })
 
+it('keeps Word tabs, line breaks and paragraphs in cells without splitting formatted runs', () => {
+  const file = docx('<w:p><w:pPr><w:tabs><w:tab/></w:tabs></w:pPr>' +
+    '<w:r><w:t>12</w:t><w:tab/><w:t>34</w:t><w:br/><w:t>5</w:t></w:r><w:r><w:t>6</w:t></w:r></w:p>' +
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>12</w:t></w:r></w:p><w:p><w:r><w:t>34</w:t></w:r></w:p></w:tc></w:tr></w:tbl>')
+  const result = preview('数据.docx', file)
+  expect(result.text).toBe('12\t34\n56\n12\n34')
+  expect(result.paragraphs?.[1]?.rows).toEqual([['12\n34']])
+})
+
 it('keeps uneven table rows intact and does not present a partial table as complete', () => {
   const bytes = (text: string) => new Uint8Array(strToU8(text))
   expect(preview('a.csv', bytes('标题\n1,"2,3",4')).rows).toEqual([['标题'], ['1', '2,3', '4']])
+  expect(preview('gbk.csv', Uint8Array.of(0xd6, 0xd0, 0x2c, 0xce, 0xc4)).rows).toEqual([['中', '文']])
   expect(preview('b.tsv', bytes('0\t1\n'.repeat(40000)))).toMatchObject({ rows: null, truncated: true })
 })
