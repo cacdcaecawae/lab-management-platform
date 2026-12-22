@@ -61,11 +61,11 @@ export const ATTACHMENT_KIND_LABELS: Record<string, string> = { quote: '报价�
 export const STAGE_LABELS: Record<string, string> = { initial: '初审', final: '终审' }
 export const REVIEW_VERDICT_LABELS: Record<string, string> = { approve: '通过', return: '退回修改' }
 
-// A short model call may cost much less than one cent.
+// A short model call may cost much less than one cent, so amounts under a dollar keep up to four decimals.
 export function formatUSD(value: number | null | undefined): string {
   if (value == null) return '—'
-  if (value > 0 && value < 0.000001) return '<$0.000001'
-  return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })
+  if (value > 0 && value < 0.0001) return '<$0.0001'
+  return '$' + value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 })
 }
 
 // Display only: the server's amounts are authoritative. "2536.5" -> "2,536.50".

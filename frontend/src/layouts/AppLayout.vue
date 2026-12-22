@@ -63,10 +63,10 @@ async function onMenu(command: string) {
 }
 // When many tabs are open, bring the current one into view (the last tab would otherwise sit off-screen).
 const tabsNav = useTemplateRef<HTMLElement>('tabsNav')
-// Runs after each render that changes the page or the tabs.
+// Runs after each render that changes the page, the tabs or a name (a record's tab grows once its title has loaded).
 watchPostEffect(() => {
   void route.path
-  void tabs.value.length
+  void tabs.value.map(t => t.title)
   tabsNav.value?.querySelector('.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
 })
 // The workbench greets by name instead of repeating its title.

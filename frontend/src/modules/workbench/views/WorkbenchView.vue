@@ -107,7 +107,7 @@ const kinds = computed<Kind[]>(() => {
       rows: my.draft_experiments.map((x) => ({ key: x.id, to: { name: 'experiment-edit', params: { id: x.id } }, code: x.code, text: x.title, status: x.status })),
     },
     {
-      type: '处理记录未提交', ...counted(my.draft_runs, my.draft_runs_count), to: { name: 'runs', query: { status: 'draft', owner: me } },
+      type: '处理未提交', ...counted(my.draft_runs, my.draft_runs_count), to: { name: 'runs', query: { status: 'draft', owner: me } },
       rows: (my.draft_runs ?? []).map((x) => ({ key: x.id, to: { name: 'run-edit', params: { id: x.id } }, code: x.code, text: x.title, status: 'draft' })),
     },
     {

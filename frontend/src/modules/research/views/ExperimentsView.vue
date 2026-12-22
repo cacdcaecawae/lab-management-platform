@@ -15,7 +15,7 @@ import PageToolbar from '@/components/PageToolbar.vue'
 const auth = useAuthStore()
 const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
 const members = auth.isAdvisor ? useOptions(() => membersApi.options({ page_size: 100 })) : ref([])
-// ?status= and ?owner= come from the workbench (实验 / 处理记录未提交), ?project= from a project's 资产.
+// ?status= and ?owner= come from the workbench (实验 / 处理未提交), ?project= from a project's 资产.
 // Injected: the page also mounts alone in tests.
 const query = inject(routeLocationKey, undefined)?.query ?? {}
 const filters = reactive({

@@ -158,7 +158,7 @@ function submit() {
     <thead>
       <tr>
         <th>成员</th><th class="state">状态</th><th>本期已用 / 上限 (USD)</th><th class="period">周期</th>
-        <th class="reset">下次刷新</th><th class="switch">启用</th><th class="action">操作</th>
+        <th class="reset">下次重置</th><th class="switch">启用</th><th class="action">操作</th>
       </tr>
     </thead>
     <tbody>
@@ -185,7 +185,7 @@ function submit() {
         <td class="reset">
           <span v-if="row.quota?.reset" class="refresh">
             <el-icon aria-hidden="true"><Clock /></el-icon>
-            <span><span class="mobile">刷新 </span>{{ formatTime(row.quota.reset) }}</span>
+            <span><span class="mobile">重置 </span>{{ formatTime(row.quota.reset) }}</span>
           </span>
           <span v-else>—</span>
         </td>
@@ -217,8 +217,8 @@ function submit() {
         <template #prefix>$</template>
       </el-input>
     </el-form-item>
-    <el-form-item v-if="batch?.action !== '批量停用'" label="刷新周期">
-      <el-radio-group v-model="period" aria-label="刷新周期" :disabled="busy">
+    <el-form-item v-if="batch?.action !== '批量停用'" label="重置周期">
+      <el-radio-group v-model="period" aria-label="重置周期" :disabled="busy">
         <el-radio-button value="week">每周</el-radio-button>
         <el-radio-button value="month">每月</el-radio-button>
       </el-radio-group>

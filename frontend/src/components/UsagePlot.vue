@@ -66,7 +66,7 @@ watch(() => props.labels, () => { selected.value = undefined })
       <g v-for="n in [0,1,2,3,4]" :key="n">
         <line :x1="left" :x2="left + span" :y1="y(step*n)" :y2="y(step*n)" />
         <text :x="left - 8" :y="y(step*n) + 4" text-anchor="end">
-          {{ metric === 'cost' && step*n < 1 ? formatUSD(step*n) : (metric === 'cost' ? '$' : '') + axis.format(step*n) }}
+          {{ metric === 'cost' && step < 1 ? formatUSD(step*n) : (metric === 'cost' ? '$' : '') + axis.format(step*n) }}
         </text>
       </g>
       <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" text-anchor="middle">{{ labels[i] }}</text>
