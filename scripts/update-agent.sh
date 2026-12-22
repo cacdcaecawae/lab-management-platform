@@ -51,7 +51,7 @@ update() {
 sq() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 
 install_cron() {
-  local line name current added=''
+  local line name current problem added=''
   # cron runs with PATH=/usr/bin:/bin: name docker's directory and this bash (4+, which the scripts need).
   local run="cd $(sq "$PWD") && PATH=$(sq "$(dirname "$(command -v docker)"):/usr/bin:/bin") $(sq "$BASH")"
   local lines=("30 2 * * * $run scripts/backup.sh >> $(sq "$PWD-backup.log") 2>&1"
@@ -62,11 +62,28 @@ install_cron() {
     printf '  %s\n' "${lines[@]}"
     return 0
   fi
-  current=$(crontab -l 2>/dev/null) || current=''
+  # Write only over a table that was really read: "no crontab" is an empty one, any other failure may hide jobs.
+  if ! current=$(crontab -l 2>/dev/null); then
+    problem=$(crontab -l 2>&1 >/dev/null) || true
+    case $problem in
+      *'no crontab for '* | *'No such file'*) current='' ;; # the second is BusyBox
+      *)
+        echo "读不出现有的定时任务，没有改动（${problem:-crontab -l 出错}）。请手动加入："
+        printf '  %s\n' "${lines[@]}"
+        return 0
+        ;;
+    esac
+  fi
   for line in "${lines[@]}"; do
     name=${line##* scripts/} name=scripts/${name%% *}
-    # Already there, perhaps added by hand from the old install message: same directory and script.
-    if awk -v d="$PWD" -v s="$name" '!/^[[:space:]]*#/ && index($0, d) && index($0, s) {f = 1} END {exit !f}' <<<"$current"
+    # Already there, perhaps added by hand from the old install message: the same script in this very directory,
+    # not in one whose name only starts the same (/srv/lab-old).
+    if awk -v d="$PWD" -v s="$name" 'function plain(t) {gsub(/[\047"]/, "", t); gsub(/[;&\t]/, " ", t); return t}
+      BEGIN {d = plain(d)}
+      /^[[:space:]]*#/ {next}
+      {l = " " plain($0) " "}
+      (index(l, " " d " ") || index(l, " " d "/ ")) && index(l, s) || index(l, " " d "/" s " ") {f = 1}
+      END {exit !f}' <<<"$current"
     then continue; fi
     current=${current:+$current$'\n'}$line
     added+="  $line"$'\n'
