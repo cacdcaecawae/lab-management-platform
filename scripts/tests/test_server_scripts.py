@@ -876,7 +876,8 @@ class UpdateAgent(unittest.TestCase):
         # The first wait: the ops account clicks 立即更新 while junk is already lying in the request directory.
         self.executable('sleep', '#!/bin/bash\n: >"$TEST_ROOT/run/update/request/v0.2.0"\n')
         self.executable('crontab', '#!/bin/bash\n'
-                        'if [ "$1" = -l ]; then cat "$TEST_ROOT/crontab" 2>/dev/null || exit 1; else cat >"$TEST_ROOT/crontab"; fi\n')
+                        '[ "$1" = -l ] || { cat >"$TEST_ROOT/crontab"; exit; }\n'
+                        'cat "$TEST_ROOT/crontab" 2>/dev/null || { echo "no crontab for tester" >&2; exit 1; }\n')
         self.env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], TEST_ROOT=str(self.root))
         for key in ('ENV_FILE', 'COMPOSE_FILE', 'COMPOSE_PROJECT_NAME', 'MODE', 'LAB_UPDATE_STATUS'):
             self.env.pop(key, None)
@@ -938,6 +939,36 @@ class UpdateAgent(unittest.TestCase):
         self.assertEqual(words[:7], ['*'] * 5 + ['cd', str(self.root)])
         self.assertEqual(words[10:], ['scripts/update-agent.sh', '>>', 'run/update/update.log', '2>&1'])
         self.assertIn('已经有了', r.stdout)
+
+    def test_install_leaves_a_crontab_it_cannot_read(self):
+        mine = '0 3 * * * /opt/mine.sh\n'
+        (self.root / 'crontab').write_text(mine)
+        self.executable('crontab', '#!/bin/bash\n[ "$1" = -l ] || { cat >"$TEST_ROOT/crontab"; exit; }\n'
+                        'echo "crontabs/me: Input/output error" >&2; exit 1\n')
+        r = self.run_agent('--install')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.root / 'crontab').read_text(), mine)
+        for text in ('Input/output error', 'scripts/backup.sh', 'scripts/update-agent.sh'):
+            self.assertIn(text, r.stdout)
+
+    def test_install_tells_similar_directories_apart(self):
+        others = [f"30 2 * * * cd '{self.root}-old' && bash scripts/backup.sh >> '{self.root}-backup.log' 2>&1",
+                  f'* * * * * cd {self.root}/old && bash scripts/update-agent.sh']
+        (self.root / 'crontab').write_text('\n'.join(others) + '\n')
+        for _ in range(2):
+            r = self.run_agent('--install')
+        lines = (self.root / 'crontab').read_text().splitlines()
+        self.assertEqual(lines[:2], others)
+        self.assertEqual(len(lines), 4)
+        self.assertIn('已经有了', r.stdout)
+
+    def test_install_recognises_lines_written_by_hand(self):
+        for job in (f'cd {self.root} && bash scripts/backup.sh', f'cd "{self.root}/"; bash scripts/backup.sh',
+                    f'/bin/bash {self.root}/scripts/backup.sh >> /var/log/lab.log'):
+            with self.subTest(job=job):
+                (self.root / 'crontab').write_text(f'30 2 * * * {job}\n')
+                self.run_agent('--install')
+                self.assertEqual((self.root / 'crontab').read_text().count('scripts/backup.sh'), 1)
 
 
 if __name__ == '__main__':

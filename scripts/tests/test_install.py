@@ -133,7 +133,8 @@ class Install(unittest.TestCase):
         self.executable('docker', '#!' + sys.executable + '\n' + DOCKER)
         self.executable('sleep', '#!/bin/bash\nexit 0\n')
         self.executable('crontab', '#!/bin/bash\n'
-                        'if [ "$1" = -l ]; then cat "$TEST_ROOT/crontab" 2>/dev/null || exit 1; else cat >"$TEST_ROOT/crontab"; fi\n')
+                        '[ "$1" = -l ] || { cat >"$TEST_ROOT/crontab"; exit; }\n'
+                        'cat "$TEST_ROOT/crontab" 2>/dev/null || { echo "no crontab for tester" >&2; exit 1; }\n')
         # v0.11.0 is tagged but not released yet (its images may still be building, or the release failed).
         self.release('v0.10.0')
         self.env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'],
