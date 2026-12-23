@@ -228,7 +228,7 @@ it.each([
   ['a quote without a space, and one inside', '>外层\n>> 内层', '<blockquote><p>外层</p><blockquote><p>内层</p></blockquote></blockquote>'],
   ['a comparison is not a quote', '>50 dB 的峰', '<p>&gt;50 dB 的峰</p>'],
   ['rules', '上\n\n* * *\n\n___', '<p>上</p><hr><hr>'],
-  ['headings', '结论\n---\n ## 关于 C#\n### 尾巴 ##', '<h3>结论</h3><h3>关于 C#</h3><h3>尾巴</h3>'],
+  ['headings', '总标题\n===\n结论\n---\n ## 关于 C#\n### 尾巴 ##', '<h3>总标题</h3><h3>结论</h3><h3>关于 C#</h3><h3>尾巴</h3>'],
   ['an address in angle brackets or before a Chinese bracket', '<https://a.example/b> 与 https://a.example/c（中文版）', '<p><a>https://a.example/b</a> 与 <a>https://a.example/c</a>（中文版）</p>'],
   ['brackets, marks, a title and a picture in a link', '[数组 a[0]](https://a.example) [**文档**](https://a.example "说明") [![状态](https://a.example/b.svg)](https://a.example/ci)', '<p><a>数组 a[0]</a> <a><strong>文档</strong></a> <a>状态</a></p>'],
   ['no link inside a link', '[https://a.example/b](https://a.example/b)', '<p><a>https://a.example/b</a></p>'],

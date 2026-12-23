@@ -94,7 +94,7 @@ const ruled = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/
 const underlined = /^ {0,3}(?:={3,}|-{3,})\s*$/
 const divider = /^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*$/
 // The lines that end a paragraph without a blank one. A year at the start of a line is no list.
-const starts = [/^ {0,3}#{1,6}\s/, /^\s*(?:[-*+]|\d{1,3}[.)])\s/, /^\s*(?:\||\\\[|\$\$)/, quoted, fenced, ruled]
+const starts = [/^ {0,3}#{1,6}\s/, /^\s*(?:[-*+]|\d{1,3}[.)])\s/, /^\s*(?:\||\\\[|\$\$)/, quoted, fenced, ruled, underlined]
 const plain = (line?: string) => !!line?.trim() && !starts.some(start => start.test(line))
 const indent = (line: string) => line.match(/^\s*/)![0].replaceAll('\t', '    ').length
 const outdent = (lines: string[], by: number) => !by ? lines.join('\n')
