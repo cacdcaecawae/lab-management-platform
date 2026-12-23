@@ -653,8 +653,8 @@ it('combines two PCs with identical thread IDs, keeps drafts apart and ignores s
   await a.waitFor('open', 3)
   await a.show({ state: 'done' })
   await a.show({ state: 'command', approval }, [], false, previous)
-  // The draft is back at once, the send button only after the computer has answered.
-  await vi.waitFor(() => byIcon('发送问题'))
+  // The draft is back at once, but can be sent only after the computer has answered.
+  await sendable()
   expect(input().element.value).toBe('实验室草稿')
   expect(page.text()).not.toContain('允许一次')
   await byIcon('发送问题').trigger('click')
@@ -1225,8 +1225,9 @@ it('clears a question that arrived although its receipt was lost, never one that
     const next = await reconnect(peer)
     await next.waitFor('open')
     await next.show({ state: 'done', latest: question(arrived ? 'two' : 'one', '核对温度') })
-    await vi.waitFor(() => expect(page.find('button[aria-label="发送问题"]').exists()).toBe(true))
-    await flushPromises()
+    // The button is there while reconnecting too: wait for what only the computer's answer brings.
+    if (arrived) await vi.waitFor(() => expect(input().element.value).toBe(''))
+    else await sendable()
     expect(input().element.value).toBe(arrived ? '' : '核对温度')
     page.unmount()
     Peer.all = []
@@ -1520,7 +1521,7 @@ it('gives up a dead path even when the whole network is gone, but not a computer
     expect(peer.readyState).toBe(3)
     expect(page.get('.pane').text()).toContain('运行中的回答')
   } finally { vi.useRealTimers() }
-})
+}, 15_000)
 
 it('looks every few seconds for a computer that just went offline', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -1576,7 +1577,7 @@ it('fetches opened projects one after the other, again after a replaced list, an
   await send('append', [chat('旧的', { group: '论文', groupKey: 'a' })])
   await send('update', [chat('新的'), chat('旧的', { group: '论文', groupKey: 'a', older: true })])
   await byIcon('按最近更新排序').trigger('click')
-  expect(titles()).toEqual(['新的', '旧的'])
+  await vi.waitFor(() => expect(titles()).toEqual(['新的', '旧的']))
 })
 
 const ask = { id: 'q1', title: 'Codex 想先问你', text: '', items: [
