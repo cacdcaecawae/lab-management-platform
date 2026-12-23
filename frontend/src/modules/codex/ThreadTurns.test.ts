@@ -158,6 +158,8 @@ it('folds what led to an answer into one line, keeps questions in place and copi
   expect(copy).toHaveBeenCalledWith('结论：42')
   await page.findAll('.process')[1]!.trigger('click')
   expect(page.text()).toContain('换成新数据')
+  await page.get('[aria-label="复制回答"]').trigger('click')
+  expect(copy).toHaveBeenLastCalledWith('换成新数据\n\n图.png\n\n结论：42')
   await page.get('[aria-label="引用回答"]').trigger('click')
   expect(page.emitted('quote')).toEqual([['结论：42']])
   // One group of steps is a line already, and a turn without an answer keeps everything in sight.

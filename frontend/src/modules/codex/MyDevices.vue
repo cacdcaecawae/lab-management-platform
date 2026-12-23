@@ -110,8 +110,10 @@ async function refresh() {
     }
     if (restore.value) {
       // The reader may have gone back meanwhile, or the computer may be off: then there is nothing to come back to.
-      if (!opened.value && depth() && online.value.length) openDevice()
-      else {
+      if (!opened.value && depth() && online.value.length) {
+        restore.value = depth()
+        openDevice()
+      } else {
         restore.value = 0
         void follow()
       }

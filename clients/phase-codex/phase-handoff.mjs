@@ -966,7 +966,9 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     // Reading unloaded history must never acquire the desktop client's writer lock.
     if (!attached && (live || (view.settings && thread.status?.type === 'idle'))) await attach()
     pollAfter = live ? 0 : Date.now() + 4000
-    if (turnId && idle(view.state) && !live && (!attached || looked || !looks)) {
+    // A waiting subagent that could not be joined yet is tried again, also when nothing else happens here.
+    const unjoined = attached && ((!looked && looks) || [...children.values()].some(c => c.waiting && !(c.asked > 2)))
+    if (turnId && idle(view.state) && !live && !unjoined) {
       const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }

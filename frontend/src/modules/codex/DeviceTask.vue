@@ -186,7 +186,9 @@ const held = computed(() => [...drafts].map(([key, d]) =>
   (d.label || props.devices.find(pc => key.startsWith(pc.id + '/'))?.label) + '\n' + message(d)).join('\n\n'))
 const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
 // Another page of the site keeps the drafts, closing the browser tab or logging out does not.
-const fragile = () => listBusy.value || [...drafts.values()].some(d => d.quote)
+// An answer to a question of Codex is kept nowhere else.
+const fragile = () => listBusy.value || [...drafts.values()].some(d => d.quote) ||
+  [...answering.values()].some(given => Object.values(given).some(a => a.typed.trim()))
 useUnsavedGuard({}, () => true, fragile)
 useUnsavedGuard({}, () => true, () => !!held.value && !fragile(), '/codex')
 // A disabled PDF paging button can drop focus to the body, so Escape reaches the outer dialog.

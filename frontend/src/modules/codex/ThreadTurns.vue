@@ -126,7 +126,7 @@ function present(turn: Turn) {
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
   // Copy what is shown. Quote the conclusion, not the first words of the progress reports.
-  const reply = words(blocks.filter(b => !b.within)), conclusion = words(after) || reply
+  const reply = words(blocks.filter(b => !b.within || expanded.has(b.within))), conclusion = words(after) || reply
   return { id: turn.id, time, blocks, reply, conclusion, asked: blocks.findIndex(b => b.role === 'user'), error: turn.error, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
 }
 </script>

@@ -1758,10 +1758,10 @@ test('a quiet connection can be checked without a conversation, and without read
   assert.deepEqual((await phone.call('ping', { selection: 'ping' })).kind, 'error')
 })
 
-test('finds a waiting subagent after its parent has finished, survives one failed look, and never adopts other chats', async () => {
+test('finds a waiting subagent after its parent has finished, survives one failed look and one failed join, and never adopts other chats', async () => {
   const thread = { id: 'main', cwd, status: { type: 'idle' } }
   const child = { id: 'child', cwd, parentThreadId: 'main', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
-  let failures = 1, older = false
+  let failures = 1, refusals = 1, older = false
   const open = () => {
     const c = task(cwd, async (method, p) => {
       if (method === 'thread/list' && p.ancestorThreadId) {
@@ -1770,6 +1770,7 @@ test('finds a waiting subagent after its parent has finished, survives one faile
       }
       if (method === 'thread/list') return { data: [thread] }
       if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+      if (method === 'thread/resume' && p.threadId === 'child' && refusals-- > 0) throw Error('busy')
       if (method === 'thread/resume' && p.threadId === 'child') c.observe({ method: 'item/commandExecution/requestApproval', id: 0,
         params: { threadId: 'child', turnId: 'inner', itemId: 'x', kind: 'command', environmentId: 'local', cwd, command: 'dir' } })
       return { thread, cwd, model: 'm' }
@@ -1778,6 +1779,8 @@ test('finds a waiting subagent after its parent has finished, survives one faile
     return c
   }
   const c = open()
+  await c.refresh()
+  assert.equal(c.view.state, 'done')
   await c.refresh()
   assert.equal(c.view.state, 'done')
   await c.refresh()
