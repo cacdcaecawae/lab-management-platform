@@ -190,3 +190,28 @@ it('keeps open what is being read when the next turn starts at once, tables outs
   await page.setProps({ turns: [long, next] })
   expect(page.text()).toContain('第一步')
 })
+
+it('shows everything again when a folded turn goes on with the same items', async () => {
+  const items = [{ role: 'user', text: '算' } as const, { role: 'assistant', text: '先看数据' } as const, step('读取'), { role: 'assistant', text: '好了' } as const]
+  const page = mount(ThreadTurns, { props: { turns: [{ id: 'one', at: 0, items }] }, global: { plugins: [ElementPlus] } })
+  expect(page.text()).not.toContain('先看数据')
+  await page.setProps({ turns: [{ id: 'one', at: 0, items: [...items, step('再算')] }] }) // another program goes on
+  expect(page.find('.process').exists()).toBe(false)
+  expect(page.text()).toContain('先看数据')
+  await page.setProps({ turns: [{ id: 'one', at: 0, items }], working: true }) // a subagent asks after the end
+  expect(page.text()).toContain('先看数据')
+})
+
+it('works a finished turn out once, however long the next one streams', async () => {
+  const done = turn('done', { role: 'assistant', text: '第一步' }, step('读取'), { role: 'assistant', text: '结论' })
+  const page = mount(ThreadTurns, { props: { turns: [done, turn('live', { role: 'assistant', text: '一' })], live: true, working: true }, global: { plugins: [ElementPlus] } })
+  const steps = done.items[1]!
+  let read = 0
+  Object.defineProperty(done.items, 1, { get: () => { read++; return steps } })
+  for (const text of ['一二', '一二三', '一二三四']) await page.setProps({ turns: [done, turn('live', { role: 'assistant', text })] })
+  expect(read).toBe(0)
+  expect(page.text()).toContain('一二三四')
+  await page.get('.process').trigger('click')
+  expect(read).toBeGreaterThan(0)
+  expect(page.text()).toContain('第一步')
+})

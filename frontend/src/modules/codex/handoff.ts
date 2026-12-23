@@ -60,6 +60,19 @@ export type Turn = {
     status?: 'inProgress' | 'completed' | 'declined' | 'failed'; durationMs?: number; exitCode?: number
   }[]
 }
+// The latest turn, told from the one already on the page: items from the first changed one on, and the new end of a
+// text that only grew. turn: its other fields, when they changed.
+export type Patch = { id: string; from: number; items: Turn['items']; at?: number; grown?: string; turn?: Omit<Turn, 'items'> }
+export function assemble(turn: Turn | null | undefined, patch: Patch): Turn | undefined {
+  if (!turn || turn.id !== patch.id || patch.from > turn.items.length) return
+  const items = turn.items.slice(0, patch.from)
+  if (patch.grown !== undefined) {
+    const item = turn.items[patch.from]
+    if (item?.text.length !== patch.at) return
+    items.push({ ...item!, text: item!.text + patch.grown })
+  }
+  return { ...(patch.turn ?? turn), items: [...items, ...patch.items] }
+}
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean; child?: boolean }
 // What Codex wants to know. No items: a request that can only be refused from here.
 export type Question = { id: string; title: string; text: string; child?: boolean
@@ -89,12 +102,15 @@ export type Operation = {
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
   answers?: Record<string, string>
+  patches?: boolean // this page can put a turn and a list together from what changed
 }
 export type Packet =
   | { kind: 'file'; selection: string; request: string; data: string; total: number; version: string; offset: number; more: boolean }
   | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean; managed?: string
+      // Only the changed rows, and what became of others. whole: together they are the entire list again.
+      partial?: boolean; whole?: boolean; removed?: string[]; unpinned?: string[]
       space?: ProjectSpace; created?: { request: string; project: string } }
-  | { kind: 'view'; now?: number; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
+  | { kind: 'view'; now?: number; patch?: Patch; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
   | { kind: 'unavailable'; selection: string; note: string }
   | { kind: 'error'; selection?: string; request: string; note: string }

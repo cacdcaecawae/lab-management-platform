@@ -121,7 +121,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     state.problem = guidance()
     const key = request = crypto.randomUUID()
     listTimer = window.setTimeout(() => lost(), 18000)
-    void send({ id: key, kind: more ? 'more' : 'list', text: query, project }).catch(() => {
+    void send({ id: key, kind: more ? 'more' : 'list', text: query, project, patches: true }).catch(() => {
       if (!stopped && request === key && state.ready) lost()
     })
   }
@@ -130,7 +130,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   async function reloadLists() {
     const current = socket
     try {
-      if (state.query) await send({ id: crypto.randomUUID(), kind: 'list', text: '' })
+      if (state.query) await send({ id: crypto.randomUUID(), kind: 'list', text: '', patches: true })
       if (current === socket) list()
     } catch { if (current === socket) lost() }
   }
@@ -180,6 +180,15 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     })
   }
 
+  // A chat reached by paging has its neighbours around it, also when it is sent again for its project.
+  function merge(list: Thread[], packet: Extract<Packet, { kind: 'catalog' }>) {
+    const rows = new Map(list.map(row => [row.id, row]))
+    for (const id of packet.removed ?? []) rows.delete(id)
+    for (const id of packet.unpinned ?? []) if (rows.has(id)) rows.set(id, { ...rows.get(id)!, pinned: false, order: undefined })
+    for (const row of packet.rows) rows.set(row.id, { ...row, older: !!row.older && (packet.whole === true || rows.get(row.id)?.older !== false) })
+    return [...rows.values()]
+  }
+
   function incoming(packet: Packet) {
     if (packet.kind === 'catalog') {
       // The site handshake can succeed while the local Codex is still unreachable.
@@ -195,6 +204,16 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
         if (packet.query) void reloadLists()
       }
       state.manage = packet.manage === true
+      if (packet.partial) {
+        state.space = packet.space ?? state.space
+        if (!packet.query) state.recent = merge(state.recent, packet)
+        if (packet.query === state.query) {
+          state.rows = packet.query ? merge(state.rows, packet) : state.recent
+          state.more = packet.more
+          nextFill()
+        }
+        return
+      }
       state.space = packet.space
       if (packet.created && creating?.id === packet.created.request) creating.finish(packet.created.project)
       if (!packet.query && packet.mode === 'replace') state.recent = packet.rows
@@ -209,10 +228,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
       // The first page always holds everything pinned: what it leaves out is no longer pinned.
       const known = packet.mode === 'replace' ? [] : packet.mode === 'append' || packet.query ? state.rows
         : state.rows.map(row => row.pinned ? { ...row, pinned: false, order: undefined } : row)
-      const rows = new Map(known.map(row => [row.id, row]))
-      // A chat reached by paging has its neighbours around it, also when it is sent again for its project.
-      for (const row of packet.rows) rows.set(row.id, row.older && rows.get(row.id)?.older === false ? { ...row, older: false } : { ...row, older: !!row.older })
-      state.rows = [...rows.values()]
+      state.rows = merge(known, packet)
       if (!packet.query) state.recent = state.rows
       state.more = packet.more
       nextFill()
