@@ -42,9 +42,11 @@ networks:
 
 ### Magpie 镜像与升级（按上游账号固定安装 UUID）
 
-本部署使用 `yetone/magpie` 的轻量单 commit fork [`cacdcaecawae/magpie`](https://github.com/cacdcaecawae/magpie)（镜像 `ghcr.io/cacdcaecawae/magpie`），在 Magpie 发往 ChatGPT/Codex 上游前按最终命中的上游账号将已存在的安装编号（`x-codex-installation-id` 与 `x-codex-turn-metadata.installation_id`）统一替换为该账号专属的固定 UUIDv4，覆盖 HTTP、WebSocket 与限流切号重试，且不给非 Codex 请求注入该字段（可用 `MAGPIE_CODEX_ACCOUNT_UUID=0` 关闭）。
+本站使用 [cacdcaecawae/magpie](https://github.com/cacdcaecawae/magpie) 维护的补丁。在向 ChatGPT 转发 Codex 请求前，网关按实际选中的账号替换已有的非空安装编号。HTTP、WebSocket 和限流切号重试共用这条规则。同机部署保留 Nginx 直转路径。缺少 Codex 标记的通用 `installation_id` 保持原样。
 
-升级 Magpie 时**不要直接切回官方 `yetone/magpie` 镜像**（除非确认上游已原生支持该能力）：请在 `cacdcaecawae/magpie` 中将单 commit 补丁变基到最新 `yetone/magpie:main`，通过 GitHub Actions 测试并合入 fork 的 `main` 后，拉取新构建的 `ghcr.io/cacdcaecawae/magpie` 镜像。详见 fork 根目录的 `FORK.md` 与 [决策笔记](../.agents/notes/implemented/process/2026-12-23-magpie-fork-codex-uuid.md)。
+1. 升级时按 [FORK.md](https://github.com/cacdcaecawae/magpie/blob/main/FORK.md) 把补丁变基到目标上游版本，核对差异，等待 fork 的 Test 通过再合入 `main`。直接换回 `yetone/magpie` 会丢失此行为，除非已验证上游提供等效能力。详见[决策笔记](../.agents/notes/implemented/process/2026-12-23-magpie-fork-codex-uuid.md)。
+2. 等待同一提交的 [Docker 构建](https://github.com/cacdcaecawae/magpie/actions/workflows/docker.yml)成功。`main` 更新 `ghcr.io/cacdcaecawae/magpie:edge`，正式版本标签才会更新 `:latest`。核对该次构建的镜像摘要，在 Compose 中固定 `ghcr.io/cacdcaecawae/magpie@sha256:<摘要>`。私有镜像需要有读取权限的凭据。
+3. 保留原镜像和配置备份，先试拉取新镜像，再只重建 Magpie。保留 `/config` 挂载和 Phase 专用网络，检查网关健康、模型列表和成员鉴权。若仅需停用编号改写，可给 Magpie 设置 `MAGPIE_CODEX_ACCOUNT_UUID=0` 并重建容器。若启动或兼容性检查失败，回退镜像与匹配的配置。
 
 ## 填写密钥和开放范围
 

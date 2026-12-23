@@ -4,28 +4,28 @@ Status: implemented
 
 ## Problem
 
-Phase 已在 Nginx 与后端转发层剥离 Codex 的全部 HTTP 请求头，但请求体 `client_metadata` 中仍携带每台成员设备的持久化安装 UUID（`x-codex-installation-id` 与 `x-codex-turn-metadata.installation_id`）。若在 Phase 侧把全站统一成单个 UUID，共享号池里的多个上游 ChatGPT 账号会共用同一个 UUID；而选号与 429/529 自动切号发生在 Magpie 内部，Phase 无法提前预知最终命中的上游账号。同时，若不把 Magpie 的 fork 镜像来源与升级流程记进本仓库，后续运维或 Agent 升级 Magpie 时容易直接切回官方镜像，静默丢失该补丁。
+Phase 的 Nginx 和后端转发层会剥离客户端的 Codex 安装编号请求头。请求体的 `client_metadata` 仍可能带上成员设备的安装编号。Magpie 决定每次用哪个上游账号，并在限流或过载时切换账号。Phase 无法预知最终使用的账号。升级若直接拉取上游镜像，还会丢失此处的处理逻辑。
 
 ## Decision
 
-在 `yetone/magpie` 的轻量单 commit fork [`cacdcaecawae/magpie`](https://github.com/cacdcaecawae/magpie)（镜像 `ghcr.io/cacdcaecawae/magpie`）中按最终命中的上游账号改写安装 UUID，并把镜像来源与升级步骤固定在 [docs/ai-service.md](../../../../docs/ai-service.md) 与 fork 的 `FORK.md` 中：
-
-- Magpie 在 `internal/gateway/gateway.go` 与 `internal/gateway/codex_backend.go` 调用 `provider.CodexCompressed` 前执行 `provider.CodexAccountInstallation`，按 `codex\x00<user>\x00<chatgpt-account-id>` 派生规范小写 UUIDv4（同一 Team 工作区的不同席位也会得到独立 UUID），仅替换已存在且非空的安装编号，保留非 Codex 请求原样，并支持 `MAGPIE_CODEX_ACCOUNT_UUID=0` 关闭。
-- 升级 Magpie 时必须从 `cacdcaecawae/magpie` 将该单 commit 变基到最新 `yetone/magpie:main`、经 fork 的 GitHub Actions `Test` 校验后合入 fork `main`，由 `docker.yml` 自动构建 `ghcr.io/cacdcaecawae/magpie`；不得在未确认上游已原生支持前直接改拉官方 `yetone/magpie` 镜像。
-- Phase 侧维持同机 HTTP POST 由 Nginx 直转 Magpie 的原路径，不强行在 Phase 承担上游选号或单 UUID 覆盖（另见 [同机网关的 Codex 增量请求逐轮核对成员权限](../feature/2026-12-21-codex-response-socket.md)）。
+- 使用 [cacdcaecawae/magpie](https://github.com/cacdcaecawae/magpie) 维护单个功能补丁。Phase 继续使用原有同机 Nginx 直转和 [WebSocket 逐轮鉴权](../feature/2026-12-21-codex-response-socket.md)。
+- Magpie 每次选定账号后按 `codex\x00<user>\x00<chatgpt-account-id>` 派生稳定的小写 UUID。即使工作区相同，不同用户也有独立的值。网关在压缩前只改已有的非空安装编号，支持对象和字符串形式的 `x-codex-turn-metadata`。缺少 Codex 专属标记时保留其他客户端的通用 `installation_id`。可用 `MAGPIE_CODEX_ACCOUNT_UUID=0` 恢复透传。
+- 按 [运维文档](../../../../docs/ai-service.md) 和 [FORK.md](https://github.com/cacdcaecawae/magpie/blob/main/FORK.md) 变基升级。等待 fork 的 Test 通过后合入 `main`。核对同一提交的 Docker 构建和 `ghcr.io/cacdcaecawae/magpie:edge` 对应的镜像摘要，按摘要部署。`:latest` 由正式版本标签更新。
+- 只有确认上游提供等效能力且回归通过后，才考虑恢复上游镜像。
 
 ## Alternatives considered
 
-- **在 Phase 侧把全站请求统一替换成单个固定 UUID（PR #270）**：无需维护 Magpie fork，但号池中所有上游账号都会发出同一个 UUID，且同机 HTTP POST 需改经 Django `relay` 占用线程与内存。
-- **在 Phase 侧用 `X-Magpie-Account` 提前选定上游账号并改写 UUID**：无需改 Magpie，但会绕过 Magpie 的限流切号 failover 与额度调度，且 WebSocket 会话难以中途换号，相当于在 Phase 重写半套号池调度器。
-- **在 Magpie 外层加 HTTPS 透明代理改写请求体**：Magpie 直连 `chatgpt.com` 走 TLS，外部代理必须做 MITM 拆包，运维复杂度和风险远高于维护一个单 commit Go 补丁。
+- **在 Phase 统一改写全站安装编号（#270）** 可以直接随 Phase 发布。所有上游账号会共用一个值，同机 HTTP 还要经过 Django 转发，占用线程并改变超时行为。
+- **在 Phase 预先指定上游账号** 可以避免维护 fork。Phase 必须同时承担额度调度、切号重试和跨轮会话一致性，重复实现网关已有的逻辑。
+- **在 Magpie 外部代理改写** 可以复用上游二进制。要读取发给上游的 TLS 正文就要新增解密和密钥管理环节，扩大了敏感数据的接触范围。
 
 ## Consequences
 
-- 收益：每个上游 ChatGPT/Codex 账号在 HTTP、WebSocket 和限流切号重试中始终使用各自独立的固定 UUID，保留 Magpie 全部轮询、缓存亲和与自动 failover 能力；Phase 无需增加线程或内存开销；后续 Agent 检索 `.agents/notes/` 或阅读 `docs/ai-service.md` 时能明确知道不能盲目拉取官方 Magpie 镜像。
-- 代价：升级 Magpie 相比直接拉官方镜像多一步 `rebase` 与等待 fork CI 构建镜像；首次在 fork 启用 GitHub Actions 需仓库所有者在 Actions 页点击确认一次。
+Phase 保留同机直转和现有鉴权。网关只将安装编号与本次上游账号关联。该编号是稳定的请求元数据，不能证明用户身份，也不承诺隐藏其他设备信息。未知登录和上游 API key 请求保持原样。
+
+每次升级要维护补丁，验证账号选择、压缩及重试顺序，保留旧镜像和配置以便回退。部署前应检查镜像拉取权限。
 
 ## Verification
 
-- 本仓库三项决策笔记校验脚本（`verify-agent-note-tree`、`verify-agent-note-format`、`verify-archived-agent-notes`）通过。
-- Fork 补丁已提交至 [`cacdcaecawae/magpie#1`](https://github.com/cacdcaecawae/magpie/pull/1)（含 `internal/provider/codex_installation_test.go` 与 `internal/gateway/codex_installation_test.go`），待仓库所有者在 fork Actions 页面启用 workflow 后由 CI 跑完完整 `go test` 与 `docker.yml` 镜像构建，并待审核后上线。
+- [Magpie #1](https://github.com/cacdcaecawae/magpie/pull/1) 在 Linux、Go 1.26.12 和模拟上游上验证了 HTTP、WebSocket、zstd、429 和 529 切号、账号头缺省及关闭开关。针对改写逻辑、请求头和主要转发路径的竞态检测连续运行五次通过。
+- Phase 在本仓库运行 `verify-agent-note-tree`、`verify-agent-note-format` 和 `verify-archived-agent-notes`。上线需单独核对镜像摘要、服务健康、网关访问和成员鉴权。
