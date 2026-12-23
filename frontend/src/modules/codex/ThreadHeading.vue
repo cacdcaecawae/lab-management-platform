@@ -3,44 +3,42 @@ import { computed, ref } from 'vue'
 import { ChevronDown, ChevronRight, Copy } from './icons'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
-import { states, type Task, type Turn } from './handoff'
+import { phone } from '@/layouts/phone'
+import type { Task, Turn } from './handoff'
 
 const props = defineProps<{ title: string; where: string; device?: string; task?: Task; turns: Turn[]; connecting?: string }>()
 const emit = defineEmits<{ jump: [index: number] }>()
-const dialog = ref<'questions' | 'path'>()
+const open = ref(false)
 const questions = computed(() => props.turns.flatMap(turn => turn.items.filter(i => i.role === 'user')))
-const state = computed(() => props.task?.state)
-const waiting = computed(() => ['command', 'file', 'attention'].includes(state.value || ''))
 </script>
 
 <template>
   <div class="heading">
     <h2>
-      <button :title="title" :disabled="!questions.length" aria-label="定位提问" :aria-description="title" @click="dialog = 'questions'">
-        <span>{{ title }}</span><ChevronDown v-if="questions.length" aria-hidden="true" />
+      <button :title="title" :disabled="!task && !questions.length" aria-label="对话信息" :aria-description="title" @click="open = true">
+        <span>{{ title }}</span><ChevronDown v-if="task || questions.length" aria-hidden="true" />
       </button>
     </h2>
-    <div v-if="where || connecting || state" class="subtitle">
-      <button v-if="where" aria-label="查看工作目录" :disabled="!task" :title="task?.cwd" @click="dialog = 'path'">
-        <span>{{ where }}</span><ChevronDown v-if="task" aria-hidden="true" />
-      </button>
-      <span v-if="state && state !== 'done'" class="status-tag" role="status"
-        :class="{ waiting, running: state === 'running', failed: state === 'failed' }">{{ states[state] }}</span>
-      <span v-else-if="connecting" class="status-tag" role="status">{{ connecting }}</span>
+    <!-- As ChatGPT: the title alone. What the task is doing shows in the conversation. -->
+    <div v-if="connecting || (phone && where)" class="subtitle">
+      <span v-if="connecting" class="status-tag" role="status">{{ connecting }}</span>
+      <span v-else>{{ where }}</span>
     </div>
-    <el-dialog v-if="dialog" :model-value="true" append-to-body align-center width="min(440px, calc(100% - 28px))"
-      :title="dialog === 'questions' ? '定位提问' : '工作目录'" @close="dialog = undefined">
-      <div v-if="dialog === 'questions'" class="questions">
-        <button v-for="(q, i) in questions" :key="i" type="button"
-          @click="dialog = undefined; emit('jump', i)">
-          <small>{{ i + 1 }}</small><span>{{ q.text }}</span><ChevronRight aria-hidden="true" />
-        </button>
-      </div>
-      <template v-else-if="task">
-        <strong>{{ device }}</strong>
+    <el-dialog v-if="open" :model-value="true" append-to-body align-center width="min(440px, calc(100% - 28px))"
+      :title="title" @close="open = false">
+      <template v-if="task">
+        <span class="label">{{ [device, where].filter((name, i, all) => name && all.indexOf(name) === i).join(' · ') }}</span>
         <div class="directory">
           <code>{{ task.cwd }}</code>
           <IconButton :icon="Copy" label="复制路径" @click="copyText(task.cwd)" />
+        </div>
+      </template>
+      <template v-if="questions.length">
+        <span class="label">定位提问</span>
+        <div class="questions">
+          <button v-for="(q, i) in questions" :key="i" type="button" @click="open = false; emit('jump', i)">
+            <small>{{ i + 1 }}</small><span>{{ q.text }}</span><ChevronRight aria-hidden="true" />
+          </button>
         </div>
       </template>
     </el-dialog>
@@ -59,16 +57,14 @@ button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button { gap: 4px; }
 button svg { flex: none; width: 1.1em; color: var(--lab-text-3); }
 .subtitle { min-width: 0; color: var(--lab-text-3); font-size: var(--lab-caption); gap: 10px; }
-.status-tag { flex: none; }
-.waiting { color: var(--el-color-warning); }
-.running { color: var(--lab-selected-fg); }
-.failed { color: var(--el-color-danger); }
-.questions { overflow-y: auto; max-height: 60dvh; }
+.subtitle span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.label { display: block; font-size: var(--lab-caption); color: var(--lab-text-3); }
+.questions { overflow-y: auto; max-height: 50dvh; margin: 6px -8px 0; }
 .questions button { padding: 12px; gap: 14px; text-align: left; width: 100%; border-radius: var(--lab-radius); }
 .questions span { flex: 1; }
 .questions button:hover, .directory { background: var(--lab-bg); }
 .questions small { color: var(--lab-text-3); font-size: var(--lab-caption); }
-.directory { display: flex; align-items: center; gap: 8px; border-radius: var(--lab-radius); padding: 10px; margin-top: 10px; }
+.directory { display: flex; align-items: center; gap: 8px; border-radius: var(--lab-radius); padding: 6px 6px 6px 12px; margin: 6px 0 18px; }
 code { font: var(--lab-caption)/1.6 var(--lab-mono); overflow-wrap: anywhere; flex: 1; }
 @media (max-width: 768px) {
   .heading { display: block; }

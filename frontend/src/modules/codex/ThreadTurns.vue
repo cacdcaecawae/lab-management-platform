@@ -65,7 +65,7 @@ const timeline = computed(() => props.turns.map(turn => {
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
   const reply = blocks.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
-  return { id: turn.id, time, blocks, reply, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
+  return { id: turn.id, time, blocks, reply, asked: blocks.findIndex(b => b.role === 'user'), files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
 }).filter(turn => turn.blocks.length))
 </script>
 
@@ -75,7 +75,7 @@ const timeline = computed(() => props.turns.map(turn => {
       {{ turn.time }}
     </div>
     <template v-for="(block, i) in turn.blocks" :key="i">
-      <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
+      <p v-if="block.role === 'user'" class="question" dir="auto" :data-time="i === turn.asked ? turn.time.slice(11) : undefined">{{ block.text }}</p>
       <template v-else>
         <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" :covers="covers" @preview="$emit('preview', $event)" />
         <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
@@ -134,8 +134,11 @@ const timeline = computed(() => props.turns.map(turn => {
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }
-.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
-.question:not(:first-child), .question + * { margin-top: 8px; }
+.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--el-color-primary-light-9); position: relative; }
+.question[data-time]::after { content: attr(data-time); position: absolute; top: calc(100% + 3px); inset-inline-end: 6px;
+  font-size: var(--lab-caption); line-height: 1.4; color: var(--lab-text-3); }
+@media (hover: hover) { .turn:not(:hover) .question::after { opacity: 0; } }
+.question:not(:first-child), .question + * { margin-top: 12px; }
 summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }

@@ -7,7 +7,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, ThreadFile, Turn } from './handoff'
+import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type ThreadFile, type Turn } from './handoff'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import { Back, ChevronDown, Close, Compose, Computer as Monitor, Down, Files, More, Refresh, Sidebar, Stop, Up } from './icons'
@@ -136,6 +136,21 @@ watch([collapsed, () => !!inspector.value?.shown], () => {
     else if (block?.isConnected && before !== undefined) el.scrollTop += block.getBoundingClientRect().top - before
     measure()
   })
+})
+// What the running turn is doing. Text that stopped growing means Codex is thinking again.
+const writing = ref(false)
+watch(() => {
+  const last = task.value?.state === 'running' ? task.value.latest?.items.at(-1) : undefined
+  return last?.role === 'assistant' ? last.text : ''
+}, (text, _, cleanup) => {
+  writing.value = !!text
+  const timer = window.setTimeout(() => { writing.value = false }, 2500)
+  cleanup(() => clearTimeout(timer))
+})
+const doing = computed(() => {
+  if (writing.value) return '正在回答'
+  const step = task.value?.latest?.items.filter(item => item.status === 'inProgress').at(-1)
+  return step ? '正在执行 · ' + (step.text === '执行命令' ? '终端命令' : step.text) : '正在思考'
 })
 const problem = ref('')
 const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
@@ -682,6 +697,8 @@ onBeforeUnmount(() => {
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
           </div>
+          <p v-if="task?.state === 'running'" class="doing" role="status"><span>{{ doing }}</span></p>
+          <p v-else-if="task?.state === 'failed' || task?.state === 'stopped'" class="doing" :class="task.state" role="status">{{ states[task.state] }}</p>
           <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
             <div class="bar">
               <strong class="grow">{{ task?.state === 'command' ? '执行命令' : '修改文件' }}</strong>
@@ -824,6 +841,15 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
   gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
 .conversation > :is(.review, .el-alert) { margin-top: 20px; }
 .actions { text-align: right; }
+.doing { margin: 16px 0 0; font-size: var(--lab-heading); line-height: 1.625; color: var(--lab-text-3); }
+.doing.failed { color: var(--el-color-danger); }
+/* A light passes over the words again and again while Codex works, as in ChatGPT. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .doing span { color: transparent; background: linear-gradient(100deg, var(--lab-text-3) 38%,
+    color-mix(in srgb, var(--lab-text-3) 18%, var(--lab-bg-card)) 50%, var(--lab-text-3) 62%) 100% 0 / 250% 100%;
+    background-clip: text; animation: gleam 2.4s linear infinite; }
+}
+@keyframes gleam { 80%, to { background-position: 0 0; } }
 code, pre { font-family: var(--lab-mono); font-size: var(--lab-caption); }
 pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-radius); background: var(--lab-bg-card); }
 .foot { padding: 8px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
