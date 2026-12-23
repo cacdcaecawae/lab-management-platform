@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
-import { ArrowRight, ArrowUp, ChatLineSquare, CopyDocument, Document } from '@element-plus/icons-vue'
+import { Document } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
+import { ChevronRight, Copy, Quote, Up } from './icons'
 import ThreadSteps from './ThreadSteps.vue'
 import type { ThreadFile, Turn } from './handoff'
 
@@ -64,7 +65,7 @@ const timeline = computed(() => props.turns.map(turn => {
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
   const reply = blocks.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
-  return { id: turn.id, time, blocks, reply, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
+  return { id: turn.id, time, blocks, reply, asked: blocks.findIndex(b => b.role === 'user'), files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
 }).filter(turn => turn.blocks.length))
 </script>
 
@@ -74,7 +75,7 @@ const timeline = computed(() => props.turns.map(turn => {
       {{ turn.time }}
     </div>
     <template v-for="(block, i) in turn.blocks" :key="i">
-      <p v-if="block.role === 'user'" class="question" dir="auto">{{ block.text }}</p>
+      <p v-if="block.role === 'user'" class="question" dir="auto" :data-time="i === turn.asked ? turn.time.slice(11) : undefined">{{ block.text }}</p>
       <template v-else>
         <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" :covers="covers" @preview="$emit('preview', $event)" />
         <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
@@ -89,7 +90,7 @@ const timeline = computed(() => props.turns.map(turn => {
               <strong>{{ block.name || 'CSV' }}</strong>
               <span>{{ block.rows ? '生成时 · ' + block.rows.length + ' 行' : '查看生成时的内容' }}</span>
             </span>
-            <ArrowRight aria-hidden="true" />
+            <ChevronRight aria-hidden="true" />
           </summary>
           <div v-if="block.rows" class="sheet" tabindex="0" role="region" :aria-label="block.name || 'CSV'">
             <table>
@@ -111,19 +112,19 @@ const timeline = computed(() => props.turns.map(turn => {
       <FileCard v-for="file in turn.extra" :key="file.id" :file="file" :cover="covers?.get(file.id)" @click="$emit('preview', file)" />
     </div>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
-      <IconButton :icon="CopyDocument" label="复制回答" @click="copyText(turn.reply)" />
-      <IconButton v-if="canQuote" :icon="ChatLineSquare" label="引用回答" @click="$emit('quote', turn.reply)" />
-      <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="ArrowUp" label="回到提问" @click="back" />
+      <IconButton :icon="Copy" label="复制回答" @click="copyText(turn.reply)" />
+      <IconButton v-if="canQuote" :icon="Quote" label="引用回答" @click="$emit('quote', turn.reply)" />
+      <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="Up" label="回到提问" @click="back" />
     </div>
   </article>
 </template>
 
 <style scoped>
 .turn {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
-  color: var(--lab-text); font-size: var(--lab-heading); line-height: 1.7; overflow-wrap: anywhere;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  color: var(--lab-text); font-size: var(--lab-heading); line-height: 1.625; overflow-wrap: anywhere;
 }
-.turn + .turn { margin-top: 24px; }
+.turn + .turn { margin-top: 32px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; }
 .cards > :only-child, .inline-result { max-width: 380px; }
 .pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
@@ -133,8 +134,11 @@ const timeline = computed(() => props.turns.map(turn => {
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }
-.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--lab-bg); }
-.question:not(:first-child), .question + * { margin-top: 8px; }
+.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--el-color-primary-light-9); position: relative; }
+.question[data-time]::after { content: attr(data-time); position: absolute; top: calc(100% + 3px); inset-inline-end: 6px;
+  font-size: var(--lab-caption); line-height: 1.4; color: var(--lab-text-3); }
+@media (hover: hover) { .turn:not(:hover) .question::after { opacity: 0; } }
+.question:not(:first-child), .question + * { margin-top: 12px; }
 summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }

@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef } from 'vue'
-import { ArrowLeft, Close, CopyDocument, Download, Refresh } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import { formatSize } from '@/utils/format'
@@ -10,6 +9,7 @@ import type { Computer } from './computer'
 import type { Packet, ThreadFile } from './handoff'
 import { fileKind, preview } from './threadFiles'
 import FileCard from './FileCard.vue'
+import { Back, Close, Copy, Download, Refresh } from './icons'
 import PdfPages from './PdfPages.vue'
 import PreviewZoom from './PreviewZoom.vue'
 
@@ -171,13 +171,13 @@ defineExpose({ open, close, receive, shown, covers })
 <template>
   <aside v-if="shown" ref="panel" tabindex="-1" class="inspector" aria-label="文件预览" @keydown.esc.stop.prevent="close">
     <header>
-      <IconButton v-if="file" :icon="ArrowLeft" label="文件列表" @click="open()" />
+      <IconButton v-if="file" :icon="Back" label="文件列表" @click="open()" />
       <div class="title">
         <strong class="file-link" :title="file?.name">{{ file?.name.split('/').at(-1) || '本次对话的文件' }}</strong>
         <span v-if="url && file">{{ content?.paragraphs ? 'Word 正文' : sheet ? 'Excel 原始值' : '电脑原件' }} · {{ formatSize(size) }}</span>
       </div>
-      <IconButton v-if="copy" :icon="CopyDocument" label="复制预览内容" @click="copyText(copy)" />
-      <IconButton v-if="diff" :icon="CopyDocument" label="复制改动" @click="copyText(diff)" />
+      <IconButton v-if="copy" :icon="Copy" label="复制预览内容" @click="copyText(copy)" />
+      <IconButton v-if="diff" :icon="Copy" label="复制改动" @click="copyText(diff)" />
       <IconButton v-if="url" :icon="Download" label="下载原件" tag="a" :href="url" :download="file?.name.split('/').at(-1)" />
       <IconButton :icon="Close" label="关闭文件预览" @click="close" />
     </header>

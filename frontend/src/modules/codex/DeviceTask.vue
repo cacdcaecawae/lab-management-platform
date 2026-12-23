@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowReactive, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox, type DropdownInstance, type InputInstance } from 'element-plus'
-import { ArrowUp, ArrowDown, ArrowLeft, Close, Expand, Files, Monitor, MoreFilled, Plus, Refresh, VideoPause } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import ModelPicker from '@/components/ModelPicker.vue'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import type { Access, Action, Manage, Operation, Packet, RemoteModel, Task, Thread, ThreadFile, Turn } from './handoff'
+import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type ThreadFile, type Turn } from './handoff'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
+import { Back, ChevronDown, Close, Compose, Computer as Monitor, Down, Files, More, Refresh, Sidebar, Stop, Up } from './icons'
 import ProjectPicker from './ProjectPicker.vue'
 import ThreadTurns from './ThreadTurns.vue'
 import ThreadFiles from './ThreadFiles.vue'
@@ -37,8 +37,10 @@ const fresh = computed(() => active.value?.thread === '')
 const creating = ref(false)
 const device = computed(() => props.devices.find(d => d.id === active.value?.pc))
 const computer = computed(() => active.value && links.get(active.value.pc))
-const title = computed(() => active.value?.title ||
-  computer.value?.state.rows.find(row => row.id === active.value?.thread)?.title || '远程对话')
+// The live row first: the computer can rename the chat, and a search leaves only its hits in rows.
+const listed = computed(() => active.value?.thread ? [...computer.value?.state.rows ?? [], ...computer.value?.state.recent ?? []]
+  .find(row => row.id === active.value!.thread) : undefined)
+const title = computed(() => listed.value?.title || active.value?.title || '远程对话')
 const task = shallowRef<Task>()
 const access = ref<Access>()
 const models = shallowRef<RemoteModel[]>([])
@@ -46,7 +48,8 @@ const models = shallowRef<RemoteModel[]>([])
 const choice = ref<Partial<Task['settings']>>()
 const model = computed(() => choice.value?.model ?? task.value?.settings?.model ?? '')
 const current = computed(() => models.value.find(m => m.id === model.value))
-const shortModel = computed(() => current.value?.name.replace(/^GPT[- ](?=\d)/i, '').replace(/-astra$/i, ' Astra'))
+const fullModel = computed(() => current.value?.name.replace(/-astra$/i, ' Astra'))
+const shortModel = computed(() => fullModel.value?.replace(/^GPT[- ](?=\d)/i, ''))
 const strength: Record<string, string> = { none: '无', minimal: '最低', low: '低', medium: '中', high: '高', xhigh: '极高', max: 'Max', ultra: 'Ultra' }
 const effort = computed({
   get: () => choice.value?.effort ?? task.value?.settings?.effort ?? '',
@@ -133,6 +136,21 @@ watch([collapsed, () => !!inspector.value?.shown], () => {
     else if (block?.isConnected && before !== undefined) el.scrollTop += block.getBoundingClientRect().top - before
     measure()
   })
+})
+// What the running turn is doing. Text that stopped growing means Codex is thinking again.
+const writing = ref(false)
+watch(() => {
+  const last = task.value?.state === 'running' ? task.value.latest?.items.at(-1) : undefined
+  return last?.role === 'assistant' ? last.text : ''
+}, (text, _, cleanup) => {
+  writing.value = !!text
+  const timer = window.setTimeout(() => { writing.value = false }, 2500)
+  cleanup(() => clearTimeout(timer))
+})
+const doing = computed(() => {
+  if (writing.value) return '正在回答'
+  const step = task.value?.latest?.items.filter(item => item.status === 'inProgress').at(-1)
+  return step ? '正在执行 · ' + (step.text === '执行命令' ? '终端命令' : step.text) : '正在思考'
 })
 const problem = ref('')
 const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
@@ -505,8 +523,7 @@ function changeDevice(id: string) {
 watch(() => props.prefer, id => { if (id !== undefined && id !== filter.value) changeDevice(id) })
 // Where the open conversation runs: its folder, and the computer only when several are online.
 const where = computed(() => {
-  const row = computer.value?.state.rows.find(item => item.id === active.value?.thread)
-  const folder = row?.group || (task.value ? task.value.cwd.split(/[\\/]/).pop() || task.value.cwd : '')
+  const folder = listed.value?.group || (task.value ? task.value.cwd.split(/[\\/]/).pop() || task.value.cwd : '')
   return [online.value.length > 1 ? device.value?.label : '', folder].filter(Boolean).join(' · ')
 })
 
@@ -636,8 +653,8 @@ onBeforeUnmount(() => {
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
     <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
       <header class="bar">
-        <IconButton v-if="phone" :icon="ArrowLeft" label="打开历史对话" @click="listOpen = true" />
-        <IconButton v-else-if="collapsed" :icon="Expand" label="展开历史对话" @click="collapsed = false" />
+        <IconButton v-if="phone" :icon="Back" label="打开历史对话" @click="listOpen = true" />
+        <IconButton v-else-if="collapsed" :icon="Sidebar" label="展开历史对话" @click="collapsed = false" />
         <ThreadHeading v-if="active && !fresh" :key="active.selection" :title="title" :task="task"
           :turns="turns" :device="device?.label" :where="where" @jump="jump"
           :connecting="!task && turns.length && !problem ? (computer?.state.ready ? '正在读取' : '连接中') : ''" />
@@ -646,10 +663,10 @@ onBeforeUnmount(() => {
           <IconButton v-if="task && files.length && !phone" :icon="Files" label="对话文件" :aria-pressed="!!inspector?.shown"
             @click="inspector?.open()" />
           <el-dropdown v-if="computer && !paused" ref="more" trigger="click" placement="bottom-end" :show-arrow="false">
-            <el-button class="icon-only" text circle :icon="MoreFilled" aria-label="更多操作" @keydown.esc="dismissMenu" />
+            <el-button class="icon-only" text circle :icon="More" aria-label="更多操作" @keydown.esc="dismissMenu" />
             <template #dropdown>
               <el-dropdown-menu>
-                <el-dropdown-item v-if="!fresh" :icon="Plus" :disabled="busy" @click="newThread()">新对话</el-dropdown-item>
+                <el-dropdown-item v-if="!fresh" :icon="Compose" :disabled="busy" @click="newThread()">新对话</el-dropdown-item>
                 <el-dropdown-item v-if="phone && task && files.length" :icon="Files" @click="inspector?.open()">对话文件</el-dropdown-item>
                 <el-dropdown-item :icon="Refresh" :disabled="busy" @click="reload">刷新对话</el-dropdown-item>
                 <el-dropdown-item v-if="phone" divided :icon="Close" @click="emit('close')">关闭远程视图</el-dropdown-item>
@@ -680,6 +697,8 @@ onBeforeUnmount(() => {
             <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
           </div>
+          <p v-if="task?.state === 'running'" class="doing" role="status"><span>{{ doing }}</span></p>
+          <p v-else-if="task?.state === 'failed' || task?.state === 'stopped'" class="doing" :class="task.state" role="status">{{ states[task.state] }}</p>
           <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
             <div class="bar">
               <strong class="grow">{{ task?.state === 'command' ? '执行命令' : '修改文件' }}</strong>
@@ -700,15 +719,15 @@ onBeforeUnmount(() => {
       </div>
       <div v-if="task && (above || selected)" class="back">
         <el-button v-if="selected && mode && !busy" round @pointerdown.prevent @click="quote(selected)">引用选中内容</el-button>
-        <el-button v-else-if="approval" round :icon="ArrowDown" @click="jump()">前往审批</el-button>
-        <IconButton v-else :icon="ArrowDown" label="回到最新" @click="jump()" />
+        <el-button v-else-if="approval" round :icon="Down" @click="jump()">前往审批</el-button>
+        <IconButton v-else :icon="Down" label="回到最新" @click="jump()" />
       </div>
       <div v-if="task || draft || quoted || fresh" class="foot">
         <div v-if="fresh && active && device" class="location bar">
           <label class="device" :title="device.label">
             <el-icon><Monitor /></el-icon><span>{{ device.label }}</span>
             <template v-if="online.length > 1 || !device.online">
-              <el-icon><ArrowDown /></el-icon>
+              <el-icon><ChevronDown /></el-icon>
               <select aria-label="选择工作电脑" :value="active.pc" :disabled="busy"
                 @change="newThread(($event.target as HTMLSelectElement).value)">
                 <option v-if="!device.online" disabled :value="device.id">{{ device.label }}</option>
@@ -725,7 +744,7 @@ onBeforeUnmount(() => {
             <span>{{ quoted }}</span>
             <IconButton :icon="Close" label="移除引用" :disabled="busy" @click="updateDraft(draft, '')" />
           </div>
-          <el-input v-if="mode || draft" ref="input" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: phone ? 1 : 2, maxRows: 6 }"
+          <el-input v-if="mode || draft" ref="input" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 1, maxRows: 8 }"
             :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" :maxlength="maxText"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
@@ -737,9 +756,8 @@ onBeforeUnmount(() => {
               :indicator-label="current?.fast ? fastStatus : undefined"
               v-model:effort="effort" :models="models" :model="model" :disabled="busy" @select="selectModel" @reload="reload">
               <template #summary>
-                <span>{{ phone ? shortModel || '跟随电脑' : current?.name || '跟随电脑' }}</span>
+                <span>{{ (phone ? shortModel : fullModel) || '跟随电脑' }}</span>
                 <strong v-if="effort">{{ strength[effort] || effort }}</strong>
-                <ArrowDown class="selector-arrow" aria-hidden="true" />
               </template>
               <template #indicator>
                 <FastBolt v-if="current?.fast && (fast || unknownTier)" class="speed" :class="{ unknown: unknownTier }" aria-hidden="true" />
@@ -753,9 +771,9 @@ onBeforeUnmount(() => {
             </ModelPicker>
             <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
-              class="stop-task" :icon="VideoPause" :disabled="busy" label="停止任务" @click="act('stop')" />
+              class="stop-task" :icon="Stop" :disabled="busy" label="停止任务" @click="act('stop')" />
             <el-button v-if="mode && (mode === 'start' || draft.trim())" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
-              circle type="primary" :icon="ArrowUp" @click="act(mode)" />
+              circle type="primary" class="send" :icon="Up" @click="act(mode)" />
           </div>
         </div>
       </div>
@@ -767,9 +785,13 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* As in ChatGPT: a light sidebar beside a white conversation, no grey frame around cards. */
-.workspace { height: 100%; display: grid; grid-template-columns: clamp(240px, 22vw, 300px) minmax(0, 1fr);
+.workspace { height: 100%; display: grid; grid-template-columns: clamp(248px, 20vw, 320px) minmax(0, 1fr);
   background: var(--lab-bg-card); box-sizing: border-box; color: var(--lab-text); }
-.workspace > :first-child { background: var(--lab-bg-subtle); border-right: 1px solid var(--lab-border); }
+.workspace > :first-child { background: var(--lab-bg-side); }
+/* As ChatGPT: slim, and only while the pointer is over the pane. scrollbar-width would bring back the system bar and its arrows. */
+.workspace :deep(*)::-webkit-scrollbar { width: 8px; height: 8px; }
+.workspace :deep(*)::-webkit-scrollbar-thumb { border-radius: 8px; background: transparent; }
+.workspace :deep(:is(:hover, :focus-within))::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--lab-text) 16%, transparent); }
 .workspace.collapsed { grid-template-columns: minmax(0, 1fr); }
 .workspace.collapsed > :first-child { display: none; }
 .workspace:has(.inspector) { grid-template-columns: clamp(240px, 20vw, 300px) minmax(0, 1fr) 36%; }
@@ -786,14 +808,14 @@ onBeforeUnmount(() => {
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
-header { min-height: 44px; padding: 10px 22px; }
+header { min-height: 36px; padding: 6px 14px 6px 22px; }
 h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .foot { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .back { display: flex; justify-content: center; flex: none; }
 .back > * { border: 1px solid var(--lab-border); background: var(--lab-bg-card); border-radius: 30px;
   box-shadow: var(--lab-shadow-card); }
-.history { flex: 1; min-height: 0; overflow: auto; padding: 8px 20px 16px; scroll-behavior: auto; overflow-anchor: none; }
-.conversation, .composer { max-width: 840px; margin: auto; }
+.history { flex: 1; min-height: 0; overflow: auto; padding: 12px 20px 28px; scroll-behavior: auto; overflow-anchor: none; }
+.conversation, .composer { max-width: 736px; margin: auto; }
 .earlier, .blank { text-align: center; margin: 0 auto 16px; }
 .blank { padding: 10vh 12px 0; display: grid; place-items: center; gap: 12px; }
 .welcome { display: grid; align-items: center; }
@@ -805,7 +827,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 @media (prefers-reduced-motion: no-preference) {
   .welcome .blank { transition: transform .18s ease; }
 }
-.location { margin: auto; max-width: 840px; box-sizing: border-box; padding: 6px 10px 18px;
+.location { margin: auto; max-width: 736px; box-sizing: border-box; padding: 6px 10px 18px;
   border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 0 0; background: var(--lab-bg); color: var(--lab-text); }
 .device { position: relative; display: flex; gap: 6px; align-items: center; padding: 6px 8px; min-width: 0;
   max-width: 48%; border-radius: var(--lab-radius); }
@@ -817,26 +839,43 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .review, .blank { overflow-wrap: anywhere; }
 .review { padding: 16px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); display: grid;
   gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
+.conversation > :is(.review, .el-alert) { margin-top: 20px; }
 .actions { text-align: right; }
+.doing { margin: 16px 0 0; font-size: var(--lab-heading); line-height: 1.625; color: var(--lab-text-3); }
+.doing.failed { color: var(--el-color-danger); }
+/* A light passes over the words again and again while Codex works, as in ChatGPT. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .doing span { color: transparent; background: linear-gradient(100deg, var(--lab-text-3) 38%,
+    color-mix(in srgb, var(--lab-text-3) 18%, var(--lab-bg-card)) 50%, var(--lab-text-3) 62%) 100% 0 / 250% 100%;
+    background-clip: text; animation: gleam 2.4s linear infinite; }
+}
+@keyframes gleam { 80%, to { background-position: 0 0; } }
 code, pre { font-family: var(--lab-mono); font-size: var(--lab-caption); }
 pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-radius); background: var(--lab-bg-card); }
-.foot { padding: 16px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
+.foot { padding: 8px 20px max(16px, env(safe-area-inset-bottom)); max-height: 48%; overflow-y: auto; }
 .composer {
   container-type: inline-size;
-  border: 1px solid var(--lab-border);
+  border: 1px solid var(--el-border-color-extra-light);
   border-radius: 22px;
   background: var(--lab-bg-card);
   box-shadow: var(--lab-composer-shadow);
-  padding: 14px 10px 10px;
+  padding: 14px 8px 8px;
 }
-.composer:focus-within { border-color: var(--el-color-primary-light-7); }
+.composer:focus-within { border-color: var(--lab-border); }
 .quote { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; padding-left: 10px;
   color: var(--lab-text-2); line-height: 1.6; border-left: 2px solid var(--lab-selected-fg); }
 .quote span { flex: 1; max-height: 4.8em; overflow-y: auto; overflow-wrap: anywhere; }
-.composer :deep(.el-textarea__inner) { padding: 0 6px; box-shadow: none; resize: none; line-height: 1.5; color: var(--lab-text); }
+.composer :deep(.el-textarea__inner) { padding: 0 8px; box-shadow: none; resize: none; line-height: 1.5; font-size: var(--lab-heading); color: var(--lab-text); }
 .composer .bar { margin-top: 10px; gap: 6px; }
 .composer .bar:has([role=status]) { flex-wrap: wrap; }
-.composer .bar > .el-button { flex-shrink: 0; }
+/* One round black key: send, or stop while a task runs. */
+.composer :deep(.el-button:is(.send, .stop-task)) { --el-button-bg-color: var(--lab-text); --el-button-border-color: var(--lab-text);
+  --el-button-hover-bg-color: var(--lab-text-2); --el-button-hover-border-color: var(--lab-text-2);
+  --el-button-active-bg-color: var(--lab-text); --el-button-active-border-color: var(--lab-text);
+  --el-button-disabled-bg-color: var(--lab-bg-hover); --el-button-disabled-border-color: var(--lab-bg-hover);
+  --el-button-disabled-text-color: var(--lab-text-3);
+  width: 32px; height: 32px; flex-shrink: 0; font-size: 18px; }
+.composer :deep(.el-button.stop-task:not(.is-disabled)), .composer :deep(.el-button.stop-task:not(.is-disabled):hover) { color: var(--lab-bg-card); background: var(--lab-text); }
 .composer :deep(.model-button) {
   max-width: min(320px, 60%);
   min-width: 0;
@@ -844,10 +883,9 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
   min-height: 32px;
   padding: 5px 10px;
   gap: 6px;
-  font-size: var(--el-font-size-base);
+  font-size: var(--lab-chat-tool);
 }
-.composer :deep(.model-button strong) { color: var(--lab-text-2); font-weight: 400; }
-.selector-arrow { width: .8em; flex: none; color: var(--lab-text-3); }
+.composer :deep(.model-button strong) { color: var(--lab-text-3); font-weight: 400; }
 .composer :deep(.model-button[aria-expanded=true]) { background: var(--lab-bg-hover); }
 .speed { width: 14px; flex: none; color: var(--lab-selected-fg); }
 .speed.unknown { color: var(--lab-text-3); fill: none; stroke-dasharray: 3 2; }
@@ -862,8 +900,10 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
   .show-list .pane, .workspace:not(.show-list) > :first-child { display: none; }
   .pane { border-radius: 0; }
   header, .tools { gap: 4px; }
-  header.bar { display: grid; grid-template-columns: 36px minmax(0, 1fr) 36px; }
-  header { padding: 8px; }
+  header.bar { display: grid; grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  header { padding: 4px 6px; }
+  header :deep(.icon-only) { width: 40px; height: 40px; }
+  .composer :deep(.el-button:is(.send, .stop-task)) { width: 36px; height: 36px; }
   .history { padding: 16px; }
   .foot { padding: 12px 10px max(10px, env(safe-area-inset-bottom)); }
   .composer { padding: 12px 8px 8px; }
@@ -877,7 +917,6 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 @container (max-width: 330px) {
   .composer .bar { gap: 2px; }
   .composer :deep(.model-button) { padding-inline: 3px; gap: 4px; }
-  .selector-arrow { display: none; }
   .composer :deep(.access.full .el-icon) { display: none; }
 }
 </style>

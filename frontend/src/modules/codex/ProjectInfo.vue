@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { TooltipInstance } from 'element-plus'
-import { ChatRound, Close, CopyDocument, Folder, Monitor, MoreFilled } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { phone } from '@/layouts/phone'
 import { copyText } from '@/utils/clipboard'
 import type { RemoteProject } from './handoff'
+import { Chat, Close, Computer, Copy, Folder, More } from './icons'
 
 defineProps<{ project: RemoteProject; device?: string; count?: number; partial?: boolean }>()
 const touch = computed(() => phone.value || window.matchMedia?.('(hover: none)').matches)
@@ -26,7 +26,7 @@ function dismiss(event: KeyboardEvent) {
       :show-after="touch ? 0 : 320" :hide-after="140" :persistent="false" :placement="touch ? 'bottom-end' : 'right-start'"
       @show="shown = true" @hide="shown = false"
       :popper-style="{ borderRadius: '14px', padding: '12px 14px', boxShadow: 'var(--lab-composer-shadow)' }">
-      <el-button v-if="touch" :aria-label="'查看「' + project.name + '」项目信息'" class="icon-only" text circle :icon="MoreFilled" />
+      <el-button v-if="touch" :aria-label="'查看「' + project.name + '」项目信息'" class="icon-only" text circle :icon="More" />
       <!-- The popper manages aria-expanded on its anchor. The folder button owns its own expanded state. -->
       <div v-else class="anchor" @focusin="card?.onOpen($event)" @focusout="card?.onClose($event)">
         <slot /><span v-if="$slots.action" class="action"><slot name="action" /></span>
@@ -40,11 +40,11 @@ function dismiss(event: KeyboardEvent) {
               <IconButton label="关闭项目信息" :icon="Close" @click="card?.hide()" />
             </template>
           </strong>
-          <div v-if="count != null"><el-icon><ChatRound /></el-icon>{{ partial ? '已加载 ' : '' }}{{ count }} 次聊天</div>
-          <div v-if="device"><el-icon><Monitor /></el-icon>{{ device }}</div>
+          <div v-if="count != null"><el-icon><Chat /></el-icon>{{ partial ? '已加载 ' : '' }}{{ count }} 次聊天</div>
+          <div v-if="device"><el-icon><Computer /></el-icon>{{ device }}</div>
           <div v-if="project.path != null || project.hint" class="location">
             <el-icon><Folder /></el-icon><span>{{ project.path || project.hint || '未关联文件夹' }}</span>
-            <IconButton v-if="project.path" label="复制项目路径" :icon="CopyDocument" @click="copyText(project.path)" />
+            <IconButton v-if="project.path" label="复制项目路径" :icon="Copy" @click="copyText(project.path)" />
           </div>
         </div>
       </template>

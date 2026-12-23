@@ -119,6 +119,7 @@ it('links only http(s) addresses, named or bare, in a new tab and without traili
   const links = wrapper.findAll('a')
   expect(links.map(a => [a.text(), a.attributes('href')])).toEqual([
     ['查看预报', 'https://www.weather.com.cn/a.shtml'], ['https://example.org/p?q=1', 'https://example.org/p?q=1'],
+    ['https://bold.example', 'https://bold.example'],
   ])
   expect(links.every(a => a.attributes('target') === '_blank' && a.attributes('rel') === 'noopener noreferrer')).toBe(true)
   expect(wrapper.find('a[href^="javascript"]').exists()).toBe(false)
@@ -158,4 +159,30 @@ it('turns consecutive bullet or numbered lines into one list each', () => {
   expect(wrapper.get('li strong').text()).toBe('天气')
   expect(wrapper.text()).not.toContain('•')
   wrapper.unmount()
+})
+
+it('nests what is indented under a list item, and copies a code block there without the indentation', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const page = render('1. 修改中继\n   - 增加心跳\n     - 十秒一次\n   ```python\n   def f():\n       return 1\n   ```\n\n2. 修改助手\n\n- [x] 已跑通\n- [ ] 待对照\n\n之后')
+  expect(page.findAll('.answer > *').map(n => n.element.tagName)).toEqual(['OL', 'UL', 'P'])
+  expect(page.findAll('ol > li')).toHaveLength(2)
+  expect(page.get('ol > li > ul > li > ul > li').text()).toBe('十秒一次')
+  expect(page.findAll('li.task input').map(n => (n.element as HTMLInputElement).checked)).toEqual([true, false])
+  await page.get('button[aria-label="复制代码"]').trigger('click')
+  await flushPromises()
+  expect(writeText).toHaveBeenCalledWith('def f():\n    return 1')
+  page.unmount()
+})
+
+it('reads marks inside bold and link names, and leaves products and snake_case alone', () => {
+  const page = render('**改了 `a.py`** 与 [`b.py`](b.py)，*强调* 和 ~~旧方案~~，![图](out/a.png)\n' +
+    '2 * 3 * 4 = 24，x*y*z，snake_case_name，__init__，报告_v2_最终.docx\n列一 | 列二\n--- | ---\n1 | 2')
+  expect(page.findAll('strong code, .file-ref code').map(n => n.text())).toEqual(['a.py', 'b.py'])
+  expect(page.findAll('em').map(n => n.text())).toEqual(['强调'])
+  expect(page.get('del').text()).toBe('旧方案')
+  expect(page.get('p').text()).not.toContain('!')
+  expect(page.findAll('p')[1]!.text()).toBe('2 * 3 * 4 = 24，x*y*z，snake_case_name，__init__，报告_v2_最终.docx')
+  expect(page.findAll('td').map(n => n.text())).toEqual(['1', '2'])
+  page.unmount()
 })

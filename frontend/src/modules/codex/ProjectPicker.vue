@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowDown, Check, Close, Folder, Plus, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import FormDialog from '@/components/FormDialog.vue'
 import { phone } from '@/layouts/phone'
 import type { Computer } from './computer'
 import ProjectInfo from './ProjectInfo.vue'
+import { Check, ChevronDown, Close, Folder, Plus, Search } from './icons'
 
 const props = defineProps<{ link: Computer; device: string; selected?: string; disabled: boolean }>()
 const emit = defineEmits<{ choose: [key?: string] }>()
@@ -72,7 +72,7 @@ async function create() {
     <template #reference>
       <button ref="trigger" class="project" type="button" :disabled="disabled" aria-label="选择项目">
         <el-icon><Folder /></el-icon><span>{{ selected?.name ?? (props.selected ? '项目不可用' : '选择项目') }}</span>
-        <el-icon><ArrowDown /></el-icon>
+        <el-icon><ChevronDown /></el-icon>
       </button>
     </template>
     <template #default="{ hide }">

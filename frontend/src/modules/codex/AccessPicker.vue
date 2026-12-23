@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { Check, Lock, Pointer, Unlock, CircleCheck } from '@element-plus/icons-vue'
+import { Lock, Pointer, Unlock, CircleCheck } from '@element-plus/icons-vue'
 import type { Access, AccessMenu } from './handoff'
+import { Check } from './icons'
 
 const props = defineProps<{ menu: AccessMenu; selected?: Access; disabled: boolean }>()
 const emit = defineEmits<{ choose: [value: Access] }>()
@@ -33,7 +34,7 @@ const help = computed(() => {
     <template #reference>
       <button ref="trigger" class="access" type="button" :class="{ full: current === 'full' }" :disabled="disabled"
         :aria-label="'对话权限 · ' + label" :title="label">
-        <el-icon><component :is="selected?.icon ?? Lock" /></el-icon><span>{{ label }}</span>
+        <el-icon class="mark"><component :is="selected?.icon ?? Lock" /></el-icon><span>{{ label }}</span>
       </button>
     </template>
     <template #default="{ hide }">
@@ -59,7 +60,9 @@ button { display: flex; align-items: center; color: var(--lab-text); font: inher
   padding: 8px 10px; cursor: pointer; text-align: left; background: transparent; }
 button:disabled { cursor: default; }
 button:not(:disabled):hover { background: var(--lab-bg-hover); }
-.access { gap: 6px; white-space: nowrap; padding: 7px 8px; color: var(--lab-text-2); border-radius: 10px; }
+.access { gap: 6px; white-space: nowrap; padding: 5px 8px; color: var(--lab-text-2); border-radius: 10px; font-size: var(--lab-chat-tool); }
+button.access.full { color: var(--el-color-warning); }
+.mark { display: none; }
 .el-icon { font-size: var(--lab-heading); }
 .options { max-height: 70dvh; overflow-y: auto; }
 .options button { width: 100%; }
@@ -73,5 +76,6 @@ button.full[aria-pressed=true] { background: var(--el-color-danger-light-9); }
 .restore { padding-block: 10px; }
 @media (max-width: 375px) {
   .access:not(.full) span { display: none; }
+  .access:not(.full) .mark { display: inline-flex; }
 }
 </style>

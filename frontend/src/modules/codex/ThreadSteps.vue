@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ArrowRight, Document, Monitor, Picture, Search, Tools } from '@element-plus/icons-vue'
+import { Document, Monitor, Picture, Search, Tools } from '@element-plus/icons-vue'
+import { ChevronRight } from './icons'
 import type { ThreadFile, Turn } from './handoff'
 
 const props = defineProps<{ steps: Turn['items']; files?: ThreadFile[]; covers?: ReadonlyMap<string, string> }>()
@@ -18,20 +19,19 @@ const rows = computed(() => props.steps.map(step => {
 }))
 const failed = computed(() => props.steps.filter(s => s.status === 'failed').length)
 const group = computed(() => {
-  if (props.steps[0]?.activity === 'image') return { unit: '张图片', icon: Picture }
-  if (props.steps.every(s => s.activity === 'command' || s.text === '执行命令')) return { unit: '条命令', icon: Monitor }
-  return { unit: '项操作', icon: Tools }
+  if (props.steps[0]?.activity === 'image') return '张图片'
+  if (props.steps.every(s => s.activity === 'command' || s.text === '执行命令')) return '条命令'
+  return '项操作'
 })
 </script>
 
 <template>
   <details class="steps">
     <summary class="heading">
-      <component :is="group.icon" aria-hidden="true" />
-      {{ steps.length }} {{ group.unit }}
+      {{ steps.length }} {{ group }}
       <span v-if="steps.some(s => s.status === 'inProgress')" class="running">进行中</span>
       <span v-if="failed" class="failed">{{ failed }} 项失败</span>
-      <ArrowRight class="arrow" aria-hidden="true" />
+      <ChevronRight class="arrow" aria-hidden="true" />
     </summary>
     <ol>
       <li v-for="(row, i) in rows" :key="i">
@@ -42,7 +42,7 @@ const group = computed(() => {
             <component v-else :is="icons[row.activity ?? 'command']" aria-hidden="true" />
             <span class="label">{{ row.text === '执行命令' ? '终端命令' : row.text }}</span>
             <span v-if="row.outcome" :class="{ failed: row.status === 'failed', running: row.status === 'inProgress' }">{{ row.outcome }}</span>
-            <ArrowRight v-if="row.file || row.detail" class="arrow" aria-hidden="true" />
+            <ChevronRight v-if="row.file || row.detail" class="arrow" aria-hidden="true" />
           </component>
           <pre v-if="row.detail" aria-label="操作摘要">{{ row.detail }}</pre>
         </component>
@@ -57,10 +57,10 @@ summary, button { cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 svg { width: 1.12em; flex: none; }
 .operation img { width: 36px; height: 36px; object-fit: contain; }
-.arrow { width: .9em; }
+.arrow { width: 1.1em; }
 details[open] > summary .arrow { transform: rotate(90deg); }
 .heading, .operation { display: flex; align-items: center; gap: 8px; min-height: 32px; }
-.heading { width: fit-content; padding: 0 2px; color: var(--lab-text-2); }
+.heading { width: fit-content; min-height: 26px; gap: 6px; font-size: var(--lab-chat-tool); }
 summary:hover, button:hover { color: var(--lab-text); }
 ol { padding: 0 0 0 10px; margin: 6px 0 4px 8px; border-left: 1px solid var(--lab-border); list-style: none; }
 .operation { font: inherit; padding: 4px 6px; flex-wrap: wrap; gap: 2px 8px; text-align: start; border-radius: var(--lab-radius); }

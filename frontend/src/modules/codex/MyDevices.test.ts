@@ -479,7 +479,7 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   await vi.waitFor(() => expect(input().element.value).toBe(''))
   await input().setValue('补充图例')
   await peer.show({ state: 'waiting', turn: '', revision: 'v2' })
-  await vi.waitFor(() => expect(page.text()).toContain('等待提问'))
+  await vi.waitFor(() => expect(page.find('button[aria-label="发送问题"]').exists()).toBe(true))
   expect(input().element.value).toBe('补充图例')
   vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
   await byIcon('发送问题').trigger('click')
@@ -502,6 +502,28 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   expect(input().element.value).toBe('补充图例')
 })
 
+it('says in the conversation what Codex is doing, and leaves the header to the title', async () => {
+  await visit()
+  const peer = await select()
+  const question = { role: 'user', text: '算一下' } as const
+  const run = (...items: Turn['items']) => peer.show({ state: 'running', latest: { id: 'one', at: 0, items: [question, ...items] } })
+  const line = () => page.find('.doing').exists() ? page.get('.doing').text() : ''
+  await run()
+  await vi.waitFor(() => expect(line()).toBe('正在思考'))
+  expect(page.get('.pane header').text()).toBe('first-t1')
+  await run({ role: 'step', text: 'pytest', activity: 'command', status: 'inProgress' })
+  await vi.waitFor(() => expect(line()).toBe('正在执行 · pytest'))
+  const done = { role: 'step', text: 'pytest', activity: 'command', status: 'completed' } as const
+  await run(done, { role: 'assistant', text: '结果是' })
+  await vi.waitFor(() => expect(line()).toBe('正在回答'))
+  // The text stops growing: Codex is thinking about the next step.
+  await vi.waitFor(() => expect(line()).toBe('正在思考'), { timeout: 4000 })
+  await peer.show({ state: 'failed', latest: { id: 'one', at: 0, items: [question, done] } })
+  await vi.waitFor(() => expect(line()).toBe('任务失败'))
+  await peer.show({ state: 'done', latest: { id: 'one', at: 0, items: [question, done] } })
+  await vi.waitFor(() => expect(line()).toBe(''))
+})
+
 it('locates questions and steers without sending an action, and offers approvals while reading earlier answers', async () => {
   await visit()
   const peer = await select()
@@ -515,7 +537,7 @@ it('locates questions and steers without sending an action, and offers approvals
   Object.defineProperties(chat.element, { clientHeight: { value: 300 }, scrollHeight: { value: 1200 } })
   Object.defineProperty(page.findAll('.question')[1]!.element, 'getBoundingClientRect', { value: () => ({ top: 212 }) })
   chat.element.scrollTop = 0
-  await byIcon('定位提问').trigger('click')
+  await byIcon('对话信息').trigger('click')
   const prompts = () => [...document.querySelectorAll<HTMLButtonElement>('.questions button')]
   await vi.waitFor(() => expect(prompts().map(b => b.textContent)).toEqual(['1初次提问', '2追加要求']))
   prompts()[1]!.click()
@@ -989,7 +1011,7 @@ it('ignores late packets from an old connection and hides actions if a snapshot 
   await next.list()
   await next.waitFor('open')
   await next.show({ state: 'waiting' })
-  await vi.waitFor(() => expect(page.text()).toContain('等待提问'))
+  await vi.waitFor(() => expect(page.find('button[aria-label="发送问题"]').exists()).toBe(true))
   await peer.show({ state: 'command', approval })
   await flushPromises()
   expect(page.text()).not.toContain('允许一次')
