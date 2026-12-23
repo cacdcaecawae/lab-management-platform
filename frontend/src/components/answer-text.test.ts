@@ -231,6 +231,7 @@ it.each([
   ['headings', '总标题\n===\n结论\n---\n ## 关于 C#\n### 尾巴 ##', '<h3>总标题</h3><h3>结论</h3><h3>关于 C#</h3><h3>尾巴</h3>'],
   ['an address in angle brackets or before a Chinese bracket', '<https://a.example/b> 与 https://a.example/c（中文版）', '<p><a>https://a.example/b</a> 与 <a>https://a.example/c</a>（中文版）</p>'],
   ['brackets, marks, a title and a picture in a link', '[数组 a[0]](https://a.example) [**文档**](https://a.example "说明") [![状态](https://a.example/b.svg)](https://a.example/ci)', '<p><a>数组 a[0]</a> <a><strong>文档</strong></a> <a>状态</a></p>'],
+  ['the parameters of an address as they are', '[x](https://a.example/?q=1&region=cn&copy=2&amp;b=3)', '<p><a>x</a></p>'],
   ['no link inside a link', '[https://a.example/b](https://a.example/b)', '<p><a>https://a.example/b</a></p>'],
   ['a picture without a name', '![](out/a.png)', '<p><span>a.png</span></p>'],
   ['escaped marks but not a path', '\\*注：1\\. 甲 snake\\_case，C:\\work\\_build', '<p>*注：1. 甲 snake_case，C:\\work\\_build</p>'],
@@ -266,8 +267,29 @@ it('aligns the columns of a table and keeps code with $, | and \\ in its own cel
   page.unmount()
 })
 
+it('opens the address of a link as it was written', () => {
+  const page = render('[x](https://a.example/?q=1&region=cn&timestamp=2&copy=3&amp;b=4)')
+  expect(page.get('a').attributes('href')).toBe('https://a.example/?q=1&region=cn&timestamp=2&copy=3&b=4')
+  page.unmount()
+})
+
+it('keeps the tabs of code in a list item', () => {
+  const page = render('- Makefile：\n  ```make\n  all:\n  \tgcc a.c\n  ```\n- 乙\n\t- 丙\n\n\t  ```make\n\t  all:\n\t  \tgcc\n\t  ```')
+  expect(page.findAll('pre').map(n => n.element.textContent)).toEqual(['all:\n\tgcc a.c', 'all:\n\tgcc'])
+  page.unmount()
+})
+
+it('closes an open mark only on the line still being written', () => {
+  const page = render('共 2**10 个点。\n第二行 `x，\n第三行 **52', true)
+  expect(page.findAll('strong').map(n => n.text())).toEqual(['52'])
+  expect(page.text()).toContain('2**10 个点。\n第二行 `x，')
+  page.unmount()
+})
+
 it('stays quick on long lines full of unfinished marks, and stops nesting at some depth', () => {
   const before = performance.now()
+  render('参考 [' + '[1](https://a.example/1), '.repeat(400)).unmount()
+  render('没有空格的中文，'.repeat(3000) + '2\\*3').unmount()
   for (const piece of ['**a `b` ', '[a\\[ ', '*a ', '$a ', '\\_a', '``a`', '![a](b "', '> ', '- ']) render(piece.repeat(1500)).unmount()
   expect(performance.now() - before).toBeLessThan(3000)
 })

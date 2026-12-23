@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { checkWord } from './threadFiles'
+import { paginate } from './wordPaging'
 import ZoomBox from './ZoomBox.vue'
 
 const props = defineProps<{ data: Uint8Array<ArrayBuffer> }>()
@@ -33,10 +34,14 @@ function follow(event: MouseEvent) {
 onMounted(async () => {
   try {
     checkWord(props.data)
-    const { renderAsync } = await import('docx-preview')
+    const { parseAsync, renderDocument } = await import('docx-preview')
     if (closed) return
     const pages = document.createElement('div'), styles = document.createElement('div')
-    await renderAsync(props.data, pages, styles, { ignoreFonts: true, renderAltChunks: false, useBase64URL: true })
+    const options = { ignoreFonts: true, renderAltChunks: false, useBase64URL: true, ignoreLastRenderedPageBreak: false }
+    const file = await parseAsync(props.data, options)
+    if (closed) return
+    paginate(file)
+    for (const node of await renderDocument(file, options)) (node.nodeName === 'STYLE' ? styles : pages).append(node)
     if (closed) return
     tidy(pages)
     const sheets = [...pages.querySelectorAll<HTMLElement>('section.docx')]

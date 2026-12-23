@@ -27,9 +27,9 @@ function unzip(raw: Uint8Array, each: (file: UnzipFile) => void) {
 export function checkWord(raw: Uint8Array) {
   let text = 8 * 1024 * 1024, all = 80 * 1024 * 1024
   unzip(raw, file => {
-    const xml = /\.(?:xml|rels)$/i.test(file.name)
+    const picture = /\.(?:png|jpe?g|gif|bmp|tiff?|webp|svg|emf|wmf|wdp|odttf|bin)$/i.test(file.name)
     file.ondata = (err, chunk) => {
-      if (xml) text -= chunk.length
+      if (!picture) text -= chunk.length
       all -= chunk.length
       if (err || text < 0 || all < 0) throw Error()
     }

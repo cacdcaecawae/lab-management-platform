@@ -23,7 +23,7 @@ class FontMaps {
 
 const props = defineProps<{ data: Uint8Array<ArrayBuffer> }>()
 const emit = defineEmits<{ error: []; cover: [canvas: HTMLCanvasElement] }>()
-const box = ref<HTMLDivElement>()
+const box = ref<HTMLDivElement>(), sheet = ref<HTMLElement>()
 const pages = ref(0), current = ref(1)
 const loading = ref(true)
 const scale = ref(1), fitted = ref(true)
@@ -67,8 +67,10 @@ onMounted(async () => {
   try {
     const pdf = await import('pdfjs-dist')
     Object.assign(globalThis, { pdfjsLib: pdf }) // where the viewer looks for its library
-    const [{ EventBus, LinkTarget, PDFLinkService, PDFViewer }] = await Promise.all([import('pdfjs-dist/web/pdf_viewer.mjs'), import('./pdf.css')])
+    const [{ EventBus, LinkTarget, PDFLinkService, PDFViewer }, look] = await Promise.all([import('pdfjs-dist/web/pdf_viewer.mjs'), import('pdfjs-dist/web/pdf_viewer.css?inline')])
     if (closed.signal.aborted) return
+    // Its rules are written for a page of its own (.sidebar, .dialog, a dark :root): let them reach only this viewer.
+    sheet.value!.textContent = '.pdf-scope {' + look.default.replaceAll(':root', '&') + '}'
     pdf.GlobalWorkerOptions.workerSrc = worker
     task = pdf.getDocument({ data: props.data, BinaryDataFactory: FontMaps, useWorkerFetch: false, useWasm: false, maxImageSize: 24000000 })
     const doc = await task.promise
@@ -106,7 +108,8 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="pdf" :aria-busy="loading">
-    <div class="page-area">
+    <div class="page-area pdf-scope">
+      <component :is="'style'" ref="sheet" />
       <div v-if="loading" role="status">正在渲染 PDF…</div>
       <div ref="box" class="view" tabindex="0"><div class="pdfViewer" /></div>
     </div>
@@ -123,7 +126,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .pdf { display: flex; flex-direction: column; min-height: 0; }
-.page-area { position: relative; flex: 1; min-height: 0; background: var(--lab-bg); }
+.page-area { color-scheme: light; position: relative; flex: 1; min-height: 0; background: var(--lab-bg); }
 .view { position: absolute; inset: 0; overflow: auto; overflow-anchor: none; overscroll-behavior: contain; touch-action: pan-x pan-y; outline-offset: -2px; }
 [role=status] { padding: 16px; text-align: center; }
 /* Pages wider than the panel can be scrolled to both sides. */

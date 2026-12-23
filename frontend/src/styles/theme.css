@@ -5,7 +5,6 @@
  */
 
 :root {
-  color-scheme: light; /* the PDF viewer's styles would follow a dark system */
   --lab-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   /* The Chinese fonts come before monospace: on Windows that alone means SimSun. */
   --lab-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;

@@ -22,9 +22,9 @@ const verbatim = new RegExp('(' + span + '|' + math + ')')
 const bold = /\*\*\*(?![\s*])[^*]+(?<!\s)\*\*\*|\*\*(?![\s*])(?:[^*`]|`[^`]*`|\*(?!\*))+(?<!\s)\*\*/.source
 // *a* and _a_ need a word edge outside and none inside: 2 * 3 * 4, snake_case_name and 报告_v2_最终.docx stay as they are.
 const slanted = /(?<![\w*])\*(?![\s*])(?:[^*\n`]|`[^`\n]*`|\*\*[^*\n]+\*\*)+(?<!\s)\*(?![\w*])|(?<![\p{L}\p{N}_])_(?![\s_])[^_\n]+(?<!\s)_(?![\p{L}\p{N}_])/u.source
-const named = /!?\[(?:\\.|\[[^[\]]*\](?:\([^()\s]*\))?|[^[\]\\])*\]\((?:<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/.source
+const named = /!?\[(?:\\.|\[[^[\]]*\]|[^[\]\\])*\]\((?:<[^>\n]+>|(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/.source
 // A backslash before a mark shows the mark, but C:\work\_build is a path.
-const escaped = /(?<!\\[\p{L}\p{N}]\S*|\b[A-Za-z]:)\\[*_#`~<>$!|+-]|(?<=\d)\\\.|\\(?=\n)/u.source
+const escaped = /\\[*_#`~<>$!|+-](?<!\\[\p{L}\p{N}]\S*..|\b[A-Za-z]:..)|(?<=\d)\\\.|\\(?=\n)/u.source
 const token = new RegExp('(' + [span, math, bold, /~~(?:[^~\n]|~(?!~))+~~/.source, slanted, named, /<https?:\/\/[^\s<>]+>|<[bB][rR]\s*\/?>|&(?:#\d+|#[xX][\dA-Fa-f]+|[A-Za-z][A-Za-z\d]*);/.source,
   'https?://(?:[^' + stop + ']|' + paren + ')*(?:[^' + stop + '.,;:!?]|' + paren + ')', escaped].join('|') + ')', 'gu')
 const entity = (text: string) => new DOMParser().parseFromString(text, 'text/html').body.textContent ?? text
@@ -50,17 +50,18 @@ const inline = (line: string, within = false): (string | VNode)[] => line.split(
   // A picture used as the name of a link is there by its own name.
   const text = title.trim() ? inline(title.replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\\([[\]])/g, '$1'), true) : [href.split(/[\\/]/).at(-1)!]
   if (within) return h('span', text)
-  if (/^https?:\/\//.test(href)) return link(entity(href), text)
+  if (/^https?:\/\//.test(href)) return link(href.replace(/&(?:#\w+|[A-Za-z]\w*);/g, entity), text)
   const file = source.files?.find(f => f.refs?.includes(href))
   if (!file) return h('span', { class: 'file-ref', title: href }, text)
   return h('button', { type: 'button', class: 'open-file', title: file.name, onClick: () => emit('preview', file) },
     [h(/\.(?:png|jpe?g|gif|webp|bmp|svg)$/i.test(file.name) ? Picture : Document, { 'aria-hidden': 'true' }), ...text])
 })
-// The paragraph the model is still writing: close its open ** or ` and drop a half-typed marker, so `为 **52` shows
-// bold 52 instead of the raw stars. Finished answers render as written.
+// The line the model is still writing: close its open ** or ` and drop a half-typed marker, so `为 **52` shows
+// bold 52 instead of the raw stars. Finished lines render as written.
+const paired = new RegExp(span + '|' + bold, 'g')
 function settle(line: string) {
-  const done = [...line.matchAll(/\*\*[^*]+\*\*|`[^`]+`/g)].at(-1)
-  const cut = done ? done.index + done[0].length : 0
+  const done = [...line.matchAll(paired)].at(-1)
+  const cut = Math.max(done ? done.index + done[0].length : 0, line.lastIndexOf('\n') + 1)
   const tail = line.slice(cut).replace(/[*`]+$/, '')
   const open = tail.match(/\*\*|`/)
   if (!open) return line.slice(0, cut) + tail
@@ -97,8 +98,11 @@ const divider = /^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*$/
 const starts = [/^ {0,3}#{1,6}\s/, /^\s*(?:[-*+]|\d{1,3}[.)])\s/, /^\s*(?:\||\\\[|\$\$)/, quoted, fenced, ruled, underlined]
 const plain = (line?: string) => !!line?.trim() && !starts.some(start => start.test(line))
 const indent = (line: string) => line.match(/^\s*/)![0].replaceAll('\t', '    ').length
-const outdent = (lines: string[], by: number) => !by ? lines.join('\n')
-  : lines.map(line => line.replace(/^\s*/, space => space.replaceAll('\t', '    ')).slice(Math.min(by, indent(line)))).join('\n')
+const outdent = (lines: string[], by: number) => lines.map(line => {
+  let at = 0, width = 0
+  while (width < by && /\s/.test(line[at] ?? '')) width += line[at++] === '\t' ? 4 : 1
+  return ' '.repeat(Math.max(0, width - by)) + line.slice(at) // tabs further in stay: a Makefile needs them
+}).join('\n')
 
 // Where the content of a list item starts: at its least indented line. Only code in a fence may stand further left.
 const inset = (lines: string[], base: number) => Math.min(...lines.filter(l => l.trim()).map(indent).filter(n => n >= base + 2))

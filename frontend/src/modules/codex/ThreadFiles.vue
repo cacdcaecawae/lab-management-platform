@@ -118,6 +118,7 @@ function cover(source: HTMLImageElement | HTMLCanvasElement) {
   } catch { /* An unavailable thumbnail must not interrupt the full preview. */ }
 }
 function measured(source: HTMLImageElement) {
+  if (source.src !== image.value) return // the picture before this one
   // A drawing has no size of its own: let it fill the panel.
   const width = source.naturalWidth || 800, height = source.naturalHeight || 600
   const grow = /\.svg$/i.test(file.value!.name) ? Math.max(1, 1600 / Math.max(width, height)) : 1
@@ -257,7 +258,7 @@ defineExpose({ open, close, receive, shown, wide, covers })
       <img class="picture" :src="image" :alt="file.name" draggable="false" />
     </ZoomBox>
     <div v-else>
-      <img v-if="image" hidden :src="image" alt="" @load="measured($event.target as HTMLImageElement)" @error="error = '无法预览图片，请下载原件'" />
+      <img v-if="image" hidden :src="image" alt="" @load="measured($event.target as HTMLImageElement)" @error="image === ($event.target as HTMLImageElement).src && (error = '无法预览图片，请下载原件')" />
     </div>
     <nav v-if="content?.sheets" class="sheets" aria-label="工作表">
       <button v-for="(tab, i) in content.sheets" :key="i" type="button" :aria-pressed="i === sheetAt"

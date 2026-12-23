@@ -947,7 +947,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* As in ChatGPT: a light sidebar beside a white conversation, no grey frame around cards. */
-.workspace { height: 100%; display: grid; position: relative; grid-template-columns: var(--list, clamp(248px, 20vw, 320px)) minmax(0, 1fr);
+.workspace { height: 100%; display: grid; position: relative; grid-template-columns: minmax(0, var(--side)) minmax(352px, 1fr);
   background: var(--lab-bg-card); box-sizing: border-box; color: var(--lab-text); }
 .workspace > :first-child { background: var(--lab-bg-side); }
 /* As ChatGPT: slim, and only while the pointer is over the pane. scrollbar-width would bring back the system bar and its arrows. */
@@ -959,11 +959,11 @@ onBeforeUnmount(() => {
 /* The file takes the width chosen for it, or ChatGPT's usual one, as long as the conversation keeps 352px. */
 .workspace { --side: var(--list, clamp(248px, 20vw, 320px)); --usual: max(min(160dvh, 100% - var(--side) - 500px), min(640px, 100% - var(--side) - 352px)); }
 .workspace.collapsed { --side: 0px; }
-.workspace:has(.inspector) { grid-template-columns: var(--side) minmax(352px, 1fr) minmax(0, var(--file, var(--usual))); }
-.workspace.collapsed:has(.inspector) { grid-template-columns: minmax(352px, 1fr) minmax(0, var(--file, var(--usual))); }
+.workspace:has(.inspector) { grid-template-columns: minmax(240px, var(--side)) minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
+.workspace.collapsed:has(.inspector) { grid-template-columns: minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
 .inspector.wide { position: absolute; inset: 0; z-index: 3; border: 0; }
 @media (max-width: 1180px) {
-  .workspace:has(.inspector) { --side: 0px; grid-template-columns: minmax(352px, 1fr) minmax(0, var(--file, var(--usual))); }
+  .workspace:has(.inspector) { --side: 0px; grid-template-columns: minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
   .workspace:has(.inspector) > :first-child, .workspace:has(.inspector) .edge.left { display: none; }
 }
 @media (max-width: 768px) {

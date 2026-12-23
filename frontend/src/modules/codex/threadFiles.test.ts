@@ -79,5 +79,6 @@ it('refuses to lay out a Word file that unpacks to far more than its size', () =
   const file = (parts: Record<string, Uint8Array>) => new Uint8Array(zipSync(parts))
   expect(() => checkWord(docx('<w:p/>'))).not.toThrow()
   expect(() => checkWord(file({ 'word/document.xml': new Uint8Array(9 * 1024 * 1024) }))).toThrow()
+  expect(() => checkWord(file({ 'word/document.dat': new Uint8Array(9 * 1024 * 1024) }))).toThrow()
   expect(() => checkWord(file({ 'word/media/image1.png': new Uint8Array(81 * 1024 * 1024) }))).toThrow()
 })
