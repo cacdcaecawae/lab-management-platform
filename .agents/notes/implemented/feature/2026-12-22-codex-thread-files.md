@@ -20,7 +20,7 @@ Status: implemented
 
 ## Consequences
 
-电脑要在线，且文件仍在原处。文件上限 20 MiB。Word 预览提取正文和表格，精确排版以下载原件为准。站点仍是受信任的一方。
+电脑要在线，且文件仍在原处。文件上限 20 MiB。各类文件怎样显示见[附件预览](2026-12-23-remote-file-viewer.md)。站点仍是受信任的一方。
 
 ## Verification
 

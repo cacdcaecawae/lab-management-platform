@@ -1,4 +1,4 @@
-import { Unzip, UnzipInflate } from 'fflate'
+import { Unzip, UnzipInflate, type UnzipFile } from 'fflate'
 import { decodePreviewText, isDelimitedFile, parseDelimitedRows, previewKindOf } from '@/utils/preview'
 
 export function fileKind(name: string) {
@@ -11,12 +11,36 @@ export function fileKind(name: string) {
 
 type Paragraph = { text: string; heading?: boolean; rows?: string[][] }
 
-// Bound the bytes actually inflated across the selected parts, regardless of ZIP headers.
-function office(raw: Uint8Array, include: RegExp, limit: number) {
-  const parts = new Map<string, XMLDocument>()
+function unzip(raw: Uint8Array, each: (file: UnzipFile) => void) {
   let entries = 0
   const zip = new Unzip(file => {
     if (++entries > 4000) throw Error()
+    each(file)
+  })
+  zip.register(UnzipInflate)
+  for (let i = 0; i < raw.length; i += 2048) {
+    zip.push(raw.subarray(i, i + 2048), i + 2048 >= raw.length)
+  }
+}
+
+// Throws for a document that is too large to lay out here. Counts what it really unpacks to: headers can lie.
+export function checkWord(raw: Uint8Array) {
+  let text = 8 * 1024 * 1024, all = 80 * 1024 * 1024
+  unzip(raw, file => {
+    const picture = /\.(?:png|jpe?g|gif|bmp|tiff?|webp|svg|emf|wmf|wdp|odttf|bin)$/i.test(file.name)
+    file.ondata = (err, chunk) => {
+      if (!picture) text -= chunk.length
+      all -= chunk.length
+      if (err || text < 0 || all < 0) throw Error()
+    }
+    file.start()
+  })
+}
+
+// Bound the bytes actually inflated across the selected parts, regardless of ZIP headers.
+function office(raw: Uint8Array, include: RegExp, limit: number) {
+  const parts = new Map<string, XMLDocument>()
+  unzip(raw, file => {
     if (!include.test(file.name)) return
     if (parts.has(file.name) || parts.size >= 40) throw Error()
     const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -32,10 +56,6 @@ function office(raw: Uint8Array, include: RegExp, limit: number) {
     }
     file.start()
   })
-  zip.register(UnzipInflate)
-  for (let i = 0; i < raw.length; i += 2048) {
-    zip.push(raw.subarray(i, i + 2048), i + 2048 >= raw.length)
-  }
   return parts
 }
 

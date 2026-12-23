@@ -293,15 +293,29 @@ it('zooms only the open picture, resets on reopen and highlights source without 
       total: text.length, offset: 0, more: false, version: 'v' })
     await vi.waitFor(() => expect(page.find('.inspector a').exists()).toBe(true))
   }
+  // Its own size is known once it has loaded: 200 x 100 in a panel of 424 x 324.
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(424)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(324)
+  const load = async (width: number, height: number) => {
+    const img = page.get('.inspector img')
+    Object.defineProperties(img.element, { naturalWidth: { value: width }, naturalHeight: { value: height } })
+    await img.trigger('load')
+  }
   await open(0, 1, 'image')
+  await load(200, 100)
+  expect(page.get('.zoom').text()).toBe('100%')
   await byIcon('放大').trigger('click')
+  await flushPromises()
   expect(page.get('.zoom').text()).toBe('125%')
+  expect(page.get<HTMLElement>('.inspector .content').element.style).toMatchObject({ width: '250px', height: '125px' })
   await byIcon('缩小').trigger('click')
+  await flushPromises()
   expect(page.get('.zoom').text()).toBe('100%')
   await byIcon('放大').trigger('click')
   await byIcon('关闭文件预览').trigger('click')
   await open(0, 2, 'image')
-  expect(page.get('.zoom').text()).toBe('100%')
+  await load(800, 200)
+  expect(page.get('.zoom').text()).toBe('50%') // whole, whatever the zoom was before
   await byIcon('关闭文件预览').trigger('click')
   const python = 'def render():\n    return "<img src=x>"'
   await open(1, 3, python)

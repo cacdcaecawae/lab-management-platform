@@ -12,6 +12,7 @@ import { loadDrafts, saveDrafts, type Draft } from './drafts'
 import { duration } from './duration'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
+import PaneEdge from './PaneEdge.vue'
 import { Back, ChevronDown, Close, Compose, Computer as Monitor, Down, Files, More, Refresh, Sidebar, Stop, Up } from './icons'
 import ProjectPicker from './ProjectPicker.vue'
 import QuestionCard from './QuestionCard.vue'
@@ -32,6 +33,10 @@ const paused = ref(false)
 const query = ref('')
 const listOpen = ref(phone.value)
 const collapsed = ref(false)
+// Widths the reader has chosen for the panes beside the conversation, kept in this browser.
+const chosen = (name: string) => Number(localStorage.getItem('lab.codex.' + name)) || undefined
+const widths = reactive({ list: chosen('list'), file: chosen('file') })
+watch(widths, () => { for (const [name, px] of Object.entries(widths)) localStorage.setItem('lab.codex.' + name, String(px ?? '')) })
 const root = ref<HTMLElement>()
 const list = ref<InstanceType<typeof ThreadList>>()
 const more = ref<DropdownInstance>()
@@ -129,7 +134,7 @@ function jump(index?: number) {
 }
 // Width changes can move a paragraph by several screens. Keep the visible block in place.
 // A dropped connection only takes the closed panel away: no width change, nothing to restore.
-watch([collapsed, () => !!inspector.value?.shown], () => {
+watch([collapsed, () => !!inspector.value?.shown, () => widths.list, () => widths.file], () => {
   const el = chat.value
   if (!el?.clientHeight || phone.value) return
   const top = el.getBoundingClientRect().top
@@ -791,10 +796,13 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section ref="root" class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex">
-    <ThreadList ref="list" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="listBusy"
+  <section ref="root" class="workspace" :class="{ 'show-list': listOpen || !active, collapsed: collapsed && !phone }" aria-label="远程 Codex"
+    :style="{ '--list': widths.list && widths.list + 'px', '--file': widths.file && widths.file + 'px' }">
+    <ThreadList ref="list" :inert="inspector?.wide" v-model:query="query" :filter="filter" :computers="online" :links="links" :rows="rows" :active="active" :busy="listBusy"
       @filter="changeDevice" @choose="choose" @new="newThread" @manage="manage" @close="emit('close')" @collapse="collapsed = true" />
-    <section class="pane" :inert="phone && inspector?.shown" aria-label="当前对话">
+    <section class="pane" :inert="phone ? inspector?.shown : inspector?.wide" aria-label="当前对话">
+      <PaneEdge v-if="!phone && !collapsed" v-model="widths.list" label="调整历史对话宽度" side="left" :min="240" :max="520" :pane="() => list!.$el" />
+      <PaneEdge v-if="!phone && inspector?.shown" v-model="widths.file" label="调整文件预览宽度" side="right" :min="320" :max="2400" :pane="() => inspector!.$el" />
       <header class="bar">
         <IconButton v-if="phone" :icon="Back" label="打开历史对话" @click="listOpen = true" />
         <IconButton v-else-if="collapsed" :icon="Sidebar" label="展开历史对话" @click="collapsed = false" />
@@ -939,7 +947,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* As in ChatGPT: a light sidebar beside a white conversation, no grey frame around cards. */
-.workspace { height: 100%; display: grid; grid-template-columns: clamp(248px, 20vw, 320px) minmax(0, 1fr);
+.workspace { height: 100%; display: grid; position: relative; grid-template-columns: minmax(0, var(--side)) minmax(352px, 1fr);
   background: var(--lab-bg-card); box-sizing: border-box; color: var(--lab-text); }
 .workspace > :first-child { background: var(--lab-bg-side); }
 /* As ChatGPT: slim, and only while the pointer is over the pane. scrollbar-width would bring back the system bar and its arrows. */
@@ -948,18 +956,21 @@ onBeforeUnmount(() => {
 .workspace :deep(:is(:hover, :focus-within))::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--lab-text) 16%, transparent); }
 .workspace.collapsed { grid-template-columns: minmax(0, 1fr); }
 .workspace.collapsed > :first-child { display: none; }
-.workspace:has(.inspector) { grid-template-columns: clamp(240px, 20vw, 300px) minmax(0, 1fr) 36%; }
-.workspace.collapsed:has(.inspector) { grid-template-columns: minmax(0, 1fr) 42%; }
+/* The file takes the width chosen for it, or ChatGPT's usual one, as long as the conversation keeps 352px. */
+.workspace { --side: var(--list, clamp(248px, 20vw, 320px)); --usual: max(min(160dvh, 100% - var(--side) - 500px), min(640px, 100% - var(--side) - 352px)); }
+.workspace.collapsed { --side: 0px; }
+.workspace:has(.inspector) { grid-template-columns: minmax(240px, var(--side)) minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
+.workspace.collapsed:has(.inspector) { grid-template-columns: minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
+.inspector.wide { position: absolute; inset: 0; z-index: 3; border: 0; }
 @media (max-width: 1180px) {
-  .workspace:has(.inspector) { grid-template-columns: minmax(0, 1fr) 44%; }
-  .workspace:has(.inspector) > :first-child { display: none; }
+  .workspace:has(.inspector) { --side: 0px; grid-template-columns: minmax(352px, 1fr) minmax(320px, var(--file, var(--usual))); }
+  .workspace:has(.inspector) > :first-child, .workspace:has(.inspector) .edge.left { display: none; }
 }
 @media (max-width: 768px) {
   .workspace:has(.inspector) { grid-template-columns: minmax(0, 1fr); }
-  .workspace { position: relative; }
   .inspector { position: absolute; inset: 0; z-index: 3; }
 }
-.pane { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .bar { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
 header { min-height: 36px; padding: 6px 14px 6px 22px; }

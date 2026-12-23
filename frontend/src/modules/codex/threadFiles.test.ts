@@ -1,6 +1,6 @@
 import { strToU8, zipSync } from 'fflate'
 import { expect, it } from 'vitest'
-import { fileKind, preview } from './threadFiles'
+import { checkWord, fileKind, preview } from './threadFiles'
 
 function docx(body: string) {
   const xml = '<w:document xmlns:w="word"><w:body>' + body + '</w:body></w:document>'
@@ -73,4 +73,12 @@ it('bounds sparse and malformed Excel data and never follows external paths', ()
   expect(() => preview('a.xlsx', workbook('', 'https://test.invalid/data.xml'))).toThrow()
   expect(preview('a.xlsx', workbook('', 'chartsheets/sheet1.xml')).sheets?.map(s => s.name)).toEqual(['数据'])
   expect(() => preview('a.xlsx', workbook('<row><c><v>' + '1'.repeat(1500000) + '</v></c></row>'))).toThrow()
+})
+
+it('refuses to lay out a Word file that unpacks to far more than its size', () => {
+  const file = (parts: Record<string, Uint8Array>) => new Uint8Array(zipSync(parts))
+  expect(() => checkWord(docx('<w:p/>'))).not.toThrow()
+  expect(() => checkWord(file({ 'word/document.xml': new Uint8Array(9 * 1024 * 1024) }))).toThrow()
+  expect(() => checkWord(file({ 'word/document.dat': new Uint8Array(9 * 1024 * 1024) }))).toThrow()
+  expect(() => checkWord(file({ 'word/media/image1.png': new Uint8Array(81 * 1024 * 1024) }))).toThrow()
 })
