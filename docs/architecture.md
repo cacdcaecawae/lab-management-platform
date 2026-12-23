@@ -120,6 +120,8 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 
 生产 Compose 为 Word 和 PDF [内置文档转换](../.agents/notes/implemented/process/2026-12-18-preview-image.md)。`ai-preview` 和后端通过独立内部网络通信。转换容器无模型凭证、共享文件卷、外网或公开端口。后端一次只提交一份转换任务，保存原件、提取文字和预览，其他请求无需等待转换服务。
 
+[模型核验](../.agents/notes/implemented/feature/2026-12-23-model-check.md)用 `modeltrace` 运行从 GitHub 自动更新的 ModelTrace。它和后端通过独立内部网络通信，没有外网、凭证和数据。`modeltrace-fetch` 只负责下载，不执行下载内容。
+
 ## 前端
 
 Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router。

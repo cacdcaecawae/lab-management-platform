@@ -693,6 +693,8 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 | GET | `ai/probes/` | 返回 `revision, configured, model, interval, as_of, next_at, late, samples, manual`。configured 表示已配调用凭证及模型，interval 为 0 时未开启。samples 是所选模型最近 24 小时的定时结果，manual 是最近一次手动结果或 null。每条包含 `model, started_at, status, latency_ms`。逾期一分钟以上时 late 为真 |
 | POST | `ai/probes/` | 提交 `{revision, model, confirm: true}` 手动试问已保存的模型。返回单次结果和 `scheduled: false`。30 秒内重复试问返回 429 |
 | PUT | `ai/probes/` | 同上加 `interval`，分钟数取 5、15、30、60。停止只需 `{revision, interval: 0}`。响应同 `GET ai/` |
+| GET | `ai/model-checks/` | 未配置时只有 `configured: false`。否则返回 `revision, library, accounts, checks`。library 是 ModelTrace 版本时间，未就绪为 null。accounts 每项为 `id, name, on, models`，读不到网关时为 null。checks 是每个账号和模型最近 5 次，含 `id, account, model, started_at, status, answered, error, verdict, top`。加 `?checks=1` 只返回 checks，不访问网关 |
+| POST | `ai/model-checks/` | 提交 `{revision, account, model, confirm: true}` 开始核验，返回 201 和 checks，之后轮询进度。已有核验在进行时返回 409 |
 
 提交 `revision, url, web_key, admin_key, groups, search, handoff_groups, pool`。两端共用课题组和成员预算。admin_key 用于授权和查询，web_key 仅供可选检测。两种密钥使用不同值，空字符串保留同地址的原值，null 清除。地址限固定同机地址或公网 HTTPS，可省略协议和 /v1。课题组为去重数组，空组列表不开放，远程连接必须是开放课题组的子集。账号组可填单个编号、名称或空字符串。连接变化或传 `sync_catalog: true` 时自动读取管理目录，用于检测和统计。`options` 不返回密钥。定时检测需要单独确认。
 
