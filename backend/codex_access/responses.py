@@ -14,7 +14,7 @@ from websockets.exceptions import WebSocketException
 from core import ai_service, modules
 
 from . import magpie
-from .views import authorized
+from .views import authorized, unify_installation_id
 
 UPSTREAM = ai_service.LOCAL.replace("http://", "ws://") + "/responses"
 LIMIT = 32 * 1024 * 1024  # Same as nginx.codex.inc. Never increase the device relay's limit.
@@ -90,6 +90,7 @@ async def forward(client, gateway, idle):
         if status != 200 or not secrets.compare_digest(key, client.gateway_key):
             await client.close(1008)
             return
+        frame = await asyncio.to_thread(unify_installation_id, frame)
         await gateway.send(frame)
         del frame
 

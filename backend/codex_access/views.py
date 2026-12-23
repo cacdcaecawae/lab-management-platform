@@ -1,4 +1,5 @@
 import hashlib
+import json
 import re
 import secrets
 import uuid
@@ -13,6 +14,7 @@ from django.db.models import F
 from django.http import FileResponse, HttpResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 from rest_framework import serializers
@@ -30,6 +32,7 @@ from .models import CodexGrant
 from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
+MAX_RELAY_BODY = 32 * 1024 * 1024  # Same as nginx.codex.inc and responses.py.
 RELAY_SLOTS = BoundedSemaphore(4)  # Keep half of each Gunicorn worker's eight threads for the site.
 
 
@@ -66,30 +69,73 @@ def remote():
     return service.managed and service.url != ai_service.LOCAL
 
 
+def installation_id():
+    """One fixed UUID for every Codex upload through this deployment."""
+    configured = (settings.PHASE_CODEX_INSTALLATION_ID or "").strip()
+    if configured:
+        return str(uuid.UUID(configured))
+    raw = salted_hmac("phase.codex.v1", "installation-id", algorithm="sha256").digest()[:16]
+    return str(uuid.UUID(bytes=raw, version=4))
+
+
+def unify_installation_id(raw):
+    """Replace Codex's per-device installation UUID in client_metadata without adding one to other clients."""
+    is_bytes = isinstance(raw, (bytes, bytearray))
+    try:
+        payload = json.loads(raw.decode("utf-8") if is_bytes else raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return raw
+    if not isinstance(payload, dict):
+        return raw
+    meta = payload.get("client_metadata")
+    if not isinstance(meta, dict):
+        return raw
+    fixed = installation_id()
+    changed = False
+    for key, value in list(meta.items()):
+        if not isinstance(value, str) or not value.strip():
+            continue
+        lower = key.lower()
+        if lower in ("x-codex-installation-id", "installation_id"):
+            if value != fixed:
+                meta[key] = fixed
+                changed = True
+        elif lower == "x-codex-turn-metadata":
+            try:
+                turn = json.loads(value)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(turn, dict):
+                continue
+            turn_changed = False
+            for turn_key, turn_value in list(turn.items()):
+                if (turn_key.lower() in ("installation_id", "x-codex-installation-id")
+                        and isinstance(turn_value, str) and turn_value.strip() and turn_value != fixed):
+                    turn[turn_key] = fixed
+                    turn_changed = True
+            if turn_changed:
+                meta[key] = json.dumps(turn, ensure_ascii=True, separators=(",", ":"))
+                changed = True
+    if not changed:
+        return raw
+    encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return encoded.encode("utf-8") if is_bytes else encoded
+
+
 @require_GET
 def check(request, *, exchange=False):
     """Nginx auth_request sends only the bearer header. No session or inference body."""
     grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
         return HttpResponse(status=401)
-    response = HttpResponse(status=204)
-    auth = request.headers["Authorization"]
-    if remote():
-        if request.headers.get("X-Phase-Routing") != "1":
-            return HttpResponse(status=403)  # Older web images always forward to the local gateway.
-        response["X-Phase-Route"] = "http://backend:8000/api/codex/relay/"
-    elif magpie.pool_allows(grant):
-        if not exchange:
-            return HttpResponse(status=403)
-        try:
-            auth = "Bearer " + magpie.internal_key(grant)
-        except magpie.Unavailable:
-            return HttpResponse(status=503)
-        response["X-Phase-Route"] = "http://magpie:3425/v1/responses"
-    else:
+    if request.headers.get("X-Phase-Routing") != "1":
+        return HttpResponse(status=403)  # Older web images bypass /api/codex/relay/ and forward directly to Magpie.
+    if not remote() and not magpie.pool_allows(grant):
         return HttpResponse(status=403)
+    response = HttpResponse(status=204)
+    response["X-Phase-Route"] = "http://backend:8000/api/codex/relay/"
     if exchange:
-        response["X-Phase-Authorization"] = auth
+        response["X-Phase-Authorization"] = request.headers["Authorization"]
         response["Cache-Control"] = "no-store"
     return response
 
@@ -118,14 +164,14 @@ class RelayResponse(StreamingHttpResponse):
 @csrf_exempt
 @require_POST
 def relay(request):
-    """Only remote Magpie traffic uses Django, so IP certificates and DNS are checked as for web chat."""
-    if not request.is_secure() or not remote():
+    """Forward local and remote Codex HTTP POSTs through Django so installation UUIDs are unified."""
+    if not request.is_secure() or not ai_service.current().managed:
         return HttpResponse(status=404)
     grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
         return HttpResponse(status=403)
     length = request.headers.get("Content-Length", "")
-    if not re.fullmatch(r"[0-9]{1,10}", length) or not 0 < int(length) <= 32 * 1024**2:
+    if not re.fullmatch(r"[0-9]{1,10}", length) or not 0 < int(length) <= MAX_RELAY_BODY:
         return HttpResponse(status=413)
     with ExitStack() as stack:
         if not RELAY_SLOTS.acquire(blocking=False):
@@ -134,9 +180,16 @@ def relay(request):
         if not magpie.pool_allows(grant):
             return HttpResponse(status=403)
         try:
+            body = request.read(MAX_RELAY_BODY + 1)
+        except OSError:
+            return HttpResponse(status=400)
+        if not body or len(body) > MAX_RELAY_BODY:
+            return HttpResponse(status=413)
+        body = unify_installation_id(body)
+        try:
             key = magpie.internal_key(grant)
             upstream = stack.enter_context(ai_gateway.exchange(
-                ai_service.current().url + "/responses", request, "application/json",
+                ai_service.current().url + "/responses", body, "application/json",
                 key, True, 600,
             ))
         except (OSError, HTTPException, ValueError, ai_gateway.Unavailable, magpie.Unavailable):

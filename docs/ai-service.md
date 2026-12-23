@@ -34,11 +34,13 @@ networks:
 
 **其他服务器**。在 Magpie 前配置 HTTPS 反向代理，转发 `/v1/` 下的模型列表、Responses 和所需的管理接口，关闭流式响应缓冲。用防火墙仅允许 Phase 服务器出口访问，避免用户绕过停用检查。管理控制台保持私有。选择「其他服务器」，填公网 IP 或域名，可附端口。系统补全 HTTPS 和 `/v1`。证书必须受后端信任，直接填 IP 时证书须包含对应 IP 的 SAN。域名解析出的每个地址都必须是公网单播地址。禁止跳转、凭证、额外路径和查询参数。
 
-两端都用该成员在网关的同一个调用方。设备只持有随机的 Phase 密钥。本站使用加密保存的内部凭证向网关请求。本地 Codex 始终连 Phase 的 `/codex/v1`。同机的普通请求由 Nginx 向 Django 校验个人密钥，正文只发往私网 Magpie。异机时 Django 再校验当前授权、核对账号组，并把正文流式转发给 Magpie，应用不存储正文。
+两端都用该成员在网关的同一个调用方。设备只持有随机的 Phase 密钥。本站使用加密保存的内部凭证向网关请求。本地 Codex 始终连 Phase 的 `/codex/v1`。HTTP 请求统一经 Nginx 鉴权后转到 Django 中继，再校验当前授权、账号组和异机地址，不存储正文。
 
 同机还可使用 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/)。Phase 每次收到新消息都核对设备密钥、成员和当前授权，转发到同一条网关连接。换钥或停用会拦住后续消息，已经发出的请求仍可能完成。能否减少上传取决于客户端和网关能否续接上下文。这个连接与「我的设备」和 Fast 档位互相独立。
 
-每条异机转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。长任务较多时优先用「同一服务器」，同机直转不受此限制。
+在 HTTP POST 与 WebSocket 转发过程中，若请求体 `client_metadata` 已携带 Codex 的安装 UUID（`x-codex-installation-id` 与 `x-codex-turn-metadata` 中的 `installation_id`），Phase 会将其统一替换为当前站点的一个固定 UUID，不给非 Codex 请求凭空注入该字段。默认按当前部署的 `DJANGO_SECRET_KEY` 派生固定 UUID（重启或升级容器不变）；如需指定为某台固定设备的 UUID，可在 `.env` 中设置 `PHASE_CODEX_INSTALLATION_ID`。
+
+每条 HTTP 转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。同机场景开启 Responses WebSocket 后，日常对话走独立异步中继进程，不占用后端 HTTP 线程。
 
 ## 填写密钥和开放范围
 

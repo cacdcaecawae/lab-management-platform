@@ -58,6 +58,7 @@ services:
       PHASE_AI_MODE: ${PHASE_AI_MODE:-off}
       PHASE_AI_HISTORY_DAYS: ${PHASE_AI_HISTORY_DAYS:-14}
       PHASE_AI_PARALLEL: ${PHASE_AI_PARALLEL:-4}
+      PHASE_CODEX_INSTALLATION_ID: ${PHASE_CODEX_INSTALLATION_ID:-}
       PHASE_AI_PREVIEW_URL: http://ai-preview:8090
       MODELTRACE_URL: http://modeltrace:8095
       # Mail (SMTP) is set by the ops account in the web UI, 系统管理 → 邮件, and stored in the database.

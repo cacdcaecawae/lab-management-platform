@@ -1,4 +1,6 @@
 import asyncio
+import json
+import uuid
 from datetime import timedelta
 from http.client import HTTPConnection
 
@@ -11,6 +13,7 @@ from websockets.exceptions import ConnectionClosedError, InvalidStatus
 
 from codex_access import magpie, responses
 from codex_access.models import CodexGrant
+from codex_access.views import installation_id, unify_installation_id
 from core.models import ModuleSettings
 
 from .site import update_ai
@@ -145,3 +148,90 @@ def test_gateway_redirect_is_not_followed():
 
     run()
     assert paths == [PATH]
+
+
+def test_unify_installation_id_replaces_codex_metadata_and_keeps_others(settings):
+    settings.PHASE_CODEX_INSTALLATION_ID = ""
+    default_id = installation_id()
+    assert str(uuid.UUID(default_id)) == default_id
+    assert installation_id() == default_id
+
+    device_a = "11111111-2222-4333-8444-555555555555"
+    turn = {"installation_id": device_a, "session_id": "s-1", "workspaces": {"/repo": {}}}
+    frame = json.dumps({
+        "type": "response.create",
+        "model": "gpt-test",
+        "input": [{"role": "user", "content": "中文内容"}],
+        "client_metadata": {
+            "x-codex-installation-id": device_a,
+            "session_id": "s-1",
+            "x-codex-turn-metadata": json.dumps(turn),
+        },
+    }, ensure_ascii=False)
+    rewritten = json.loads(unify_installation_id(frame))
+    assert rewritten["input"][0]["content"] == "中文内容"
+    assert rewritten["client_metadata"]["x-codex-installation-id"] == default_id
+    assert rewritten["client_metadata"]["session_id"] == "s-1"
+    rewritten_turn = json.loads(rewritten["client_metadata"]["x-codex-turn-metadata"])
+    assert rewritten_turn == {**turn, "installation_id": default_id}
+
+    override = "AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE"
+    settings.PHASE_CODEX_INSTALLATION_ID = override
+    assert installation_id() == override.lower()
+    raw_bytes = frame.encode("utf-8")
+    rewritten_bytes = json.loads(unify_installation_id(raw_bytes).decode("utf-8"))
+    assert rewritten_bytes["client_metadata"]["x-codex-installation-id"] == override.lower()
+    assert json.loads(rewritten_bytes["client_metadata"]["x-codex-turn-metadata"])["installation_id"] == override.lower()
+
+    # Requests without an installation ID (or malformed JSON) pass through untouched.
+    for untouched in (
+        b'{"model":"gpt-test"}',
+        b'{"model":"gpt-test","client_metadata":{"x-codex-installation-id":""}}',
+        '{"client_metadata":{"x-codex-turn-metadata":"not-json"}}',
+        "not-json",
+        b"\xff\xfe",
+    ):
+        assert unify_installation_id(untouched) == untouched
+
+
+def test_websocket_relay_unifies_installation_uuid(gateway, api, student_a, monkeypatch, settings):
+    settings.PHASE_CODEX_INSTALLATION_ID = "12345678-1234-4123-8123-123456789abc"
+    auth = {**HEADERS, "Authorization": "Bearer " + issue(api(student_a)).data["key"]}
+    received = []
+
+    async def echo(ws):
+        async for message in ws:
+            received.append(message)
+            await ws.send("ok")
+
+    @async_to_sync
+    async def run():
+        async with serve(echo, "127.0.0.1", 0) as upstream, responses.server("127.0.0.1", 0) as server:
+            monkeypatch.setattr(responses, "UPSTREAM", address(upstream))
+            async with connect(address(server) + PATH, additional_headers=auth, proxy=None) as ws:
+                for device in (
+                    "aaaaaaaa-1111-4222-8333-444444444444",
+                    "bbbbbbbb-1111-4222-8333-444444444444",
+                ):
+                    payload = json.dumps({
+                        "type": "response.create",
+                        "model": "test/model",
+                        "client_metadata": {
+                            "x-codex-installation-id": device,
+                            "thread_id": "t-1",
+                            "x-codex-turn-metadata": json.dumps({"installation_id": device, "turn_id": "u-1"}),
+                        },
+                    })
+                    await ws.send(payload)
+                    assert await asyncio.wait_for(ws.recv(), 5) == "ok"
+
+    run()
+    assert len(received) == 2
+    for item in received:
+        data = json.loads(item)
+        assert data["client_metadata"]["x-codex-installation-id"] == settings.PHASE_CODEX_INSTALLATION_ID
+        assert data["client_metadata"]["thread_id"] == "t-1"
+        assert json.loads(data["client_metadata"]["x-codex-turn-metadata"]) == {
+            "installation_id": settings.PHASE_CODEX_INSTALLATION_ID,
+            "turn_id": "u-1",
+        }

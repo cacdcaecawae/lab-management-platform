@@ -105,7 +105,13 @@ def test_initial_monthly_budget_is_shared_on_first_use(first, site, api, manager
     key = issue(student).data["key"]
     assert student.post("/api/ai/catalog/", lookup, format="json").data == [{"id": MODEL}]
     assert send(student) == 200
-    assert route(api, key, internal=True)["X-Phase-Authorization"] == "Bearer " + requests[-1]
+    web_key = requests[-1]
+    auth = route(api, key, internal=True)
+    assert auth.status_code == 204 and auth["X-Phase-Route"].endswith("/api/codex/relay/")
+    assert auth["X-Phase-Authorization"] == "Bearer " + key
+    relayed = api().post(BASE + "relay/", {"model": MODEL}, format="json", secure=True, HTTP_AUTHORIZATION="Bearer " + key)
+    assert relayed.status_code == 200 and b"completed" in b"".join(relayed.streaming_content)
+    assert requests[-1] == web_key
     assert len(gateway) == 1 and gateway[0]["limit"] == {"period": "month", "cost": 10}
     assert CodexGrant.objects.get().quota_amount == 1000
     assert admin.patch(BASE + f"members/{student_a.pk}/", {"revision": None, "quota": BUDGET},
@@ -176,8 +182,12 @@ def test_shared_caller_and_device_lifecycle(first, site, api, manager, student_a
         del values["tokens"]
     stats = student.get(BASE + "overview/", secure=True).data["members"][0]["usage"]
     assert stats["month"] == {"cost": .5, "calls": 3}
-    assert route(api, key).status_code == 403  # public HTTP headers never request an internal credential
-    assert route(api, key, internal=True)["X-Phase-Authorization"] == "Bearer " + secret
+    public = route(api, key)
+    assert public.status_code == 204 and "X-Phase-Authorization" not in public
+    internal = route(api, key, internal=True)
+    assert internal["X-Phase-Route"].endswith("/api/codex/relay/") and internal["X-Phase-Authorization"] == "Bearer " + key
+    relayed = api().post(BASE + "relay/", {"model": MODEL}, format="json", secure=True, HTTP_AUTHORIZATION="Bearer " + key)
+    assert relayed.status_code == 200 and b"completed" in b"".join(relayed.streaming_content) and requests[-1] == secret
     assert route(api, secret).status_code == 401
     for url in (BASE + "overview/", "/api/ai/overview/", "/api/ai/usage/", MODELS):
         body = admin.get(url, secure=True).content
@@ -187,7 +197,9 @@ def test_shared_caller_and_device_lifecycle(first, site, api, manager, student_a
     CodexGrant.objects.update(issued_at=timezone.now() - timezone.timedelta(minutes=1))
     new = issue(student, replace=True).data["key"]
     assert route(api, key).status_code == 401
-    assert route(api, new, internal=True)["X-Phase-Authorization"] == "Bearer " + secret
+    assert route(api, new, internal=True)["X-Phase-Authorization"] == "Bearer " + new
+    relayed = api().post(BASE + "relay/", {"model": MODEL}, format="json", secure=True, HTTP_AUTHORIZATION="Bearer " + new)
+    assert relayed.status_code == 200 and b"completed" in b"".join(relayed.streaming_content) and requests[-1] == secret
     assert student.delete(BASE + "key/", secure=True).data["synced"]
     assert route(api, new).status_code == 401 and send(student) == 200 and requests[-1] == secret
     assert save_quota(admin, student_a, None).data["synced"]

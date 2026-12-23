@@ -1,6 +1,7 @@
 """Django settings. All environment-specific values come from environment variables (see .env.example)."""
 
 import os
+import uuid
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -32,6 +33,13 @@ CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 # The host mounts the operational files over var/codex. Keep the release binary outside it.
 PHASE_CODEX_DIR = BASE_DIR / "var" / "codex"
 PHASE_CODEX_HELPER = BASE_DIR / "PhaseCodex.exe"
+# Optional fixed UUID replacing Codex's per-device installation ID in uploaded client_metadata.
+PHASE_CODEX_INSTALLATION_ID = os.environ.get("PHASE_CODEX_INSTALLATION_ID", "").strip()
+if PHASE_CODEX_INSTALLATION_ID:
+    try:
+        PHASE_CODEX_INSTALLATION_ID = str(uuid.UUID(PHASE_CODEX_INSTALLATION_ID))
+    except ValueError as exc:
+        raise RuntimeError("PHASE_CODEX_INSTALLATION_ID must be a valid UUID") from exc
 
 INSTALLED_APPS = [
     "django.contrib.admin",

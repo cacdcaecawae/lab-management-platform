@@ -17,7 +17,7 @@ from django.utils import timezone
 from assistant.models import Usage
 from codex_access import magpie
 from codex_access.models import CodexGrant
-from codex_access.views import digest
+from codex_access.views import digest, installation_id
 from core import ai_gateway, ai_service
 from core.models import ModuleSettings
 from system import ai_checks
@@ -362,15 +362,48 @@ def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, stud
     assert result.status_code == 204 and result["X-Phase-Route"].endswith(relay)
     assert api().post(relay, {}, format="json", secure=True).status_code == 403
     assert api().post(relay, {}, format="json", **auth).status_code == 404
-    body = {"model": MODEL, "stream": True}
+    body = {
+        "model": MODEL,
+        "stream": True,
+        "client_metadata": {
+            "x-codex-installation-id": "11111111-2222-4333-8444-555555555555",
+            "x-codex-turn-metadata": json.dumps({
+                "installation_id": "11111111-2222-4333-8444-555555555555",
+                "turn_id": "t-1",
+            }),
+        },
+    }
     result = api().post(relay, body, format="json", secure=True, **auth)
     assert result.status_code == 200 and b"".join(result.streaming_content) == OK
-    assert gateway == [(REMOTE + "/responses", internal, body)]
+    fixed = installation_id()
+    expected = {
+        "model": MODEL,
+        "stream": True,
+        "client_metadata": {
+            "x-codex-installation-id": fixed,
+            "x-codex-turn-metadata": json.dumps({"installation_id": fixed, "turn_id": "t-1"}, separators=(",", ":")),
+        },
+    }
+    assert gateway == [(REMOTE + "/responses", internal, expected)]
     assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
     grant.refresh_from_db()
     assert api().get(check, **auth).status_code == 401
     assert not grant.sealed_key and not grant.digest
-    assert api().post(relay, body, format="json", secure=True, **auth).status_code == 404
+    assert api().post(relay, body, format="json", secure=True, **auth).status_code == 403
+    gateway.clear()
+    local_caller = secrets.token_hex()
+    local_internal = secrets.token_hex()
+    grant.digest = digest(local_caller)
+    grant.policy = magpie.policy()
+    grant.sealed_key = magpie.key_cipher(grant).encrypt(local_internal.encode()).decode()
+    grant.save()
+    local_auth = {"HTTP_AUTHORIZATION": "Bearer " + local_caller}
+    assert api().get(check, **local_auth).status_code == 403
+    local_route = api().get(check, HTTP_X_PHASE_ROUTING="1", **local_auth)
+    assert local_route.status_code == 204 and local_route["X-Phase-Route"].endswith(relay)
+    local_result = api().post(relay, body, format="json", secure=True, **local_auth)
+    assert local_result.status_code == 200 and b"".join(local_result.streaming_content) == OK
+    assert gateway == [(ai_service.LOCAL + "/responses", local_internal, expected)]
 
 
 def test_monitor_heartbeat_only_after_successful_round(monkeypatch, capsys, tmp_path):

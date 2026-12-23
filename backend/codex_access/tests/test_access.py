@@ -71,7 +71,7 @@ def issue(client, replace=False):
 
 
 def check(client, key):
-    return client.get("/_internal/codex/check/", HTTP_AUTHORIZATION="Bearer " + key).status_code
+    return client.get("/_internal/codex/check/", HTTP_AUTHORIZATION="Bearer " + key, HTTP_X_PHASE_ROUTING="1").status_code
 
 
 def test_default_access_does_not_grant_management(api, settings, advisor, other_advisor, manager, student_a, ops, gateway):
