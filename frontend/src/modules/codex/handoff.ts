@@ -47,14 +47,16 @@ export type ThreadFile = { id: string; name: string; refs?: string[]; change?: {
 export type Turn = {
   id: string; at: number
   files?: ThreadFile[]
+  error?: string // why it failed, in words chosen by the helper
   items: {
     role: 'assistant' | 'user' | 'step' | 'csv' | 'attachment'; text: string; name?: string
+    omitted?: number // stands for this many items left out of a very long turn
     ref?: string; note?: string
     activity?: 'command' | 'file' | 'search' | 'image' | 'tool'; detail?: string
     status?: 'inProgress' | 'completed' | 'declined' | 'failed'; durationMs?: number; exitCode?: number
   }[]
 }
-type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean }
+type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean; child?: boolean }
 export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean }
 type Settings = { model: string; effort: string; serviceTier?: 'priority' | null }
 export type Access = 'read' | 'ask' | 'review' | 'full'
@@ -65,12 +67,14 @@ export type Task = {
   project?: string
   thread: string; source: 'existing' | 'new' | 'waiting'; state: keyof typeof states; cwd: string
   turn: string; revision: string; latest: Turn | null
+  retrying?: 'network' | 'service' // still running, but Codex cannot reach the model
+  occupied?: boolean // open in another Codex process, so sending would fail
   approvals: number; approval?: Approval; receipt: string; note: string; ok: boolean
   receipts?: { id: string; note: string; ok: boolean }[]
 }
 export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept'
 export type Operation = {
-  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject' | 'file'
+  id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject' | 'file' | 'ping'
   file?: string; change?: string; offset?: number; version?: string
   project?: string; folder?: string
   access?: Access; confirmed?: boolean

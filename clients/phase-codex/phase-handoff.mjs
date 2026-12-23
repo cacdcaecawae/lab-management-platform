@@ -44,6 +44,8 @@ export function channel({ id, key: secret }, viewer) {
 // Check both the displayed path and the nearest existing parent of a new file.
 function inside(cwd, path) {
   if (typeof path !== 'string' || !isAbsolute(path)) return false
+  cwd = displayPath(cwd)
+  path = displayPath(path)
   function under(dir) {
     const part = relative(cwd, dir)
     return !isAbsolute(part) && part !== '..' && !part.startsWith('..' + sep)
@@ -181,7 +183,7 @@ const pinId = /^[\w-]{1,128}$/
 const cleanPins = ids => Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && pinId.test(id)))].slice(0, 50) : []
 export function memoryFiles(projects = []) {
   let pins = []
-  return { projects: async () => ({ projects }), pins: () => pins, savePins: ids => { pins = cleanPins(ids) } }
+  return { projects: async () => ({ projects }), pins: () => pins, savePins: ids => { pins = cleanPins(ids) }, held: () => false }
 }
 export function desktopFiles(env = process.env) {
   const home = env.CODEX_HOME || join(homedir(), '.codex')
@@ -219,6 +221,13 @@ export function desktopFiles(env = process.env) {
       } catch {}
       return known
     },
+    // Another Codex process keeps an OS lock on this file while it has the chat open. Reading it takes nothing from
+    // that process, while resuming the chat to find out could stop ChatGPT from opening it.
+    held(id) {
+      try { if (uuid.test(id)) readFileSync(join(home, 'thread-writer-locks', id + '.lock')) }
+      catch (error) { return error.code === 'EBUSY' && error.syscall === 'read' }
+      return false
+    },
     pins() {
       try { return cleanPins(JSON.parse(readFileSync(file, 'utf8'))) } catch { return [] }
     },
@@ -243,6 +252,8 @@ function filePath(cwd, path) {
 
 // Windows ignores case, and a link need not match the name on disk.
 const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+// Codex keeps the spelling a chat was started with: f:\work and \\?\F:\work are the same folder.
+const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' && samePath(displayPath(a), displayPath(b))
 // Four frames. The relay drops a browser that takes over 2 s for a frame, and a longer burst does that to a slow phone.
 const BATCH = 4 * 48000
 
@@ -352,6 +363,63 @@ function commandOutline(item) {
   return [text, [...tools].join('\n')]
 }
 
+// Codex's own message can quote the provider's reply, with addresses, paths and keys. Only its kind leaves this computer.
+function failure(error) {
+  const info = error?.codexErrorInfo
+  const kind = typeof info === 'string' ? info : ''
+  const http = info && typeof info === 'object' ? Object.values(info)[0]?.httpStatusCode : undefined
+  if (/^(?:usageLimit|sessionBudget|\w+SpendLimit)Exceeded$/.test(kind) || http === 402) return '额度已用完，请核对电脑上的账号或预算'
+  if (kind === 'rateLimitExceeded' || http === 429) return '请求太频繁，请稍后再试'
+  if (kind === 'unauthorized' || http === 401 || http === 403) return '模型服务没有接受登录凭证，请在电脑上重新登录或核对密钥'
+  if (kind === 'contextWindowExceeded') return '对话太长，超出了模型的上限。请新建对话，或在电脑上压缩后继续'
+  if (kind === 'modelNotFound') return '这个模型现在不能用，请换一个模型'
+  if (/^(?:cyber|bio)Policy$|^misalignmentPolicyViolation$|^inferenceHookDenied$/.test(kind)) return '请求被安全策略拦下了'
+  if (/^(?:internalServerError|serverOverloaded|policyCapacityUnavailable|flexUnavailable)$/.test(kind) || http >= 500) {
+    return '模型服务暂时出错，请稍后重试'
+  }
+  return '回答没有完成。请重试，或在电脑上查看原因'
+}
+
+// A turn can hold hundreds of operations. What was asked and how it ended matter most, so the middle goes.
+const MAX_ITEMS = 256, MAX_TEXT = 64000
+function fit(items) {
+  if (items.length <= MAX_ITEMS && items.reduce((n, i) => n + i.text.length, 0) <= MAX_TEXT) return items
+  const cut = (item, max) => item.text.length <= max ? item
+    : { ...item, text: item.text.slice(0, max) + '\n…内容过长，请在电脑上查看完整记录' }
+  let asked = [...items.keys()].filter(i => items[i].role === 'user')
+  if (asked.length > 32) asked = [asked[0], ...asked.slice(-31)]
+  const shown = new Map(asked.map(i => [i, cut(items[i], 4000)]))
+  let left = MAX_TEXT, room = MAX_ITEMS - 1 - shown.size
+  for (const item of shown.values()) left -= item.text.length
+  const rest = [...items.keys()].filter(i => items[i].role !== 'user')
+  let start = rest.length
+  while (start > 0 && start > rest.length - room) {
+    const { text } = items[rest[start - 1]]
+    if (start < rest.length && text.length > left) break
+    left -= text.length
+    start--
+  }
+  // By number, move the cut in steps, or every new operation of a running task would shift the whole page.
+  if (start === rest.length - room) start = Math.ceil(start / 16) * 16
+  for (const i of rest.slice(start)) shown.set(i, cut(items[i], MAX_TEXT))
+  const omitted = items.length - shown.size
+  const result = [...shown.keys()].sort((a, b) => a - b).map(i => shown.get(i))
+  if (omitted) result.splice(asked.filter(i => i < (rest[start] ?? Infinity)).length, 0,
+    { role: 'step', text: '中间 ' + omitted + ' 项已省略，请在电脑上查看', omitted })
+  return result
+}
+
+// ChatGPT wraps the reply to a question of Codex in a tag with JSON inside.
+function spoken(text) {
+  const reply = /^\s*<send_user_message_question_reply>([\s\S]*)<\/send_user_message_question_reply>\s*$/.exec(text ?? '')
+  if (!reply) return text
+  try { return [JSON.parse(reply[1])].flat().map(r => [r.question, r.answer].filter(Boolean).join('\n')).join('\n\n') || text } catch { return text }
+}
+
+// Subagents named by an item of their parent, in either form Codex records.
+const agents = item => item?.type === 'subAgentActivity' ? [item.agentThreadId]
+  : item?.type === 'collabAgentToolCall' ? item.receiverThreadIds ?? [] : []
+
 function transcript(turn, partial, cwd, handles, pending = []) {
   cwd = displayPath(cwd)
   const items = []
@@ -373,22 +441,14 @@ function transcript(turn, partial, cwd, handles, pending = []) {
     files.push(file)
     return file
   }
-  let left = 64000
   const push = (role, text, name) => {
-    if (!text || !left) return
-    if (text.length > left || items.length >= 256) {
-      items.push({ role, text: text.slice(0, left) + '\n…内容过长，请在电脑上查看完整记录', name })
-      left = 0
-      return
-    }
-    left -= text.length
+    if (!text) return
     const item = { role, text, ...(name ? { name } : {}) }
     items.push(item)
     return item
   }
   function step(item, activity, text, detail) {
     const op = push('step', text)
-    if (!op) return
     op.activity = activity
     if (detail) op.detail = detail
     if (['inProgress', 'completed', 'declined', 'failed'].includes(item.status)) op.status = item.status
@@ -399,7 +459,7 @@ function transcript(turn, partial, cwd, handles, pending = []) {
   function answer(text) {
     let start = 0
     const complete = turn.status === 'completed'
-    for (const ref of citations(text.slice(0, left))) {
+    for (const ref of citations(text)) {
       if (ref.link) {
         if (!handles || !complete) continue
         // Codex writes app.py:12, app.py:12:5 or app.py#L12.
@@ -418,7 +478,6 @@ function transcript(turn, partial, cwd, handles, pending = []) {
       const file = complete && ref.path && offer(ref.path)
       const name = file?.name || basename(ref.path?.replaceAll('\\', '/') ?? '').slice(0, 180) || '文件'
       const card = push('attachment', name)
-      if (!card) return
       if (file) card.ref = file.id
       else card.note = !handles ? '请在电脑助手中授权查看对话文件' :
         turn.status === 'inProgress' ? '正在生成文件' : '请在电脑上查看此文件'
@@ -441,18 +500,22 @@ function transcript(turn, partial, cwd, handles, pending = []) {
     ordered.splice(index, 0, op)
   }
   for (const item of ordered) {
-    if (!left) break
     if (pending.includes(item)) step(item, 'command', item.text, item.detail)
     if (item.type === 'userMessage') {
-      push('user', item.content.map(c => c.type === 'text' ? c.text : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
+      push('user', item.content.map(c => c.type === 'text' ? spoken(c.text) : ['image', 'localImage'].includes(c.type) ? '[图片]' : '').filter(Boolean).join('\n'))
     }
-    if (item.type === 'agentMessage' && typeof item.text === 'string') answer(item.text)
+    // In plan mode the plan is the answer, and there may be no other message.
+    if (['agentMessage', 'plan'].includes(item.type) && typeof item.text === 'string') answer(item.text)
+    const other = { contextCompaction: '压缩上下文', enteredReviewMode: '开始审查', sleep: '等待', imageGeneration: '生成图片',
+      collabAgentToolCall: { spawnAgent: '启动子任务', wait: '等待子任务' }[item.tool] ?? '与子任务协作',
+      subAgentActivity: { started: '启动子任务', completed: '子任务完成', interrupted: '子任务中断' }[item.kind] ?? '与子任务协作' }[item.type]
+    if (other) step(item, 'tool', other)
     if (item.type === 'commandExecution') step(item, 'command', ...commandOutline(item))
     if (item.type === 'webSearch') step(item, 'search', item.action?.type === 'openPage' ? '查看网页' : '联网搜索')
     if (item.type === 'mcpToolCall' || item.type === 'dynamicToolCall') step(item, 'tool', item.type === 'mcpToolCall' ? '调用 MCP 工具' : '调用工具')
     if (item.type === 'imageView') {
       const op = step(item, 'image', '查看图片')
-      if (op && handles && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(item.path)) images.set(op, filePath(cwd, item.path))
+      if (handles && /\.(?:png|jpe?g|gif|webp|svg)$/i.test(item.path)) images.set(op, filePath(cwd, item.path))
     }
     if (item.type === 'fileChange') {
       for (const f of item.changes || []) {
@@ -462,7 +525,7 @@ function transcript(turn, partial, cwd, handles, pending = []) {
         if (item.status === 'completed' && ['add', 'update'].includes(f.kind?.type)) {
           const file = offer(f.kind.move_path || f.kind.movePath || f.path)
           if (file) {
-            if (op) op.ref = file.id
+            op.ref = file.id
             delete file.change
             if (f.kind.type === 'update' && filePath(cwd, f.path)) recordChange(handles.patches, turn.id, file, f.diff)
           }
@@ -481,7 +544,8 @@ function transcript(turn, partial, cwd, handles, pending = []) {
       op.text = basename(path)
     }
   }
-  return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items,
+  return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items: fit(items),
+    ...(turn.status === 'failed' ? { error: failure(turn.error) } : {}),
     ...(files.length ? { files } : {}) }
 }
 
@@ -560,7 +624,7 @@ async function accessOptions(rpc, cwd) {
   } catch { return { options: [], reason: 'unavailable' } }
 }
 
-export function task(cwd, rpc, reply, target = '', project, permissionChanges = false, threadFiles = false) {
+export function task(cwd, rpc, reply, target = '', project, permissionChanges = false, threadFiles = false, held = () => false) {
   const handles = threadFiles ? { paths: new Map(), patches: new Map() } : null
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
     turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
@@ -568,10 +632,13 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   const requests = new Map()
   const patches = new Map()
   const commands = new Map()
+  // Subagents of this chat, and whether each waits for the user.
+  const children = new Map()
+  let looked = false, looks = 3 // whether Codex was asked for them, and how often to try
   let lastItem
-  let startingUntil = 0, pollAfter = 0
+  let startingUntil = 0, unlistedUntil = 0, pollAfter = 0, ended = ''
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
-  let models = []
+  let models = [], ongoing = false
   function reportAccess(session, initial = false) {
     if (!view.access) return
     let current = effectiveAccess(session)
@@ -646,7 +713,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     patches.clear()
     commands.clear()
     lastItem = undefined
-    approval = partial = view.approval = undefined
+    approval = partial = view.approval = view.retrying = undefined
     needsInput = false
     view.approvals = 0
   }
@@ -658,23 +725,85 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     change('waiting')
     invalidate()
   }
+  const ofChild = r => r.threadId !== threadId
+  function meet(item) {
+    for (const id of agents(item)) {
+      if (typeof id !== 'string' || !id || id === threadId || children.has(id)) continue
+      if (children.size > 63) {
+        const done = [...children].find(([old, c]) => !c.waiting && ![...requests.values()].some(r => r.threadId === old))
+        if (!done) continue
+        children.delete(done[0])
+      }
+      children.set(id, { waiting: false })
+    }
+  }
+  function ask(method, p, id) {
+    const kind = method.includes('fileChange') ? 'file' : 'command'
+    const patch = patches.get(p.itemId)
+    const item = review(cwd, kind, p, patch?.turnId === p.turnId ? patch?.changes : undefined)
+    if (p.threadId !== threadId) item.child = true
+    requests.set(id, { id, threadId: p.threadId, turnId: p.turnId, itemId: p.itemId, kind, params: p, review: item })
+  }
+  const asks = (method, id) => id != null && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)
+  // Only what a subagent needs from the user. Its text, steps and settings are not part of this conversation.
+  function observeChild(method, p, id, child) {
+    if (method === 'item/started' && p.item.type === 'fileChange') patches.set(p.item.id, { turnId: p.turnId, changes: p.item.changes })
+    if (method === 'item/started' || method === 'item/completed') meet(p.item)
+    if (method === 'thread/status/changed') child.waiting = !!p.status.activeFlags?.length
+    if (method === 'item/completed') {
+      patches.delete(p.item.id)
+      for (const [key, r] of requests) if (r.itemId === p.item.id && r.turnId === p.turnId) requests.delete(key)
+    }
+    if (method === 'serverRequest/resolved') requests.delete(p.requestId)
+    if (asks(method, id)) ask(method, p, id)
+    else if (!['item/completed', 'serverRequest/resolved', 'thread/status/changed'].includes(method)) return
+    pollAfter = 0
+    if (attached && turnId && (!idle(view.state) || [...requests.values()].some(ofChild))) running()
+  }
+  // Codex tells every open client about a new subagent. One that was waiting before this client came says nothing more,
+  // even when its parent has long finished: look once, and join it to have the open request repeated.
+  async function join(turn) {
+    turn.items.forEach(meet)
+    if (looks && (!looked || [...children.values()].some(c => !c.checked))) {
+      looks--
+      const { data } = await rpc('thread/list', { ...scope, ancestorThreadId: threadId, limit: 100 })
+      looks = 3
+      looked = true
+      // An older Codex ignores the question and answers with ordinary chats, which have no parent.
+      for (const row of data.filter(t => t.parentThreadId)) {
+        meet({ type: 'subAgentActivity', agentThreadId: row.id })
+        const child = children.get(row.id)
+        if (child) child.waiting = !!row.status?.activeFlags?.length
+      }
+      for (const c of children.values()) c.checked = true
+    }
+    for (const [id, child] of children) {
+      if (!child.waiting || child.asked > 2 || [...requests.values()].some(r => r.threadId === id)) continue
+      child.asked = (child.asked ?? 0) + 1
+      await rpc('thread/resume', { threadId: id, excludeTurns: true })
+      child.asked = 3
+    }
+  }
   function running() {
-    const pending = [...requests.values()].filter(r => r.turnId === turnId)
+    const pending = [...requests.values()].filter(r => ofChild(r) || r.turnId === turnId)
     if (approval !== pending[0]) invalidate()
     approval = pending[0]
     view.approval = approval?.review
     view.approvals = pending.length
-    change(approval?.kind ?? (needsInput ? 'attention' : 'running'))
+    change(approval?.kind ?? (needsInput || [...children.values()].some(c => c.waiting) ? 'attention' : 'running'))
   }
   function observe({ method, params: p, id }) {
     if (accountChanged(method, p)) {
       invalid = true
       return reset()
     }
-    if (invalid || !threadId || p?.threadId !== threadId) return
+    if (invalid || !threadId) return
+    if (children.has(p?.threadId)) return observeChild(method, p, id, children.get(p.threadId))
+    if (p?.threadId !== threadId) return
     pollAfter = 0
     if (method === 'thread/closed' || method === 'thread/archived' || method === 'thread/deleted') {
       invalid = true
+      ended = { 'thread/archived': '对话已在电脑上归档', 'thread/deleted': '对话已在电脑上删除' }[method] ?? '对话已在电脑上关闭'
       return reset()
     }
     if ((method === 'turn/started' && p.turn?.id !== turnId) || method === 'turn/completed') invalidate()
@@ -694,6 +823,12 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       needsInput = !!p.status.activeFlags?.some(f => f === 'waitingOnApproval' || f === 'waitingOnUserInput')
       if (turnId && !idle(view.state)) running()
     }
+    // Codex keeps a turn running while it cannot reach the model service, for as long as that takes.
+    if (method === 'error' && p.willRetry && p.turnId === turnId) {
+      view.retrying = p.error?.message === 'Reconnecting... waiting for network' ? 'network' : 'service'
+    }
+    if (['item/started', 'item/agentMessage/delta', 'turn/completed'].includes(method)) view.retrying = undefined
+    if (method === 'item/started' || method === 'item/completed') meet(p.item)
     if (method === 'item/started' && p.item.type === 'agentMessage') {
       partial = { id: p.item.id, turnId: p.turnId, text: clip(p.item.text ?? '') }
     }
@@ -723,23 +858,20 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       if (approval && !requests.has(approval.id)) running()
     }
     if (method === 'serverRequest/resolved' && requests.delete(p.requestId) && turnId && approval) running()
-    if (id != null && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)) {
-      const kind = method.includes('fileChange') ? 'file' : 'command'
-      const patch = patches.get(p.itemId)
-      const item = review(cwd, kind, p, patch?.turnId === p.turnId ? patch?.changes : undefined)
-      requests.set(id, { id, turnId: p.turnId, itemId: p.itemId, kind, params: p, review: item })
+    if (asks(method, id)) {
+      ask(method, p, id)
       if (turnId === p.turnId && !idle(view.state)) running()
     }
   }
   async function check() {
     const thread = await lookup(rpc, threadId)
-    if (invalid || thread.cwd !== cwd || (project?.id && thread.projectId !== project.id)) throw Error('对话或目录已变化')
+    if (invalid || !sameFolder(thread.cwd, cwd) || (project?.id && thread.projectId !== project.id)) throw Error('对话或目录已变化')
     return thread
   }
 
   async function attach(initialAction = false) {
     const session = await rpc('thread/resume', { threadId, excludeTurns: true })
-    if (invalid || session.cwd !== cwd || !visible(session.thread) || session.thread.cwd !== cwd ||
+    if (invalid || !sameFolder(session.cwd, cwd) || !visible(session.thread) || !sameFolder(session.thread.cwd, cwd) ||
         session.thread.id !== threadId) throw Error('任务已变化')
     if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
     reportAccess(session, initialAction)
@@ -748,16 +880,32 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   }
 
   async function refresh(poll = false) {
+    try { return await read(poll) } catch (error) {
+      pollAfter = 0 // Try again on the next round, also for a chat that is otherwise read every few seconds.
+      throw error
+    }
+  }
+  async function read(poll) {
     if (invalid) throw Error('对话已不可用')
     if (!threadId || (poll && Date.now() < pollAfter)) return
     // Newly started threads aren't indexed until after the first turn reaches disk.
     if (Date.now() < startingUntil) return
-    const thread = await check()
+    let thread
+    try { thread = await check() } catch (error) {
+      // A busy computer can need several seconds to list a chat that was just created here.
+      if (!invalid && Date.now() < unlistedUntil) return
+      throw error
+    }
+    unlistedUntil = 0
+    // Only a hint to show before typing: the answer to the first message stays the final word.
+    view.occupied = (!attached && thread.status?.type === 'notLoaded' && held(threadId)) || undefined
     const live = thread.status?.type === 'active'
+    // Codex says nothing when one of two open requests is answered. The list still knows about the other.
+    if (attached && live) needsInput = !!thread.status.activeFlags?.length
     // Reading unloaded history must never acquire the desktop client's writer lock.
     if (!attached && (live || (view.settings && thread.status?.type === 'idle'))) await attach()
     pollAfter = live ? 0 : Date.now() + 4000
-    if (turnId && idle(view.state) && !live) {
+    if (turnId && idle(view.state) && !live && (!attached || looked || !looks)) {
       const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }
@@ -769,9 +917,13 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       view.turn = nonce()
       invalidate()
       turnId = turn.id
-      for (const [key, r] of requests) if (r.turnId !== turnId) requests.delete(key)
+      for (const [key, r] of requests) if (!ofChild(r) && r.turnId !== turnId) requests.delete(key)
     }
-    if (turn.status === 'inProgress') {
+    ongoing = turn.status === 'inProgress'
+    // The conversation itself does not depend on the answer.
+    if (attached) await join(turn).catch(() => {})
+    // A subagent can outlive the turn that started it. What it asks still comes first.
+    if (ongoing || [...requests.values()].some(ofChild)) {
       if (attached) running()
       else change('readonly')
     } else {
@@ -815,7 +967,10 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   }
 
   async function release() {
-    if (attached && !invalid) await rpc('thread/unsubscribe', { threadId })
+    if (!attached || invalid) return
+    // A subagent stays loaded until its last subscriber leaves, this client included.
+    for (const id of children.keys()) await rpc('thread/unsubscribe', { threadId: id }).catch(() => {})
+    await rpc('thread/unsubscribe', { threadId })
   }
   async function apply(action, connection) {
     if (!action || typeof action.id !== 'string' || !/^[\w-]{16,50}$/.test(action.id)) return
@@ -865,7 +1020,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
         const session = await rpc('thread/start', { cwd, ...options, ...(project?.id && { projectId: project.id }),
           ...(preset ?? { approvalPolicy: 'on-request', approvalsReviewer: 'user', sandbox: 'read-only' }) })
         if (invalid || !validAction(action, connection) || !visible(session.thread)) return
-        if (session.cwd !== cwd || session.thread.cwd !== cwd || (session.thread.projectId ?? null) !== (project?.id ?? null) ||
+        if (!sameFolder(session.cwd, cwd) || !sameFolder(session.thread.cwd, cwd) || (session.thread.projectId ?? null) !== (project?.id ?? null) ||
             effectiveAccess(session) !== (action.access ?? 'read')) {
           view.note = '电脑未确认项目、目录或权限，问题未发送'
           await rpc('thread/unsubscribe', { threadId: session.thread.id })
@@ -875,6 +1030,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
         if (view.settings) view.settings = settings(session.model, session.reasoningEffort, session.serviceTier)
         view.thread = threadId = session.thread.id
         view.source = 'new'
+        unlistedUntil = Date.now() + 10000
         attached = true
       } else if (!attached) {
         const before = view.revision
@@ -944,13 +1100,14 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       await rpc('turn/steer', { threadId, expectedTurnId: turnId, input })
       view.note = '已补充到当前任务'
     } else if (action.kind === 'stop' && attached && threadId && turnId && !idle(view.state)) {
-      await rpc('turn/interrupt', { threadId, turnId })
+      await rpc('turn/interrupt', ongoing || !approval ? { threadId, turnId } : { threadId: approval.threadId, turnId: approval.turnId })
       view.note = '已请求停止'
-    } else if (approval && approval.turnId === turnId && approval.kind === view.state &&
+    } else if (approval && (ofChild(approval) || approval.turnId === turnId) && approval.kind === view.state &&
         action.approval === approval.review.id && (action.kind === 'decline' || (action.kind === 'accept' && approval.review.canAccept))) {
       if (action.kind === 'accept') {
         const patch = patches.get(approval.itemId)
-        const now = review(cwd, approval.kind, approval.params, patch?.turnId === turnId ? patch.changes : undefined)
+        const now = review(cwd, approval.kind, approval.params, patch?.turnId === approval.turnId ? patch.changes : undefined)
+        if (approval.review.child) now.child = true
         if (!now.canAccept || now.detail !== approval.review.detail) {
           approval.review = now
           running()
@@ -959,12 +1116,16 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       }
       reply({ id: approval.id, result: { decision: action.kind } })
       requests.delete(approval.id)
+      // Until Codex is read again, nothing more is known to wait for the user.
+      const child = children.get(approval.threadId)
+      if (child) Object.assign(child, { waiting: false, checked: false })
+      else if (![...requests.values()].some(r => r.turnId === turnId)) needsInput = false
       running()
       view.note = action.kind === 'accept' ? '已发送本次同意' : '已发送拒绝请求'
     } else return
     view.ok = true
   }
-  return { view, observe, refresh, apply, history, file, release, invalidate, loadModels, get models() { return models } }
+  return { view, observe, refresh, apply, history, file, release, invalidate, loadModels, get models() { return models }, get ended() { return ended } }
 }
 
 function validAction(action, connection) {
@@ -973,7 +1134,8 @@ function validAction(action, connection) {
 
 function directory(cwd) {
   try {
-    return !cwd.startsWith('\\\\') && realpathSync.native(cwd) === cwd && statSync(cwd).isDirectory()
+    const path = displayPath(cwd)
+    return !path.startsWith('\\\\') && samePath(realpathSync.native(path), path) && statSync(path).isDirectory()
   } catch { return false }
 }
 
@@ -997,7 +1159,7 @@ export function packets(payload) {
 export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChanges = false, threadFiles = false) {
   const peers = new Map()
   const tasks = new Set()
-  let listDue = 0, changedAccount = false
+  let listDue = 0, listMisses = 0, changedAccount = false
   function observe(packet) {
     if (accountChanged(packet.method, packet.params) && (peers.size || tasks.size)) changedAccount = true
     if (packet.method === 'thread/archived' || packet.method === 'thread/deleted') {
@@ -1141,13 +1303,12 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       const start = page.history.findIndex(turn => turn.id === peer.tail)
       if (start >= 0) page = { history: page.history.slice(start), cursor: peer.older }
     }
-    if (page) peer.older = page.cursor
-    peer.tail = view.latest?.id
-    peer.last = current
+    const older = page ? page.cursor : peer.older
     const models = peer.work.models
     peer.send({ kind: 'view', selection: peer.selection, task: view,
-      models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!peer.older })
-    peer.models = models
+      models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!older })
+    // Only once it is on its way: a failed round is repeated in full.
+    Object.assign(peer, { older, models, tail: view.latest?.id, last: current })
   }
   function leave(viewer) {
     peers.delete(viewer)
@@ -1164,6 +1325,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     }
     const peer = peers.get(viewer)
     if (!validAction(op, signal)) return error(peer, op, '指令已过期，请核对电脑和手机的时间')
+    // The page checks a quiet connection. An older helper answers the unknown selection with an error too.
+    if (op.kind === 'ping') return error(peer, op, '')
     try {
       if (op.kind === 'list' || op.kind === 'more') {
         const more = op.kind === 'more'
@@ -1189,7 +1352,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         if (signal?.aborted || changedAccount) return
         let work = !fresh && [...tasks].find(item => item.view.thread === original.id)
         if (!work) {
-          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project, permissionChanges, threadFiles)
+          work = task(project?.roots[0] ?? original?.cwd ?? cwd, rpc, reply, fresh ? '' : original.id, project, permissionChanges, threadFiles, files.held)
           tasks.add(work)
         }
         await work.loadModels(fresh ? null : original)
@@ -1243,11 +1406,18 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     if (changedAccount) throw Error('本机账号已变化')
     if (peers.size && Date.now() >= listDue) {
       const live = [...peers.values()].filter(peer => peer.query === '')
-      if (live.length) {
-        const page = await catalog()
-        for (const peer of live) publishList(peer, page, 'update')
-      }
       listDue = Date.now() + 15000
+      if (live.length) {
+        try {
+          const page = await catalog()
+          listMisses = 0
+          for (const peer of live) publishList(peer, page, 'update')
+        } catch (error) {
+          // Keep the last list through a single failure. A closed local connection is noticed by the caller.
+          if (++listMisses > 2) throw error
+          listDue = Date.now() + 2000
+        }
+      }
     }
     for (const work of tasks) {
       const viewers = [...peers.values()].filter(peer => peer.work === work)
@@ -1258,10 +1428,14 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       try {
         await work.refresh(true)
         for (const peer of viewers) await publish(peer)
+        work.misses = 0
       } catch {
+        // One failed read is not the end of a conversation: keep it on screen and read again.
+        work.misses = (work.misses ?? 0) + 1
+        if (!work.ended && work.misses < 3) continue
         for (const peer of viewers) {
           peer.work = undefined
-          peer.send({ kind: 'unavailable', selection: peer.selection, note: '无法读取原对话，请刷新后重试' })
+          peer.send({ kind: 'unavailable', selection: peer.selection, note: work.ended || '无法读取原对话，请刷新后重试' })
         }
         await release(work)
       }

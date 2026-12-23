@@ -14,6 +14,9 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   let stopped = false, broken = false, timer: number | undefined, listTimer: number | undefined
   let req: AbortController | undefined, socket: Socket | undefined, request = ''
   const retryMs = 4000
+  // Failures in a row, whoever caused them. When the connection was last heard and since when it works.
+  let failures = 0, heard = 0, readyAt = 0, probing: number | undefined, pulse: number | undefined
+  let patient = 0 // until then the computer may still be working on what it was asked
   let localFailures = 0, nextAccountRetry = 0
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
   let manageTimer: number | undefined
@@ -21,7 +24,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
     managing: undefined as { id: string; thread: string; kind: Manage } | undefined,
-    manage: false, space: undefined as ProjectSpace | undefined,
+    manage: false, space: undefined as ProjectSpace | undefined, stuck: false,
   })
 
   function close(forget = false) {
@@ -29,6 +32,10 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     clearTimeout(timer)
     timer = undefined
     clearTimeout(listTimer)
+    clearInterval(pulse)
+    clearTimeout(probing)
+    probing = undefined
+    patient = 0
     req?.abort()
     socket?.ws.close()
     socket = undefined
@@ -45,12 +52,27 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     finishManage()
   }
 
-  function lost(invalid = false, reason = '连接中断，正在重连…') {
+  function lost(invalid = false, reason = '') {
+    // Returning to a phone's page often finds the connection gone: try at once, then space out.
+    const soon = !reason && state.ready && performance.now() - readyAt > 10_000
     close(invalid)
     broken = invalid
-    state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : reason
+    state.stuck = !invalid && ++failures >= 3
+    state.problem = invalid ? '连接无效，请检查助手版本和设备授权' : reason || '连接中断，正在重连…'
     disconnect(state.problem, invalid)
-    if (!invalid && !stopped) timer = window.setTimeout(connect, retryMs)
+    if (!invalid && !stopped) timer = window.setTimeout(connect, soon ? 0 : retryMs)
+  }
+
+  // A path can die without a close event. Ask a connection that has been quiet, and give up on silence.
+  function check() {
+    const asked = performance.now()
+    if (!state.ready || document.hidden || probing !== undefined || asked - heard < 10_000 || asked < patient) return
+    probing = window.setTimeout(() => {
+      probing = undefined
+      // A phone freezes a hidden page, and the answer with it. The next look at the page asks again.
+      if (heard < asked && !document.hidden) lost()
+    }, 8000)
+    void send({ id: crypto.randomUUID(), kind: 'ping', selection: 'ping' }).catch(() => {})
   }
 
   async function send(op: Operation, valid = () => true) {
@@ -60,6 +82,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     if (current !== socket || current.ws.readyState !== WebSocket.OPEN || encrypted.length > 12288 || !valid())
       throw new Error('状态已变化')
     current.ws.send(JSON.stringify({ command: encrypted }))
+    // Commands are answered in turn, and each has its own deadline of up to 24 s.
+    if (op.kind !== 'ping' && op.kind !== 'leave') patient = performance.now() + 25_000
   }
 
   function list(query = state.query, more = false) {
@@ -136,7 +160,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   function incoming(packet: Packet) {
     if (packet.kind === 'catalog') {
       // The site handshake can succeed while the local Codex is still unreachable.
-      localFailures = 0
+      localFailures = failures = 0
+      state.stuck = false
       const op = state.managing
       if (op && packet.managed === op.id) {
         confirmed(op.kind, op.thread)
@@ -199,6 +224,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
       let queue = Promise.resolve()
       // Decrypt in wire order. Never let a late approval overwrite a newer decision.
       ws.onmessage = e => {
+        heard = performance.now()
+        patient = 0
         queue = queue.then(async () => {
           if (current.signal.aborted) return
           if (typeof e.data !== 'string' || e.data.length > 96 * 1024) throw new Error()
@@ -209,6 +236,8 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
             decode = reader(key, id, link.viewer)
             clearTimeout(timer)
             state.ready = true
+            readyAt = performance.now()
+            pulse = window.setInterval(check, 30_000)
             await reloadLists()
             return
           }
@@ -238,7 +267,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   }
   void connect()
   return { state, send, list, manage, createProject, connect, get viewer() { return socket?.viewer },
-    retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
+    check, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
     // A device-list refresh also calls wake. Only a suspended link has no retry scheduled.
     suspend: () => close(),
     wake() { if (!stopped && !broken && timer === undefined && !state.ready && !state.loading) void connect() } }

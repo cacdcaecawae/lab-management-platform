@@ -28,7 +28,13 @@ class Peer {
   onmessage?: (e: { data: string }) => void
   constructor(readonly url: string) { Peer.all.push(this) }
   close(code = 1000) { this.readyState = 3; this.onclose?.({ code }) }
-  send(text: string) { this.sent.push(text) }
+  silent = false // the path is dead, although no close event arrived
+  send(text: string) {
+    this.sent.push(text)
+    if (text.includes('"command"')) void this.decode(text).then(op => {
+      if (op.kind === 'ping' && !this.silent) return this.publish({ kind: 'error', request: op.id, selection: op.selection, note: '' })
+    })
+  }
   readonly viewer = Buffer.from(webcrypto.getRandomValues(new Uint8Array(16))).toString('base64url')
   get pc() { return this.url.split('/').at(-2)! }
   selection = ''
@@ -85,6 +91,7 @@ let page: VueWrapper
 const byIcon = (label: string) => page.get('button[aria-label="' + label + '"]')
 const byText = (label: string) => page.findAll('button').find(b => b.text() === label)!
 const input = () => page.get<HTMLTextAreaElement>('textarea')
+const sendable = () => vi.waitFor(() => expect(byIcon('发送问题').attributes('disabled')).toBeUndefined())
 const bolt = () => document.querySelector<HTMLButtonElement>('.el-popover button.fast')
 async function openSettings() {
   await vi.waitFor(() => expect(byIcon('选择模型和思考深度').attributes('disabled')).toBeUndefined())
@@ -125,6 +132,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   history.replaceState({}, '', '/')
+  sessionStorage.clear()
 })
 
 it('guides a Windows user through optional remote access and one desktop restart', async () => {
@@ -922,7 +930,7 @@ it('keeps a new draft across a location change and a thread that failed on its f
   await byIcon('在「论文」中新建对话').trigger('click')
   expect(await peer.waitFor('new', 2)).toMatchObject({ thread: '', project: 'paper' })
   await peer.show({ ...fresh, cwd: 'other', project: 'paper' })
-  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await sendable()
   expect(input().element.value).toBe('核对试验记录')
   await byIcon('发送问题').trigger('click')
   const op = await peer.waitFor('start')
@@ -1131,4 +1139,393 @@ it('pins, archives and deletes through the computer, retaining the current conve
   await vi.waitFor(() => expect(titles()).toEqual(['first-t2']))
   expect(page.find('.entry[aria-busy=true]').exists()).toBe(false)
   expect(page.get('.pane').text()).not.toContain('运行中的回答')
+})
+
+const question = (id: string, ...texts: string[]): Turn => ({ id, at: 0, items: texts.map(text => ({ role: 'user', text })) })
+async function reconnect(peer: Peer) {
+  peer.close(1006)
+  await flushPromises()
+  await byIcon('重新连接').trigger('click')
+  await flushPromises()
+  const next = Peer.all.at(-1)!
+  await next.ready()
+  await next.list()
+  return next
+}
+
+it('says why a turn failed, what a long one left out, and why nothing moves', async () => {
+  await visit()
+  const peer = await select()
+  const failed: Turn = { ...question('one', '算一下'), error: '额度已用完' }
+  await peer.show({ state: 'failed', latest: { ...question('two', '再算'), error: '请求太频繁，请稍后再试' } }, [failed])
+  await vi.waitFor(() => expect(page.findAll('.failure').map(p => p.text())).toEqual(['额度已用完', '请求太频繁，请稍后再试']))
+  expect(page.text()).not.toContain('任务失败')
+  const items: Turn['items'] = [{ role: 'user', text: '跑完' }, { role: 'step', text: '中间 60 项已省略', omitted: 60 },
+    { role: 'step', text: 'pytest', activity: 'command', status: 'completed' }]
+  await peer.show({ state: 'running', retrying: 'network', latest: { id: 'three', at: 0, items } })
+  await vi.waitFor(() => expect(page.get('.doing').text()).toBe('正在等待网络恢复'))
+  expect(page.get('.omitted').text()).toBe('中间 60 项已省略')
+  expect(page.get('.steps').text()).toContain('1 条命令')
+  await peer.show({ state: 'saved', occupied: true, latest: question('three', '跑完') })
+  await vi.waitFor(() => expect(page.text()).toContain('正在电脑的其他窗口里打开'))
+  await peer.show({ state: 'command', approval: { ...approval, child: true } })
+  await vi.waitFor(() => expect(page.get('.review').text()).toContain('子任务 · 执行命令'))
+})
+
+it('lets the draft go on through a reconnect, and only asks when there really is a new turn', async () => {
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done', turn: 'handle-1', latest: question('one', '第一问') })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('接着')
+  peer.close(1006)
+  await flushPromises()
+  expect(input().element.readOnly).toBe(false)
+  expect(byIcon('发送问题').attributes('disabled')).toBeDefined()
+  await input().setValue('接着写')
+  await byIcon('重新连接').trigger('click')
+  await flushPromises()
+  peer = Peer.all.at(-1)!
+  await peer.ready()
+  await peer.list()
+  await peer.waitFor('open')
+  await peer.show({ state: 'done', turn: 'handle-2', latest: question('one', '第一问') })
+  await vi.waitFor(() => expect(byIcon('发送问题').attributes('disabled')).toBeUndefined())
+  await byIcon('发送问题').trigger('click')
+  const op = await peer.waitFor('start')
+  expect(op.text).toBe('接着写')
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+  await peer.show({ state: 'done', receipt: op.id, ok: true, latest: question('two', '接着写') })
+  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  await input().setValue('旧草稿')
+  await peer.show({ state: 'done', latest: question('three', '电脑上又问了一句') })
+  await vi.waitFor(() => expect(page.text()).toContain('电脑上又问了一句'))
+  await byIcon('发送问题').trigger('click')
+  await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalled())
+})
+
+it('clears a question that arrived although its receipt was lost, never one that did not', async () => {
+  for (const arrived of [true, false]) {
+    await visit()
+    const peer = await select()
+    await peer.show({ state: 'done', latest: question('one', '核对温度') })
+    await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+    await input().setValue('核对温度') // The same words as the turn before do not count as arrived.
+    await byIcon('发送问题').trigger('click')
+    await peer.waitFor('start')
+    const next = await reconnect(peer)
+    await next.waitFor('open')
+    await next.show({ state: 'done', latest: question(arrived ? 'two' : 'one', '核对温度') })
+    await vi.waitFor(() => expect(page.find('button[aria-label="发送问题"]').exists()).toBe(true))
+    await flushPromises()
+    expect(input().element.value).toBe(arrived ? '' : '核对温度')
+    page.unmount()
+    Peer.all = []
+    sessionStorage.clear()
+  }
+})
+
+it('keeps the chosen permission and model of a new chat through a reconnect, and says when they are gone', async () => {
+  const warn = vi.spyOn(ElMessage, 'warning')
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done' })
+  await byText('新对话').trigger('click')
+  const models = ['m1', 'm2'].map(id => ({ id, name: id, efforts: ['low'], defaultEffort: 'low', fast: false }))
+  const fresh = (options: string[], offered = models) => peer.publish({ kind: 'view', selection: peer.selection, more: false, history: [], models: offered,
+    task: { cwd: 'work', source: 'waiting', thread: '', state: 'waiting', turn: '', revision: 'v1', latest: null, approvals: 0, receipt: '', note: '', ok: false,
+      settings: { model: 'm1', effort: 'low', serviceTier: null }, access: { current: 'ask', options, reason: '' } } })
+  await peer.waitFor('new')
+  await fresh(['read', 'ask'])
+  await vi.waitFor(() => expect(page.findComponent({ name: 'AccessPicker' }).exists()).toBe(true))
+  page.getComponent({ name: 'AccessPicker' }).vm.$emit('choose', 'read')
+  page.getComponent({ name: 'ModelPicker' }).vm.$emit('select', 'm2')
+  await input().setValue('只看，不要改文件')
+  peer = await reconnect(peer)
+  await peer.waitFor('new')
+  await fresh(['read', 'ask'])
+  await vi.waitFor(() => expect(byIcon('发送问题').attributes('disabled')).toBeUndefined())
+  await byIcon('发送问题').trigger('click')
+  expect(await peer.waitFor('start')).toMatchObject({ access: 'read', model: 'm2', text: '只看，不要改文件' })
+  peer = await reconnect(peer)
+  await peer.waitFor('new')
+  warn.mockClear()
+  await fresh(['ask'], models.slice(0, 1))
+  await vi.waitFor(() => expect(warn.mock.calls.map(c => c[0])).toEqual([expect.stringContaining('权限'), expect.stringContaining('模型')]))
+})
+
+it('notices a connection that died without a word, and tries again at once', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+  try {
+    await visit()
+    const peer = await select()
+    await peer.show({ state: 'running' })
+    await vi.advanceTimersByTimeAsync(11_000)
+    window.dispatchEvent(new Event('online'))
+    await peer.waitFor('ping')
+    await flushPromises()
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect(Peer.all).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(3_000)
+    peer.silent = true
+    window.dispatchEvent(new Event('online'))
+    await peer.waitFor('ping', 2)
+    await vi.advanceTimersByTimeAsync(8_100)
+    expect(peer.readyState).toBe(3)
+    expect(page.get('.pane').text()).toContain('运行中的回答')
+    await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  } finally { vi.useRealTimers() }
+})
+
+it('keeps unsent text through a reload of this tab, for this account and without anything the computer sent', async () => {
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done', latest: { id: 'one', at: 0, items: [{ role: 'assistant', text: '机密结论' }] } })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  await input().setValue('写到一半')
+  await byIcon('引用回答').trigger('click')
+  await flushPromises()
+  const stored = JSON.stringify({ ...sessionStorage })
+  expect(stored).toContain('写到一半')
+  expect(stored).not.toMatch(/机密结论|first-t1/)
+  page.unmount()
+  await visit()
+  peer = await select()
+  await peer.show({ state: 'done', latest: question('one', '第一问') })
+  await vi.waitFor(() => expect(input().element.value).toBe('写到一半'))
+  await input().setValue('')
+  await flushPromises()
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('写到一半')
+  sessionStorage.setItem('lab.codex.drafts', JSON.stringify({ owner: 8, drafts: [['first/t1', '别人的', '']] }))
+  page.unmount()
+  await visit()
+  peer = await select()
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('')
+  expect(sessionStorage.getItem('lab.codex.drafts')).toBeNull()
+})
+
+it('keeps the place read to while reconnecting', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  const chat = page.get<HTMLElement>('.history')
+  Object.defineProperties(chat.element, { clientHeight: { value: 300 }, scrollHeight: { value: 5000 } })
+  chat.element.scrollTop = 4700
+  await chat.trigger('scroll')
+  peer.close(1006)
+  await flushPromises()
+  chat.element.scrollTop = 1200
+  await chat.trigger('scroll')
+  await byIcon('重新连接').trigger('click')
+  await flushPromises()
+  const next = Peer.all.at(-1)!
+  await next.ready()
+  await next.list()
+  await next.waitFor('open')
+  await next.show({ state: 'done' })
+  await vi.waitFor(() => expect(byIcon('发送问题').attributes('disabled')).toBeDefined())
+  await flushPromises()
+  expect(chat.element.scrollTop).toBe(1200)
+})
+
+it('never takes later text for the lost one, and asks before a new chat is started twice', async () => {
+  const done = vi.spyOn(ElMessage, 'success')
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done', latest: question('two', '第二问') }, [question('two', '第二问')], true)
+  await vi.waitFor(() => expect(page.find('textarea').exists()).toBe(true))
+  await input().setValue('继续')
+  await byIcon('发送问题').trigger('click')
+  await peer.waitFor('start')
+  peer = await reconnect(peer)
+  await peer.waitFor('open')
+  await peer.show({ state: 'done', latest: question('two', '第二问') }, [question('two', '第二问')], true)
+  await sendable()
+  await byText('查看更早的消息').trigger('click')
+  await peer.waitFor('earlier')
+  await peer.publish({ kind: 'earlier', selection: peer.selection, history: [question('one', '继续')], more: false })
+  await peer.show({ state: 'done', latest: question('two', '第二问') })
+  await vi.waitFor(() => expect(page.findAll('.question')).toHaveLength(2))
+  expect(input().element.value).toBe('继续')
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await byIcon('发送问题').trigger('click')
+  await flushPromises()
+  expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('可能已经送到'), expect.anything(), expect.anything())
+  // Rewritten by hand: the record of the lost one is over, whatever arrives.
+  await input().setValue('')
+  await input().setValue('继续')
+  await peer.show({ state: 'done', latest: question('three', '继续') })
+  await vi.waitFor(() => expect(page.findAll('.question')).toHaveLength(3))
+  expect(input().element.value).toBe('继续')
+  expect(done).not.toHaveBeenCalled()
+
+  await byText('新对话').trigger('click')
+  await peer.waitFor('new')
+  const fresh = { source: 'waiting', state: 'waiting', latest: null, turn: '' } as const
+  await peer.show(fresh)
+  await input().setValue('整理成表格')
+  await sendable()
+  await byIcon('发送问题').trigger('click')
+  await peer.waitFor('start')
+  peer = await reconnect(peer)
+  await peer.waitFor('new')
+  await peer.show(fresh)
+  await sendable()
+  vi.mocked(ElMessageBox.confirm).mockClear()
+  vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+  await byIcon('发送问题').trigger('click')
+  await vi.waitFor(() => expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1))
+  await flushPromises()
+  expect((await peer.actions()).some(op => op.kind === 'start')).toBe(false)
+})
+
+it('keeps 只读 with the text of a new chat while the computer is away, after a reload and in another project', async () => {
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done' })
+  const space = { create: true, projects: [{ key: 'paper', name: '论文' }] }
+  await peer.publish({ kind: 'catalog', mode: 'replace', query: '', more: false, rows: [], space })
+  await byText('新对话').trigger('click')
+  const blank = (more = {}) => peer.show({ source: 'waiting', state: 'waiting', latest: null, turn: '',
+    access: { current: 'ask', options: ['read', 'ask', 'full'], reason: '' }, ...more })
+  const picker = () => page.getComponent({ name: 'AccessPicker' })
+  const chosen = () => vi.waitFor(() => expect(picker().props('selected')).toBe('read'))
+  await peer.waitFor('new')
+  await blank()
+  await vi.waitFor(() => expect(page.findComponent({ name: 'AccessPicker' }).exists()).toBe(true))
+  picker().vm.$emit('choose', 'read')
+  await input().setValue('只看，不要改')
+  await chosen()
+  await byIcon('在「论文」中新建对话').trigger('click')
+  await peer.waitFor('new', 2)
+  await blank({ project: 'paper' })
+  await chosen()
+
+  vi.mocked(devices.list).mockResolvedValue([{ ...first, online: false }])
+  peer.close(4404)
+  await vi.waitFor(() => expect(page.text()).toContain('电脑已离线'))
+  vi.mocked(devices.list).mockResolvedValue([first])
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  peer = Peer.all[1]!
+  await peer.ready()
+  await peer.publish({ kind: 'catalog', mode: 'replace', query: '', more: false, rows: [], space })
+  await peer.waitFor('new')
+  await blank({ project: 'paper' })
+  await chosen()
+
+  page.unmount()
+  await visit()
+  peer = await select()
+  await peer.show({ state: 'done' })
+  await byText('新对话').trigger('click')
+  await peer.waitFor('new')
+  await blank()
+  await chosen()
+  expect(input().element.value).toBe('只看，不要改')
+  picker().vm.$emit('choose', 'full')
+  await vi.waitFor(() => expect(picker().props('selected')).toBe('full'))
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('full')
+})
+
+it('lets a new chat be written while reconnecting, and says so when the connection does not come back', async () => {
+  await visit()
+  let peer = await select()
+  await peer.show({ state: 'done' })
+  await byText('新对话').trigger('click')
+  await peer.waitFor('new')
+  const fresh = { source: 'waiting', state: 'waiting', latest: null, turn: '', project: undefined } as const
+  await peer.show(fresh)
+  await input().setValue('写到')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    for (let i = 0; i < 3; i++) {
+      peer.close(1006)
+      await vi.advanceTimersByTimeAsync(4_100)
+      peer = Peer.all.at(-1)!
+      expect(page.find('.stuck').exists()).toBe(i === 2)
+    }
+  } finally { vi.useRealTimers() }
+  expect(input().element.readOnly).toBe(false)
+  expect(page.text()).toContain('今天想研究什么？')
+  await input().setValue('写到一半')
+  expect(input().element.value).toBe('写到一半')
+})
+
+it('asks about text typed on the page read before when the computer has moved on, not about the same turn', async () => {
+  await visit()
+  const peer = await select()
+  await peer.list(['t1', 't2'])
+  await peer.show({ state: 'done', latest: question('five', '方案一还是二') })
+  await vi.waitFor(() => expect(page.text()).toContain('方案一还是二'))
+  const open = (id: string) => page.findAll('.entry').find(e => e.text().includes(id))!.trigger('click')
+  await open('t2')
+  await peer.waitFor('open', 2)
+  await peer.show({ state: 'done' })
+  for (const [turn, asks] of [['five', 0], ['seven', 1]] as const) {
+    vi.mocked(ElMessageBox.confirm).mockClear()
+    await open('t1')
+    await vi.waitFor(() => expect(page.text()).toContain('方案一还是二'))
+    await input().setValue('按第二种')
+    await peer.waitFor('open', turn === 'five' ? 3 : 5)
+    await peer.show({ state: 'done', latest: question(turn, turn === 'five' ? '方案一还是二' : '电脑上又问') })
+    await sendable()
+    if (asks) vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await byIcon('发送问题').trigger('click')
+    await flushPromises()
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(asks)
+    if (asks) break
+    const op = await peer.waitFor('start')
+    await peer.show({ state: 'done', receipt: op.id, ok: true, latest: question('five', '方案一还是二') })
+    await vi.waitFor(() => expect(input().element.value).toBe(''))
+    await open('t2')
+    await peer.waitFor('open', 4)
+    await peer.show({ state: 'done' })
+  }
+})
+
+it('gives up a dead path even when the whole network is gone, but not a computer that is busy with a request', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] })
+  try {
+    await visit()
+    const peer = await select()
+    await peer.show({ state: 'done' })
+    await vi.waitFor(() => expect(page.find('textarea').exists()).toBe(true))
+    vi.mocked(devices.list).mockRejectedValue(new Error('offline'))
+    peer.silent = true
+    await input().setValue('继续')
+    await vi.advanceTimersByTimeAsync(12_000)
+    await byIcon('发送问题').trigger('click')
+    await peer.waitFor('start')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(peer.readyState).toBe(1)
+    expect((await peer.actions()).some(op => op.kind === 'ping')).toBe(false)
+    await peer.show({ state: 'done', receipt: (await peer.waitFor('start')).id, ok: true })
+    await vi.advanceTimersByTimeAsync(30_000)
+    await peer.waitFor('ping')
+    await vi.advanceTimersByTimeAsync(8_100)
+    expect(peer.readyState).toBe(3)
+    expect(page.get('.pane').text()).toContain('运行中的回答')
+  } finally { vi.useRealTimers() }
+})
+
+it('looks every few seconds for a computer that just went offline', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  try {
+    await visit()
+    const peer = await select()
+    await peer.show({ state: 'done' })
+    vi.mocked(devices.list).mockResolvedValue([{ ...first, online: false }])
+    peer.close(4404)
+    await flushPromises()
+    await flushPromises()
+    const before = vi.mocked(devices.list).mock.calls.length
+    vi.mocked(devices.list).mockResolvedValue([first])
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(vi.mocked(devices.list).mock.calls.length).toBe(before + 1)
+    await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
+  } finally { vi.useRealTimers() }
 })

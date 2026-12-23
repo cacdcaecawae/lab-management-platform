@@ -41,7 +41,7 @@ const timeline = computed(() => props.turns.map(turn => {
   const blocks: Block[] = []
   const embedded = new Set<string>()
   for (const item of turn.items) {
-    if (item.role === 'step') {
+    if (item.role === 'step' && !item.omitted) {
       const previous = blocks.at(-1)?.steps
       if (previous && (previous[0]?.activity === 'image') === (item.activity === 'image')) previous.push(item)
       else blocks.push({ ...item, steps: [item] })
@@ -65,8 +65,8 @@ const timeline = computed(() => props.turns.map(turn => {
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
   const reply = blocks.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
-  return { id: turn.id, time, blocks, reply, asked: blocks.findIndex(b => b.role === 'user'), files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
-}).filter(turn => turn.blocks.length))
+  return { id: turn.id, time, blocks, reply, asked: blocks.findIndex(b => b.role === 'user'), error: turn.error, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
+}).filter(turn => turn.blocks.length || turn.error))
 </script>
 
 <template>
@@ -103,6 +103,7 @@ const timeline = computed(() => props.turns.map(turn => {
           </div>
           <pre v-else-if="expanded.has(block.file)">{{ block.text }}</pre>
         </details>
+        <p v-else-if="block.omitted" class="omitted">{{ block.text }}</p>
         <AnswerText v-else-if="block.role === 'assistant'" dir="auto" role="group" aria-label="Codex" :text="block.text"
           :files="turn.files" @preview="$emit('preview', $event)"
           :live="live && index === timeline.length - 1 && i === turn.blocks.length - 1" />
@@ -111,6 +112,7 @@ const timeline = computed(() => props.turns.map(turn => {
     <div v-if="turn.extra?.length" class="cards">
       <FileCard v-for="file in turn.extra" :key="file.id" :file="file" :cover="covers?.get(file.id)" @click="$emit('preview', file)" />
     </div>
+    <p v-if="turn.error" class="failure" role="status">{{ turn.error }}</p>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
       <IconButton :icon="Copy" label="复制回答" @click="copyText(turn.reply)" />
       <IconButton v-if="canQuote" :icon="Quote" label="引用回答" @click="$emit('quote', turn.reply)" />
@@ -130,7 +132,8 @@ const timeline = computed(() => props.turns.map(turn => {
 .pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
 .pending-file svg { width: 20px; flex: none; }
 .pending-file small { display: block; font-size: var(--lab-caption); color: var(--lab-text-3); }
-.date, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
+.failure { color: var(--el-color-danger); }
+.omitted, .date, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }

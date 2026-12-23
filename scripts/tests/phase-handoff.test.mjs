@@ -1045,7 +1045,8 @@ test('in-flight answer and requests requiring local input remain visible without
   const c = mock()
   await c.refresh()
   c.observe({ method: 'item/agentMessage/delta', params: { threadId: 'local', turnId: 'current', itemId: 'reply', delta: '42 MPa' } })
-  c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: { activeFlags: ['waitingOnUserInput'] } } })
+  c.thread.status.activeFlags = ['waitingOnUserInput']
+  c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: c.thread.status } })
   await c.refresh()
   assert.equal(c.view.state, 'attention')
   assert.equal(c.view.latest.items.filter(i => i.role === 'assistant').map(i => i.text).join('\n'), '测量值\n42 MPa')
@@ -1493,4 +1494,327 @@ test('reads ChatGPT\'s project list read-only in its order, and keeps pins in th
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('a very long turn keeps the question, the additions and the conclusion, and says how much it left out', async () => {
+  const c = mock()
+  const say = text => ({ type: 'userMessage', content: [{ type: 'text', text }] })
+  const run = i => ({ type: 'commandExecution', id: 'c' + i, status: 'completed', command: 'git status' })
+  c.turn.status = 'completed'
+  c.turn.items = [say('算强度'), ...Array.from({ length: 140 }, (_, i) => run(i)), say('用新数据'),
+    ...Array.from({ length: 150 }, (_, i) => run(150 + i)), { type: 'agentMessage', text: '结论：42 MPa' }]
+  await c.refresh()
+  let items = c.view.latest.items
+  assert.ok(items.length <= 256)
+  assert.deepEqual(items.filter(i => i.role === 'user').map(i => i.text), ['算强度', '用新数据'])
+  assert.equal(items.at(-1).text, '结论：42 MPa')
+  assert.equal(items.filter(i => i.activity === 'command').length + items[1].omitted, 290)
+  // Another operation must not shift everything already on the phone.
+  c.turn.items.splice(-1, 0, run(300))
+  c.turn.items.push({ type: 'agentMessage', text: '补充' })
+  await c.refresh()
+  assert.equal(c.view.latest.items[1].omitted, items[1].omitted)
+
+  const csv = i => ({ type: 'fileChange', status: 'completed',
+    changes: [{ path: join(cwd, i + '.csv'), kind: { type: 'add' }, diff: '1,2\n'.repeat(3900) }] })
+  c.turn.items = [say('导出'), ...[1, 2, 3, 4, 5].map(csv), { type: 'agentMessage', text: '已导出五份' }]
+  await c.refresh()
+  items = c.view.latest.items
+  assert.equal(items.at(-1).text, '已导出五份')
+  assert.ok(items.reduce((n, i) => n + i.text.length, 0) < 66000)
+  c.turn.items = [say('长'.repeat(70000)), { type: 'agentMessage', text: '答'.repeat(70000) }]
+  await c.refresh()
+  assert.deepEqual(c.view.latest.items.map(i => i.role), ['user', 'assistant'])
+  assert.match(c.view.latest.items[1].text, /^答+\n…内容过长/)
+  // Cut by size, not by number: the conclusion stays although short steps follow it.
+  c.turn.items = [say('导出'), ...[1, 2, 3, 4, 5].map(csv), { type: 'agentMessage', text: '结论：42 MPa' }, ...Array.from({ length: 6 }, (_, i) => run(i)),
+    { type: 'agentMessage', text: '已清理' }]
+  await c.refresh()
+  assert.ok(c.view.latest.items.some(i => i.text === '结论：42 MPa'))
+  c.turn.items = [say('开头'), ...Array.from({ length: 300 }, (_, i) => i % 7 ? run(i) : say('补充' + i))]
+  await c.refresh()
+  items = c.view.latest.items
+  assert.equal(items[0].text, '开头')
+  assert.equal(items.filter(i => i.role === 'user').at(-1).text, '补充294')
+  assert.equal(items.length - 1 + items.find(i => i.omitted).omitted, 301)
+})
+
+test('a failed turn says why in the helper\'s own words, also in the history', async () => {
+  const c = mock()
+  c.turn.status = 'failed'
+  const why = async codexErrorInfo => {
+    c.turn.error = { message: 'secret sk-1 C:\\Users\\someone https://upstream.invalid', codexErrorInfo }
+    await c.refresh()
+    const [turn] = (await c.history()).history
+    assert.doesNotMatch(JSON.stringify([c.view, turn]), /secret|someone|upstream/)
+    return turn.error
+  }
+  assert.match(await why('usageLimitExceeded'), /额度/)
+  assert.match(await why('projectSpendLimitExceeded'), /额度/)
+  assert.match(await why({ responseTooManyFailedAttempts: { httpStatusCode: 429 } }), /频繁/)
+  assert.match(await why({ httpConnectionFailed: { httpStatusCode: 401 } }), /凭证/)
+  assert.match(await why('contextWindowExceeded'), /太长/)
+  assert.match(await why('modelNotFound'), /换一个模型/)
+  assert.match(await why({ httpConnectionFailed: { httpStatusCode: 502 } }), /暂时出错/)
+  for (const unknown of ['other', null, undefined, 'somethingNew', { somethingNew: null }]) assert.match(await why(unknown), /没有完成/)
+  c.turn.status = 'completed'
+  assert.equal(await why('other'), undefined)
+})
+
+test('a turn that cannot reach the model says so until the next sign of life', async () => {
+  const c = mock()
+  await c.refresh()
+  const info = { threadId: 'local', turnId: 'current' }
+  const retry = message => c.observe({ method: 'error', params: { ...info, willRetry: true, error: { message, additionalDetails: 'http://private' } } })
+  const revision = c.view.revision
+  retry('Reconnecting... waiting for network')
+  assert.equal(c.view.retrying, 'network')
+  retry('Reconnecting... 1/5')
+  assert.equal(c.view.retrying, 'service')
+  assert.equal(c.view.state, 'running')
+  assert.equal(c.view.revision, revision)
+  c.observe({ method: 'item/agentMessage/delta', params: { ...info, itemId: 'a', delta: '好' } })
+  assert.equal(c.view.retrying, undefined)
+  retry('Reconnecting... 1/5')
+  c.turn.status = 'failed'
+  await c.refresh()
+  assert.equal(c.view.retrying, undefined)
+})
+
+test('a plan, a review, a compaction and subagents are never an empty turn', async () => {
+  const c = mock()
+  c.turn.status = 'completed'
+  const reply = '<send_user_message_question_reply>' + JSON.stringify([{ questionItemId: 'x', question: '用哪个？', answer: '甲' }]) +
+    '</send_user_message_question_reply>'
+  c.turn.items = [{ type: 'userMessage', content: [{ type: 'text', text: reply }] }, { type: 'plan', text: '# 计划' },
+    { type: 'contextCompaction' }, { type: 'enteredReviewMode', review: 'private' }, { type: 'exitedReviewMode', review: 'private' },
+    { type: 'subAgentActivity', kind: 'started', agentThreadId: 'child', agentPath: '/private' },
+    { type: 'collabAgentToolCall', tool: 'wait', status: 'completed', receiverThreadIds: [], prompt: 'private' }, { type: 'hookPrompt' }]
+  await c.refresh()
+  assert.deepEqual(c.view.latest.items.map(i => [i.role, i.text]), [['user', '用哪个？\n甲'], ['assistant', '# 计划'],
+    ['step', '压缩上下文'], ['step', '开始审查'], ['step', '启动子任务'], ['step', '等待子任务']])
+})
+
+test('one failed read keeps the conversation and the list, three in a row or an archived chat end it', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'active' } }
+  const turn = { id: 'a', status: 'inProgress', items: [] }
+  let failing = ''
+  const work = workspace(cwd, async (method, p) => {
+    if (method === failing || (failing === 'list' && method === 'thread/list' && !p.includedThreadIds)) throw Error('busy')
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/resume') return { thread, cwd }
+    if (method === 'thread/turns/list') return { data: [turn] }
+    return {}
+  }, assert.fail)
+  const phone = viewer(work)
+  await phone.call('list')
+  await phone.call('open', { thread: thread.id })
+  const count = phone.messages.length
+  failing = 'thread/turns/list'
+  await work.refresh()
+  await work.refresh()
+  assert.equal(phone.messages.length, count)
+  failing = ''
+  turn.items.push({ type: 'agentMessage', text: '还在' })
+  await work.refresh()
+  assert.equal(phone.messages.at(-1).task.latest.items[0].text, '还在')
+
+  failing = 'list'
+  work.observe({ method: 'thread/name/updated', params: { threadId: 'other' } })
+  await work.refresh()
+  failing = 'thread/turns/list'
+  for (let i = 0; i < 3; i++) await work.refresh()
+  assert.equal(phone.messages.at(-1).kind, 'unavailable')
+  assert.match(phone.messages.at(-1).note, /无法读取/)
+
+  failing = ''
+  await phone.call('open', { thread: thread.id })
+  work.observe({ method: 'thread/archived', params: { threadId: thread.id } })
+  await work.refresh()
+  assert.equal(phone.messages.find(m => m.note?.includes('归档')).kind, 'unavailable')
+})
+
+test('a chat created here stays open while Codex has not listed it yet', async () => {
+  const thread = { id: 'new', cwd, status: { type: 'active' } }
+  const listed = []
+  const c = task(cwd, async method => {
+    if (method === 'thread/list') return { data: listed }
+    if (method === 'thread/start') return { thread, cwd, sandbox: { type: 'readOnly' } }
+    if (method === 'turn/start') return { turn: { id: 'one' } }
+    if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+  }, assert.fail)
+  await c.apply({ id: randomUUID(), kind: 'start', ts: Date.now(), text: '开始', revision: c.view.revision })
+  assert.equal(c.view.ok, true)
+  await wait(520)
+  await c.refresh()
+  assert.equal(c.view.state, 'running')
+  listed.push(thread)
+  await c.refresh()
+  assert.equal(c.view.state, 'done')
+  listed.length = 0
+  c.observe({ method: 'turn/completed', params: { threadId: 'new', turn: {} } })
+  await assert.rejects(c.refresh())
+})
+
+test('a chat held by another Codex is marked before anything is sent, and only while it is not loaded here', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'notLoaded' } }
+  let busy = true
+  const held = id => { assert.equal(id, 'main'); return busy }
+  const c = task(cwd, async method => method === 'thread/list' ? { data: [thread] }
+    : { data: [{ id: 'one', status: 'completed', items: [] }] }, assert.fail, 'main', undefined, false, false, held)
+  await c.refresh()
+  assert.equal(c.view.occupied, true)
+  const { revision } = c.view
+  busy = false
+  await c.refresh()
+  assert.equal(c.view.occupied, undefined)
+  assert.equal(c.view.revision, revision)
+  busy = true
+  thread.status.type = 'idle'
+  await c.refresh()
+  assert.equal(c.view.occupied, undefined)
+})
+
+test('a subagent\'s approval is answered from the chat that started it, even when this client came late', async () => {
+  for (const late of [false, true]) {
+    const thread = { id: 'main', cwd, status: { type: 'active', activeFlags: [] } }
+    const child = { id: 'child', cwd, parentThreadId: 'main', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+    const spawned = { type: 'collabAgentToolCall', tool: 'spawnAgent', status: 'completed', receiverThreadIds: ['child'] }
+    const turn = { id: 'one', status: 'inProgress', items: late ? [spawned] : [] }
+    const request = { method: 'item/commandExecution/requestApproval', id: 0, params: { threadId: 'child', turnId: 'inner', itemId: 'x',
+      kind: 'command', environmentId: 'local', cwd, command: 'echo 1 > a.txt', reason: '写入' } }
+    const calls = [], replies = []
+    let begun = late
+    const c = task(cwd, async (method, p) => {
+      if (method === 'thread/list') return { data: p.ancestorThreadId ? begun ? [child] : [] : [thread] }
+      if (method === 'thread/turns/list') return { data: [turn] }
+      calls.push([method, p.threadId])
+      if (method === 'thread/resume' && p.threadId === 'child') c.observe(request)
+      return { thread, cwd }
+    }, reply => {
+      replies.push(reply)
+      child.status.activeFlags = []
+    }, 'main')
+    await c.refresh()
+    c.observe({ ...request, params: { ...request.params, threadId: 'stranger' } })
+    assert.equal(c.view.state, late ? 'command' : 'running')
+    if (!late) {
+      begun = true
+      c.observe({ method: 'item/completed', params: { threadId: 'main', turnId: 'one', item: spawned } })
+      c.observe(request)
+      await c.refresh()
+    }
+    assert.deepEqual(calls, late ? [['thread/resume', 'main'], ['thread/resume', 'child']] : [['thread/resume', 'main']])
+    assert.equal(c.view.state, 'command')
+    assert.equal(c.view.approval.child, true)
+    assert.equal(c.view.approval.canAccept, true)
+    // The parent can finish first. What its subagent asks still needs an answer.
+    turn.status = 'completed'
+    thread.status.type = 'idle'
+    c.observe({ method: 'turn/completed', params: { threadId: 'main', turn } })
+    await c.refresh()
+    assert.equal(c.view.state, 'command')
+    await c.apply({ id: randomUUID(), kind: 'accept', ts: Date.now(), revision: c.view.revision, approval: c.view.approval.id })
+    assert.deepEqual(replies, [{ id: 0, result: { decision: 'accept' } }])
+    await c.refresh()
+    assert.equal(c.view.state, 'done')
+    await c.release()
+    assert.deepEqual(calls.slice(-2), [['thread/unsubscribe', 'child'], ['thread/unsubscribe', 'main']])
+  }
+})
+
+test('a folder recorded in another spelling can be continued, a linked one cannot', { skip: process.platform !== 'win32' }, async t => {
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'phase-folder-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  mkdirSync(join(dir, 'Work'))
+  symlinkSync(join(dir, 'Work'), join(dir, 'link'), 'junction')
+  const spellings = [join(dir, 'Work'), join(dir, 'work').replace(/^./, d => d.toLowerCase()), '\\\\?\\' + join(dir, 'Work')]
+  for (const folder of [...spellings, join(dir, 'link')]) {
+    const c = mock({ folder })
+    c.turn.status = 'completed'
+    c.thread.status.type = 'notLoaded'
+    await c.refresh()
+    await c.send('start')
+    assert.equal(c.view.ok, folder !== join(dir, 'link'), folder)
+  }
+})
+
+test('a quiet connection can be checked without a conversation, and without reading the computer', async () => {
+  const work = workspace(cwd, assert.fail, assert.fail)
+  const phone = viewer(work)
+  assert.deepEqual((await phone.call('ping', { selection: 'ping' })).kind, 'error')
+})
+
+test('finds a waiting subagent after its parent has finished, survives one failed look, and never adopts other chats', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'idle' } }
+  const child = { id: 'child', cwd, parentThreadId: 'main', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
+  let failures = 1, older = false
+  const open = () => {
+    const c = task(cwd, async (method, p) => {
+      if (method === 'thread/list' && p.ancestorThreadId) {
+        if (failures-- > 0) throw Error('busy')
+        return { data: older ? [{ ...child, id: 'other', parentThreadId: null }] : [child] }
+      }
+      if (method === 'thread/list') return { data: [thread] }
+      if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+      if (method === 'thread/resume' && p.threadId === 'child') c.observe({ method: 'item/commandExecution/requestApproval', id: 0,
+        params: { threadId: 'child', turnId: 'inner', itemId: 'x', kind: 'command', environmentId: 'local', cwd, command: 'dir' } })
+      return { thread, cwd, model: 'm' }
+    }, () => {}, 'main')
+    c.view.settings = { model: 'm', effort: '', serviceTier: null } // an idle chat is joined once its models are known
+    return c
+  }
+  const c = open()
+  await c.refresh()
+  assert.equal(c.view.state, 'done')
+  await c.refresh()
+  assert.equal(c.view.state, 'command')
+  older = true
+  const other = open()
+  await other.refresh()
+  other.observe({ method: 'item/commandExecution/requestApproval', id: 1, params: { threadId: 'other', turnId: 'x', itemId: 'y' } })
+  assert.equal(other.view.state, 'done')
+})
+
+test('after one of two requests is answered the other still shows, although Codex sends nothing about it', async () => {
+  const c = mock()
+  await c.refresh()
+  c.thread.status.activeFlags = ['waitingOnApproval']
+  c.observe({ method: 'thread/status/changed', params: { threadId: 'local', status: c.thread.status } })
+  c.observe({ method: 'item/commandExecution/requestApproval', id: 1, params: { threadId: 'local', turnId: 'current', itemId: 'x',
+    kind: 'command', environmentId: 'local', cwd, command: 'dir' } })
+  await c.send('accept')
+  assert.equal(c.view.state, 'running')
+  await c.refresh()
+  assert.equal(c.view.state, 'attention')
+  c.thread.status.activeFlags = []
+  await c.refresh()
+  assert.equal(c.view.state, 'running')
+})
+
+test('a new chat stays open when Codex lists its folder in another spelling', { skip: process.platform !== 'win32' }, async () => {
+  const thread = { id: 'new', cwd, status: { type: 'idle' } }
+  const low = cwd[0].toLowerCase() + cwd.slice(1)
+  const c = task(low, async method => method === 'thread/list' ? { data: [thread] } : method === 'thread/start' ? { thread, cwd, sandbox: { type: 'readOnly' } }
+    : method === 'turn/start' ? { turn: { id: 'one' } } : { data: [{ id: 'one', status: 'completed', items: [] }] }, assert.fail)
+  await c.apply({ id: randomUUID(), kind: 'start', ts: Date.now(), text: '开始', revision: c.view.revision })
+  await wait(520)
+  await c.refresh()
+  assert.equal(c.view.state, 'done')
+})
+
+test('an idle chat that can no longer be read is reported as well', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'notLoaded' } }
+  let broken = false
+  const work = workspace(cwd, async method => {
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/turns/list' && broken) throw Error('unreadable')
+    return { data: [{ id: 'one', status: 'completed', items: [] }] }
+  }, assert.fail)
+  const phone = viewer(work)
+  await phone.call('open', { thread: 'main' })
+  broken = true
+  work.observe({ method: 'turn/completed', params: { threadId: 'main', turn: {} } })
+  for (let i = 0; i < 3; i++) await work.refresh()
+  assert.equal(phone.messages.at(-1).kind, 'unavailable')
 })

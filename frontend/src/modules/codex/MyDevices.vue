@@ -61,6 +61,8 @@ async function refresh() {
     if (!Array.isArray(data) || req.signal.aborted) throw new Error()
     if (opened.value && !rows.value.some(row => data.some(d => d.id === row.id))) reset()
     rows.value = data
+    await nextTick() // the view must know which computer went offline before the next request is planned
+    if (controller !== req || !active) return
     if (requested && !open.value) {
       requested = false
       if (online.value.length) openDevice()
@@ -86,14 +88,16 @@ async function refresh() {
         waiting = undefined
         ElMessage.warning('电脑未完成连接，请重新打开助手')
       }
-      if (waiting || rows.value.length || error.value) timer = window.setTimeout(refresh, waiting ? 2500 : 30000)
+      // A computer that changed network is usually back in seconds, with its conversation still open here.
+      const delay = waiting ? 2500 : showing.value && panel.value?.offline ? 5000 : 30000
+      if (waiting || rows.value.length || error.value) timer = window.setTimeout(refresh, delay)
     }
   }
 }
 
 // Hiding keeps drafts and the list; the open conversation is released so the desktop app can continue it.
 function closeHistory() {
-  if (panel.value?.busy) return
+  if (panel.value?.busy) return ElMessage.info('正在等待电脑确认，请稍候')
   panel.value?.pause()
   showing.value = false
 }
@@ -218,7 +222,7 @@ onBeforeUnmount(() => {
 
   <el-dialog v-if="opened" :model-value="showing" fullscreen class="codex-history" title="远程对话" :show-close="false"
     :close-on-click-modal="false" :before-close="() => panel?.dismiss()">
-    <DeviceTask ref="panel" :devices="rows" :prefer="prefer" @refresh="refresh" @close="closeHistory" />
+    <DeviceTask ref="panel" :devices="rows" :owner="owner.id" :prefer="prefer" @refresh="refresh" @close="closeHistory" />
   </el-dialog>
 
   <FormDialog v-model="open" :title="rename ? '重命名设备' : '授权电脑远程连接'" size="sm"
