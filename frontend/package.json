@@ -17,6 +17,7 @@
     "@fullcalendar/timegrid": "6.1.22",
     "@fullcalendar/vue3": "6.1.22",
     "dayjs": "1.11.23",
+    "docx-preview": "0.4.1",
     "element-plus": "2.14.8",
     "fflate": "0.8.4",
     "katex": "0.19.1",

@@ -34,7 +34,8 @@ it('keeps prices beside Chinese punctuation separate from the next inline expres
 it('ends a display formula at its closing mark, whatever follows on that line', () => {
   const page = render('\\[ x = 1 \\]。\n中间一段\n\\[\ny = 2\n\\]\n$$E=mc^2$$，其中 $c$ 是光速。\n**能量 $E$ 守恒**')
   expect(page.findAll('math annotation').map(n => n.text())).toEqual(['x = 1', 'y = 2', 'E=mc^2', 'c', 'E'])
-  expect(page.findAll('p').map(n => n.text().slice(0, 4))).toEqual(['中间一段', '，其中 ', '能量 E'])
+  expect(page.findAll('p').map(n => n.text().slice(0, 4))).toEqual(['中间一段', '，其中 '])
+  expect(page.findAll('p')[1]!.text()).toMatch(/是光速。\n能量/)
   page.unmount()
 })
 
@@ -187,7 +188,86 @@ it('reads marks inside bold and link names, and leaves products and snake_case a
   expect(page.findAll('em').map(n => n.text())).toEqual(['强调'])
   expect(page.get('del').text()).toBe('旧方案')
   expect(page.get('p').text()).not.toContain('!')
-  expect(page.findAll('p')[1]!.text()).toBe('2 * 3 * 4 = 24，x*y*z，snake_case_name，__init__，报告_v2_最终.docx')
+  expect(page.get('p').text().split('\n')[1]).toBe('2 * 3 * 4 = 24，x*y*z，snake_case_name，__init__，报告_v2_最终.docx')
   expect(page.findAll('td').map(n => n.text())).toEqual(['1', '2'])
   page.unmount()
+})
+
+it('keeps a quote in one piece, with its lists, code and inner quotes', async () => {
+  const page = render('> 优先开展四组实验。\n>\n> 1. **消融实验**。说明\n>    - 常规计算\n> 2. 步长实验\n>\n> ```js\n> let a = 1\n> ```\n>\n> > 内层引用\n>\n> 保留原始记录。\n\n后文\n>\n> 第二段')
+  const quotes = page.findAll('.answer > blockquote')
+  expect(quotes).toHaveLength(2)
+  expect([...quotes[0]!.element.children].map(n => n.tagName)).toEqual(['P', 'OL', 'DIV', 'BLOCKQUOTE', 'P'])
+  expect(quotes[0]!.findAll('ol > li')).toHaveLength(2)
+  expect(quotes[0]!.get('ol ul li').text()).toBe('常规计算')
+  expect(quotes[0]!.get('pre').text()).toBe('let a = 1')
+  expect(quotes[0]!.get('blockquote').text()).toBe('内层引用')
+  expect(quotes[1]!.text()).toBe('第二段')
+  expect(page.text()).not.toContain('>')
+  // The line still being written is settled inside a quote too.
+  await page.setProps({ text: '> 结论是 **52', live: true })
+  expect(page.get('blockquote strong').text()).toBe('52')
+  page.unmount()
+})
+
+// What the reader gets, without attributes: compared with the parser of ChatGPT's desktop app.
+const shape = (text: string) => {
+  const page = render(text), html = page.get('.answer').element.innerHTML
+  page.unmount()
+  return html.replace(/<!--.*?-->/g, '').replace(/<svg.*?<\/svg>/g, '').replace(/<(\w+)[^>]*>/g, '<$1>')
+}
+it.each([
+  ['a line break stays inside its paragraph', '第一行。\n第二行。\n\n第三段。', '<p>第一行。\n第二行。</p><p>第三段。</p>'],
+  ['bold across a line break', '**很长的结论，\n分成两行**，继续。', '<p><strong>很长的结论，\n分成两行</strong>，继续。</p>'],
+  ['a line break tag, and no other tag', '甲<br>乙<br/><b>丙</b>', '<p>甲<br>乙<br>&lt;b&gt;丙&lt;/b&gt;</p>'],
+  ['an item continued at the margin', '- 第一项很长，\n继续。\n- 第二项\n\n后文', '<ul><li>第一项很长，\n继续。</li><li>第二项</li></ul><p>后文</p>'],
+  ['a block that starts beside the mark', '- ### 标题\n  内容\n- > 引用\n- - 甲', '<ul><li><h3>标题</h3><p>内容</p></li><li><blockquote><p>引用</p></blockquote></li><li><ul><li>甲</li></ul></li></ul>'],
+  ['a tab nests', '- 甲\n\t- 乙', '<ul><li>甲<ul><li>乙</li></ul></li></ul>'],
+  ['a new kind of mark, a new list', '1) 甲\n2) 乙\n\n1. 丙', '<ol><li>甲</li><li>乙</li></ol><ol><li>丙</li></ol>'],
+  ['a year is not a list', '发生在\n2025. 之后再说', '<p>发生在\n2025. 之后再说</p>'],
+  ['a quote without a space, and one inside', '>外层\n>> 内层', '<blockquote><p>外层</p><blockquote><p>内层</p></blockquote></blockquote>'],
+  ['a comparison is not a quote', '>50 dB 的峰', '<p>&gt;50 dB 的峰</p>'],
+  ['rules', '上\n\n* * *\n\n___', '<p>上</p><hr><hr>'],
+  ['headings', '结论\n---\n ## 关于 C#\n### 尾巴 ##', '<h3>结论</h3><h3>关于 C#</h3><h3>尾巴</h3>'],
+  ['an address in angle brackets or before a Chinese bracket', '<https://a.example/b> 与 https://a.example/c（中文版）', '<p><a>https://a.example/b</a> 与 <a>https://a.example/c</a>（中文版）</p>'],
+  ['brackets, marks, a title and a picture in a link', '[数组 a[0]](https://a.example) [**文档**](https://a.example "说明") [![状态](https://a.example/b.svg)](https://a.example/ci)', '<p><a>数组 a[0]</a> <a><strong>文档</strong></a> <a>状态</a></p>'],
+  ['no link inside a link', '[https://a.example/b](https://a.example/b)', '<p><a>https://a.example/b</a></p>'],
+  ['a picture without a name', '![](out/a.png)', '<p><span>a.png</span></p>'],
+  ['escaped marks but not a path', '\\*注：1\\. 甲 snake\\_case，C:\\work\\_build', '<p>*注：1. 甲 snake_case，C:\\work\\_build</p>'],
+  ['entities, but not in code', 'a &lt; b &amp;&amp; c&#39; `&lt;`', "<p>a &lt; b &amp;&amp; c' <code>&amp;lt;</code></p>"],
+  ['code before bold', '2**10 次，用 `a**b`\n\n**使用 `**kwargs`**', '<p>2**10 次，用 <code>a**b</code></p><p><strong>使用 <code>**kwargs</code></strong></p>'],
+  ['Python arguments are not bold', '参数 **kwargs 和 **args 都可以', '<p>参数 **kwargs 和 **args 都可以</p>'],
+  ['bold italics', '***重点*** 与 *斜体 **重点** 结束*', '<p><strong><em>重点</em></strong> 与 <em>斜体 <strong>重点</strong> 结束</em></p>'],
+  ['longer fences of inline code', '```npm ci```\n\n``a`b``', '<p><code>npm ci</code></p><p><code>a`b</code></p>'],
+  ['shell variables and prices are not formulas', '$HOME/$USER 与 $PATH，$20/月', '<p>$HOME/$USER 与 $PATH，$20/月</p>'],
+])('lays out %s', (_, text, html) => expect(shape(text)).toBe(html))
+
+it('ends a formula before a word', () => {
+  const page = render('第 $n$th 个，$x$ 与 $\\alpha$-phase')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['n', 'x', '\\alpha'])
+  page.unmount()
+})
+
+it('keeps the answer after a code block that opens beside a list mark', () => {
+  const page = render('- ```bash\n  npm ci\n  ```\n- 下一项\n\n后文')
+  expect(page.get('pre').text()).toBe('npm ci')
+  expect(page.findAll('.answer > ul > li').map(n => n.text())).toEqual([expect.stringContaining('npm ci'), '下一项'])
+  expect(page.get('.answer > p').text()).toBe('后文')
+  page.unmount()
+})
+
+it('aligns the columns of a table and keeps code with $, | and \\ in its own cell', () => {
+  const page = render('| 项 | 数值 | 居中 |\n|:---|---:|:---:|\n| `$a` | `$b` | `\\\\\\\\server\\\\share` |\n| $20 | 共$n$个 | `a \\| b` |')
+  expect(page.findAll('th').map(n => (n.element as HTMLElement).style.textAlign)).toEqual(['', 'right', 'center'])
+  expect(page.findAll('td').map(n => (n.element as HTMLElement).style.textAlign)).toEqual(['', 'right', 'center', '', 'right', 'center'])
+  expect(page.findAll('td code').map(n => n.text())).toEqual(['$a', '$b', '\\\\\\\\server\\\\share', 'a | b'])
+  expect(page.findAll('td')[3]!.text()).toBe('$20')
+  expect(page.findAll('math')).toHaveLength(1)
+  page.unmount()
+})
+
+it('stays quick on long lines full of unfinished marks, and stops nesting at some depth', () => {
+  const before = performance.now()
+  for (const piece of ['**a `b` ', '[a\\[ ', '*a ', '$a ', '\\_a', '``a`', '![a](b "', '> ', '- ']) render(piece.repeat(1500)).unmount()
+  expect(performance.now() - before).toBeLessThan(3000)
 })

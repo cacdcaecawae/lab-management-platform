@@ -1,20 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef } from 'vue'
+import AnswerText from '@/components/AnswerText.vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import { formatSize } from '@/utils/format'
 import { highlight } from '@/utils/highlight'
 import { MAX_PDF_PREVIEW_BYTES } from '@/utils/preview'
+import { phone } from '@/layouts/phone'
 import type { Computer } from './computer'
 import type { Packet, ThreadFile } from './handoff'
 import { fileKind, preview } from './threadFiles'
 import FileCard from './FileCard.vue'
-import { Back, Close, Copy, Download, Refresh } from './icons'
+import { Back, Close, Copy, Download, Expand, Refresh, Shrink } from './icons'
 import PdfPages from './PdfPages.vue'
-import PreviewZoom from './PreviewZoom.vue'
+import WordPages from './WordPages.vue'
+import ZoomBox from './ZoomBox.vue'
 
 const props = defineProps<{ files: ThreadFile[]; send: Computer['send']; selection: string }>()
 const shown = ref(false)
+const wide = ref(false) // over the whole remote view
 const panel = ref<HTMLElement>()
 const file = shallowRef<ThreadFile>()
 const changes = ref(false)
@@ -30,14 +34,15 @@ const code = computed(() => {
   // shortcut: keep dense generated sources as plain text until the preview supports virtual scrolling.
   if (tokens.length <= 8000) return tokens
 })
-const zoom = ref(100)
-const aspect = ref(1)
+const natural = ref<{ width: number; height: number }>()
 // Only files the user has opened. The inspector is keyed to a single selection.
 const covers = shallowReactive(new Map<string, string>())
 const error = ref('')
 const url = ref('')
 const image = ref('')
 const pdfBytes = shallowRef<Uint8Array<ArrayBuffer>>()
+const wordBytes = shallowRef<Uint8Array<ArrayBuffer>>()
+const asText = ref(false) // a printed page is small on a phone
 const size = ref(0)
 const received = ref(0)
 let opener: HTMLElement | null
@@ -55,15 +60,16 @@ function clear() {
   url.value = image.value = error.value = ''
   diff.value = ''
   content.value = undefined
-  pdfBytes.value = undefined
+  pdfBytes.value = wordBytes.value = undefined
+  asText.value = false
   received.value = size.value = 0
   sheetAt.value = 0
-  zoom.value = 100
+  natural.value = undefined
 }
 onBeforeUnmount(clear)
 function close() {
   clear()
-  shown.value = false
+  shown.value = wide.value = false
   void nextTick(() => opener?.focus({ preventScroll: true }))
 }
 function fail(message = '电脑未能传回文件，请重试') {
@@ -102,7 +108,6 @@ function cover(source: HTMLImageElement | HTMLCanvasElement) {
   const width = source instanceof HTMLImageElement ? source.naturalWidth : source.width
   const height = source instanceof HTMLImageElement ? source.naturalHeight : source.height
   if (!width || !height) return
-  if (source instanceof HTMLImageElement) aspect.value = width / height
   const canvas = document.createElement('canvas')
   const scale = Math.min(128 / width, 128 / height, 1)
   canvas.width = Math.max(1, width * scale)
@@ -111,6 +116,18 @@ function cover(source: HTMLImageElement | HTMLCanvasElement) {
     canvas.getContext('2d')!.drawImage(source, 0, 0, canvas.width, canvas.height)
     remember(canvas.toDataURL())
   } catch { /* An unavailable thumbnail must not interrupt the full preview. */ }
+}
+function measured(source: HTMLImageElement) {
+  // A drawing has no size of its own: let it fill the panel.
+  const width = source.naturalWidth || 800, height = source.naturalHeight || 600
+  const grow = /\.svg$/i.test(file.value!.name) ? Math.max(1, 1600 / Math.max(width, height)) : 1
+  natural.value = { width: width * grow, height: height * grow }
+  cover(source)
+}
+// Pages that cannot be laid out: the plain text is better than nothing.
+function unprintable() {
+  wordBytes.value = undefined
+  if (!content.value) error.value = '无法预览此文件，请下载原件'
 }
 function display(data: Uint8Array<ArrayBuffer>) {
   const name = file.value!.name
@@ -131,9 +148,10 @@ function display(data: Uint8Array<ArrayBuffer>) {
       reader.onerror = () => { if (url.value === original) error.value = '无法预览图片，请下载原件' }
       reader.readAsDataURL(new Blob([data], { type: 'image/svg+xml' }))
     } else if (kind === '图片') image.value = url.value
+    if (kind === 'Word') wordBytes.value = data
     content.value = preview(name, data)
     if (content.value.paragraphs) remember(content.value.text.slice(0, 260))
-  } catch { error.value = '无法预览此文件，请下载原件' }
+  } catch { if (!wordBytes.value) error.value = '无法预览此文件，请下载原件' }
 }
 
 function receive(packet: Extract<Packet, { kind: 'file' | 'error' }>) {
@@ -165,22 +183,29 @@ function receive(packet: Extract<Packet, { kind: 'file' | 'error' }>) {
     }
   } catch { fail() }
 }
-defineExpose({ open, close, receive, shown, covers })
+defineExpose({ open, close, receive, shown, wide, covers })
 </script>
 
 <template>
-  <aside v-if="shown" ref="panel" tabindex="-1" class="inspector" aria-label="文件预览" @keydown.esc.stop.prevent="close">
+  <aside v-if="shown" ref="panel" tabindex="-1" class="inspector" :class="{ wide }" aria-label="文件预览" @keydown.esc.stop.prevent="close">
     <header>
       <IconButton v-if="file" :icon="Back" label="文件列表" @click="open()" />
       <div class="title">
         <strong class="file-link" :title="file?.name">{{ file?.name.split('/').at(-1) || '本次对话的文件' }}</strong>
-        <span v-if="url && file">{{ content?.paragraphs ? 'Word 正文' : sheet ? 'Excel 原始值' : '电脑原件' }} · {{ formatSize(size) }}</span>
+        <span v-if="url && file">{{ wordBytes && !asText ? 'Word 版式' : content?.paragraphs ? 'Word 正文' : sheet ? 'Excel 原始值' : '电脑原件' }} · {{ formatSize(size) }}</span>
       </div>
       <IconButton v-if="copy" :icon="Copy" label="复制预览内容" @click="copyText(copy)" />
       <IconButton v-if="diff" :icon="Copy" label="复制改动" @click="copyText(diff)" />
       <IconButton v-if="url" :icon="Download" label="下载原件" tag="a" :href="url" :download="file?.name.split('/').at(-1)" />
+      <IconButton v-if="!phone" :icon="wide ? Shrink : Expand" :label="wide ? '还原' : '展开'" @click="wide = !wide" />
       <IconButton :icon="Close" label="关闭文件预览" @click="close" />
     </header>
+    <nav v-if="phone && wordBytes && content?.paragraphs" aria-label="查看方式">
+      <el-radio-group v-model="asText" size="small">
+        <el-radio-button :value="false">版式</el-radio-button>
+        <el-radio-button :value="true">正文</el-radio-button>
+      </el-radio-group>
+    </nav>
     <nav v-if="file?.change" aria-label="查看文件">
       <el-radio-group size="small" :model-value="changes" @change="value => open(file, value === true)">
         <el-radio-button :value="true">本轮改动</el-radio-button>
@@ -201,6 +226,7 @@ defineExpose({ open, close, receive, shown, covers })
     <div v-else-if="!url" class="message" role="status">
       正在从电脑读取{{ size ? ' · ' + Math.round(100 * received / size) + '%' : '…' }}
     </div>
+    <WordPages v-else-if="wordBytes && !asText" :data="wordBytes" @error="unprintable" />
     <div v-else-if="content?.paragraphs" class="paper">
       <article>
         <template v-for="(p, i) in content.paragraphs" :key="i">
@@ -221,20 +247,22 @@ defineExpose({ open, close, receive, shown, covers })
       </tbody></table>
     </div>
     <div v-else-if="content?.text !== undefined" class="source">
-      <pre v-if="code"><span v-for="(token, i) in code" :key="i" :class="token.kind">{{ token.text }}</span></pre>
+      <AnswerText v-if="/\.md$/i.test(file.name)" :text="content.text" />
+      <pre v-else-if="code"><span v-for="(token, i) in code" :key="i" :class="token.kind">{{ token.text }}</span></pre>
       <pre v-else>{{ content.text }}</pre>
       <p v-if="content.truncated">仅显示前 128 KB，下载原件可查看全文。</p>
     </div>
     <PdfPages v-else-if="pdfBytes" :data="pdfBytes" @cover="cover" @error="error = '无法预览 PDF，请下载原件'" />
-    <div v-else class="image">
-      <img v-if="image" :src="image" :alt="file.name" :style="{ width: 'min(' + zoom + 'cqw, ' + zoom * aspect + 'cqh)' }"
-        @load="cover($event.target as HTMLImageElement)" @error="error = '无法预览图片，请下载原件'" />
+    <ZoomBox v-else-if="natural" :width="natural.width" :height="natural.height" pan>
+      <img class="picture" :src="image" :alt="file.name" draggable="false" />
+    </ZoomBox>
+    <div v-else>
+      <img v-if="image" hidden :src="image" alt="" @load="measured($event.target as HTMLImageElement)" @error="error = '无法预览图片，请下载原件'" />
     </div>
     <nav v-if="content?.sheets" class="sheets" aria-label="工作表">
       <button v-for="(tab, i) in content.sheets" :key="i" type="button" :aria-pressed="i === sheetAt"
         @click="sheetAt = i">{{ tab.name }}</button>
     </nav>
-    <nav v-if="image && !error" aria-label="图片预览"><PreviewZoom v-model="zoom" /></nav>
   </aside>
 </template>
 
@@ -267,6 +295,7 @@ th { color: var(--lab-text-3); font-weight: 400; position: sticky; left: 0; back
 .sheets button:hover { background: var(--lab-bg-subtle); }
 .sheets [aria-pressed="true"] { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 .source { padding: 16px; }
+.source > .answer { max-width: 736px; margin: auto; }
 .comment { color: var(--lab-text-3); font-style: italic; }
 .string { color: var(--el-color-success); }
 .number { color: var(--el-color-warning); }
@@ -278,8 +307,7 @@ nav { text-align: center; padding: 10px; }
 .removed { background: var(--el-color-danger-light-9); }
 .hunk { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 pre { font: var(--lab-caption)/1.7 var(--lab-mono); margin: 0; tab-size: 4; }
-.image { display: flex; container-type: size; padding: 12px; background: var(--lab-bg); }
-.image img { flex: none; margin: auto; max-width: none; height: auto; }
+.picture { display: block; width: 100%; height: 100%; }
 @container (max-width: 480px) {
   header { flex-wrap: wrap; }
   .title:has(span) { display: contents; }

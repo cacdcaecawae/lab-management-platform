@@ -1,0 +1,75 @@
+import { strToU8, zipSync } from 'fflate'
+import { mount } from '@vue/test-utils'
+import ElementPlus from 'element-plus'
+import { afterEach, expect, it, vi } from 'vitest'
+import PaneEdge from './PaneEdge.vue'
+import WordPages from './WordPages.vue'
+import { holder } from './zoom'
+
+afterEach(() => vi.restoreAllMocks())
+
+const rels = (items: string) => strToU8('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + items + '</Relationships>')
+const kind = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+const link = (id: string, text: string, anchor = '') => `<w:hyperlink ${id && `r:id="${id}"`} ${anchor && `w:anchor="${anchor}"`}><w:r><w:t>${text}</w:t></w:r></w:hyperlink>`
+const word = (body: string) => new Uint8Array(zipSync({
+  '_rels/.rels': rels(`<Relationship Id="a" Type="${kind}officeDocument" Target="word/document.xml"/>`),
+  'word/_rels/document.xml.rels': rels(['https://example.org/ok', 'javascript:alert(1)', 'file:///C:/a.txt', '/api/auth/logout/', 'mailto:a@example.org']
+    .map((to, i) => `<Relationship Id="r${i}" Type="${kind}hyperlink" Target="${to}" TargetMode="External"/>`).join('') + `<Relationship Id="html" Type="${kind}aFChunk" Target="evil.html"/>`),
+  'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
+  'word/evil.html': strToU8('<script>1</script>'),
+}))
+const show = (data: Uint8Array<ArrayBuffer>) => mount(WordPages, { props: { data }, global: { plugins: [ElementPlus] }, attachTo: document.body })
+
+it('lays a Word file out in pages of its own, with ordinary links only and no embedded HTML', async () => {
+  const page = show(word(`<w:p>${link('r0', '网址')}${link('r1', '脚本')}${link('r2', '文件')}${link('r3', '站内')}${link('r4', '邮件')}${link('', '文内', 'far')}</w:p>` +
+    '<w:altChunk r:id="html"/><w:p><w:bookmarkStart w:id="1" w:name="far"/><w:r><w:t>目标</w:t></w:r></w:p>'))
+  await vi.waitFor(() => expect(page.get('.word').attributes('aria-busy')).toBe('false'))
+  const inside = page.get('.sheet > div').element.shadowRoot!
+  expect(inside.querySelectorAll('section.docx')).toHaveLength(1)
+  expect([...inside.querySelectorAll('a')].map(a => [a.textContent, a.getAttribute('href'), a.target])).toEqual([
+    ['网址', 'https://example.org/ok', '_blank'], ['脚本', null, ''], ['文件', null, ''], ['站内', null, ''],
+    ['邮件', 'mailto:a@example.org', '_blank'], ['文内', '#far', '']])
+  expect(inside.querySelector('iframe, script')).toBeNull()
+  const scroll = Element.prototype.scrollIntoView = vi.fn()
+  const event = new MouseEvent('click', { bubbles: true, composed: true, cancelable: true })
+  inside.querySelector('a[href="#far"]')!.dispatchEvent(event)
+  expect(event.defaultPrevented).toBe(true)
+  expect(scroll.mock.contexts[0]).toBe(inside.getElementById('far'))
+  page.unmount()
+})
+
+it('reports a Word file that cannot be laid out', async () => {
+  const page = show(new Uint8Array([80, 75, 3, 4, 0]))
+  await vi.waitFor(() => expect(page.emitted('error')).toHaveLength(1))
+  page.unmount()
+})
+
+it('keeps the spot under the pointer in place through many small steps, although scrolling goes by whole pixels', async () => {
+  let width = 1000, left = 0
+  const box = { getBoundingClientRect: () => ({ left: 0, top: 0 }), scrollTop: 0, get scrollLeft() { return left },
+    set scrollLeft(x: number) { left = Math.round(Math.max(0, x)) } } as unknown as HTMLElement
+  const content = { getBoundingClientRect: () => ({ left: -left, top: 0, width, height: 100 }) } as Element
+  const hold = holder()
+  for (let i = 0; i < 60; i++) await hold(box, content, { x: 333, y: 0 }, () => { width *= 1.03 })
+  expect((left + 333) / width).toBeCloseTo(.333, 3)
+})
+
+it('moves the edge of a pane by keyboard within its limits and forgets the width on a double click', async () => {
+  const pane = document.createElement('aside')
+  let wide = 400
+  Object.defineProperty(pane, 'offsetWidth', { get: () => wide })
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(380) // the conversation can give 28px
+  const edge = mount(PaneEdge, { props: { label: '宽度', side: 'right', pane: () => pane, min: 320, max: 2400,
+    'onUpdate:modelValue': (to?: number) => { wide = to ?? 400; void edge.setProps({ modelValue: to }) } } })
+  await edge.trigger('keydown', { key: 'ArrowLeft' })
+  expect(edge.props('modelValue')).toBe(424)
+  await edge.trigger('keydown', { key: 'ArrowLeft' })
+  expect(edge.props('modelValue')).toBe(448)
+  wide = 330
+  await edge.trigger('keydown', { key: 'ArrowRight' })
+  expect(edge.props('modelValue')).toBe(320)
+  expect(edge.attributes('aria-valuenow')).toBe('320')
+  await edge.trigger('dblclick')
+  expect(edge.props('modelValue')).toBeUndefined()
+  edge.unmount()
+})

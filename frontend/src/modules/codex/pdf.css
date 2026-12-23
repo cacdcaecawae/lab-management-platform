@@ -1,0 +1,2 @@
+/* In a layer, below the site's own styles: the library also sets names and colours for the whole page. */
+@import 'pdfjs-dist/web/pdf_viewer.css' layer(pdf);
