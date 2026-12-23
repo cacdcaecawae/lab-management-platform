@@ -40,6 +40,12 @@ networks:
 
 每条异机转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。长任务较多时优先用「同一服务器」，同机直转不受此限制。
 
+### Magpie 镜像与升级（按上游账号固定安装 UUID）
+
+本部署使用 `yetone/magpie` 的轻量单 commit fork [`cacdcaecawae/magpie`](https://github.com/cacdcaecawae/magpie)（镜像 `ghcr.io/cacdcaecawae/magpie`），在 Magpie 发往 ChatGPT/Codex 上游前按最终命中的上游账号将已存在的安装编号（`x-codex-installation-id` 与 `x-codex-turn-metadata.installation_id`）统一替换为该账号专属的固定 UUIDv4，覆盖 HTTP、WebSocket 与限流切号重试，且不给非 Codex 请求注入该字段（可用 `MAGPIE_CODEX_ACCOUNT_UUID=0` 关闭）。
+
+升级 Magpie 时**不要直接切回官方 `yetone/magpie` 镜像**（除非确认上游已原生支持该能力）：请在 `cacdcaecawae/magpie` 中将单 commit 补丁变基到最新 `yetone/magpie:main`，通过 GitHub Actions 测试并合入 fork 的 `main` 后，拉取新构建的 `ghcr.io/cacdcaecawae/magpie` 镜像。详见 fork 根目录的 `FORK.md` 与 [决策笔记](../.agents/notes/implemented/process/2026-12-23-magpie-fork-codex-uuid.md)。
+
 ## 填写密钥和开放范围
 
 1. 在专用 Magpie 里接入获准的上游，再按[网关密钥说明](https://github.com/yetone/magpie/blob/main/docs/reference.md)创建管理密钥。它须能管理网关调用方，且允许来自 Phase 容器的请求。先在网络层限制来源。网关须支持 `gateway-keys` 管理接口和按费用设限，读取统计需要 `spend` 和 `used`。
