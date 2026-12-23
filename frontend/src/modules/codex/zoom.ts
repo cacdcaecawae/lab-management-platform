@@ -38,7 +38,7 @@ export function useGestures(box: Ref<HTMLElement | undefined>, on: { zoom: (fact
   function fingers(event: TouchEvent) {
     const [a, b] = event.touches
     if (!a || !b) { last = undefined; return }
-    event.preventDefault()
+    if (event.cancelable) event.preventDefault() // not once the browser is scrolling with the first finger
     const now = { apart: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) || 1,
       at: spot((a.clientX + b.clientX) / 2, (a.clientY + b.clientY) / 2) }
     if (last) {

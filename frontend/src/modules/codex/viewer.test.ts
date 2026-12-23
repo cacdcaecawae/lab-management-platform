@@ -1,23 +1,26 @@
 import { strToU8, zipSync } from 'fflate'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import PaneEdge from './PaneEdge.vue'
 import ThreadFiles from './ThreadFiles.vue'
 import WordPages from './WordPages.vue'
 import { holder } from './zoom'
 
+// jsdom reads style rules only in the document of the window.
+beforeEach(() => { vi.spyOn(document.implementation, 'createHTMLDocument').mockReturnValue(document) })
 afterEach(() => vi.restoreAllMocks())
 
 const rels = (items: string) => strToU8('<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + items + '</Relationships>')
 const kind = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
 const link = (id: string, text: string, anchor = '') => `<w:hyperlink ${id && `r:id="${id}"`} ${anchor && `w:anchor="${anchor}"`}><w:r><w:t>${text}</w:t></w:r></w:hyperlink>`
-const word = (body: string, header = '') => new Uint8Array(zipSync({
+const word = (body: string, { header = '', color = '000000', wide = '12240' } = {}) => new Uint8Array(zipSync({
   '_rels/.rels': rels(`<Relationship Id="a" Type="${kind}officeDocument" Target="word/document.xml"/>`),
   'word/_rels/document.xml.rels': rels(['https://example.org/ok', 'javascript:alert(1)', 'file:///C:/a.txt', '/api/auth/logout/', 'mailto:a@example.org']
-    .map((to, i) => `<Relationship Id="r${i}" Type="${kind}hyperlink" Target="${to}" TargetMode="External"/>`).join('') + `<Relationship Id="html" Type="${kind}aFChunk" Target="evil.html"/><Relationship Id="head" Type="${kind}header" Target="header1.xml"/>`),
+    .map((to, i) => `<Relationship Id="r${i}" Type="${kind}hyperlink" Target="${to}" TargetMode="External"/>`).join('') + `<Relationship Id="html" Type="${kind}aFChunk" Target="evil.html"/><Relationship Id="head" Type="${kind}header" Target="header1.xml"/><Relationship Id="look" Type="${kind}styles" Target="styles.xml"/>`),
+  'word/styles.xml': strToU8(`<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:style w:type="paragraph" w:styleId="Big"><w:name w:val="Big"/><w:rPr><w:b/><w:color w:val="${color}"/></w:rPr></w:style><w:style w:type="paragraph" w:styleId="Red"><w:name w:val="Red"/><w:rPr><w:color w:val="FF0000"/></w:rPr></w:style></w:styles>`),
   'word/header1.xml': strToU8(`<w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${header}</w:hdr>`),
-  'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr>${header && '<w:headerReference w:type="default" r:id="head"/>'}<w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>`),
+  'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>${body}<w:sectPr>${header && '<w:headerReference w:type="default" r:id="head"/>'}<w:type w:val="continuous"/><w:pgSz w:w="${wide}" w:h="15840"/></w:sectPr></w:body></w:document>`),
   'word/evil.html': strToU8('<script>1</script>'),
 }))
 const show = (data: Uint8Array<ArrayBuffer>) => mount(WordPages, { props: { data }, global: { plugins: [ElementPlus] }, attachTo: document.body })
@@ -57,8 +60,23 @@ it.each([
   page.unmount()
 })
 
+it('drops the rule of a style that asks for an address', async () => {
+  const page = show(word(par('<w:t>1</w:t>', '<w:pStyle w:val="Big"/>'), { color: 'red; background: url(/api/x)' }))
+  await vi.waitFor(() => expect(page.get('.word').attributes('aria-busy')).toBe('false'))
+  const rules = [...page.get('.sheet > div').element.shadowRoot!.querySelectorAll('style')].map(n => n.textContent).join('')
+  expect(rules).not.toContain('/api/x')
+  expect(rules).toMatch(/_red[^{]*\{[^}]*color/i) // the others stay
+  page.unmount()
+})
+
+it('shows the text of a Word file whose page has no width', async () => {
+  const page = show(word(par('<w:t>1</w:t>'), { wide: '0' }))
+  await vi.waitFor(() => expect(page.emitted('error')).toHaveLength(1))
+  page.unmount()
+})
+
 it('does not lay out a header a thousand times over', async () => {
-  const page = show(word(par(turned).repeat(1500), par('<w:t>h</w:t>').repeat(1000)))
+  const page = show(word(par(turned).repeat(1500), { header: par('<w:t>h</w:t>').repeat(1000) }))
   await vi.waitFor(() => expect(page.emitted('error')).toHaveLength(1))
   page.unmount()
 })
