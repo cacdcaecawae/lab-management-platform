@@ -8,6 +8,7 @@ import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
 import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type ThreadFile, type Turn } from './handoff'
+import { loadDrafts, saveDrafts, type Draft } from './drafts'
 import AccessPicker from './AccessPicker.vue'
 import FastBolt from './FastBolt.vue'
 import { Back, ChevronDown, Close, Compose, Computer as Monitor, Down, Files, More, Refresh, Sidebar, Stop, Up } from './icons'
@@ -17,13 +18,13 @@ import ThreadFiles from './ThreadFiles.vue'
 import ThreadHeading from './ThreadHeading.vue'
 import ThreadList from './ThreadList.vue'
 
-const props = defineProps<{ devices: Device[]; prefer?: string }>()
+const props = defineProps<{ devices: Device[]; owner: number; prefer?: string }>()
 const emit = defineEmits<{ refresh: []; close: [] }>()
 const links = shallowReactive(new Map<string, Computer>())
 const online = computed(() => props.devices.filter(d => d.online))
 const filter = ref(props.prefer ?? '')
 // Conversations already read in this visit, shown at once while the computer sends the current page.
-const seen = new Map<string, { turns: Turn[]; top?: number }>()
+const seen = new Map<string, { turns: Turn[]; top?: number; scope: string }>()
 // Hidden (the view stays loaded between visits): keep the list, release the open conversation.
 const paused = ref(false)
 const query = ref('')
@@ -104,10 +105,12 @@ const loadingOlder = ref('')
 const chat = ref<HTMLElement>()
 const above = ref(false)
 let readingTop = 0
+let placed = false // the reader's place in the conversation on screen is known
 function measure() {
   const el = chat.value
-  if (!el?.clientHeight || !task.value) return
+  if (!el?.clientHeight || !turns.value.length) return
   // A phone hides the chat before a new selection. Hidden elements report scrollTop zero.
+  placed = true
   readingTop = el.scrollTop
   above.value = el.scrollHeight - readingTop - el.clientHeight > 64
 }
@@ -148,6 +151,7 @@ watch(() => {
   cleanup(() => clearTimeout(timer))
 })
 const doing = computed(() => {
+  if (task.value?.retrying) return task.value.retrying === 'network' ? '正在等待网络恢复' : '正在重新连接模型服务'
   if (writing.value) return '正在回答'
   const step = task.value?.latest?.items.filter(item => item.status === 'inProgress').at(-1)
   return step ? '正在执行 · ' + (step.text === '执行命令' ? '终端命令' : step.text) : '正在思考'
@@ -160,20 +164,25 @@ const removing = computed(() => {
   return !!op && op.thread === active.value?.thread && (op.kind === 'delete' || op.kind === 'archive')
 })
 const busy = computed(() => !!pending.value || confirming.value || removing.value)
-type Draft = { text: string; quote: string; scope: string; label: string }
-const drafts = reactive(new Map<string, Draft>())
+const drafts = reactive(loadDrafts(props.owner, props.devices.map(d => d.id)))
+watch(drafts, () => saveDrafts(props.owner, drafts))
 const draftKey = computed(() => active.value ? active.value.pc + '/' + active.value.thread : '')
 const prefix = (q: string) => q ? '> ' + q + '\n\n' : ''
 const message = (d?: Draft) => d ? (prefix(d.quote) + d.text).trim() : ''
-const held = computed(() => [...drafts.values()].map(d => d.label + '\n' + message(d)).join('\n\n'))
+const held = computed(() => [...drafts].map(([key, d]) =>
+  (d.label || props.devices.find(pc => key.startsWith(pc.id + '/'))?.label) + '\n' + message(d)).join('\n\n'))
 const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
-useUnsavedGuard({}, () => true, () => !!held.value || listBusy.value)
+// Another page of the site keeps the drafts, closing the browser tab or logging out does not.
+const fragile = () => listBusy.value || [...drafts.values()].some(d => d.quote)
+useUnsavedGuard({}, () => true, fragile)
+useUnsavedGuard({}, () => true, () => !!held.value && !fragile(), '/codex')
 // A disabled PDF paging button can drop focus to the body, so Escape reaches the outer dialog.
 function dismiss() {
   if (inspector.value?.shown) inspector.value.close()
   else emit('close')
 }
-defineExpose({ draft: held, busy: listBusy, pause, resume, dismiss })
+const offline = computed(() => !!active.value && !paused.value && !device.value?.online)
+defineExpose({ draft: held, busy: listBusy, offline, pause, resume, dismiss })
 const mode = computed(() => {
   const state = task.value?.state
   if (state === 'running') return 'steer'
@@ -185,16 +194,23 @@ watch([choice, busy, mode], ([value, saving, action], _, cleanup) => {
   const timer = window.setTimeout(() => void act('settings'), 240)
   cleanup(() => clearTimeout(timer))
 })
-const scope = computed(() => [task.value?.thread, task.value?.cwd, active.value?.project, mode.value, task.value?.turn].join('/'))
+// What a text was written for. A reconnect hands out new handles for the same turn, so only its own id counts.
+const scope = computed(() => task.value ? [task.value.thread || task.value.project, mode.value, task.value.latest?.id].join('/')
+  : fresh.value ? [active.value?.project, 'start', ''].join('/') : '')
+const UNSURE = 'unsure' // sent once, without an answer
+// While the page reconnects, new text belongs to what is on screen.
+let lastScope = ''
+const waiting = computed(() => !task.value && !problem.value && (!!turns.value.length || fresh.value))
 const input = ref<InputInstance>()
 const selected = ref('')
 const quoted = computed(() => drafts.get(draftKey.value)?.quote || '')
 const maxText = computed(() => 800 - prefix(quoted.value).length)
 function updateDraft(text: string, quote = quoted.value) {
   const key = draftKey.value
+  if (unsure?.key === key) unsure = undefined
   if (!text && !quote) drafts.delete(key)
-  else if (key) drafts.set(key, { text, quote, scope: drafts.get(key)?.scope ?? scope.value,
-    label: device.value?.label + ' · ' + active.value!.title })
+  else if (key) drafts.set(key, { text, quote, scope: drafts.get(key)?.scope || scope.value || lastScope,
+    label: device.value?.label + ' · ' + active.value!.title, access: fresh.value ? access.value : undefined })
 }
 const draft = computed({ get: () => drafts.get(draftKey.value)?.text || '', set: updateDraft })
 function selectText() {
@@ -228,12 +244,32 @@ const canAccept = computed(() => {
 let wait: number | undefined, opening: number | undefined, searching: number | undefined
 let stopped = false
 
+// A receipt can get lost although the question arrived. Recognize it in the conversation, from the turn that was the
+// last one when it was sent. Not recognized, the text stays and asks before it goes out again.
+let unsure: { key: string; text: string; turn?: string; count: number } | undefined
+const said = (turn: Turn | undefined, text: string) => turn?.items.filter(i => i.role === 'user' && i.text === text).length ?? 0
+function unconfirmed() {
+  const op = pending.value
+  if (!op) return
+  const turn = turns.value.at(-1), saved = drafts.get(op.key)
+  if (op.text && active.value?.thread) unsure = { key: op.key, text: op.text, turn: turn?.id, count: said(turn, op.text) }
+  if (op.text && saved) saved.scope = UNSURE
+  pending.value = undefined
+  ElMessage.warning('电脑尚未确认，请核对任务后再操作')
+}
+function arrived() {
+  if (unsure?.key !== draftKey.value || message(drafts.get(draftKey.value)) !== unsure.text) return false
+  const { text, turn, count } = unsure
+  const at = turn === undefined ? 0 : turns.value.findIndex(t => t.id === turn)
+  return turns.value.slice(at).some(t => said(t, text) > (t.id === turn ? count : 0))
+}
+
 function remember() {
   const target = active.value
   if (!target?.thread || !turns.value.length) return
   const key = target.pc + '/' + target.thread
   seen.delete(key)
-  seen.set(key, { turns: turns.value, top: above.value ? readingTop : undefined })
+  seen.set(key, { turns: turns.value, top: above.value ? readingTop : undefined, scope: scope.value || lastScope })
   if (seen.size > 20) seen.delete(seen.keys().next().value!)
 }
 
@@ -242,14 +278,14 @@ function closeSelection(message = '') {
   clearTimeout(opening)
   clearTimeout(wait)
   remember()
-  above.value = false
+  above.value = placed = false
+  lastScope = ''
   selected.value = ''
-  if (pending.value) ElMessage.warning('电脑尚未确认，请核对任务后再操作')
-  pending.value = undefined
+  unconfirmed()
   task.value = undefined
-  access.value = undefined
   models.value = []
-  choice.value = undefined
+  // A new chat exists only here. Losing its 只读 on a reconnect would send the question with write access.
+  if (!fresh.value) access.value = choice.value = undefined
   turns.value = []
   older.value = false
   loadingOlder.value = ''
@@ -305,7 +341,11 @@ function receive(pc: string, packet: Packet) {
   }
 
   const view = packet.task
-  if (view.thread || (access.value && !view.access?.options.includes(access.value))) access.value = undefined
+  if (view.thread) access.value = undefined
+  else if (access.value && !view.access?.options.includes(access.value)) {
+    access.value = undefined
+    ElMessage.warning('电脑上可用的权限已变化，请重新选择')
+  }
   if (!target.thread && target.project && view.project !== target.project) return closeSelection('电脑未确认项目，请重新选择')
   if (target.thread && target.thread !== view.thread) return closeSelection('对话已变化，请重新打开')
   if (!target.thread && view.thread) {
@@ -321,9 +361,13 @@ function receive(pc: string, packet: Packet) {
     computer.value?.list()
   }
   clearTimeout(opening)
-  const savedTop = !task.value ? seen.get(draftKey.value)?.top : undefined
-  const follow = !task.value || !el || offset - el.clientHeight <= 64
+  const savedTop = !placed ? seen.get(draftKey.value)?.top : undefined
+  const follow = !placed || !el || offset - el.clientHeight <= 64
   if (packet.models) models.value = packet.models
+  if (!view.thread && choice.value?.model && !models.value.some(m => m.id === choice.value?.model)) {
+    choice.value = undefined
+    ElMessage.warning('电脑上已没有所选的模型，请重新选择')
+  }
   const before = task.value?.settings
   if (choice.value && before && !busy.value && (before.model !== view.settings?.model ||
       before.effort !== view.settings.effort || before.serviceTier !== view.settings.serviceTier)) choice.value = undefined
@@ -343,6 +387,13 @@ function receive(pc: string, packet: Packet) {
   else if (latest) {
     const at = history.findIndex(turn => turn.id === latest.id)
     turns.value = [...(at < 0 ? history : history.slice(0, at)), latest]
+  }
+  const typed = drafts.get(draftKey.value)
+  if (typed && !typed.scope) typed.scope = scope.value
+  if (arrived()) {
+    drafts.delete(draftKey.value)
+    unsure = undefined
+    ElMessage.success('刚才的内容已经送达')
   }
   void nextTick(() => {
     if (active.value !== target || !chat.value) return
@@ -379,10 +430,26 @@ function choose(pc: string, row?: Thread, project?: string) {
     void computer.value?.send({ kind: 'leave', id: crypto.randomUUID(), selection: active.value.selection }).catch(() => {})
   }
   closeSelection()
+  access.value = choice.value = undefined
   active.value = { pc, thread: row?.id || '', title: row?.title || '新对话', project, selection: '' }
-  turns.value = (row && seen.get(pc + '/' + row.id)?.turns) || []
+  // A text written for 只读 must not go out with write access because the project changed or the page was reloaded.
+  const kept = drafts.get(draftKey.value)?.access
+  if (!row && kept !== 'full') access.value = kept
+  showSeen()
   listOpen.value = false
   openCurrent()
+}
+
+// What was read before, at the place it was left, until the computer answers.
+function showSeen() {
+  const known = seen.get(draftKey.value)
+  turns.value = known?.turns ?? []
+  lastScope = known?.scope ?? ''
+  if (known) void nextTick(() => {
+    if (!chat.value?.clientHeight || placed || turns.value !== known.turns) return
+    chat.value.scrollTop = known.top ?? chat.value.scrollHeight
+    measure()
+  })
 }
 
 function pause() {
@@ -396,8 +463,7 @@ function pause() {
 function resume() {
   if (!paused.value) return
   paused.value = false
-  const target = active.value
-  if (target?.thread) turns.value = seen.get(target.pc + '/' + target.thread)?.turns || []
+  if (active.value?.thread) showSeen()
   for (const link of links.values()) link.list(query.value.trim())
   openCurrent()
 }
@@ -446,10 +512,15 @@ function loadOlder() {
 // forget: another account on the computer, or an invalid or offline device, so nothing read before may show.
 function disconnect(id: string, message: string, forget: boolean) {
   if (active.value?.pc === id) {
-    const shown = turns.value
+    const shown = turns.value, known = scope.value || lastScope, reading = placed
     closeSelection(forget ? message : '')
     if (forget) active.value.title = ''
-    else turns.value = shown
+    else {
+      turns.value = shown
+      lastScope = known
+      placed = reading
+      measure()
+    }
   }
   if (forget) for (const key of seen.keys()) if (key.startsWith(id + '/')) seen.delete(key)
 }
@@ -481,6 +552,7 @@ function reconcile() {
     const known = links.get(id)
     if (known) {
       known.wake()
+      known.check()
       continue
     }
     const link = connectComputer(id, packet => receive(id, packet), (message, forget) => {
@@ -529,7 +601,8 @@ const where = computed(() => {
 
 function reload() {
   const link = computer.value
-  if (!link || busy.value) return
+  if (!link) return emit('refresh')
+  if (busy.value) return
   if (!link.state.ready) return void link.connect()
   closeSelection()
   link.list(query.value.trim())
@@ -566,8 +639,10 @@ async function setAccess(value: Access) {
     confirming.value = false
     if (!ok || stopped || active.value?.selection !== selection || task.value?.revision !== view.revision) return
   }
-  if (view.thread) await act('access', value)
-  else access.value = value
+  if (view.thread) return act('access', value)
+  access.value = value
+  const typed = drafts.get(draftKey.value)
+  if (typed) typed.access = value
 }
 
 async function act(kind: Action, permission?: Access) {
@@ -578,7 +653,9 @@ async function act(kind: Action, permission?: Access) {
   const selection = target.selection, key = draftKey.value
   confirming.value = true
   try {
-    if (text && drafts.get(key)?.scope !== scope.value &&
+    if (text && drafts.get(key)?.scope === UNSURE) {
+      if (!await confirm('这段文字可能已经送到电脑，请先核对对话和列表。', '上次发送没有得到确认', '再发一次')) return
+    } else if (text && drafts.get(key)?.scope !== scope.value &&
       !await confirm('这段文字写于上一轮，仍要发送吗？', '电脑上的任务已变化', '发送')) return
     if (kind === 'stop' && !await confirm('电脑会中断正在处理的任务。', '停止任务', '停止')) return
     if (kind === 'accept' || kind === 'decline') {
@@ -610,9 +687,7 @@ async function act(kind: Action, permission?: Access) {
         review?.cwd === approval.value?.cwd && review?.reason === approval.value?.reason && (kind !== 'accept' || canAccept.value))))
     pending.value = { id: op.id, text, key, kind }
     wait = window.setTimeout(() => {
-      pending.value = undefined
-      ElMessage.warning('电脑尚未确认，请核对任务后再操作')
-      closeSelection()
+      disconnect(target.pc, '', false)
       void link.connect()
     }, 21000)
   } catch {
@@ -631,12 +706,14 @@ function enter(e: Event) {
 
 onMounted(() => {
   document.addEventListener('visibilitychange', reconcile)
+  window.addEventListener('online', reconcile)
   document.addEventListener('selectionchange', selectText)
   document.addEventListener('keydown', focusSearch)
 })
 onBeforeUnmount(() => {
   stopped = true
   document.removeEventListener('visibilitychange', reconcile)
+  window.removeEventListener('online', reconcile)
   document.removeEventListener('selectionchange', selectText)
   document.removeEventListener('keydown', focusSearch)
   clearTimeout(searching)
@@ -679,14 +756,14 @@ onBeforeUnmount(() => {
       <div ref="chat" class="history" @scroll.passive="measure" :class="{ welcome: fresh && !problem }" tabindex="0" aria-label="对话记录">
         <div v-if="problem" class="blank">
           <p role="status">{{ problem }}</p>
-          <el-button v-if="computer" @click="reload">重新连接</el-button>
+          <el-button @click="reload">重新连接</el-button>
         </div>
         <div v-else-if="!active" class="blank">
           <img src="@/assets/phase-codex.svg" width="52" height="52" alt="" />
           <p>{{ rows.length ? '选择一条对话' : '在电脑上使用 Codex' }}</p>
           <el-button type="primary" :disabled="!online.length" @click="newThread()">新对话</el-button>
         </div>
-        <div v-else-if="!task && !turns.length" class="blank" role="status">正在读取对话…</div>
+        <div v-else-if="!task && !turns.length && !fresh" class="blank" role="status">正在读取对话…</div>
         <div v-else class="conversation">
           <div v-if="older" class="earlier">
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
@@ -698,10 +775,10 @@ onBeforeUnmount(() => {
             <h2>{{ fresh ? '今天想研究什么？' : '暂无消息' }}</h2>
           </div>
           <p v-if="task?.state === 'running'" class="doing" role="status"><span>{{ doing }}</span></p>
-          <p v-else-if="task?.state === 'failed' || task?.state === 'stopped'" class="doing" :class="task.state" role="status">{{ states[task.state] }}</p>
+          <p v-else-if="task?.state === 'stopped' || (task?.state === 'failed' && !task.latest?.error)" class="doing" :class="task.state" role="status">{{ states[task.state] }}</p>
           <section v-if="approval" class="review" :key="approval.id" aria-label="审批详情">
             <div class="bar">
-              <strong class="grow">{{ task?.state === 'command' ? '执行命令' : '修改文件' }}</strong>
+              <strong class="grow">{{ (approval.child ? '子任务 · ' : '') + (task?.state === 'command' ? '执行命令' : '修改文件') }}</strong>
               <span v-if="(task?.approvals ?? 0) > 1">待审批 {{ task?.approvals }} 项</span>
             </div>
             <code>{{ approval.cwd }}</code>
@@ -715,14 +792,20 @@ onBeforeUnmount(() => {
           </section>
           <el-alert v-else-if="needsReview || task?.state === 'attention'" type="warning" :closable="false" title="请在电脑上确认请求" />
           <el-alert v-else-if="task?.state === 'readonly'" type="info" :closable="false" title="原任务由另一个客户端处理，当前只能查看" />
+          <el-alert v-else-if="task?.occupied" type="warning" :closable="false"
+            title="这条对话正在电脑的其他窗口里打开。先保存工作，再在助手里点「重启 ChatGPT」" />
         </div>
       </div>
-      <div v-if="task && (above || selected)" class="back">
+      <div v-if="turns.length && (above || selected)" class="back">
         <el-button v-if="selected && mode && !busy" round @pointerdown.prevent @click="quote(selected)">引用选中内容</el-button>
         <el-button v-else-if="approval" round :icon="Down" @click="jump()">前往审批</el-button>
         <IconButton v-else :icon="Down" label="回到最新" @click="jump()" />
       </div>
-      <div v-if="task || draft || quoted || fresh" class="foot">
+      <div v-if="task || draft || quoted || fresh || waiting" class="foot">
+        <div v-if="waiting && computer?.state.stuck" class="stuck bar" role="status">
+          <span class="grow">{{ computer.state.problem || '暂时连不上电脑，正在重试…' }}</span>
+          <el-button text @click="reload">重新连接</el-button>
+        </div>
         <div v-if="fresh && active && device" class="location bar">
           <label class="device" :title="device.label">
             <el-icon><Monitor /></el-icon><span>{{ device.label }}</span>
@@ -744,8 +827,8 @@ onBeforeUnmount(() => {
             <span>{{ quoted }}</span>
             <IconButton :icon="Close" label="移除引用" :disabled="busy" @click="updateDraft(draft, '')" />
           </div>
-          <el-input v-if="mode || draft" ref="input" v-model="draft" type="textarea" :readonly="!mode || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 1, maxRows: 8 }"
-            :aria-label="!mode ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" :maxlength="maxText"
+          <el-input v-if="mode || draft || waiting" ref="input" v-model="draft" type="textarea" :readonly="(!mode && !waiting) || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 1, maxRows: 8 }"
+            :aria-label="!mode && !waiting ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'" :maxlength="maxText"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
           <div class="bar">
@@ -772,8 +855,8 @@ onBeforeUnmount(() => {
             <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
               class="stop-task" :icon="Stop" :disabled="busy" label="停止任务" @click="act('stop')" />
-            <el-button v-if="mode && (mode === 'start' || draft.trim())" :disabled="busy || !draft.trim()" :aria-label="mode === 'start' ? '发送问题' : '发送补充'"
-              circle type="primary" class="send" :icon="Up" @click="act(mode)" />
+            <el-button v-if="waiting || mode === 'start' || (mode && draft.trim())" :disabled="!mode || busy || !draft.trim()" :aria-label="mode === 'steer' ? '发送补充' : '发送问题'"
+              circle type="primary" class="send" :icon="Up" @click="mode && act(mode)" />
           </div>
         </div>
       </div>
@@ -827,6 +910,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 @media (prefers-reduced-motion: no-preference) {
   .welcome .blank { transition: transform .18s ease; }
 }
+.stuck { max-width: 736px; margin: 0 auto 6px; }
 .location { margin: auto; max-width: 736px; box-sizing: border-box; padding: 6px 10px 18px;
   border-radius: var(--lab-radius-lg) var(--lab-radius-lg) 0 0; background: var(--lab-bg); color: var(--lab-text); }
 .device { position: relative; display: flex; gap: 6px; align-items: center; padding: 6px 8px; min-width: 0;
@@ -839,7 +923,7 @@ h2 { margin: 0; font-size: var(--lab-heading); font-weight: 600; }
 .review, .blank { overflow-wrap: anywhere; }
 .review { padding: 16px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); display: grid;
   gap: 12px; grid-template-columns: minmax(0, 1fr); line-height: 1.6; }
-.conversation > :is(.review, .el-alert) { margin-top: 20px; }
+.conversation > :is(.review, .el-alert) { margin-top: 28px; }
 .actions { text-align: right; }
 .doing { margin: 16px 0 0; font-size: var(--lab-heading); line-height: 1.625; color: var(--lab-text-3); }
 .doing.failed { color: var(--el-color-danger); }

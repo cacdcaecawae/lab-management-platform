@@ -662,15 +662,18 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 
 - 无 Cookie 和 Origin 的电脑端发 `{desktop: token}`，收到 `{ready:true}`。同源且已登录的浏览器发 `{ticket}`，收到 `{ready:true, viewer}`。每个浏览器连接有独立、随机的 22 字符标识。
 - 浏览器发 `{command}`，中继补上 `viewer` 再转发。电脑发 `{viewer, snapshot}`，中继只向对应窗口发 `{snapshot}`。窗口断开后中继通知电脑 `{left: viewer}`，不缓存历史或重放指令。
-- 本机账号变化或本机订阅断开时，助手保留设备连接，向对应窗口发送内容为 `{kind: "reconnect", retry}` 的加密快照并拒绝旧窗口指令。同一账号收到 `account/updated` 且原因为 `workspaceRoutingReady` 时保留本机订阅。其他账号通知立即清空原内容，首次立即续接，连续自动续接至少间隔 4 秒。本机连接异常时 `retry` 为真，网页等 4 秒再试。重连用新票据，只恢复列表和原选择，不重发操作。站点撤权仍按 4403 处理。
+- 本机账号变化或本机订阅断开时，助手保留设备连接，向对应窗口发送内容为 `{kind: "reconnect", retry}` 的加密快照并拒绝旧窗口指令。同一账号收到 `account/updated` 且原因为 `workspaceRoutingReady` 时保留本机订阅。其他账号通知立即清空原内容，首次立即续接，连续自动续接至少间隔 4 秒。本机连接异常时 `retry` 为真，网页等 4 秒再试。站点连接用过 10 秒以上才断开的，网页立即重试一次，之后每 4 秒一次。重连用新票据，只恢复列表和原选择，不重发操作。站点撤权仍按 4403 处理。
 - 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
 - 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
-- `pin`、`unpin`、`archive`、`delete` 成功后，助手在返回的 `catalog` 中用 `managed` 带回本次请求编号。其他列表的 `managed` 为空串。归档或删除获本机确认后才向正在查看的窗口发布 `unavailable`。超时或断线只核对列表，不重发操作。
+- `pin`、`unpin`、`archive`、`delete` 成功后，助手在返回的 `catalog` 中用 `managed` 带回本次请求编号。其他列表的 `managed` 为空串。归档或删除获本机确认后才向正在查看的窗口发布 `unavailable`。读取本机连续失败三次，或对话在电脑上归档、删除时，也发布 `unavailable`。超时或断线只核对列表，不重发操作。
 - 允许读取原件时，轮次可带 `files: [{id, name}]`。标识只在当前电脑的任务内有效，name 是用于展示的相对路径。浏览器点击后发 `file`，带选择编号、文件标识 `file`、字节位置 `offset` 和上一批返回的 `version`。助手每批重新核对，单个文件上限 20 MiB。加密快照 `{kind: "file", request, selection, offset, total, version, more, data}` 的 data 是至多 48000 字节的 Base64，每批最多 4 帧，more 表示本批还有后续帧。接收方按序核对版本及总长度，未收齐再请求下一批。关闭、切换和断线均不重发。
 - 桌面版的输出引用由电脑在回答中转换为 `{role: "attachment", text, ref?}`。`ref` 只能引用同一轮 `files` 的标识。未完成、未授权或超出范围时只返回名称和 `note`。网页不根据名称匹配其他文件。
 - 本机可提供 DOCX、XLSX 等工作目录内的原件。工作簿不产生文本补丁。缩略图、工作表和缩放状态只在浏览器中生成，不增加中继消息。
 - 原件描述的 `refs` 列出本轮回答中指向该文件的本地链接（最多 16 条），点击后只按文件编号读取。原件描述可带 `change: {id, added, removed}`。在同一 `file` 请求中另带 `change` 编号和 `offset: 0` 只返回已记录的改动，一帧，`version` 为改动编号。助手只保留本任务最近 64 份不超过 24000 字节的文本补丁，失效则报错。操作步骤可带状态 `status`、毫秒数 `durationMs` 和退出码 `exitCode`。引用作为问题正文的一部分发送，不改变授权或正文长度上限。
 - 远程消息中 `role: "step"` 的 `activity` 可以是 `command`、`image`、`file`、`search` 或 `tool`。`detail` 是本机提取的操作摘要。进行中的命令由 `item/started` 补足，在本轮历史返回对应条目后去重。图片与文件操作的 `ref` 只能指向本轮已允许的原件。审批请求另行核对，不复用摘要。
+- 网页连续 10 秒没有收到消息且没有等待中的指令时可发 `ping`，电脑用同一编号回 `error`。8 秒内没有任何消息就重连。旧助手不认识这条指令，同样回 `error`。
+- 轮次可带 `error`，是助手写好的失败原因，不含 Codex 的原文。`role: "step"` 且带 `omitted` 的条目代替一轮中间省略的若干项。
+- `task.retrying` 为 `network` 或 `service`，表示任务仍在运行，但 Codex 连不上模型服务。`task.occupied` 为真表示对话在另一个 Codex 进程里打开，只作提示，能否接续以发送结果为准。`task.approval.child` 为真表示请求来自这条对话的子任务。
 - 列表的 `space` 含这台电脑的项目、默认文件夹标识和创建能力。全局 `new` 使用设备默认位置。项目内新建另传 `project`，助手在选择和首次发送时核对项目和目录。`createProject` 用本次请求编号作为幂等键，可传名称、目录标识和作为来源的历史对话编号。验证归属并从 Codex 回读成功后，列表的 `created` 返回请求编号和项目标识。设备断开不重发。
 - `space.projects` 按本地桌面顺序返回 `key, name`，新版助手另带 `pinned` 和首个工作目录 `path`（未绑定时为空串）。路径只供展示和复制，选择仍用本机核对的 `key`。首次列表可补充置顶和项目中的旧对话，沿用当前账号可见范围和原分页游标，网页按电脑及对话编号去重。
 - `task.access` 返回当前权限 `current`、可选项 `options` 和限制原因 `reason`。新对话首次 `start` 可带 `access`，已有空闲对话用 `access` 操作。值限 `read`、`ask`、`review`、`full`，最后一项还需 `confirmed: true`。助手检查本地授权、内置权限清单、策略和沙箱，核对实际结果。网页不能传审批策略或写入目录。缺少权限选择时新任务按只读启动，既有任务保留原设置。
