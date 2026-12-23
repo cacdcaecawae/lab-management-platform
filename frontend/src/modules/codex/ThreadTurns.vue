@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import { Document } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
@@ -7,13 +7,17 @@ import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
+import { duration } from './duration'
 import { ChevronRight, Copy, Quote, Up } from './icons'
 import ThreadSteps from './ThreadSteps.vue'
 import type { ThreadFile, Turn } from './handoff'
 
-const props = defineProps<{ turns: Turn[]; live?: boolean; canQuote?: boolean; covers?: ReadonlyMap<string, string> }>()
+// working: the last turn is not over, whether it answers or waits for you. reading: the reader is further up in it.
+const props = defineProps<{ turns: Turn[]; live?: boolean; working?: boolean; reading?: boolean; canQuote?: boolean
+  covers?: ReadonlyMap<string, string> }>()
 defineEmits<{ preview: [file: ThreadFile]; quote: [text: string] }>()
-type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string; attachment?: ThreadFile }
+type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string; attachment?: ThreadFile
+  key?: string | number; fold?: string; label?: string; within?: string }
 const expanded = reactive(new Set<string>())
 const today = formatTime(new Date().toISOString()).slice(0, 10)
 
@@ -37,10 +41,50 @@ function back(event: MouseEvent) {
   turn?.querySelector('.question')?.scrollIntoView({ block: 'start' })
 }
 
+// The last turn stays open while it runs, and afterwards for whoever opened a step of it or reads further up.
+const busy = computed(() => props.working || props.live ? props.turns.at(-1)?.id : undefined)
+const touched = new Set<string>(), kept = reactive(new Set<string>())
+watch(busy, (now, before) => { if (now !== before && before && (props.reading || touched.has(before))) kept.add(before) }, { flush: 'pre' })
+function touch(turn: string, event: Event) {
+  if (turn === busy.value && (event.target as Element).closest(':is(.steps, .report) summary')) touched.add(turn)
+}
+const lastStep = (blocks: Block[]) => blocks.reduce((last, b, i) => b.steps ? i : last, -1)
+
+// As ChatGPT: once a turn has its answer, what led to it becomes one line. Questions, additions and tables stay in place.
+function foldProcess(turn: Turn, blocks: Block[]) {
+  const last = lastStep(blocks)
+  if (last < 0 || !blocks.slice(last + 1).some(b => b.role === 'assistant' || b.role === 'attachment')) return blocks
+  const result: Block[] = []
+  let part: Block[] = [], n = 0
+  function close(end = false) {
+    // One group of steps is one line already.
+    if (part.length > 1 && part.some(b => b.steps)) {
+      const count = part.reduce((sum, b) => sum + (b.steps?.length ?? b.omitted ?? 0), 0), fold = turn.id + '/process/' + n++
+      result.push({ role: 'step', text: '', key: fold, fold, label: ['处理过程', count + ' 步', end && turn.ms && '用时 ' + duration(turn.ms)].filter(Boolean).join(' · ') })
+      for (const block of part) block.within = fold
+    }
+    result.push(...part)
+    part = []
+  }
+  for (const [i, block] of blocks.entries()) {
+    if (i <= last && block.role !== 'user' && !block.file) part.push(block)
+    else {
+      close(i > last)
+      result.push(block)
+    }
+  }
+  return result
+}
+
 const timeline = computed(() => props.turns.map(turn => {
-  const blocks: Block[] = []
+  let blocks: Block[] = []
   const embedded = new Set<string>()
-  for (const item of turn.items) {
+  // A file named more than once shows where it is named first, in the answer rather than in a report on the way to it.
+  const worked = turn.items.reduce((last, item, i) => item.role === 'step' ? i : last, -1), place = new Map<string, number>()
+  for (const [i, { role, ref }] of turn.items.entries()) {
+    if (role === 'attachment' && ref && (!place.has(ref) || (place.get(ref)! <= worked && i > worked))) place.set(ref, i)
+  }
+  for (const [at, item] of turn.items.entries()) {
     if (item.role === 'step' && !item.omitted) {
       const previous = blocks.at(-1)?.steps
       if (previous && (previous[0]?.activity === 'image') === (item.activity === 'image')) previous.push(item)
@@ -51,7 +95,7 @@ const timeline = computed(() => props.turns.map(turn => {
     } else if (item.role === 'attachment') {
       const attachment = turn.files?.find(file => file.id === item.ref)
       if (attachment) {
-        if (embedded.has(attachment.id)) continue
+        if (place.get(attachment.id) !== at) continue
         embedded.add(attachment.id)
       }
       blocks.push({ ...item, attachment })
@@ -62,21 +106,32 @@ const timeline = computed(() => props.turns.map(turn => {
       blocks.push({ ...item, text })
     } else blocks.push(item)
   }
+  blocks.forEach((block, i) => { block.key = i }) // the fold must not rebuild what is open below it
+  const after = blocks.slice(lastStep(blocks) + 1)
+  if (turn.id !== busy.value && !kept.has(turn.id)) blocks = foldProcess(turn, blocks)
+  // A file named only in the folded part still belongs to the result.
+  for (const block of blocks) if (block.within && block.attachment && !expanded.has(block.within)) embedded.delete(block.attachment.id)
+  const words = (list: Block[]) => list.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
-  const reply = blocks.filter(i => i.role === 'assistant' || i.role === 'attachment').map(i => i.text).join('\n\n')
-  return { id: turn.id, time, blocks, reply, asked: blocks.findIndex(b => b.role === 'user'), error: turn.error, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
+  // Copy what is shown. Quote the conclusion, not the first words of the progress reports.
+  const reply = words(blocks.filter(b => !b.within)), conclusion = words(after) || reply
+  return { id: turn.id, time, blocks, reply, conclusion, asked: blocks.findIndex(b => b.role === 'user'), error: turn.error, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
 }).filter(turn => turn.blocks.length || turn.error))
 </script>
 
 <template>
-  <article v-for="(turn, index) in timeline" :key="turn.id" class="turn">
+  <article v-for="(turn, index) in timeline" :key="turn.id" class="turn" @click.capture="touch(turn.id, $event)">
     <div v-if="turn.time && turn.time.slice(0, 10) !== (timeline[index - 1]?.time.slice(0, 10) ?? today)" class="date">
       {{ turn.time }}
     </div>
-    <template v-for="(block, i) in turn.blocks" :key="i">
-      <p v-if="block.role === 'user'" class="question" dir="auto" :data-time="i === turn.asked ? turn.time.slice(11) : undefined">{{ block.text }}</p>
-      <template v-else>
+    <template v-for="(block, i) in turn.blocks" :key="block.key">
+      <button v-if="block.fold" type="button" class="process" :aria-expanded="expanded.has(block.fold)"
+        @click="expanded.has(block.fold) ? expanded.delete(block.fold) : expanded.add(block.fold)">
+        {{ block.label }}<ChevronRight aria-hidden="true" />
+      </button>
+      <p v-else-if="block.role === 'user'" class="question" dir="auto" :data-time="i === turn.asked ? turn.time.slice(11) : undefined">{{ block.text }}</p>
+      <template v-else-if="!block.within || expanded.has(block.within)">
         <ThreadSteps v-if="block.steps" :steps="block.steps" :files="turn.files" :covers="covers" @preview="$emit('preview', $event)" />
         <FileCard v-else-if="block.attachment" :file="block.attachment" class="inline-result"
           :cover="covers?.get(block.attachment.id)" @click="$emit('preview', block.attachment)" />
@@ -115,7 +170,7 @@ const timeline = computed(() => props.turns.map(turn => {
     <p v-if="turn.error" class="failure" role="status">{{ turn.error }}</p>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
       <IconButton :icon="Copy" label="复制回答" @click="copyText(turn.reply)" />
-      <IconButton v-if="canQuote" :icon="Quote" label="引用回答" @click="$emit('quote', turn.reply)" />
+      <IconButton v-if="canQuote" :icon="Quote" label="引用回答" @click="$emit('quote', turn.conclusion)" />
       <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="Up" label="回到提问" @click="back" />
     </div>
   </article>
@@ -132,6 +187,11 @@ const timeline = computed(() => props.turns.map(turn => {
 .pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
 .pending-file svg { width: 20px; flex: none; }
 .pending-file small { display: block; font-size: var(--lab-caption); color: var(--lab-text-3); }
+.process { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 26px; padding: 0; border: 0; background: none;
+  font: inherit; font-size: var(--lab-chat-tool); color: var(--lab-text-3); cursor: pointer; }
+.process:hover { color: var(--lab-text); }
+.process svg { width: 1.1em; flex: none; }
+.process[aria-expanded=true] svg { transform: rotate(90deg); }
 .failure { color: var(--el-color-danger); }
 .omitted, .date, .report { font-size: var(--lab-caption); color: var(--lab-text-3); }
 .date { text-align: center; }
@@ -162,6 +222,8 @@ table { width: 100%; border-collapse: collapse; }
 td { padding: 8px; text-align: start; border-top: 1px solid var(--lab-border); min-width: 80px; vertical-align: top; }
 @media (max-width: 768px) {
   .turn { gap: 10px; }
+  .process { min-height: 42px; }
+  .answer-actions :deep(.icon-only) { width: 40px; height: 40px; }
   .question { max-width: 90%; padding: 8px 14px; }
 }
 </style>

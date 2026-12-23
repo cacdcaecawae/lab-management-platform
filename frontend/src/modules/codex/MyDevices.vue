@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Delete, EditPen, Monitor, Refresh, Setting } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
@@ -42,6 +43,45 @@ function reset() {
   showing.value = opened.value = false
 }
 
+// One history entry for each step into the remote view, all with the same address: back closes the file, then the
+// conversation, then the list, instead of leaving the page. The entries know their depth, also after a reload.
+const route = useRoute(), router = useRouter()
+const depth = () => Number(history.state?.remote) || 0
+const level = computed(() => showing.value ? panel.value?.level : 0) // undefined: the view is still being set up
+const restore = ref(0) // the depth to come back to after a reload, until the computers are known
+let stepping = false
+async function follow() {
+  if (stepping || !active || level.value === undefined) return
+  stepping = true
+  try {
+    while (active && depth() < level.value) {
+      const from = depth()
+      await router.push({ path: route.path, query: route.query, force: true, state: { remote: from + 1 } })
+      if (depth() !== from + 1) return
+    }
+    if (active && depth() > level.value) {
+      const arrived = new Promise<void>(resolve => { window.addEventListener('popstate', () => resolve(), { once: true }); setTimeout(resolve, 1000) })
+      history.go(level.value - depth())
+      await arrived
+    }
+  } finally { stepping = false }
+  if (active && depth() !== level.value) void nextTick(follow)
+}
+watch(level, () => void follow(), { flush: 'post' })
+watch(panel, view => { if (view) restore.value = 0 }, { flush: 'post' })
+function stepped() {
+  if (stepping || !active || restore.value) return
+  const to = depth()
+  if (showing.value) {
+    if (to) panel.value?.show(to)
+    else closeHistory()
+  } else if (to && opened.value) { // forward: as it was left, on the computer it was left on
+    showing.value = true
+    void nextTick(() => panel.value?.resume())
+  } else if (to && online.value.length) openDevice()
+  void nextTick(follow)
+}
+
 function openDevice(id = online.value[0]?.id ?? '') {
   prefer.value = online.value.length > 1 ? id : ''
   opened.value = showing.value = true
@@ -67,6 +107,14 @@ async function refresh() {
       requested = false
       if (online.value.length) openDevice()
       else ElMessage.info('暂无在线电脑，请在助手中开启远程连接')
+    }
+    if (restore.value) {
+      // The reader may have gone back meanwhile, or the computer may be off: then there is nothing to come back to.
+      if (!opened.value && depth() && online.value.length) openDevice()
+      else {
+        restore.value = 0
+        void follow()
+      }
     }
     error.value = false
     if (waiting && data.some(d => d.id === waiting?.id)) {
@@ -163,6 +211,8 @@ onMounted(() => {
   window.addEventListener('phase-handoff', authorize)
   window.addEventListener('phase-history', openHistory)
   requested = takeHistoryRequest()
+  window.addEventListener('popstate', stepped)
+  restore.value = depth()
   document.addEventListener('visibilitychange', visible)
   authorize()
   void refresh()
@@ -172,6 +222,7 @@ onBeforeUnmount(() => {
   reset()
   controller?.abort()
   clearTimeout(timer)
+  window.removeEventListener('popstate', stepped)
   window.removeEventListener('phase-handoff', authorize)
   window.removeEventListener('phase-history', openHistory)
   document.removeEventListener('visibilitychange', visible)
@@ -222,7 +273,7 @@ onBeforeUnmount(() => {
 
   <el-dialog v-if="opened" :model-value="showing" fullscreen class="codex-history" title="远程对话" :show-close="false"
     :close-on-click-modal="false" :before-close="() => panel?.dismiss()">
-    <DeviceTask ref="panel" :devices="rows" :owner="owner.id" :prefer="prefer" @refresh="refresh" @close="closeHistory" />
+    <DeviceTask ref="panel" :devices="rows" :owner="owner.id" :prefer="prefer" :restore="restore" @refresh="refresh" @close="closeHistory" />
   </el-dialog>
 
   <FormDialog v-model="open" :title="rename ? '重命名设备' : '授权电脑远程连接'" size="sm"

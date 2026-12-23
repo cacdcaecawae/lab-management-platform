@@ -50,6 +50,7 @@ export type ThreadFile = { id: string; name: string; refs?: string[]; change?: {
 export type Turn = {
   id: string; at: number
   files?: ThreadFile[]
+  ms?: number // how long it took
   error?: string // why it failed, in words chosen by the helper
   items: {
     role: 'assistant' | 'user' | 'step' | 'csv' | 'attachment'; text: string; name?: string
@@ -60,6 +61,9 @@ export type Turn = {
   }[]
 }
 type Approval = { id: string; cwd: string; detail: string; reason: string; canAccept: boolean; child?: boolean }
+// What Codex wants to know. No items: a request that can only be refused from here.
+export type Question = { id: string; title: string; text: string; child?: boolean
+  items: { id: string; header: string; text: string; options: { label: string; description: string }[] }[] }
 export type RemoteModel = GatewayModel & { defaultEffort?: string; fast: boolean }
 type Settings = { model: string; effort: string; serviceTier?: 'priority' | null }
 export type Access = 'read' | 'ask' | 'review' | 'full'
@@ -72,10 +76,11 @@ export type Task = {
   turn: string; revision: string; latest: Turn | null
   retrying?: 'network' | 'service' // still running, but Codex cannot reach the model
   occupied?: boolean // open in another Codex process, so sending would fail
-  approvals: number; approval?: Approval; receipt: string; note: string; ok: boolean
+  maxText?: number // the longest question this helper takes
+  approvals: number; approval?: Approval; question?: Question; receipt: string; note: string; ok: boolean
   receipts?: { id: string; note: string; ok: boolean }[]
 }
-export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept'
+export type Action = 'start' | 'settings' | 'access' | 'steer' | 'stop' | 'decline' | 'accept' | 'answer'
 export type Operation = {
   id: string; kind: Action | Manage | 'list' | 'more' | 'open' | 'new' | 'earlier' | 'leave' | 'createProject' | 'file' | 'ping'
   file?: string; change?: string; offset?: number; version?: string
@@ -83,12 +88,13 @@ export type Operation = {
   access?: Access; confirmed?: boolean
   model?: string; effort?: string; serviceTier?: Settings['serviceTier']; tierChosen?: boolean
   selection?: string; thread?: string; text?: string; revision?: string; approval?: string
+  answers?: Record<string, string>
 }
 export type Packet =
   | { kind: 'file'; selection: string; request: string; data: string; total: number; version: string; offset: number; more: boolean }
   | { kind: 'catalog'; mode: 'replace' | 'update' | 'append'; rows: Thread[]; query: string; more: boolean; manage?: boolean; managed?: string
       space?: ProjectSpace; created?: { request: string; project: string } }
-  | { kind: 'view'; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
+  | { kind: 'view'; now?: number; selection: string; task: Task; models?: RemoteModel[]; history?: Turn[]; more: boolean }
   | { kind: 'earlier'; selection: string; history: Turn[]; more: boolean }
   | { kind: 'unavailable'; selection: string; note: string }
   | { kind: 'error'; selection?: string; request: string; note: string }

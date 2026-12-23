@@ -11,6 +11,8 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
+// Fits into one encrypted command, also in Chinese.
+const MAX_QUESTION = 2500
 const nonce = () => randomBytes(16).toString('base64url')
 const clip = text => text.length > 64000 ? text.slice(0, 64000) + '…' : text
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
@@ -87,6 +89,31 @@ function review(cwd, kind, p, changes) {
     /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u202A-\u202E\u2066-\u2069]/u.test(detail + reason)) return pending
   return { ...pending, detail, reason, canAccept: true }
 }
+
+// What Codex asks besides commands and files. A question can be answered. The others can only be refused from here,
+// because granting them needs the full request on the computer.
+const plain = (text, max) => typeof text === 'string' ? text.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/gu, '').slice(0, max) : ''
+function inquiry(method, p) {
+  const asked = { id: nonce(), title: '', text: '', items: [] }
+  if (method === 'item/tool/requestUserInput') {
+    asked.title = 'Codex 想先问你'
+    asked.items = (p.questions ?? []).slice(0, 8).map(q => ({ id: String(q.id).slice(0, 200), header: plain(q.header, 60), text: plain(q.question, 2000),
+      options: (q.options ?? []).slice(0, 12).map(o => ({ label: plain(o.label, 200), description: plain(o.description, 500) })) }))
+    // A password must not pass through the web page.
+    if (p.questions?.some(q => q.isSecret)) Object.assign(asked, { items: [], text: '这个问题涉及保密内容，请在电脑上回答。' })
+  } else if (method === 'item/permissions/requestApproval') {
+    const { network, fileSystem } = p.permissions ?? {}
+    asked.title = '申请更多权限'
+    asked.text = [plain(p.reason, 500), network?.enabled && '访问网络', (fileSystem?.write?.length || fileSystem?.entries?.some(e => e.access === 'write')) &&
+      '写入工作区以外的文件', '只能在电脑上同意。'].filter(Boolean).join('\n')
+  } else {
+    asked.title = '工具「' + plain(p.serverName, 60) + '」需要确认'
+    asked.text = [plain(p.message || p.title, 1000), '只能在电脑上同意。'].filter(Boolean).join('\n')
+  }
+  return asked
+}
+const refusal = { 'item/tool/requestUserInput': { answers: {} }, 'item/permissions/requestApproval': { permissions: {}, scope: 'turn' },
+  'mcpServer/elicitation/request': { action: 'decline' } }
 
 // Only current-account, interactive parent threads. An empty provider filter includes
 // Phase and the user's other providers. Never accept a path, a provider or an RPC from the web.
@@ -560,6 +587,7 @@ function transcript(turn, partial, cwd, handles, pending = []) {
   }
   return { id: turn.id, at: turn.startedAtMs ?? (turn.startedAt ? turn.startedAt * 1000 : 0), items: fit(items),
     ...(turn.status === 'failed' ? { error: failure(turn.error) } : {}),
+    ...(turn.status !== 'inProgress' && turn.durationMs > 0 ? { ms: turn.durationMs } : {}),
     ...(files.length ? { files } : {}) }
 }
 
@@ -641,7 +669,7 @@ async function accessOptions(rpc, cwd) {
 export function task(cwd, rpc, reply, target = '', project, permissionChanges = false, threadFiles = false, held = () => false) {
   const handles = threadFiles ? { paths: new Map(), patches: new Map() } : null
   const view = { cwd, thread: target, source: target ? 'existing' : 'waiting', state: 'waiting', latest: null,
-    turn: '', revision: nonce(), receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
+    turn: '', revision: nonce(), maxText: MAX_QUESTION, receipt: '', note: '', ok: false, receipts: [], approvals: 0 }
   if (project) view.project = project.key
   const requests = new Map()
   const patches = new Map()
@@ -727,7 +755,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     patches.clear()
     commands.clear()
     lastItem = undefined
-    approval = partial = view.approval = view.retrying = undefined
+    approval = partial = view.approval = view.question = view.retrying = undefined
     needsInput = false
     view.approvals = 0
   }
@@ -752,13 +780,19 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     }
   }
   function ask(method, p, id) {
+    if (refusal[method]) {
+      const review = inquiry(method, p)
+      if (p.threadId !== threadId) review.child = true
+      return requests.set(id, { id, threadId: p.threadId, turnId: p.turnId, itemId: p.itemId, kind: 'question', method, params: p, review })
+    }
     const kind = method.includes('fileChange') ? 'file' : 'command'
     const patch = patches.get(p.itemId)
     const item = review(cwd, kind, p, patch?.turnId === p.turnId ? patch?.changes : undefined)
     if (p.threadId !== threadId) item.child = true
     requests.set(id, { id, threadId: p.threadId, turnId: p.turnId, itemId: p.itemId, kind, params: p, review: item })
   }
-  const asks = (method, id) => id != null && ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method)
+  const asks = (method, id) => id != null && (Object.hasOwn(refusal, method) ||
+    ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'].includes(method))
   // Only what a subagent needs from the user. Its text, steps and settings are not part of this conversation.
   function observeChild(method, p, id, child) {
     if (method === 'item/started' && p.item.type === 'fileChange') patches.set(p.item.id, { turnId: p.turnId, changes: p.item.changes })
@@ -802,9 +836,11 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     const pending = [...requests.values()].filter(r => ofChild(r) || r.turnId === turnId)
     if (approval !== pending[0]) invalidate()
     approval = pending[0]
-    view.approval = approval?.review
+    view.approval = approval?.kind === 'question' ? undefined : approval?.review
+    view.question = approval?.kind === 'question' ? approval.review : undefined
     view.approvals = pending.length
-    change(approval?.kind ?? (needsInput || [...children.values()].some(c => c.waiting) ? 'attention' : 'running'))
+    // An older page knows no state for a question and points to the computer.
+    change(approval?.kind === 'question' ? 'attention' : approval?.kind ?? (needsInput || [...children.values()].some(c => c.waiting) ? 'attention' : 'running'))
   }
   function observe({ method, params: p, id }) {
     if (accountChanged(method, p)) {
@@ -986,6 +1022,13 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     for (const id of children.keys()) await rpc('thread/unsubscribe', { threadId: id }).catch(() => {})
     await rpc('thread/unsubscribe', { threadId })
   }
+  // Until Codex is read again, nothing more is known to wait for the user.
+  function settled(request) {
+    const child = children.get(request.threadId)
+    if (child) Object.assign(child, { waiting: false, checked: false })
+    else if (![...requests.values()].some(r => r.turnId === turnId)) needsInput = false
+    running()
+  }
   async function apply(action, connection) {
     if (!action || typeof action.id !== 'string' || !/^[\w-]{16,50}$/.test(action.id)) return
     if (view.receipt === action.id || view.receipts.some(r => r.id === action.id)) return
@@ -1002,7 +1045,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     }
     if (invalid || !validAction(action, connection) || action.revision !== view.revision) return
     invalidate() // Consume before I/O. A lost acknowledgement never triggers a replay.
-    const text = typeof action.text === 'string' && action.text.length <= 800 ? action.text.trim() : ''
+    const text = typeof action.text === 'string' && action.text.length <= MAX_QUESTION ? action.text.trim() : ''
     const input = [{ type: 'text', text }]
     view.note = '操作未确认，请核对电脑'
     const changing = action.kind === 'access' && threadId && idle(view.state)
@@ -1116,6 +1159,18 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     } else if (action.kind === 'stop' && attached && threadId && turnId && !idle(view.state)) {
       await rpc('turn/interrupt', ongoing || !approval ? { threadId, turnId } : { threadId: approval.threadId, turnId: approval.turnId })
       view.note = '已请求停止'
+    } else if (approval?.kind === 'question' && ['answer', 'decline'].includes(action.kind) && action.approval === approval.review.id) {
+      let result = refusal[approval.method]
+      if (action.kind === 'answer') {
+        // Codex takes any answer and silently drops a malformed one: check it here.
+        const { items } = approval.review, given = items.map(q => action.answers?.[q.id])
+        if (!items.length || !given.every(a => typeof a === 'string' && a.trim()) || given.join('').length > MAX_QUESTION) return
+        result = { answers: Object.fromEntries(items.map((q, i) => [q.id, { answers: [given[i].trim()] }])) }
+      }
+      reply({ id: approval.id, result })
+      requests.delete(approval.id)
+      settled(approval)
+      view.note = action.kind === 'answer' ? '已回答' : '已拒绝'
     } else if (approval && (ofChild(approval) || approval.turnId === turnId) && approval.kind === view.state &&
         action.approval === approval.review.id && (action.kind === 'decline' || (action.kind === 'accept' && approval.review.canAccept))) {
       if (action.kind === 'accept') {
@@ -1130,11 +1185,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       }
       reply({ id: approval.id, result: { decision: action.kind } })
       requests.delete(approval.id)
-      // Until Codex is read again, nothing more is known to wait for the user.
-      const child = children.get(approval.threadId)
-      if (child) Object.assign(child, { waiting: false, checked: false })
-      else if (![...requests.values()].some(r => r.turnId === turnId)) needsInput = false
-      running()
+      settled(approval)
       view.note = action.kind === 'accept' ? '已发送本次同意' : '已发送拒绝请求'
     } else return
     view.ok = true
@@ -1382,7 +1433,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     }
     const older = page ? page.cursor : peer.older
     const models = peer.work.models
-    peer.send({ kind: 'view', selection: peer.selection, task: view,
+    // now: this computer's clock, to tell how long the turn has been running without trusting the phone's.
+    peer.send({ kind: 'view', now: Date.now(), selection: peer.selection, task: view,
       models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!older })
     // Only once it is on its way: a failed round is repeated in full.
     Object.assign(peer, { older, models, tail: view.latest?.id, last: current })
@@ -1459,7 +1511,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         peer.send({ kind: 'earlier', selection: peer.selection, history: page.history, more: !!peer.older })
         return
       }
-      if (!['start', 'settings', 'access', 'stop', 'steer', 'decline', 'accept'].includes(op.kind)) return
+      if (!['start', 'settings', 'access', 'stop', 'steer', 'decline', 'accept', 'answer'].includes(op.kind)) return
       if (op.kind === 'start' && !work.view.thread && work.view.project) {
         await resolveProject(work.view.project)
       }

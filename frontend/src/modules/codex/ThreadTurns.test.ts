@@ -139,3 +139,54 @@ it('renders only expanded CSVs, preserving literal text, plus signs and quoted n
   await card.trigger('toggle')
   expect(page.findAll('td')).toHaveLength(4)
 })
+
+const step = (text: string) => ({ role: 'step', activity: 'command', status: 'completed', text }) as const
+it('folds what led to an answer into one line, keeps questions in place and copies what is shown', async () => {
+  const copy = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: copy } })
+  const chart = { id: 'c', name: 'out/图.png' }
+  const row = { ...turn('one', { role: 'user', text: '算一下' }, { role: 'assistant', text: '我先看看数据' }, step('读取'), { role: 'user', text: '用新数据' },
+    { role: 'assistant', text: '换成新数据' }, { role: 'attachment', text: '图.png', ref: 'c' }, step('计算'), step('绘图'), { role: 'assistant', text: '结论：42' }), ms: 141_000, files: [chart] }
+  const page = mount(ThreadTurns, { props: { turns: [row], working: true, canQuote: true }, global: { plugins: [ElementPlus] } })
+  expect(page.find('.process').exists()).toBe(false)
+  await page.setProps({ working: false })
+  expect(page.findAll('.process').map(b => b.text())).toEqual(['处理过程 · 1 步', '处理过程 · 2 步 · 用时 2 分 21 秒'])
+  expect(page.findAll('.question').map(p => p.text())).toEqual(['算一下', '用新数据'])
+  expect(page.text()).not.toContain('我先看看数据')
+  expect(page.findAll('.file-card')).toHaveLength(1) // named only in the folded part, still a result
+  await page.get('[aria-label="复制回答"]').trigger('click')
+  expect(copy).toHaveBeenCalledWith('结论：42')
+  await page.findAll('.process')[1]!.trigger('click')
+  expect(page.text()).toContain('换成新数据')
+  await page.get('[aria-label="引用回答"]').trigger('click')
+  expect(page.emitted('quote')).toEqual([['结论：42']])
+  // One group of steps is a line already, and a turn without an answer keeps everything in sight.
+  await page.setProps({ turns: [turn('two', step('读取'), { role: 'assistant', text: '好了' }), turn('three', { role: 'assistant', text: '先查' }, step('读取'))] })
+  expect(page.find('.process').exists()).toBe(false)
+  vi.unstubAllGlobals()
+})
+
+it('does not fold a turn under somebody who reads further up in it', async () => {
+  const row = turn('one', { role: 'assistant', text: '第一步' }, step('读取'), { role: 'assistant', text: '结论' })
+  const page = mount(ThreadTurns, { props: { turns: [row], working: true, reading: true }, global: { plugins: [ElementPlus] } })
+  await page.setProps({ working: false })
+  expect(page.text()).toContain('第一步')
+  await page.setProps({ reading: false })
+  expect(page.text()).toContain('第一步')
+})
+
+it('keeps open what is being read when the next turn starts at once, tables outside the fold and one card for a file', async () => {
+  const report = { id: 'r', name: 'out/报告.pdf' }
+  const first = { ...turn('one', { role: 'attachment', text: '报告.pdf', ref: 'r' }, step('读取'), { role: 'csv', text: '1,2', name: '表.csv' }, step('计算'),
+    { role: 'assistant', text: '完成' }, { role: 'attachment', text: '报告.pdf', ref: 'r' }), files: [report] }
+  const next = turn('two', { role: 'user', text: '继续' })
+  const page = mount(ThreadTurns, { props: { turns: [first], working: true }, global: { plugins: [ElementPlus] } })
+  await page.setProps({ turns: [first, next] })
+  expect(page.findAll('.process')).toHaveLength(0) // two single groups of steps are one line each already
+  expect(page.find('.report').exists()).toBe(true)
+  expect(page.findAll('.file-card')).toHaveLength(1)
+  const long = turn('three', { role: 'assistant', text: '第一步' }, step('读取'), { role: 'assistant', text: '结论' })
+  await page.setProps({ turns: [long], reading: true })
+  await page.setProps({ turns: [long, next] })
+  expect(page.text()).toContain('第一步')
+})
