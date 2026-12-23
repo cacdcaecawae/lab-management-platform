@@ -122,6 +122,17 @@ it('stays where the reader went while the computers were still unknown, and neve
   expect(shown()).toBe(false)
 })
 
+it('shows the list when the reader went back one step while the computers were still unknown', async () => {
+  let answer!: (rows: typeof pc[]) => void
+  vi.mocked(devices.list).mockImplementation(() => new Promise(resolve => { answer = resolve }))
+  await reload(2)
+  await back()
+  answer([pc])
+  await vi.waitFor(() => expect(shown()).toBe(true))
+  await flushPromises()
+  expect([panel().level, depth()]).toEqual([1, 1])
+})
+
 it('stays at the list after a reload there, and returns to the computer that was open', async () => {
   await reload(1)
   await vi.waitFor(() => expect(shown()).toBe(true))

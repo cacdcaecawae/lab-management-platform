@@ -681,6 +681,8 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   let startingUntil = 0, unlistedUntil = 0, pollAfter = 0, ended = ''
   let threadId = target, turnId, approval, partial, needsInput = false, attached = false, invalid = false
   let models = [], ongoing = false
+  // The turn as Codex returned it, good for the words that stream in until something else happens.
+  let last, fullAfter = 0, happened = 0
   function reportAccess(session, initial = false) {
     if (!view.access) return
     let current = effectiveAccess(session)
@@ -851,6 +853,10 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     if (children.has(p?.threadId)) return observeChild(method, p, id, children.get(p.threadId))
     if (p?.threadId !== threadId) return
     pollAfter = 0
+    if (method !== 'item/agentMessage/delta') {
+      fullAfter = 0
+      happened++
+    }
     if (method === 'thread/closed' || method === 'thread/archived' || method === 'thread/deleted') {
       invalid = true
       ended = { 'thread/archived': '对话已在电脑上归档', 'thread/deleted': '对话已在电脑上删除' }[method] ?? '对话已在电脑上关闭'
@@ -937,9 +943,14 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
   }
   async function read(poll) {
     if (invalid) throw Error('对话已不可用')
+    if (poll && Date.now() < fullAfter && last?.id === turnId && view.state === 'running') {
+      show(last)
+      return
+    }
     if (!threadId || (poll && Date.now() < pollAfter)) return
     // Newly started threads aren't indexed until after the first turn reaches disk.
     if (Date.now() < startingUntil) return
+    const before = happened
     let thread
     try { thread = await check() } catch (error) {
       // A busy computer can need several seconds to list a chat that was just created here.
@@ -955,7 +966,9 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     // Reading unloaded history must never acquire the desktop client's writer lock.
     if (!attached && (live || (view.settings && thread.status?.type === 'idle'))) await attach()
     pollAfter = live ? 0 : Date.now() + 4000
-    if (turnId && idle(view.state) && !live && (!attached || looked || !looks)) {
+    // A waiting subagent that could not be joined yet is tried again, also when nothing else happens here.
+    const unjoined = attached && ((!looked && looks) || [...children.values()].some(c => c.waiting && !(c.asked > 2)))
+    if (turnId && idle(view.state) && !live && !unjoined) {
       const { data } = await turns(rpc, threadId, undefined, 1, 'notLoaded')
       if (data[0]?.id === turnId && finished[data[0].status] === view.state) return
     }
@@ -984,6 +997,12 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
     }
     for (const item of turn.items) commands.delete(item.id)
     if (!commands.size) lastItem = { turnId: turn.id, id: turn.items.at(-1)?.id }
+    show(turn)
+    last = turn
+    // What came in while Codex was read may be missing from its answer.
+    fullAfter = ongoing && attached && happened === before ? Date.now() + 3000 : 0
+  }
+  function show(turn) {
     const pending = [...commands.values()].filter(op => ![...requests.values()].some(r => r.itemId === op.id))
     view.latest = transcript(turn, partial, cwd, handles, pending)
   }
@@ -1219,27 +1238,50 @@ export function packets(payload) {
   return result
 }
 
+// What a page that already shows a turn needs to show its next state: the items from the first one that changed on, and
+// of a growing text only its new end.
+const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+export function difference(before, after) {
+  if (!before || !after || before.id !== after.id) return
+  const { items, ...turn } = after, { items: old, ...previous } = before
+  let from = 0
+  while (from < old.length && from < items.length && alike(old[from], items[from])) from++
+  const patch = { id: after.id, from, items: items.slice(from) }
+  const a = old[from], b = items[from]
+  if (a && b && b.text.length > a.text.length && b.text.startsWith(a.text) && alike({ ...a, text: '' }, { ...b, text: '' })) {
+    Object.assign(patch, { at: a.text.length, grown: b.text.slice(a.text.length), items: items.slice(from + 1) })
+  }
+  if (!alike(turn, previous)) patch.turn = turn
+  return patch
+}
+
 // One local App Server client. Browsers have independent page cursors and selections,
 // but observing the same thread shares its live approval and single-use revision.
 export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChanges = false, threadFiles = false) {
   const peers = new Map()
   const tasks = new Set()
-  let listDue = 0, listMisses = 0, changedAccount = false
+  let listDue = 0, listMisses = 0, changedAccount = false, known
+  const touched = new Set() // chats whose state or name changed since the last look
   function observe(packet) {
     if (accountChanged(packet.method, packet.params) && (peers.size || tasks.size)) changedAccount = true
     if (packet.method === 'thread/archived' || packet.method === 'thread/deleted') {
       for (const peer of peers.values()) {
+        if (peer.paged) peer.rows = undefined // the pages start over, and with them what was fetched for a project
         peer.paged = false
         peer.first = undefined
       }
     }
-    if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived', 'thread/deleted',
-      'thread/status/changed', 'turn/completed', 'project/changed', 'thread/section/changed', 'thread/project/updated'].includes(packet.method)) listDue = 0
+    if (['thread/name/updated', 'thread/status/changed', 'turn/completed'].includes(packet.method)) {
+      if (touched.size < 100) touched.add(packet.params?.threadId)
+      else listDue = 0
+    }
+    if (['thread/started', 'thread/archived', 'thread/unarchived', 'thread/deleted', 'project/changed', 'thread/section/changed', 'thread/project/updated'].includes(packet.method)) listDue = 0
     for (const work of tasks) work.observe(packet)
   }
   async function catalog(cursor, query = '', source) {
     source ??= await projectCatalog(rpc, files)
     const { projects, create, assignments } = source
+    known = source
     const section = await pinnedChats()
     let pins = files.pins()
     // What ChatGPT holds needs no second record, or taking it off there would not count here.
@@ -1410,8 +1452,31 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
   function publishList(peer, page, mode, receipt) {
     const rows = JSON.stringify([page.rows, page.space])
     if (mode === 'update' && rows === peer.first) return
-    if (mode === 'update' && (!peer.paged || !page.cursor)) mode = 'replace'
+    const next = new Map(page.rows.map(r => [r.id, r])), whole = !peer.paged || !page.cursor
+    if (mode === 'update' && peer.partial && peer.rows) {
+      // paged: what left the first page is still further down, only its pin is known to be gone.
+      const gone = [...peer.rows.values()].filter(r => !next.has(r.id) && (whole || r.pinned)).map(r => r.id)
+      const changed = page.rows.filter(r => !alike(r, peer.rows.get(r.id))), space = JSON.stringify(page.space)
+      // Most of it was sent when it happened.
+      if (changed.length || gone.length || space !== peer.space || (whole && !page.cursor !== !peer.next)) {
+        peer.send({ kind: 'catalog', mode, partial: true, whole: whole || undefined, query: '', rows: changed, more: !!page.cursor && (whole || !!peer.next), manage: true,
+          space: space === peer.space ? undefined : page.space, [whole ? 'removed' : 'unpinned']: gone.length ? gone : undefined, managed: '' })
+      }
+      peer.first = rows
+      peer.space = space
+      if (whole) {
+        peer.rows = next
+        peer.next = page.cursor
+      } else {
+        for (const id of gone) peer.rows.set(id, { ...peer.rows.get(id), pinned: false, order: undefined })
+        for (const r of page.rows) peer.rows.set(r.id, r)
+      }
+      return
+    }
+    if (mode === 'update' && whole) mode = 'replace'
     if (mode !== 'append') peer.first = rows
+    peer.rows = new Map([...(mode === 'replace' || !peer.rows ? [] : peer.rows), ...next])
+    peer.space = JSON.stringify(page.space)
     if (mode !== 'update') {
       peer.next = page.cursor
       peer.paged = mode === 'append'
@@ -1419,6 +1484,32 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     // manage: this helper takes pin, unpin, archive and delete (an older one ignores them, so the page offers none).
     peer.send({ kind: 'catalog', mode, query: peer.query, rows: page.rows, more: !!peer.next, manage: true,
       space: page.space, managed: '', ...receipt })
+  }
+  // A chat started, stopped, asked or was renamed: one lookup, for every list that shows it, searches included.
+  async function follow() {
+    const ids = [...touched].filter(id => typeof id === 'string' && id)
+    touched.clear()
+    if (!known || !ids.length || !peers.size) return
+    const { data } = await rpc('thread/list', { ...scope, includedThreadIds: ids, limit: ids.length })
+    const pins = files.pins()
+    const rows = data.filter(t => ids.includes(t.id) && visible(t)).map(t => summary(t, known, pins))
+    for (const peer of peers.values()) {
+      if (!peer.rows) continue
+      // It moves up into the latest ones: only the whole list knows its place.
+      if (!peer.partial || (peer.query === '' && rows.some(r => peer.rows.get(r.id)?.older !== undefined || !peer.rows.has(r.id)))) listDue = 0
+      if (!peer.partial) continue
+      const changed = []
+      for (const row of rows) {
+        const old = peer.rows.get(row.id)
+        const now = old && { ...row, ...('older' in old ? { older: old.older } : {}), order: old.order, pinned: old.pinned }
+        if (!old || alike(now, old)) continue
+        peer.rows.set(row.id, now)
+        changed.push(now)
+      }
+      if (!changed.length) continue
+      peer.send({ kind: 'catalog', mode: 'update', partial: true, query: peer.query, rows: changed, more: !!peer.next, manage: true, managed: '' })
+      peer.first = undefined // The next full look compares with what was sent since, not with the last full look.
+    }
   }
   async function publish(peer, page) {
     const view = peer.work.view
@@ -1434,10 +1525,12 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const older = page ? page.cursor : peer.older
     const models = peer.work.models
     // now: this computer's clock, to tell how long the turn has been running without trusting the phone's.
-    peer.send({ kind: 'view', now: Date.now(), selection: peer.selection, task: view,
+    // The page says when it can put a turn together itself. Anything else gets the whole of it again.
+    const patch = !page && peer.patches ? difference(peer.shown, view.latest) : undefined
+    peer.send({ kind: 'view', now: Date.now(), selection: peer.selection, task: patch ? { ...view, latest: null } : view, patch,
       models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!older })
     // Only once it is on its way: a failed round is repeated in full.
-    Object.assign(peer, { older, models, tail: view.latest?.id, last: current })
+    Object.assign(peer, { older, models, tail: view.latest?.id, last: current, shown: view.latest })
   }
   function leave(viewer) {
     peers.delete(viewer)
@@ -1465,6 +1558,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         }
         if (more && !peer.next) return error(peer, op, '请刷新对话列表')
         if (!more) peer.query = typeof op.text === 'string' ? op.text.trim().slice(0, 120) : ''
+        peer.partial = op.patches === true
         publishList(peer, await catalog(more ? peer.next : undefined, peer.query), more ? 'append' : 'replace')
         listDue = Date.now() + 15000
         return
@@ -1480,6 +1574,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         peer.work = undefined
         peer.selection = op.id
         peer.last = ''
+        peer.shown = undefined
+        peer.patches = op.patches === true
         const project = fresh && op.project !== undefined ? await resolveProject(op.project) : null
         const original = fresh && (project || !op.thread) ? null : await lookup(rpc, op.thread)
         if (signal?.aborted || changedAccount) return
@@ -1537,6 +1633,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
   }
   async function refresh() {
     if (changedAccount) throw Error('本机账号已变化')
+    if (touched.size) await follow().catch(() => { listDue = 0 })
     if (peers.size && Date.now() >= listDue) {
       const live = [...peers.values()].filter(peer => peer.query === '')
       listDue = Date.now() + 15000
@@ -1641,12 +1738,14 @@ async function runtime(endpoint, signal, observe) {
   }
 }
 
-async function local(cwd, endpoint, signal, device) {
+async function local(cwd, endpoint, signal, device, wake) {
   let client
   const work = workspace(cwd, (...args) => client.rpc(...args), msg => client.reply(msg), desktopFiles(),
     device.permissionChanges === true, device.threadFiles === true)
   client = await runtime(endpoint, signal, packet => {
     work.observe(packet)
+    // A question to the user or the end of a turn does not wait for the next round.
+    if (packet.id != null || packet.method === 'turn/completed') wake()
     if (work.changedAccount) client?.close()
   })
   return Object.assign(work, { close: client.close, closed: client.closed })
@@ -1817,7 +1916,25 @@ async function bind(site, cwd, read, signal) {
 // A change of local account invalidates browser subscriptions, not the device's site connection.
 export function viewerSession(device, active, send, connect) {
   const commands = [], peers = new Map()
-  let work
+  let work, end, due = false
+  // Something that must not wait for the next round. During a round, the next one follows at once.
+  function wake() {
+    due = true
+    end?.()
+  }
+  async function rest(ms) {
+    if (!due && !commands.length && !active.aborted) await new Promise(resolve => {
+      const timer = setTimeout(resolve, ms)
+      end = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+      active.addEventListener('abort', end, { once: true })
+    })
+    active.removeEventListener('abort', end)
+    end = undefined
+    due = false
+  }
   function receive({ left, viewer, command }) {
     if (left) {
       peers.get(left)?.abort()
@@ -1835,11 +1952,12 @@ export function viewerSession(device, active, send, connect) {
       for (const part of packets(message)) send({ viewer, snapshot: link.encode(part) })
     }
     commands.push([viewer, link.decode(command), publish, watch])
+    wake()
   }
   async function poll() {
     try {
       if (work?.closed.aborted || work?.changedAccount) throw Error('本机连接已变化')
-      if (!work && commands.length) work = await connect()
+      if (!work && commands.length) work = await connect(wake)
       if (commands.length) await work.dispatch(...commands.shift())
       if (!commands.length) {
         await work?.refresh()
@@ -1861,7 +1979,7 @@ export function viewerSession(device, active, send, connect) {
       }
     }
   }
-  return { receive, poll }
+  return { receive, poll, rest }
 }
 
 async function run(device, codex, stop) {
@@ -1889,7 +2007,7 @@ async function run(device, codex, stop) {
       if (event.data.length > 128 || JSON.parse(event.data).ready !== true) throw Error('未授权')
       const viewers = viewerSession(device, active, frame => {
         if (!active.aborted && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame))
-      }, () => local(cwd, endpoint, active, device))
+      }, wake => local(cwd, endpoint, active, device, wake))
       ws.onmessage = e => {
         try {
           if (e.data.length > 13312) return close()
@@ -1912,7 +2030,7 @@ async function run(device, codex, stop) {
         retry = 1000
       }
       while (!active.aborted && ws.readyState === WebSocket.OPEN) {
-        if (!await viewers.poll()) await wait(700, null, { signal: active })
+        if (!await viewers.poll()) await viewers.rest(700)
       }
     } catch {
       // Disconnects only trigger a fresh selection. Never queue a command for the next connection.

@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { channel, checkDevice, desktopFiles, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
-import { command, reader } from '../../frontend/src/modules/codex/handoff.ts'
+import { channel, checkDevice, desktopFiles, difference, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { assemble, command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
 const secret = () => randomBytes(32).toString('base64url')
@@ -1635,6 +1635,7 @@ test('one failed read keeps the conversation and the list, three in a row or an 
   work.observe({ method: 'thread/name/updated', params: { threadId: 'other' } })
   await work.refresh()
   failing = 'thread/turns/list'
+  work.observe({ method: 'item/completed', params: { threadId: thread.id, turnId: 'a', item: { id: 'x' } } })
   for (let i = 0; i < 3; i++) await work.refresh()
   assert.equal(phone.messages.at(-1).kind, 'unavailable')
   assert.match(phone.messages.at(-1).note, /无法读取/)
@@ -1757,10 +1758,10 @@ test('a quiet connection can be checked without a conversation, and without read
   assert.deepEqual((await phone.call('ping', { selection: 'ping' })).kind, 'error')
 })
 
-test('finds a waiting subagent after its parent has finished, survives one failed look, and never adopts other chats', async () => {
+test('finds a waiting subagent after its parent has finished, survives one failed look and one failed join, and never adopts other chats', async () => {
   const thread = { id: 'main', cwd, status: { type: 'idle' } }
   const child = { id: 'child', cwd, parentThreadId: 'main', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }
-  let failures = 1, older = false
+  let failures = 1, refusals = 1, older = false
   const open = () => {
     const c = task(cwd, async (method, p) => {
       if (method === 'thread/list' && p.ancestorThreadId) {
@@ -1769,6 +1770,7 @@ test('finds a waiting subagent after its parent has finished, survives one faile
       }
       if (method === 'thread/list') return { data: [thread] }
       if (method === 'thread/turns/list') return { data: [{ id: 'one', status: 'completed', items: [] }] }
+      if (method === 'thread/resume' && p.threadId === 'child' && refusals-- > 0) throw Error('busy')
       if (method === 'thread/resume' && p.threadId === 'child') c.observe({ method: 'item/commandExecution/requestApproval', id: 0,
         params: { threadId: 'child', turnId: 'inner', itemId: 'x', kind: 'command', environmentId: 'local', cwd, command: 'dir' } })
       return { thread, cwd, model: 'm' }
@@ -1777,6 +1779,8 @@ test('finds a waiting subagent after its parent has finished, survives one faile
     return c
   }
   const c = open()
+  await c.refresh()
+  assert.equal(c.view.state, 'done')
   await c.refresh()
   assert.equal(c.view.state, 'done')
   await c.refresh()
@@ -1997,4 +2001,194 @@ test('a question is passed on and answered in full or skipped, and other request
   request('item/tool/requestUserInput', { questions }, 4)
   c.observe({ method: 'serverRequest/resolved', params: { threadId: 'local', requestId: 4 } }) // answered on the computer
   assert.equal(c.view.question, undefined)
+})
+
+test('a page that puts a turn together from its changes always ends up with the same turn', () => {
+  let seed = 7
+  const random = n => (seed = seed * 48271 % 2147483647) % n
+  const word = () => ['甲', '结论🙂', '\n', 'abc '][random(4)]
+  let turn = { id: 'one', at: 1, items: [{ role: 'user', text: '问' }] }, shown = structuredClone(turn), grown = 0
+  for (let i = 0; i < 4000; i++) {
+    const next = structuredClone(turn), { items } = next, last = items.at(-1)
+    const kind = random(12)
+    if (kind < 6) last.text += word()
+    else if (kind < 8) items.push({ role: random(2) ? 'assistant' : 'step', text: word(), ...(random(2) && { status: 'inProgress' }) })
+    else if (kind === 8) items[random(items.length)].status = 'completed'
+    else if (kind === 9 && items.length > 3) items.splice(1 + random(items.length - 2), 1 + random(2))
+    else if (kind === 10) next.files = [{ id: 'f' + random(3), name: 'a' }]
+    else if (items.length > 40) items.splice(1, 32, { role: 'step', text: '已省略', omitted: 32 })
+    const patch = JSON.parse(JSON.stringify(difference(turn, next)))
+    if (patch.grown) grown++
+    shown = assemble(shown, patch)
+    assert.deepEqual(shown, next)
+    turn = next
+  }
+  assert.ok(grown > 1000)
+  assert.equal(difference(turn, { ...turn, id: 'two' }), undefined)
+  assert.equal(assemble({ ...turn, id: 'two' }, difference(turn, turn)), undefined)
+  // A page that missed a step must notice instead of showing a wrong text.
+  const a = { id: 'x', items: [{ role: 'assistant', text: '一' }] }, b = { id: 'x', items: [{ role: 'assistant', text: '一二' }] }, c = { id: 'x', items: [{ role: 'assistant', text: '一二三' }] }
+  assert.equal(assemble(a, difference(b, c)), undefined)
+})
+
+test('a streaming answer costs its new words, an older page still gets whole turns, and Codex is not read for every word', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'active' } }
+  const turn = { id: 'one', status: 'inProgress', items: [{ type: 'userMessage', content: [{ type: 'text', text: '问' }] },
+    ...Array.from({ length: 100 }, (_, i) => ({ type: 'commandExecution', id: 'c' + i, status: 'completed', command: 'git status' }))] }
+  let reads = 0
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/resume') return { thread, cwd }
+    if (method === 'thread/turns/list') { reads++; return { data: [structuredClone(turn)] } }
+    return {}
+  }, assert.fail)
+  const page = viewer(work), old = viewer(work)
+  let shown = (await page.call('open', { thread: 'main', patches: true })).task.latest
+  await old.call('open', { thread: 'main' })
+  reads = 0
+  const size = list => JSON.stringify(list).length
+  const from = [page.messages.length, old.messages.length]
+  for (let i = 0; i < 20; i++) {
+    work.observe({ method: 'item/agentMessage/delta', params: { threadId: 'main', turnId: 'one', itemId: 'a', delta: '十个字的一段新内容。' } })
+    await work.refresh()
+  }
+  for (const m of page.messages.slice(from[0])) shown = assemble(shown, m.patch)
+  const whole = old.messages.at(-1).task.latest
+  assert.equal(whole.items.at(-1).text.length, 200)
+  assert.deepEqual(shown, whole)
+  assert.ok(reads <= 1)
+  assert.ok(size(page.messages.slice(from[0])) < size(old.messages.slice(from[1])) / 8)
+  assert.ok(old.messages.every(m => !m.patch))
+  // Another step is read at once.
+  turn.items.push({ type: 'agentMessage', id: 'a', text: '定稿' })
+  work.observe({ method: 'item/completed', params: { threadId: 'main', turnId: 'one', item: { id: 'a', type: 'agentMessage' } } })
+  await work.refresh()
+  assert.equal(assemble(shown, page.messages.at(-1).patch).items.at(-1).text, '定稿')
+})
+
+test('one changed chat sends one row, also into a search, and a chat that enters or leaves the list is followed', async () => {
+  const chats = Array.from({ length: 60 }, (_, i) => ({ id: 'c' + i, cwd, preview: '对话' + i, recencyAt: 100 - i, status: { type: 'idle' } }))
+  let lists = 0
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'project/list') return { data: [] }
+    if (method === 'thread/search') return { data: [{ thread: chats[3] }, { thread: chats[50] }] }
+    if (p.searchTerm || p.sectionId) return { data: [] }
+    if (p.includedThreadIds) return { data: chats.filter(t => p.includedThreadIds.includes(t.id)) }
+    lists++
+    return { data: chats.toSorted((a, b) => b.recencyAt - a.recencyAt).slice(0, 40), nextCursor: 'two' }
+  }, assert.fail)
+  const page = viewer(work), search = viewer(work), old = viewer(work)
+  await page.call('list', { patches: true })
+  await search.call('list', { patches: true, text: '对话' })
+  await old.call('list')
+  await work.refresh()
+  lists = 0
+  const count = [page, search, old].map(v => v.messages.length)
+  chats[3].status = { type: 'active' }
+  work.observe({ method: 'thread/status/changed', params: { threadId: 'c3', status: chats[3].status } })
+  await work.refresh()
+  const news = v => v.messages.slice(count[[page, search, old].indexOf(v)])
+  assert.deepEqual(news(page).map(m => [m.partial, m.rows.map(r => [r.id, r.state]), m.space]), [[true, [['c3', 'running']], undefined]])
+  assert.deepEqual(news(search).map(m => [m.query, m.rows.map(r => r.state)]), [['对话', ['running']]])
+  assert.equal(news(old).at(-1).rows.length, 40) // an older page: the whole list, as before
+  count.splice(0, 3, ...[page, search, old].map(v => v.messages.length))
+  chats[50].recencyAt = 200
+  work.observe({ method: 'turn/completed', params: { threadId: 'c50', turn: {} } })
+  await work.refresh()
+  const update = news(page).at(-1)
+  assert.deepEqual([update.rows.map(r => r.id), update.removed], [['c50'], ['c39']])
+})
+
+test('a command ends the pause between two rounds', async () => {
+  const device = { id: randomUUID(), key: secret() }, site = new AbortController()
+  let wake
+  const session = viewerSession(device, site.signal, () => {}, async rouse => { wake = rouse; throw Error('local') })
+  const started = performance.now(), pause = session.rest(5000)
+  const viewer = randomBytes(16).toString('base64url')
+  session.receive({ viewer, command: await command(device.key, device.id, viewer, { kind: 'list', id: randomUUID() }) })
+  await pause
+  await session.rest(5000) // one is waiting already
+  assert.ok(performance.now() - started < 1000)
+  await session.poll()
+  wake() // an approval that comes in during a round
+  await session.rest(5000)
+  assert.ok(performance.now() - started < 1000)
+  const last = session.rest(5000)
+  site.abort()
+  await last
+  assert.ok(performance.now() - started < 1000)
+})
+
+test('what happens while Codex is being read is read again at once, not three seconds later', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'active' } }
+  const turn = { id: 'one', status: 'inProgress', items: [] }
+  let meanwhile
+  const work = workspace(cwd, async method => {
+    if (method === 'thread/list') return { data: [structuredClone(thread)] }
+    if (method === 'thread/resume') return { thread, cwd }
+    if (method === 'thread/turns/list') {
+      const data = [structuredClone(turn)]
+      meanwhile?.()
+      return { data }
+    }
+    return {}
+  }, assert.fail)
+  const page = viewer(work)
+  await page.call('open', { thread: 'main' })
+  const event = (method, more) => work.observe({ method, params: { threadId: 'main', turnId: 'one', ...more } })
+  event('item/agentMessage/delta', { itemId: 'a', delta: '最终回答' })
+  event('item/started', { item: { id: 'x', type: 'reasoning' } })
+  meanwhile = () => { // the answer ends just after Codex has written down what it returns
+    meanwhile = undefined
+    turn.items.push({ id: 'a', type: 'agentMessage', text: '最终回答' })
+    turn.status = 'completed'
+    thread.status = { type: 'idle' }
+    event('item/completed', { item: { id: 'a', type: 'agentMessage' } })
+    event('turn/completed', { turn: {} })
+  }
+  await work.refresh()
+  await work.refresh()
+  const { task } = page.messages.at(-1)
+  assert.deepEqual([task.state, task.latest.items.map(i => i.text)], ['done', ['最终回答']])
+})
+
+test('partial lists never lose a fetched project, a chat that comes back to the top, or a failed look', async () => {
+  const project = { localId: 'p', name: '论文', roots: [join(cwd, 'frontend')] }
+  const chats = Array.from({ length: 90 }, (_, i) => ({ id: 'c' + i, cwd: i >= 60 ? project.roots[0] : cwd, preview: '对话' + i, recencyAt: 1000 - i, status: { type: 'idle' } }))
+  let failing = false
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'project/list') return { data: [] }
+    if (p.sectionId) return { data: [] }
+    if (p.includedThreadIds) {
+      if (failing) { failing = false; throw Error('busy') }
+      return { data: chats.filter(t => p.includedThreadIds.includes(t.id)) }
+    }
+    const list = chats.filter(t => !t.archived && (!p.cwd || p.cwd.includes(t.cwd))).toSorted((a, b) => b.recencyAt - a.recencyAt)
+    return { data: list.slice(0, p.limit), nextCursor: list.length > p.limit ? 'two' : null }
+  }, assert.fail, memoryFiles([project]))
+  const page = viewer(work), last = () => page.messages.at(-1)
+  const { space } = await page.call('list', { patches: true })
+  await page.call('more', { patches: true, project: space.projects[0].key })
+  assert.equal(last().rows.length, 30)
+  // An old chat of the project goes on: it belongs to the latest ones now, which a single row cannot say.
+  Object.assign(chats[80], { recencyAt: 2000, status: { type: 'active' } })
+  work.observe({ method: 'thread/status/changed', params: { threadId: 'c80' } })
+  await work.refresh()
+  const row = last().rows.find(r => r.id === 'c80')
+  assert.deepEqual([row.state, row.older], ['running', undefined])
+  // One lookup fails: the next full look must not take the old state for the present one.
+  chats[80].status = { type: 'active', activeFlags: ['waitingOnApproval'] }
+  work.observe({ method: 'thread/status/changed', params: { threadId: 'c80' } })
+  await work.refresh()
+  assert.equal(last().rows[0].state, 'attention')
+  chats[80].status = { type: 'active' }
+  failing = true
+  work.observe({ method: 'thread/status/changed', params: { threadId: 'c80' } })
+  await work.refresh()
+  assert.equal(last().rows.find(r => r.id === 'c80').state, 'running')
+  // Something unrelated is archived: the page is told to start over, and asks for the project again.
+  chats[3].archived = true
+  work.observe({ method: 'thread/archived', params: { threadId: 'c3' } })
+  await work.refresh()
+  assert.deepEqual([last().mode, last().partial, last().rows.length], ['replace', undefined, 40])
 })

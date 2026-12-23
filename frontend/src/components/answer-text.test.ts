@@ -173,6 +173,11 @@ it('nests what is indented under a list item, and copies a code block there with
   await flushPromises()
   expect(writeText).toHaveBeenCalledWith('def f():\n    return 1')
   page.unmount()
+  // Models indent a nested list by four and the code after it by two.
+  const mixed = render('- 步骤\n    - 说明\n\n  ```python\n  if True:\n    print(1)\n  ```')
+  expect(mixed.get('li > ul > li').text()).toBe('说明')
+  expect(mixed.get('pre').text()).toBe('if True:\n  print(1)')
+  mixed.unmount()
 })
 
 it('reads marks inside bold and link names, and leaves products and snake_case alone', () => {

@@ -75,6 +75,9 @@ const divider = /^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*$/
 const indent = (line: string) => line.length - line.trimStart().length
 const outdent = (lines: string[], by: number) => lines.map(line => line.slice(Math.min(by, indent(line)))).join('\n')
 
+// Where the content of a list item starts: at its least indented line. Only code in a fence may stand further left.
+const inset = (lines: string[], base: number) => Math.min(...lines.filter(l => l.trim()).map(indent).filter(n => n >= base + 2))
+
 // The lines under a list item: indented further, blank ones between them, and a whole fenced block.
 function under(lines: string[], from: number, base: number) {
   let end = from, fence = ''
@@ -153,7 +156,7 @@ const blocks = (props: { value: string; live?: boolean }): VNode[] => {
         items.push(h('li', { class: task && 'task' }, [
           task && h('input', { type: 'checkbox', disabled: true, checked: task[1] !== ' ', 'aria-label': task[1] === ' ' ? '未完成' : '已完成' }),
           ...inline(live && !inner.length ? settle(text) : text),
-          ...(inner.length ? blocks({ value: outdent(inner, indent(inner.find(l => l.trim())!)), live }) : []),
+          ...(inner.length ? blocks({ value: outdent(inner, inset(inner, base)), live }) : []),
         ]))
         i = next = end - 1
       }

@@ -76,7 +76,18 @@ function foldProcess(turn: Turn, blocks: Block[]) {
   return result
 }
 
+// A turn that is over looks the same with every word of the next one: work it out once.
+const worked = new WeakMap<Turn, { state: string; view: ReturnType<typeof present> }>()
 const timeline = computed(() => props.turns.map(turn => {
+  const state = [turn.id === busy.value, kept.has(turn.id), ...[...expanded].filter(key => key.startsWith(turn.id + '/'))].join()
+  const known = worked.get(turn)
+  if (known?.state === state) return known.view
+  const view = present(turn)
+  worked.set(turn, { state, view })
+  return view
+}).filter(turn => turn.blocks.length || turn.error))
+
+function present(turn: Turn) {
   let blocks: Block[] = []
   const embedded = new Set<string>()
   // A file named more than once shows where it is named first, in the answer rather than in a report on the way to it.
@@ -104,7 +115,7 @@ const timeline = computed(() => props.turns.map(turn => {
       const text = item.text.replace(/^:codex-file-citation\{path="([^"\n]+)" purpose="output"\}[ \t]*$/gm,
         (_, path: string) => (path.split(/[\\/]/).at(-1) || '文件') + '（请更新电脑助手后预览）')
       blocks.push({ ...item, text })
-    } else blocks.push(item)
+    } else blocks.push({ ...item }) // the item itself goes on into the next state of the turn
   }
   blocks.forEach((block, i) => { block.key = i }) // the fold must not rebuild what is open below it
   const after = blocks.slice(lastStep(blocks) + 1)
@@ -115,9 +126,9 @@ const timeline = computed(() => props.turns.map(turn => {
   const date = new Date(turn.at)
   const time = turn.at && Number.isFinite(date.getTime()) ? formatTime(date.toISOString()) : ''
   // Copy what is shown. Quote the conclusion, not the first words of the progress reports.
-  const reply = words(blocks.filter(b => !b.within)), conclusion = words(after) || reply
+  const reply = words(blocks.filter(b => !b.within || expanded.has(b.within))), conclusion = words(after) || reply
   return { id: turn.id, time, blocks, reply, conclusion, asked: blocks.findIndex(b => b.role === 'user'), error: turn.error, files: turn.files, extra: turn.files?.filter(f => !embedded.has(f.id)) }
-}).filter(turn => turn.blocks.length || turn.error))
+}
 </script>
 
 <template>

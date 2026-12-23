@@ -676,6 +676,8 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - `task.retrying` 为 `network` 或 `service`，表示任务仍在运行，但 Codex 连不上模型服务。`task.occupied` 为真表示对话在另一个 Codex 进程里打开，只作提示，能否接续以发送结果为准。`task.approval.child` 为真表示请求来自这条对话的子任务。
 - `task.question` 是 Codex 的提问 `{id, title, text, items: [{id, header, text, options}]}`，状态为 `attention`。网页发 `answer`，带 `approval` 编号和 `answers: {问题编号: 文字}`，每个问题都要有回答。`decline` 表示跳过或拒绝。`items` 为空时只能拒绝。
 - `task.maxText` 是这个助手接受的最长正文，缺省为 800。轮次的 `ms` 是处理用时。`view` 消息的 `now` 是电脑当前时间，用来推算已运行多久。
+- 网页在 `open`、`new`、`list`、`more` 里带 `patches: true` 时，电脑可以只发变化。`view` 带 `patch: {id, from, items, at?, grown?, turn?}` 时 `task.latest` 为空，网页取已有的同一轮，保留前 `from` 项，把 `grown` 接到第 `from` 项长度为 `at` 的文字后面，再接上 `items`。`turn` 是有变化时的其他字段。编号、位置或长度对不上就重新 `open`。
+- `catalog` 带 `partial: true` 时只含有变化的行，按编号合并。`removed` 是不再显示的编号，`unpinned` 是取消置顶的编号，`whole` 表示合并后就是完整的列表，没有 `space` 表示项目没有变化。
 - 列表的 `space` 含这台电脑的项目、默认文件夹标识和创建能力。全局 `new` 使用设备默认位置。项目内新建另传 `project`，助手在选择和首次发送时核对项目和目录。`createProject` 用本次请求编号作为幂等键，可传名称、目录标识和作为来源的历史对话编号。验证归属并从 Codex 回读成功后，列表的 `created` 返回请求编号和项目标识。设备断开不重发。
 - `space.projects` 按本地桌面顺序返回 `key, name`，新版助手另带 `pinned`、`order` 和首个工作目录 `path`（未绑定时为空串）。置顶的项目和对话共用 `order`，按桌面版的顺序混排。`space.fill` 为真时支持按项目补取。列表行带 `older` 表示它是提前补取的，和前后对话之间还有没加载的记录。路径只供展示和复制，选择仍用本机核对的 `key`。首次列表可补充置顶和项目中的旧对话，沿用当前账号可见范围和原分页游标，网页按电脑及对话编号去重。
 - `task.access` 返回当前权限 `current`、可选项 `options` 和限制原因 `reason`。新对话首次 `start` 可带 `access`，已有空闲对话用 `access` 操作。值限 `read`、`ask`、`review`、`full`，最后一项还需 `confirmed: true`。助手检查本地授权、内置权限清单、策略和沙箱，核对实际结果。网页不能传审批策略或写入目录。缺少权限选择时新任务按只读启动，既有任务保留原设置。

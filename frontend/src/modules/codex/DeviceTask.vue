@@ -7,7 +7,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { phone } from '@/layouts/phone'
 import type { Device } from './api'
 import { connectComputer, type Computer } from './computer'
-import { states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type ThreadFile, type Turn } from './handoff'
+import { assemble, states, type Access, type Action, type Manage, type Operation, type Packet, type RemoteModel, type Task, type Thread, type ThreadFile, type Turn } from './handoff'
 import { loadDrafts, saveDrafts, type Draft } from './drafts'
 import { duration } from './duration'
 import AccessPicker from './AccessPicker.vue'
@@ -186,7 +186,9 @@ const held = computed(() => [...drafts].map(([key, d]) =>
   (d.label || props.devices.find(pc => key.startsWith(pc.id + '/'))?.label) + '\n' + message(d)).join('\n\n'))
 const listBusy = computed(() => busy.value || [...links.values()].some(link => link.state.managing))
 // Another page of the site keeps the drafts, closing the browser tab or logging out does not.
-const fragile = () => listBusy.value || [...drafts.values()].some(d => d.quote)
+// An answer to a question of Codex is kept nowhere else.
+const fragile = () => listBusy.value || [...drafts.values()].some(d => d.quote) ||
+  [...answering.values()].some(given => Object.values(given).some(a => a.typed.trim()))
 useUnsavedGuard({}, () => true, fragile)
 useUnsavedGuard({}, () => true, () => !!held.value && !fragile(), '/codex')
 // A disabled PDF paging button can drop focus to the body, so Escape reaches the outer dialog.
@@ -369,6 +371,11 @@ function receive(pc: string, packet: Packet) {
     active.value = undefined
     return
   }
+  if (packet.kind === 'view' && packet.patch) {
+    const latest = assemble(task.value?.latest, packet.patch)
+    if (!latest) return openCurrent() // Something in between is missing: ask for the whole of it.
+    packet = { ...packet, task: { ...packet.task, latest } }
+  }
   const el = chat.value
   const offset = el ? el.scrollHeight - el.scrollTop : 0
   if (packet.kind === 'earlier') {
@@ -476,7 +483,7 @@ function openCurrent() {
   const fail = () => { if (active.value?.selection === id) closeSelection('无法打开这条对话，请重试') }
   opening = window.setTimeout(fail, 24000)
   void link.send({ id, kind: current.thread ? 'open' : 'new', thread: current.thread,
-    project: current.thread ? undefined : current.project }).catch(fail)
+    project: current.thread ? undefined : current.project, patches: true }).catch(fail)
 }
 
 // A computer still connecting is fine: the conversation opens once it is ready (see the watch below).
