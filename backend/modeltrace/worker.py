@@ -20,7 +20,10 @@ def challenges():
 
 
 def analyze(answers):
-    result = fingerprint.analyze_global_outputs(answers, bank)
+    try:
+        result = fingerprint.analyze_global_outputs(answers, bank)
+    except ValueError:  # no answer holds enough numbers, for example when the model declines in words
+        return {"accepted": None, "used": 0, "top": []}
     return {"accepted": result["accepted_model"], "used": result["used_outputs"],
             "top": [[r["model"], round(r["probability"] * 100)] for r in result["results"][:3]]}
 

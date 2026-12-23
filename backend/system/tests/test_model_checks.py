@@ -168,6 +168,7 @@ print("noise")
 def load_bank(path): return json.loads(path.read_text())
 def generate_challenges(n): return [{"prompt": "p", "expected_count": 320, "id": "x"}] * n
 def analyze_global_outputs(rows, bank):
+    if not any(r["text"] in ("m0", "m1", "m2", "m3", "m4", "m5") for r in rows): raise ValueError("no usable answer")
     name = rows[0]["text"] if GOOD else "m0"
     return {"accepted_model": name, "used_outputs": len(rows), "results": [{"model": name, "probability": 0.987}]}
 '''
@@ -227,6 +228,9 @@ def test_new_version_is_downloaded_tested_and_a_bad_one_is_not_used(tools, monke
     assert server.active[0].name == "a" * 40 and server.rejected == {"b" * 40}
     answers = [{"text": "m3", "expected_count": 320}] * 2
     assert server.run(server.active[0], {"do": "analyze", "answers": answers}) == {"accepted": "m3", "used": 2, "top": [["m3", 99]]}
+    # The model declined in words three times: nothing to compare, not a broken analysis.
+    declined = [{"text": "抱歉", "expected_count": 320}] * 3
+    assert server.run(server.active[0], {"do": "analyze", "answers": declined}) == {"accepted": None, "used": 0, "top": []}
     for n in range(6):
         latest.update(sha=f"{n}" * 40)
         fetch.update(tmp_path)
