@@ -21,10 +21,14 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
   const guidance = () => localFailures >= 3 ? '请在电脑上打开 ChatGPT，检查 Codex 能否使用。网页会自动重连。' : ''
   let manageTimer: number | undefined
   let creating: { id: string; finish: (project?: string, message?: string) => void } | undefined
+  // Projects opened on the page. The list holds the latest chats and a few of each project, so the rest is fetched, one
+  // project after the other, and again when the list was replaced.
+  let wanted: string[] = [], filling = ''
   const state = shallowReactive({
     ready: false, loading: true, problem: '', query: '', rows: [] as Thread[], recent: [] as Thread[], more: false,
     managing: undefined as { id: string; thread: string; kind: Manage } | undefined,
     manage: false, space: undefined as ProjectSpace | undefined, stuck: false,
+    filled: new Map<string, boolean>() as ReadonlyMap<string, boolean>, // answered, or false: could not be read
   })
 
   function close(forget = false) {
@@ -86,7 +90,25 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     if (op.kind !== 'ping' && op.kind !== 'leave') patient = performance.now() + 25_000
   }
 
-  function list(query = state.query, more = false) {
+  // again: after a failure, on a click.
+  function fill(project: string, again = false) {
+    if (!state.space?.fill || wanted.includes(project) || (state.filled.has(project) && !(again && !state.filled.get(project)))) return
+    wanted.push(project)
+    nextFill()
+  }
+  function nextFill() {
+    if (!state.ready || state.loading || state.query || !wanted.length) return
+    if (!state.more) wanted = [] // everything is here
+    else list('', true, filling = wanted[0]!)
+  }
+  function filled(ok: boolean) {
+    if (!filling) return
+    state.filled = new Map(state.filled).set(filling, ok)
+    wanted = wanted.filter(p => p !== filling)
+    filling = ''
+  }
+
+  function list(query = state.query, more = false, project?: string) {
     if (!more && state.query !== query) {
       state.query = query
       state.rows = []
@@ -94,11 +116,12 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     }
     if (!state.ready) return
     clearTimeout(listTimer)
+    if (!project) filling = ''
     state.loading = true
     state.problem = guidance()
     const key = request = crypto.randomUUID()
     listTimer = window.setTimeout(() => lost(), 18000)
-    void send({ id: key, kind: more ? 'more' : 'list', text: query }).catch(() => {
+    void send({ id: key, kind: more ? 'more' : 'list', text: query, project }).catch(() => {
       if (!stopped && request === key && state.ready) lost()
     })
   }
@@ -181,17 +204,27 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
         state.loading = false
         state.problem = ''
       }
-      const rows = new Map((packet.mode === 'replace' ? [] : state.rows).map(row => [row.id, row]))
-      for (const row of packet.rows) rows.set(row.id, row)
+      if (packet.mode === 'replace') state.filled = new Map()
+      if (packet.mode === 'append') filled(true)
+      // The first page always holds everything pinned: what it leaves out is no longer pinned.
+      const known = packet.mode === 'replace' ? [] : packet.mode === 'append' || packet.query ? state.rows
+        : state.rows.map(row => row.pinned ? { ...row, pinned: false, order: undefined } : row)
+      const rows = new Map(known.map(row => [row.id, row]))
+      // A chat reached by paging has its neighbours around it, also when it is sent again for its project.
+      for (const row of packet.rows) rows.set(row.id, row.older && rows.get(row.id)?.older === false ? { ...row, older: false } : { ...row, older: !!row.older })
       state.rows = [...rows.values()]
       if (!packet.query) state.recent = state.rows
       state.more = packet.more
+      nextFill()
     } else if (packet.kind === 'error' && packet.request === creating?.id) {
       creating.finish(undefined, packet.note)
     } else if (packet.kind === 'error' && packet.request === request) {
       clearTimeout(listTimer)
       state.loading = false
-      state.problem = packet.note
+      // One project that cannot be read says so in its place.
+      if (filling) filled(false)
+      else state.problem = packet.note
+      nextFill()
     } else if (packet.kind === 'error' && state.managing && packet.request === state.managing.id) {
       finishManage()
       ElMessage.warning(packet.note)
@@ -266,7 +299,7 @@ export function connectComputer(id: string, receive: (packet: Packet) => void,
     }
   }
   void connect()
-  return { state, send, list, manage, createProject, connect, get viewer() { return socket?.viewer },
+  return { state, send, list, fill, manage, createProject, connect, get viewer() { return socket?.viewer },
     check, retry: () => state.ready ? list() : connect(), stop() { stopped = true; close(true) },
     // A device-list refresh also calls wake. Only a suspended link has no retry scheduled.
     suspend: () => close(),

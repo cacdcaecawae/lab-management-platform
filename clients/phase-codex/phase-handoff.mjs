@@ -90,7 +90,9 @@ function review(cwd, kind, p, changes) {
 
 // Only current-account, interactive parent threads. An empty provider filter includes
 // Phase and the user's other providers. Never accept a path, a provider or an RPC from the web.
-const scope = { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'updated_at' }
+// By last activity, as ChatGPT's sidebar: updated_at also moves when only a setting changed, and stands still on
+// Windows while Codex keeps an older chat's file open.
+const scope = { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'recency_at' }
 function visible(t) {
   return !!t?.id && typeof t.cwd === 'string' && isAbsolute(t.cwd) && !t.parentThreadId && !t.attachedToThreadId &&
     !t.agentRole && !t.agentNickname && !t.ephemeral && !t.archived && !t.source?.subAgent
@@ -141,44 +143,48 @@ async function projectCatalog(rpc, files) {
     if (!matched.has(item.id) && (!desktop.projects.length || item.native)) projects.push(item)
   }
   for (const p of projects) p.key = locationKey(JSON.stringify([p.id ?? p.localId ?? p.name, p.roots]))
-  return { projects, create, assignments: desktop.assignments }
+  return { projects, create, assignments: desktop.assignments, pinned: desktop.pinned }
 }
 
+// ChatGPT's own rule: its assignment, else the project it was started in, else the project with exactly this folder.
 function projectOf({ id, projectId, cwd }, { projects, assignments }) {
   if (assignments?.has(id)) {
     const localId = assignments.get(id)
     return localId ? projects.find(p => p.localId === localId) : undefined
   }
-  if (projectId) return projects.find(p => p.id === projectId)
-  let best, depth = -1
-  for (const project of projects) {
-    // A desktop-only project has no server id to attach on start, only its working folder.
-    if (!project.desktop || (assignments && project.id)) continue
-    const { roots } = project
-    for (const root of roots) {
-      const part = relative(displayPath(root), displayPath(cwd))
-      if (isAbsolute(part) || part === '..' || part.startsWith('..' + sep) || root.length <= depth) continue
-      best = project
-      depth = root.length
-    }
-  }
-  return best
+  const own = projectId && projects.find(p => p.id === projectId)
+  if (own) return own
+  const same = projects.filter(p => p.desktop && p.roots.some(root => sameFolder(root, cwd)))
+    .sort((a, b) => a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)
+  return same.find(p => p.roots.length === 1) ?? same.find(p => sameFolder(p.roots[0], cwd)) ?? same[0]
 }
 
-function summary(t, source, pins) {
+// The section of App Server that ChatGPT shows as 置顶.
+const PINNED = '01984de2-8f74-7c91-a3b2-5c5e937cf318'
+// ChatGPT mixes pinned chats and projects in one order it saves. What it has not placed follows; chats among themselves
+// keep the order of the section. Sorted by time instead, the chats come first.
+function pinnedOrder(chats, projects, { order = [], recent } = {}) {
+  const chat = 'codex:thread:local:', project = 'codex:project:'
+  const all = new Set([...chats.map(t => chat + t.id), ...projects.filter(p => p.pinned).map(p => project + p.localId)])
+  const sorted = [...new Set([...recent ? [] : order.filter(key => all.has(key)), ...all])]
+  const ids = (recent ? chats.toSorted((a, b) => (b.recencyAt ?? 0) - (a.recencyAt ?? 0)) : chats).map(t => chat + t.id)
+  return new Map(sorted.map((key, i) => [key.startsWith(chat) ? ids.shift() : key, i]))
+}
+
+function summary(t, source, pins, older) {
   const name = t.name?.trim() || t.preview?.trim() || '未命名对话'
   const active = t.status?.type === 'active'
   const group = projectOf(t, source)
   return {
     id: t.id, title: name.slice(0, 160).replace(/\s+/gu, ' '), project: folderName(t.cwd),
     folder: locationKey(t.cwd), parent: basename(dirname(t.cwd)).slice(0, 120),
-    group: group?.name.slice(0, 180) ?? '', groupKey: group?.key, pinned: pins.includes(t.id),
-    updated: t.updatedAt || t.createdAt || 0,
+    group: group?.name.slice(0, 180) ?? '', groupKey: group?.key, pinned: t.section?.id === PINNED || pins.includes(t.id),
+    updated: t.recencyAt || t.updatedAt || t.createdAt || 0, ...(older ? { older } : {}),
     state: active ? (t.status.activeFlags?.length ? 'attention' : 'running') : 'idle',
   }
 }
 
-// Pins are this computer's, kept by the helper. ChatGPT's own pins live in its window state, which we never write.
+// Pins kept by the helper, for a Codex without sections and from before it used them.
 const pinId = /^[\w-]{1,128}$/
 const cleanPins = ids => Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === 'string' && pinId.test(id)))].slice(0, 50) : []
 export function memoryFiles(projects = []) {
@@ -197,26 +203,34 @@ export function desktopFiles(env = process.env) {
         const { DatabaseSync } = await import('node:sqlite')
         const db = new DatabaseSync(state, { readOnly: true })
         try {
-          const get = key => JSON.parse(db.prepare("select value from settings where scope = 'global' and key = ?").get(key)?.value ?? 'null')
+          const get = (key, scope = 'global') => JSON.parse(db.prepare('select value from settings where scope = ? and key = ?').get(scope, key)?.value ?? 'null')
+          const keys = key => { const list = get(key, 'atom'); return Array.isArray(list) ? list.filter(k => typeof k === 'string') : [] }
           db.exec('BEGIN')
           const all = get('local-projects') ?? {}, order = get('project-order') ?? [], pins = get('pinned-project-ids') ?? []
           const ids = get('app-server-project-id-by-legacy-project-id-by-host')?.['local:' + home] ?? {}
           const projects = []
-          for (const localId of new Set([...pins, ...order, ...Object.keys(all)])) {
+          // A project missing from a saved order is a new one, and ChatGPT puts it first.
+          const place = (list, saved) => [...list.filter(id => !saved.includes(id)), ...saved.filter(id => list.includes(id))]
+          const prefix = 'codex:project:', dragged = keys('unified-sidebar-project-order-v1').filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length))
+          const sorted = place(place(Object.keys(all), order), dragged)
+          for (const localId of new Set([...pins, ...sorted])) {
             const p = all[localId]
             if (typeof p?.name !== 'string' || !p.name.trim() || !Array.isArray(p.rootPaths)) continue
             const roots = p.rootPaths.filter(root => typeof root === 'string' && isAbsolute(root))
             if (p.rootPaths.length && !roots.length) continue
-            projects.push({ localId, serverId: ids[localId], name: p.name.trim(), roots, pinned: pins.includes(localId) })
+            projects.push({ localId, serverId: ids[localId], name: p.name.trim(), roots, pinned: pins.includes(localId), createdAt: p.createdAt })
           }
           const links = get('thread-project-assignments'), hosts = get('thread-project-membership-host-ids') ?? {}
           const assignments = new Map()
           for (const [id, link] of Object.entries(links ?? {})) {
             const local = link?.projectKind === 'local' && (!hosts[id] || hosts[id] === 'local')
-            assignments.set(id, local && all[link.projectId] ? link.projectId : null)
+            // The project was removed: the chat's folder can still place it.
+            if (local && !all[link.projectId]) continue
+            assignments.set(id, local ? link.projectId : null)
           }
-          for (const id of get('projectless-thread-ids') ?? []) assignments.set(id, null)
-          known = { projects, assignments: links || assignments.size ? assignments : undefined }
+          for (const id of get('projectless-thread-ids') ?? []) if (!assignments.has(id)) assignments.set(id, null)
+          known = { projects, assignments: links || assignments.size ? assignments : undefined,
+            pinned: { order: keys('unified-sidebar-pinned-order-v1'), recent: ['updated_at', 'priority'].includes(get('pinned-sidebar-sort-mode-v1', 'atom')) } }
         } finally { db.close() }
       } catch {}
       return known
@@ -1169,25 +1183,35 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       }
     }
     if (['thread/started', 'thread/name/updated', 'thread/archived', 'thread/unarchived', 'thread/deleted',
-      'thread/status/changed', 'turn/completed', 'project/changed'].includes(packet.method)) listDue = 0
+      'thread/status/changed', 'turn/completed', 'project/changed', 'thread/section/changed', 'thread/project/updated'].includes(packet.method)) listDue = 0
     for (const work of tasks) work.observe(packet)
   }
   async function catalog(cursor, query = '', source) {
     source ??= await projectCatalog(rpc, files)
     const { projects, create, assignments } = source
-    const space = { create, home: folderName(cwd), folder: locationKey(cwd),
-      projects: projects.map(({ key, name, roots, pinned }) => ({
-        key, name: name.slice(0, 180), path: displayPath(roots[0] ?? ''), pinned,
+    const section = await pinnedChats()
+    let pins = files.pins()
+    // What ChatGPT holds needs no second record, or taking it off there would not count here.
+    if (section?.some(t => pins.includes(t.id))) files.savePins(pins = pins.filter(id => !section.some(t => t.id === id)))
+    const pinned = (section ?? []).filter(visible)
+    const orders = pinnedOrder(pinned, projects, source.pinned)
+    const space = { create, fill: true, home: folderName(cwd), folder: locationKey(cwd),
+      projects: projects.map(({ key, name, roots, pinned, localId }) => ({
+        key, name: name.slice(0, 180), path: displayPath(roots[0] ?? ''), pinned, order: orders.get('codex:project:' + localId),
       })) }
-    const pins = files.pins()
-    const row = t => summary(t, source, pins)
+    const row = (t, older) => ({ ...summary(t, source, pins, older), order: orders.get('codex:thread:local:' + t.id) })
     if (query) {
-      const page = await rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'updated_at',
-        cursor, limit: 40, searchTerm: query })
-      return { rows: page.data.map(item => item.thread).filter(visible).map(row), cursor: page.nextCursor, space }
+      const [page, titles] = await Promise.all([
+        rpc('thread/search', { currentAccountOnly: true, archived: false, sortKey: 'recency_at', cursor, limit: 40, searchTerm: query }),
+        // The text search does not know a chat's new name. From the index: the files of thousands of chats take seconds.
+        cursor ? { data: [] } : rpc('thread/list', { ...scope, limit: 100, searchTerm: query, useStateDbOnly: true }),
+      ])
+      const found = new Map([...titles.data, ...page.data.map(item => item.thread)].map(t => [t.id, t]))
+      return { rows: [...found.values()].filter(visible).map(t => row(t)), cursor: page.nextCursor, space }
     }
     const page = await rpc('thread/list', { ...scope, cursor, limit: 40 })
-    const rows = page.data.filter(visible).map(row)
+    const rows = page.data.filter(visible).map(t => row(t))
+    if (!cursor) for (const t of pinned) if (!rows.some(r => r.id === t.id)) rows.unshift(row(t, true))
     // A desktop assignment can be older than the first page. Recheck visibility through the account-scoped index.
     const wanted = new Set(cursor ? [] : pins)
     if (!cursor && page.nextCursor && assignments) {
@@ -1205,9 +1229,44 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const missing = [...wanted].slice(0, 100)
     if (missing.length) {
       const extra = await rpc('thread/list', { ...scope, includedThreadIds: missing, limit: missing.length })
-      rows.unshift(...extra.data.filter(t => missing.includes(t.id) && visible(t)).map(row))
+      rows.unshift(...extra.data.filter(t => missing.includes(t.id) && visible(t)).map(t => row(t, true)))
     }
     return { rows, cursor: page.nextCursor, space }
+  }
+  let sections = false // this Codex has answered about its sections before
+  const pinnedChats = () => rpc('thread/list', { ...scope, sectionId: PINNED, sortKey: 'section_position', limit: 100 })
+    .then(page => {
+      sections = true
+      return page.data.filter(t => t.section?.id === PINNED)
+    }, () => undefined)
+  // The chats of one project, however old. The list itself only holds the latest, and a few of each project.
+  async function projectChats(key) {
+    const source = await projectCatalog(rpc, files), page = await catalog(undefined, '', source)
+    const project = source.projects.find(p => p.key === key)
+    if (!project) throw Error('项目不可用')
+    // Ids grow with time: the latest 300, in the 100 that one request takes.
+    const ids = [...source.assignments ?? []].filter(([id, local]) => local && local === project.localId && uuid.test(id)).map(([id]) => id)
+      .sort().slice(-300)
+    const asks = [0, 100, 200].filter(i => i < ids.length).map(i => ({ includedThreadIds: ids.slice(i, i + 100) }))
+    if (project.roots.length) asks.push({ cwd: project.roots })
+    if (project.id) asks.push({ projectId: project.id })
+    const found = new Map()
+    let answered = 0
+    for (const ask of asks) {
+      let cursor
+      for (let n = 0; n < 3; n++) {
+        // An older Codex does not know every filter. What it returns is checked below in any case.
+        const list = await rpc('thread/list', { ...scope, ...ask, cursor, limit: 100 }).catch(() => undefined)
+        if (!list) break
+        answered++
+        for (const t of list.data) if (visible(t) && projectOf(t, source)?.key === key) found.set(t.id, t)
+        cursor = list.nextCursor
+        if (!cursor || ask.includedThreadIds) break
+      }
+    }
+    if (asks.length && !answered) throw Error('无法读取项目')
+    const listed = new Set(page.rows.map(r => r.id)), pins = files.pins()
+    return { rows: [...found.values()].filter(t => !listed.has(t.id)).map(t => summary(t, source, pins, true)), space: page.space }
   }
   async function resolveProject(key) {
     const project = (await projectCatalog(rpc, files)).projects.find(p => p.key === key)
@@ -1237,6 +1296,15 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     listDue = 0
     publishList(peer, await catalog(undefined, peer.query, source), 'replace', { created: { request: op.id, project: item.key } })
   }
+  // ChatGPT's own pins, so both lists agree. False: not done.
+  async function place(threadId, pin, stale) {
+    const first = pin ? (await pinnedChats())?.[0]?.id : undefined
+    if (stale() || (pin && !sections)) return false
+    if (first === threadId) return true
+    const move = beforeThreadId => rpc('thread/section/move', { threadId, sectionId: pin ? PINNED : null, beforeThreadId })
+    // The first one can have left the section a moment ago.
+    return move(first ?? null).catch(() => first && !stale() ? move(null) : Promise.reject()).then(() => true, () => false)
+  }
   const verbs = { pin: '置顶', unpin: '取消置顶', archive: '归档', delete: '删除' }
   // Archive and delete are Codex's own (ChatGPT shows archived chats and can restore them). Never on a running chat.
   async function manage(peer, op, signal) {
@@ -1246,7 +1314,12 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const stale = () => changedAccount || signal?.aborted
     if (stale()) return
     let pins = files.pins().filter(id => id !== target.id)
-    if (op.kind === 'pin') {
+    if (op.kind === 'pin' && await place(target.id, true, stale)) {
+      if (stale()) return
+      files.savePins(pins)
+    } else if (op.kind === 'pin') {
+      if (stale()) return
+      if (sections) return error(peer, op, '无法置顶这条对话，请在电脑上核对')
       if (pins.length >= 50) {
         // Pins of chats archived or deleted in ChatGPT are never shown: drop them before counting.
         const live = await rpc('thread/list', { ...scope, includedThreadIds: pins, limit: pins.length })
@@ -1256,7 +1329,11 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       if (pins.length >= 50) return error(peer, op, '最多置顶 50 条对话')
       files.savePins([target.id, ...pins])
     } else {
-      if (op.kind !== 'unpin') {
+      if (op.kind === 'unpin') {
+        const row = await lookup(rpc, target.id).catch(() => null)
+        if (stale()) return
+        if (row?.section?.id === PINNED && !await place(target.id, false, stale)) return error(peer, op, '无法取消置顶这条对话，请在电脑上核对')
+      } else {
         const held = [...tasks].filter(work => work.view.thread === target.id)
         if (target.status?.type === 'active' || held.some(work => !idle(work.view.state))) {
           return error(peer, op, '对话正在运行，请先停止再' + verbs[op.kind])
@@ -1330,6 +1407,10 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     try {
       if (op.kind === 'list' || op.kind === 'more') {
         const more = op.kind === 'more'
+        if (more && op.project !== undefined) {
+          const page = await projectChats(op.project)
+          return publishList(peer, { ...page, cursor: peer.next }, 'append')
+        }
         if (more && !peer.next) return error(peer, op, '请刷新对话列表')
         if (!more) peer.query = typeof op.text === 'string' ? op.text.trim().slice(0, 120) : ''
         publishList(peer, await catalog(more ? peer.next : undefined, peer.query), more ? 'append' : 'replace')
