@@ -240,12 +240,12 @@ it.each([
   ['Python arguments are not bold', '参数 **kwargs 和 **args 都可以', '<p>参数 **kwargs 和 **args 都可以</p>'],
   ['bold italics', '***重点*** 与 *斜体 **重点** 结束*', '<p><strong><em>重点</em></strong> 与 <em>斜体 <strong>重点</strong> 结束</em></p>'],
   ['longer fences of inline code', '```npm ci```\n\n``a`b``', '<p><code>npm ci</code></p><p><code>a`b</code></p>'],
-  ['shell variables and prices are not formulas', '$HOME/$USER 与 $PATH，$20/月', '<p>$HOME/$USER 与 $PATH，$20/月</p>'],
+  ['shell variables and prices are not formulas', '$HOME/$USER 与 $JAVA_HOME/bin:$PATH，$20/月', '<p>$HOME/$USER 与 $JAVA_HOME/bin:$PATH，$20/月</p>'],
 ])('lays out %s', (_, text, html) => expect(shape(text)).toBe(html))
 
-it('ends a formula before a word', () => {
-  const page = render('第 $n$th 个，$x$ 与 $\\alpha$-phase')
-  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['n', 'x', '\\alpha'])
+it('ends a formula before a word or a unit', () => {
+  const page = render('第 $n$th 个，$x$ 与 $\\alpha$-phase，$5$MHz，$E$GPa，$EI/L$MPa')
+  expect(page.findAll('math annotation').map(n => n.text())).toEqual(['n', 'x', '\\alpha', '5', 'E', 'EI/L'])
   page.unmount()
 })
 

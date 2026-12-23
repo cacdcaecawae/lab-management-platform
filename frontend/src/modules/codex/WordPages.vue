@@ -12,6 +12,8 @@ let closed = false
 
 // The document chooses its own addresses and pictures: open only ordinary links, load nothing from elsewhere.
 function tidy(pages: HTMLElement) {
+  // Where the paper turns the library starts a page twice. Even an empty page of the author's holds a paragraph.
+  for (const page of pages.querySelectorAll('section.docx')) if (!page.querySelector('article > *, ol')) page.remove()
   for (const link of pages.querySelectorAll('a')) {
     const to = link.getAttribute('href') ?? ''
     if (/^(?:https?:|mailto:)/i.test(to)) {
@@ -19,19 +21,21 @@ function tidy(pages: HTMLElement) {
       link.rel = 'noopener noreferrer'
     } else if (!/^#./.test(to)) link.removeAttribute('href')
   }
-  for (const part of pages.querySelectorAll<HTMLElement>('[style]')) if (foreign.test(part.style.cssText)) part.removeAttribute('style')
+  for (const part of pages.querySelectorAll<HTMLElement>('[style]')) if (foreign(part.style.cssText)) part.removeAttribute('style')
   for (const picture of pages.querySelectorAll('img, image')) {
     for (const name of ['src', 'href']) if (!/^data:/i.test(picture.getAttribute(name) ?? 'data:')) picture.removeAttribute(name)
   }
 }
 // Colours and fonts of the document end up in its rules as they are. The browser reads them in a document that loads
-// nothing, and what asks for an address is left out: this way an escaped one is found as well.
-const foreign = /(?:url|image-set|src)\((?!["']?data:)/i
+// nothing, and what asks for an address is left out: this way an escaped one is found as well. Only beside a variable
+// the browser leaves the escapes as they are.
+const foreign = (css: string) => /(?:url|image-set|src)\((?!["']?data:)/i.test(
+  css.replace(/\\(?:([\da-f]{1,6})\s?|(.))/gi, (_, code, mark) => code ? String.fromCodePoint(parseInt(code, 16)) : mark))
 function harmless(rules: string) {
   const inert = document.implementation.createHTMLDocument(''), style = inert.createElement('style')
   style.textContent = rules
   inert.head.append(style)
-  return [...style.sheet!.cssRules].map(rule => rule.cssText).filter(text => !foreign.test(text)).join('\n')
+  return [...style.sheet!.cssRules].map(rule => rule.cssText).filter(text => !foreign(text)).join('\n')
 }
 // The browser looks for the target of #a only outside the shadow tree.
 function follow(event: MouseEvent) {

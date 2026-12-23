@@ -15,8 +15,8 @@ const emit = defineEmits<{ preview: [file: LocalFile] }>()
 // One level of parentheses belongs to the address (wiki/Stress_(mechanics)); an unmatched one is the text's own.
 const stop = '\\s<>"\'`，。、；：！？（）【】《》「」“”()'
 const paren = '\\([^' + stop + ']*\\)'
-// Neither a price followed by prose (e.g. $20，公式为$x$) nor a shell variable ($HOME/$USER) opens a formula.
-const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|\d[\d.,]*(?:[，。、；：！？\u3400-\u9fff]|\|\$|\s+\|\s|\/[\u3400-\u9fff]))(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$]|[A-Z_]{2})/.source
+// Neither a price followed by prose (e.g. $20，公式为$x$) nor a shell variable ($HOME/$USER) opens a formula; a unit may follow one ($E$GPa).
+const math = /(?<!\\)\\\(.+?\\\)|(?<![\\$])\$(?![\s$]|[A-Z_]{2,}[^$\n]*\$[A-Z_]{2,}(?![A-Za-z_])|\d[\d.,]*(?:[，。、；：！？\u3400-\u9fff]|\|\$|\s+\|\s|\/[\u3400-\u9fff]))(?:[^\\$\n]|\\.)+?(?<!\s)\$(?![\d$])/.source
 const span = /```(?:[^`]|`(?!``))+```|``(?:[^`]|`(?!`))+``|`[^`]+`/.source
 const verbatim = new RegExp('(' + span + '|' + math + ')')
 const bold = /\*\*\*(?![\s*])[^*]+(?<!\s)\*\*\*|\*\*(?![\s*])(?:[^*`]|`[^`]*`|\*(?!\*))+(?<!\s)\*\*/.source

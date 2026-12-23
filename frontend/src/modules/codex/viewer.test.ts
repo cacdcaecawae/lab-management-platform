@@ -44,13 +44,14 @@ it('lays a Word file out in pages of its own, with ordinary links only and no em
 })
 
 const par = (inner: string, props = '') => `<w:p><w:pPr>${props}</w:pPr><w:r>${inner}</w:r></w:p>`
-const saved = '<w:lastRenderedPageBreak/>', turned = '<w:br w:type="page"/>', section = (type: string) => `<w:sectPr>${type && `<w:type w:val="${type}"/>`}<w:pgSz w:w="12240" w:h="15840"/></w:sectPr>`
+const saved = '<w:lastRenderedPageBreak/>', turned = '<w:br w:type="page"/>', section = (type: string, size = 'w:w="12240" w:h="15840"') => `<w:sectPr>${type && `<w:type w:val="${type}"/>`}<w:pgSz ${size}/></w:sectPr>`
 it.each([
   ['where Word turned it, once with a break of the author', par('<w:t>1</w:t>') + par(saved + '<w:t>2</w:t>') + par(turned) + par(saved + '<w:t>3</w:t>'), ['1', '2', '3']],
   ['after a paragraph that runs over the end of a page', par('<w:t>1</w:t>' + saved + '<w:t>1</w:t>') + par('<w:t>2</w:t>'), ['11', '2']],
   ['once before a heading that asks for a new page itself', par('<w:t>1</w:t>') + par(saved + '<w:t>2</w:t>', '<w:pageBreakBefore/>'), ['1', '2']],
   ['before a table', par('<w:t>1</w:t>' + saved + '<w:t>1</w:t>') + '<w:tbl><w:tr><w:tc>' + par('<w:t>2</w:t>') + '</w:tc></w:tr></w:tbl>', ['11', '2']],
   ['not for a section that goes on where it is', par('<w:t>1</w:t>', section('')) + par('<w:t>1</w:t>', section('continuous')) + par('<w:t>1</w:t>'), ['111']],
+  ['once around a page on its side', par('<w:t>1</w:t>', section('')) + par('<w:t>2</w:t>', section('', 'w:w="15840" w:h="12240" w:orient="landscape"')) + par('<w:t>3</w:t>', section('')), ['1', '2', '3']],
   ['for a section on a new page', par('<w:t>1</w:t>', section('')) + par('<w:t>2</w:t>', section('nextPage')) + par('<w:t>2</w:t>'), ['1', '22']],
 ])('turns the page %s', async (_, body, pages) => {
   const page = show(word(body))
@@ -60,8 +61,8 @@ it.each([
   page.unmount()
 })
 
-it('drops the rule of a style that asks for an address', async () => {
-  const page = show(word(par('<w:t>1</w:t>', '<w:pStyle w:val="Big"/>'), { color: 'red; background: url(/api/x)' }))
+it.each(['background: url(/api/x)', '--a: u\\72l(/api/x); background: var(--a)'])('drops the rule of a style that asks for an address: %s', async rule => {
+  const page = show(word(par('<w:t>1</w:t>', '<w:pStyle w:val="Big"/>'), { color: 'red; ' + rule }))
   await vi.waitFor(() => expect(page.get('.word').attributes('aria-busy')).toBe('false'))
   const rules = [...page.get('.sheet > div').element.shadowRoot!.querySelectorAll('style')].map(n => n.textContent).join('')
   expect(rules).not.toContain('/api/x')
