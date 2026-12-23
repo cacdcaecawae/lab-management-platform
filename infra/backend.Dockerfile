@@ -8,7 +8,7 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ .
-RUN useradd --create-home --uid 1000 app && mkdir -p /app/var/static /data && chown -R app /app/var /data
+RUN useradd --create-home --uid 1000 app && mkdir -p /app/var/static /data /trace && chown -R app /app/var /data /trace
 USER app
 
 EXPOSE 8000 8091 8092

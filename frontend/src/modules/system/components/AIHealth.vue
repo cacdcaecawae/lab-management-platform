@@ -9,6 +9,7 @@ import AIHealthCard from '@/components/AIHealthCard.vue'
 import { showActionError } from '@/utils/errors'
 import { latency, resultLabel } from '@/utils/aiStatus'
 import { systemApi, type AIService } from '../api'
+import AIModelCheck from './AIModelCheck.vue'
 
 const props = defineProps<{ panel: AIService }>()
 const emit = defineEmits<{ saved: [data: AIService]; reload: [] }>()
@@ -65,6 +66,7 @@ async function run(stop = false) {
       :disabled="busy || conflict" @click="open(false)" />
     <IconButton v-if="options.interval" label="停止检测" :icon="VideoPause" :disabled="busy || conflict" @click="run(true)" />
   </AIHealthCard>
+  <AIModelCheck />
   <section class="access" aria-label="服务配置">
     <div class="line">
       <h3><el-icon><Monitor /></el-icon>网页与本地 Codex</h3>

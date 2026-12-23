@@ -104,6 +104,13 @@ print(g.label, g.caller, row.get("models"))
 - 卡片按所选模型最近 24 小时已完成的定时检测算成功率，每小时一格。红色表示该小时有失败，灰色表示没有记录。状态采用最近一次结果，当前恢复正常仍可查到早先的故障。手动试问另列。结果仅存时间、模型、类型、耗时和状态，下一次检测清理过期记录。换地址或检测密钥会清空原有检测记录。
 - 生产后端镜像带 `python manage.py monitor_ai`。自定义运行命令时另起同一环境的这个进程。关闭页面不会影响检测。超过下次时间一分钟仍未领取时显示「检测逾期」，检查后端进程和数据库。重启不补发错过的次数。`--once` 只处理到期任务。
 
+## 核验实际回答的模型
+
+- 「模型核验」列出 Magpie 里的登录账号，包括已停用的。选好测试模型，点「核验」并确认，站点用检测密钥让这个账号回答三道数字题，约一分钟后显示最像哪个模型。点左下角的记录看历次结果。
+- 需要同时配置管理密钥和检测密钥。检测密钥限制了账号时，只能核验允许的账号。会消耗所选账号的额度，这类提问偶尔会被 OpenAI 拒绝，建议隔几天测一次。
+- 结论来自 [ModelTrace](https://github.com/xqy2006/ModelTrace)，只供参考。指纹库没有的模型不会列出。右上角是正在使用的版本日期，每天自动更新。显示「指纹库准备中」时，服务器可能还没从 GitHub 下载成功，用 `docker compose --env-file .env logs modeltrace modeltrace-fetch` 查看。
+- 开发环境可设 `MODELTRACE_URL` 指向单独运行的 `backend/modeltrace/server.py`，未设置时页面没有这一块。
+
 ## 网关磁盘预警
 
 学生可查最近 30 天只表示查询范围。Magpie v0.1.6632 的 [usage.jsonl](https://github.com/yetone/magpie/blob/v0.1.6632/internal/budget/budget.go#L1-L15) 用于重启后恢复额度。不要手工截断或轮转这个文件。Phase 的 [prune_ai](../README.md#phase-ai) 清理闲置网页对话和附件，保留额度统计。

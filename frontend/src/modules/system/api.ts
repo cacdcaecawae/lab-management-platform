@@ -56,8 +56,18 @@ type Catalog = {
 }
 export type GatewayChecks = { web: Catalog; admin: Catalog }
 type ProbeRequest = { revision: number; model: string; confirm: boolean }
+export type ModelCheck = {
+  id: number; account: string; model: string; started_at: string; answered: number
+  status: 'running' | 'done' | 'failed'; error: string; verdict: '' | 'same' | 'diff' | 'unsure'; top: [string, number][]
+}
+export type CheckAccount = { id: string; name: string; on: boolean; models: string[] }
+// library is the date of the ModelTrace version in use, null until one is ready. accounts is null when the gateway gives none.
+export type ModelCheckPanel = {
+  configured: boolean; revision?: number; library?: string | null; accounts?: CheckAccount[] | null; checks?: ModelCheck[]
+}
 const ai = '/api/system/ai/'
 const probes = ai + 'probes/'
+const modelChecks = ai + 'model-checks/'
 
 export type EventResult = 'applied' | 'pending' | 'conflict' | 'failed'
 export type AdminEvent = {
@@ -82,6 +92,9 @@ export const systemApi = {
   health: () => api.get<AIHealth>(probes),
   probe: (body: ProbeRequest) => api.post<Probe>(probes, body),
   schedule: (body: ProbeRequest & { interval: number }) => api.put<AIService>(probes, body),
+  modelChecks: () => api.get<ModelCheckPanel>(modelChecks),
+  modelCheckProgress: () => api.get<{ checks: ModelCheck[] }>(modelChecks, { checks: 1 }),
+  startModelCheck: (body: ProbeRequest & { account: string }) => api.post<{ checks: ModelCheck[] }>(modelChecks, body),
   modules: () => api.get<ModulePanel>('/api/system/modules/'),
   saveModules: (body: ModuleSelection) => api.put<ModulePanel>('/api/system/modules/', body),
   ...opsStatusApi, // storage, version: the sidebar asks for them too

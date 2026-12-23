@@ -5,6 +5,7 @@ from rest_framework.routers import SimpleRouter
 from . import views
 from .admin_events import AdminEventsView
 from .ai import AIServiceView, CheckView, ProbesView
+from .model_checks import ModelChecksView
 from .login_events import LoginEventsView
 from .modules import ModulesView
 from .storage import StorageView
@@ -17,6 +18,7 @@ urlpatterns = [
     path("ai/", AIServiceView.as_view()),
     path("ai/check/", CheckView.as_view()),
     path("ai/probes/", ProbesView.as_view()),
+    path("ai/model-checks/", ModelChecksView.as_view()),
     path("modules/", ModulesView.as_view()),
     path("events/", AdminEventsView.as_view()),
     path("logins/", LoginEventsView.as_view(), name="system-login-events"),

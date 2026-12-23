@@ -28,9 +28,9 @@ services:
     logging: *logging
 
   backend:
-    networks: [default, ai_gateway, rendering]
+    networks: [default, ai_gateway, rendering, modeltrace]
     image: ${IMAGE_PREFIX:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:${APP_VERSION:-local}
-    build:
+    build: &backend-build
       context: ..
       dockerfile: infra/backend.Dockerfile
     environment:
@@ -59,6 +59,7 @@ services:
       PHASE_AI_HISTORY_DAYS: ${PHASE_AI_HISTORY_DAYS:-14}
       PHASE_AI_PARALLEL: ${PHASE_AI_PARALLEL:-4}
       PHASE_AI_PREVIEW_URL: http://ai-preview:8090
+      MODELTRACE_URL: http://modeltrace:8095
       # Mail (SMTP) is set by the ops account in the web UI, 系统管理 → 邮件, and stored in the database.
     volumes:
       - labdata:/data           # uploaded research files — back this up
@@ -96,6 +97,33 @@ services:
     pids_limit: 96
     restart: unless-stopped
     logging: *logging
+
+  # 模型核验 runs ModelTrace from GitHub, code nobody here has read: only backend can reach it, and it has no internet,
+  # credentials or data. The second container downloads new versions and never runs them. Both reuse backend's image.
+  modeltrace: &modeltrace
+    image: ${IMAGE_PREFIX:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:${APP_VERSION:-local}
+    build: *backend-build
+    command: ["python", "modeltrace/server.py"]
+    networks: [modeltrace]
+    volumes:
+      - modeltrace:/trace:ro
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    mem_limit: 400m
+    cpus: 1.0
+    pids_limit: 64
+    restart: unless-stopped
+    logging: *logging
+
+  modeltrace-fetch:
+    <<: *modeltrace
+    command: ["python", "modeltrace/fetch.py"]
+    networks: [modeltrace_fetch]
+    volumes:
+      - modeltrace:/trace
+    mem_limit: 200m
 
   web:
     networks: [default, ai_gateway]
@@ -137,8 +165,12 @@ networks:
     internal: true
   rendering:
     internal: true
+  modeltrace:
+    internal: true
+  modeltrace_fetch:
 
 volumes:
   pgdata:
   labdata:
+  modeltrace:
   static:

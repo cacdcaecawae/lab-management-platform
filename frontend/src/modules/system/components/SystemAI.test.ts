@@ -39,6 +39,7 @@ async function open(managed = true, status = health(), holds: FirstUseHold[] = [
   const read = vi.spyOn(systemApi, 'health').mockResolvedValue(status)
   const tryModel = vi.spyOn(systemApi, 'probe').mockResolvedValue(health().manual!)
   const schedule = vi.spyOn(systemApi, 'schedule').mockResolvedValue(config)
+  vi.spyOn(systemApi, 'modelChecks').mockResolvedValue({ configured: false })
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/system/ai', component: SystemAI }, { path: '/system/modules', name: 'system-modules', component: {} }],

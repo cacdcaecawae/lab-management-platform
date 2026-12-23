@@ -18,12 +18,13 @@ from .models import AIProbe
 MODEL = r"[\w.-]+(?:/[\w.+:/-]+)?"
 
 
-def check(url, key, parse, data=None):
+def check(url, key, parse, data=None, *, seconds=None, account=None):
     start = time.perf_counter()
-    seconds = 30 if data else 5
+    seconds = seconds or (30 if data else 5)
+    pin = {"account": account} if account else {}
     try:
         try:
-            with gateway.exchange(url, data, "application/json", key, True, seconds) as response:
+            with gateway.exchange(url, data, "application/json", key, True, seconds, **pin) as response:
                 if response.status == 200:
                     status = parse(response)
                 else:
