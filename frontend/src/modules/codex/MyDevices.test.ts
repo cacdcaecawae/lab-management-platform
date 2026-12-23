@@ -1539,3 +1539,42 @@ it('looks every few seconds for a computer that just went offline', async () => 
     await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
   } finally { vi.useRealTimers() }
 })
+
+it('fetches opened projects one after the other, again after a replaced list, and follows pins taken off on the computer', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  const space = { create: true, fill: true, projects: [{ key: 'a', name: '论文' }, { key: 'b', name: '模型' }] }
+  const chat = (id: string, more = {}) => ({ id, title: id, project: '', updated: 1, state: 'idle', group: '', ...more })
+  const send = (mode: string, rows: object[], more = true) => peer.publish({ kind: 'catalog', mode, query: '', more, rows, space })
+  const titles = () => page.findAll('.entry .title').map(t => t.text())
+  const folder = (name: string) => page.findAll('.folder').find(f => f.text() === name)!
+  await send('replace', [chat('新的'), chat('置顶的', { pinned: true, order: 0, older: true })])
+  await vi.waitFor(() => expect(page.findAll('.folder')).toHaveLength(2))
+  await folder('论文').trigger('click')
+  await folder('模型').trigger('click')
+  expect((await peer.waitFor('more')).project).toBe('a')
+  expect(page.findAll('.vacant').map(v => v.text())).toEqual(['正在读取…', '正在读取…'])
+  expect((await peer.actions()).filter(op => op.kind === 'more')).toHaveLength(1)
+  await send('append', [chat('旧的', { group: '论文', groupKey: 'a', older: true })])
+  const second = await peer.waitFor('more', 2)
+  expect(second.project).toBe('b')
+  await peer.publish({ kind: 'error', request: second.id, note: '无法读取对话列表' })
+  await vi.waitFor(() => expect(page.get('.vacant').text()).toContain('没能读取'))
+  expect(page.find('.issue').exists()).toBe(false)
+  expect(titles()).toEqual(['置顶的', '旧的', '新的'])
+  // Unpinned in ChatGPT: the first page no longer names it.
+  await send('update', [chat('新的')])
+  await vi.waitFor(() => expect(titles()).toEqual(['旧的', '新的', '置顶的']))
+  // Another chat was archived: the replaced list lost what was fetched.
+  await send('replace', [chat('新的')])
+  expect((await peer.waitFor('more', 3)).project).toBe('a')
+  await send('append', [chat('旧的', { group: '论文', groupKey: 'a', older: true })])
+  await vi.waitFor(() => expect(titles()).toContain('旧的'))
+  // Reached by paging, it keeps its place in the list by time although it is sent again as an extra.
+  await peer.waitFor('more', 4)
+  await send('append', [chat('旧的', { group: '论文', groupKey: 'a' })])
+  await send('update', [chat('新的'), chat('旧的', { group: '论文', groupKey: 'a', older: true })])
+  await byIcon('按最近更新排序').trigger('click')
+  expect(titles()).toEqual(['新的', '旧的'])
+})

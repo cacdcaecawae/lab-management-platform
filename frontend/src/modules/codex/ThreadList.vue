@@ -50,11 +50,26 @@ const status = computed(() => {
 // Like ChatGPT: pinned first, then what needs you and the rest by time; or ChatGPT's projects as folders and the
 // chats in none (an older helper names no project: its chat's folder stands in). Device names tell computers apart.
 type Group = { name: string; entries: Row[]; folder?: RemoteProject; id?: string; pc?: Device; count?: number }
+// Pinned chats and projects in ChatGPT's one order, computer by computer. An older helper sends none: chats first.
+function pinned(folders: Group[] = []) {
+  const place = (pc?: Device, order?: number, last = 0) => [showing.value.indexOf(pc!), order ?? last] as const
+  const all = [...props.rows.filter(item => item.row.pinned).map(item => ({ at: place(item.pc, item.row.order), item, group: undefined })),
+    ...folders.filter(g => g.folder?.pinned).map(group => ({ at: place(group.pc, group.folder?.order, Infinity), item: undefined, group }))]
+  const result: Group[] = []
+  for (const { item, group } of all.sort((a, b) => a.at[0] - b.at[0] || (a.at[1] === b.at[1] ? 0 : a.at[1] - b.at[1]))) {
+    if (group) result.push(group)
+    else if (result.length && !result.at(-1)!.folder) result.at(-1)!.entries.push(item!)
+    else result.push({ name: '置顶', id: '置顶/' + result.length, entries: [item!] })
+  }
+  return result
+}
 const groups = computed(() => {
-  const rest = props.rows.filter(item => !item.row.pinned)
-  const result: Group[] = [{ name: '置顶', entries: props.rows.filter(item => item.row.pinned) }]
+  // Sorted by time, a chat fetched ahead of its page would hide that months are missing in between.
+  const gap = (item: Row) => item.row.older && props.links.get(item.pc.id)?.state.more && !query.value.trim()
+  const rest = props.rows.filter(item => !item.row.pinned && (grouped.value || !gap(item)))
+  const result: Group[] = []
   if (!grouped.value) {
-    result.push({ name: '进行中', entries: rest.filter(item => item.row.state !== 'idle') },
+    result.push(...pinned(), { name: '进行中', entries: rest.filter(item => item.row.state !== 'idle') },
       { name: '最近', entries: rest.filter(item => item.row.state === 'idle') })
   } else {
     const folders = new Map<string, Group>(), loose: Row[] = []
@@ -79,7 +94,7 @@ const groups = computed(() => {
       if (!item.row.pinned) group.entries.push(item)
     }
     const ordered = [...folders.values()]
-    result.push(...ordered.filter(g => g.folder?.pinned), ...ordered.filter(g => !g.folder?.pinned),
+    result.push(...pinned(ordered), ...ordered.filter(g => !g.folder?.pinned),
       { name: '最近', entries: loose })
   }
   return result.filter(group => group.entries.length || (group.folder?.key && !query.value.trim()))
@@ -93,6 +108,30 @@ function isOpen(group: Group) {
 // A folded project must still show that a chat in it waits for you or runs.
 const hidden = (group: Group) => isOpen(group) ? undefined
   : ['attention', 'running'].find(state => group.entries.some(item => item.row.state === state))
+// Whether the older chats of a project are all here: undefined while they are fetched, false when that failed.
+function complete(group: Group) {
+  const state = group.pc && props.links.get(group.pc.id)?.state
+  return !state?.space?.fill || !state.more || !!query.value.trim() || state.filled.get(group.folder!.key)
+}
+function toggle(group: Group) {
+  const key = group.folder?.key, whole = !key || complete(group)
+  if (group.entries.length) expanded.value.set(groupId(group), !isOpen(group))
+  else if (whole) emit('new', group.pc?.id, key)
+  else {
+    expanded.value.set(groupId(group), true)
+    props.links.get(group.pc!.id)?.fill(key!, true)
+  }
+}
+// Every open project shows all its chats, also the one open by itself and after the list was replaced.
+watch(() => groups.value.filter(g => g.folder?.key && g.pc && isOpen(g)), open => {
+  for (const g of open) if (complete(g) === undefined) props.links.get(g.pc!.id)?.fill(g.folder!.key)
+}, { immediate: true, flush: 'post' })
+// An open project without a chat to show says why.
+function vacant(group: Group) {
+  if (!group.folder || group.entries.length || !expanded.value.get(groupId(group)) || group.count) return ''
+  const whole = complete(group)
+  return whole ? '还没有对话' : whole === undefined ? '正在读取…' : '没能读取，再点一次重试'
+}
 const section = (group?: Group) => group?.folder ? (group.folder.pinned ? '置顶' : '项目') : group?.name
 
 function when(value: number) {
@@ -149,7 +188,7 @@ function when(value: number) {
       <div v-if="!showing.length" class="empty">暂无在线电脑</div>
       <div v-else-if="!rows.length && loading" class="empty" role="status">正在读取对话…</div>
       <div v-else-if="!groups.length && enabled && (query || !grouped || !canCreate)" class="empty">{{ query ? '没有符合条件的对话' : '暂无历史对话' }}</div>
-      <div v-for="(group, i) in groups" :key="(group.folder ? 'folder/' : '') + groupId(group)" :class="{ dir: group.folder, open: group.folder && group.entries.length && isOpen(group) }">
+      <div v-for="(group, i) in groups" :key="(group.folder ? 'folder/' : '') + groupId(group)" :class="{ dir: group.folder, open: group.folder && (group.entries.length || vacant(group)) && isOpen(group) }">
         <div v-if="group.folder && section(group) !== section(groups[i - 1])" class="section bar">
           <span class="grow">{{ section(group) }}</span>
           <IconButton v-if="canCreate && !group.folder.pinned" label="新建项目" :icon="Plus" :disabled="busy" @click="emit('new', creator?.id, undefined, true)" />
@@ -157,9 +196,9 @@ function when(value: number) {
         <div v-if="group.folder" class="folder-line">
           <ProjectInfo :project="group.folder" :count="group.count" :device="showing.length > 1 ? group.pc?.label : undefined"
             :partial="!!query.trim() || (group.pc && links.get(group.pc.id)?.state.more)">
-            <button type="button" class="folder bar row grow" :aria-expanded="group.entries.length ? isOpen(group) : undefined"
+            <button type="button" class="folder bar row grow" :aria-expanded="group.entries.length || vacant(group) ? isOpen(group) : undefined"
               :disabled="busy && !group.entries.length" :aria-description="showing.length > 1 ? group.pc?.label : undefined"
-              @click="group.entries.length ? expanded.set(groupId(group), !isOpen(group)) : emit('new', group.pc?.id, group.folder.key)">
+              @click="toggle(group)">
               <el-icon><FolderOpen v-if="group.entries.length && isOpen(group)" /><Folder v-else /></el-icon>
               <span class="title">{{ group.name }}</span>
               <span v-if="hidden(group)" class="live" :class="hidden(group)" role="img"
@@ -172,7 +211,8 @@ function when(value: number) {
             </template>
           </ProjectInfo>
         </div>
-        <h3 v-else class="section">{{ group.name }}</h3>
+        <h3 v-else-if="section(group) !== section(groups[i - 1])" class="section">{{ group.name }}</h3>
+        <div v-if="vacant(group)" class="vacant" role="status">{{ vacant(group) }}</div>
         <template v-if="!group.folder || isOpen(group)">
           <div v-for="{ row, pc } in group.entries" :key="pc.id + '/' + row.id" class="item" :class="{ nested: group.folder }">
             <button type="button" class="entry bar row" :disabled="busy"
@@ -269,6 +309,7 @@ small, time { font-size: var(--lab-caption); color: var(--lab-text-3); flex: non
 .chevron { width: 1.1em; flex: none; margin-left: auto; color: var(--lab-text-3); }
 [aria-expanded=false] .chevron { transform: rotate(-90deg); }
 .nested .entry { padding-left: 34px; }
+.vacant { padding: 5px 8px 5px 34px; font-size: var(--lab-chat-tool); line-height: 1.4; color: var(--lab-text-3); }
 /* Selected in grey, not blue (claude-multi, ChatGPT). */
 .row[aria-pressed=true], .row[aria-pressed=true]:hover:not(:disabled) { background: var(--lab-bg-hover); }
 /* Running: a thin ring that turns, as in ChatGPT; waiting on you: an orange dot. */

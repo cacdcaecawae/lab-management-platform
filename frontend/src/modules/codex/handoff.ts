@@ -39,9 +39,12 @@ export const states = {
 export type Thread = {
   id: string; title: string; project: string; updated: number; state: 'idle' | 'running' | 'attention'
   group?: string; groupKey?: string; pinned?: boolean; folder?: string; parent?: string
+  order?: number // among everything pinned, projects included
+  older?: boolean // fetched for its project or pin, ahead of the pages in between
 }
-export type RemoteProject = { key: string; name: string; path?: string; pinned?: boolean; hint?: string }
-export type ProjectSpace = { create: boolean; home: string; folder: string; projects: RemoteProject[] }
+export type RemoteProject = { key: string; name: string; path?: string; pinned?: boolean; order?: number; hint?: string }
+// fill: this helper fetches the older chats of one project on request.
+export type ProjectSpace = { create: boolean; fill?: boolean; home: string; folder: string; projects: RemoteProject[] }
 export type Manage = 'pin' | 'unpin' | 'archive' | 'delete'
 export type ThreadFile = { id: string; name: string; refs?: string[]; change?: { id: string; added: number; removed: number } }
 export type Turn = {

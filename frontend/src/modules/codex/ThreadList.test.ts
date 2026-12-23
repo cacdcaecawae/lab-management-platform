@@ -112,3 +112,59 @@ it('keeps pinned and same-named desktop projects separate without putting the pa
   await list.setProps({ query: '论文' })
   expect(list.findAll('.nested .entry')).toHaveLength(2)
 })
+
+it('mixes pinned chats and projects in the order of the computer', async () => {
+  const list = mountList([pc], [row('甲', 10, 'idle', { group: '', pinned: true, order: 2 }), row('乙', 90, 'idle', { group: '', pinned: true, order: 0 }),
+    row('丙', 5, 'idle', { group: '', pinned: true, order: 3 }), row('丁', 1, 'idle', { group: '' })])
+  await list.setProps({ links: new Map([[pc.id, { state: { ready: true, space: { create: true, projects: [
+    { key: 'a', name: '论文', pinned: true, order: 1 }, { key: 'b', name: '周报' },
+  ] } } } as unknown as Computer]]) })
+  expect(list.findAll('.section, .folder, .entry .title').map(e => e.text()))
+    .toEqual(['置顶', '乙', '论文', '甲', '丙', '项目', '周报', '最近', '丁'])
+  await list.get('[aria-label="按最近更新排序"]').trigger('click')
+  expect(list.findAll('.entry .title').map(e => e.text())).toEqual(['乙', '甲', '丙', '丁'])
+})
+
+it('fetches the older chats of every open project, says what is missing, and leaves no hole in the list by time', async () => {
+  const asked: [string, boolean][] = []
+  const make = (filled: [string, boolean][] = [], more = true, fill = true) => ({
+    fill: (key: string, again = false) => asked.push([key, again]),
+    state: { ready: true, more, loading: false, filled: new Map(filled), space: { create: true, fill, projects: [
+      { key: 'a', name: '论文' }, { key: 'b', name: '空的' }, { key: 'c', name: '只有置顶' }] } },
+  } as unknown as Computer)
+  const links = (...args: Parameters<typeof make>) => list.setProps({ links: new Map([[pc.id, make(...args)]]) })
+  const rows = [row('刚才', 5, 'idle', { group: '' }), row('半年前', 180 * 86400, 'idle', { group: '论文', groupKey: 'a', older: true }),
+    row('钉住的', 50, 'idle', { group: '只有置顶', groupKey: 'c', pinned: true })]
+  const list = mountList([pc], rows)
+  await links()
+  const folder = (name: string) => list.findAll('.folder').find(f => f.text() === name)!
+  const said = () => list.find('.vacant').exists() ? list.get('.vacant').text() : ''
+  // The project of the open chat is open without a click.
+  await list.setProps({ active: { pc: pc.id, thread: '半年前' } })
+  expect(asked).toEqual([['a', false]])
+  await folder('空的').trigger('click')
+  expect(asked).toContainEqual(['b', true])
+  expect(said()).toBe('正在读取…')
+  await links([['b', false]])
+  expect(said()).toBe('没能读取，再点一次重试')
+  asked.length = 0
+  await folder('空的').trigger('click')
+  expect(asked).toContainEqual(['b', true])
+  expect(list.emitted('new')).toBeUndefined()
+  await links([['b', true]])
+  expect(said()).toBe('还没有对话')
+  asked.length = 0
+  await links() // the list was replaced: what was fetched is gone, and asked for again
+  expect(asked.map(a => a[0]).sort()).toEqual(['a', 'b'])
+  expect(said()).toBe('正在读取…')
+  await links([['b', true], ['c', true]])
+  await folder('空的').trigger('click')
+  expect(list.emitted('new')).toEqual([[pc.id, 'b']])
+  // An older helper cannot fetch one project: nothing is claimed, a click starts a chat as before.
+  await links([], true, false)
+  expect(said()).not.toBe('正在读取…')
+  await list.get('[aria-label="按最近更新排序"]').trigger('click')
+  expect(list.findAll('.entry .title').map(e => e.text())).toEqual(['钉住的', '刚才'])
+  await links([], false)
+  expect(list.findAll('.entry .title').map(e => e.text())).toEqual(['钉住的', '刚才', '半年前'])
+})

@@ -108,7 +108,7 @@ test('changing providers or losing the local subscription renews viewers without
   await viewers.poll()
   await check(fresh, 'catalog')
   assert.equal(connections, 3)
-  assert.deepEqual(calls, Array(5).fill(['project/list', 'thread/list']).flat())
+  assert.deepEqual(calls, Array(5).fill(['project/list', 'thread/list', 'thread/list']).flat())
 })
 
 test('a temporary local client startup failure asks the tab to back off without disconnecting the site', async () => {
@@ -138,7 +138,7 @@ function mock({ existing = true, folder = cwd } = {}) {
   let resumed = 0
   async function rpc(method, params) {
     if (method === 'thread/list') {
-      assert.deepEqual(params, { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'updated_at',
+      assert.deepEqual(params, { currentAccountOnly: true, modelProviders: [], archived: false, sortKey: 'recency_at',
         includedThreadIds: ['local'], limit: 1 })
       return { data: listed }
     }
@@ -753,12 +753,14 @@ test('windows search and page independently across providers, without listing ag
   const work = workspace(cwd, async (method, params) => {
     assert.equal(params.currentAccountOnly, true)
     assert.equal(params.archived, false)
-    assert.equal(params.limit, 40)
+    assert.equal(params.limit, params.sectionId || (params.searchTerm && method === 'thread/list') ? 100 : 40)
     if (method === 'thread/search') {
       assert.equal(params.searchTerm, '早期记录')
       return { data: [{ thread: row }] }
     }
     assert.equal(method, 'thread/list')
+    if (params.searchTerm) assert.equal(params.useStateDbOnly, true) // the files of thousands of chats take seconds
+    if (params.sectionId) return { data: [] }
     assert.deepEqual(params.modelProviders, [])
     if (params.cursor === 'older') return { data: [{ ...row, id: 'old', modelProvider: 'phase' }] }
     return { data: archived ? [] : [row, ...hidden.map(flag => ({ ...row, ...flag }))], nextCursor: 'older' }
@@ -1296,13 +1298,18 @@ test('lists chats under ChatGPT\'s projects, pins on this computer, and archives
     ['c', { id: 'c', cwd: paper, preview: '跑着', status: { type: 'active' } }],
     ['old', { id: 'old', cwd, preview: '很早', status: { type: 'idle' } }],
   ])
-  const changes = []
+  const changes = [], moves = []
   const files = memoryFiles([{ name: '论文', roots: [paper] }, { name: '章节', roots: [join(paper, 'ch1')] }])
   const work = workspace(cwd, async (method, params) => {
     if (method === 'project/list') return { data: [] }
     if (method === 'thread/list') {
       if (params.includedThreadIds) return { data: params.includedThreadIds.map(id => threads.get(id)).filter(Boolean) }
-      return { data: [...threads.values()].filter(t => t.id !== 'old') }
+      return { data: [...threads.values()].filter(t => params.sectionId ? t.section?.id === params.sectionId : t.id !== 'old') }
+    }
+    if (method === 'thread/section/move') {
+      threads.get(params.threadId).section = params.sectionId && { id: params.sectionId, name: 'Pinned' }
+      moves.push([params.threadId, !!params.sectionId, params.beforeThreadId])
+      return {}
     }
     changes.push([method, params.threadId])
     threads.delete(params.threadId)
@@ -1311,12 +1318,15 @@ test('lists chats under ChatGPT\'s projects, pins on this computer, and archives
   const a = viewer(work)
   const first = await a.call('list')
   assert.equal(first.manage, true)
-  // the innermost project folder wins; a chat begun from 新聊天 has no project
+  // only exactly a project's folder counts, as in ChatGPT; a chat begun from 新聊天 has no project
   assert.deepEqual(first.rows.map(r => [r.id, r.group, r.pinned]), [['a', '章节', false], ['b', '', false], ['c', '论文', false]])
   // a pinned chat older than the first page still leads it
   const pinned = await a.call('pin', { thread: 'old' })
   assert.deepEqual(pinned.rows.map(r => [r.id, r.pinned]), [['old', true], ['a', false], ['b', false], ['c', false]])
-  assert.deepEqual(files.pins(), ['old'])
+  assert.deepEqual((await a.call('pin', { thread: 'a' })).rows.map(r => [r.id, r.order]).slice(0, 2), [['old', 1], ['a', 0]])
+  assert.deepEqual((await a.call('unpin', { thread: 'a' })).rows.filter(r => r.pinned).map(r => r.id), ['old'])
+  assert.deepEqual(moves, [['old', true, null], ['a', true, 'old'], ['a', false, null]])
+  assert.deepEqual(files.pins(), []) // ChatGPT keeps them
   for (const kind of ['archive', 'delete']) {
     assert.equal((await a.call(kind, { thread: 'c' })).kind, 'error')
   }
@@ -1362,6 +1372,7 @@ test('archive and delete never act after the account changes, and stale pins nev
   let switching = false
   const files = memoryFiles()
   const work = workspace(cwd, async (method, params) => {
+    if (params.sectionId) throw Error('unknown variant') // an older Codex: the helper keeps the pins
     calls.push(method)
     if (method !== 'thread/list') return {}
     if (switching) work.observe({ method: 'account/updated' }) // while the chat is looked up
@@ -1486,7 +1497,8 @@ test('reads ChatGPT\'s project list read-only in its order, and keeps pins in th
     db.close()
     const files = desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })
     const { projects } = await files.projects()
-    assert.deepEqual(projects.map(p => [p.name, p.roots]), [['论文', [join(dir, 'p')]], ['周报', [join(dir, 'w')]]])
+    // The saved order does not know 周报 yet: a new project comes first.
+    assert.deepEqual(projects.map(p => [p.name, p.roots]), [['周报', [join(dir, 'w')]], ['论文', [join(dir, 'p')]]])
     files.savePins(['a', 'a', '../x', 'b'])
     assert.deepEqual(desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir }).pins(), ['a', 'b'])
     rmSync(join(dir, '.codex-global-state.sqlite'))
@@ -1817,4 +1829,129 @@ test('an idle chat that can no longer be read is reported as well', async () => 
   work.observe({ method: 'turn/completed', params: { threadId: 'main', turn: {} } })
   for (let i = 0; i < 3; i++) await work.refresh()
   assert.equal(phone.messages.at(-1).kind, 'unavailable')
+})
+
+test('follows the order ChatGPT saved for projects and pins, and places a chat by its exact folder', async () => {
+  const { DatabaseSync } = await import('node:sqlite')
+  const dir = mkdtempSync(join(tmpdir(), 'phase-order-'))
+  try {
+    const [one, two, late, moved] = Array.from({ length: 4 }, () => randomUUID())
+    const db = new DatabaseSync(join(dir, '.codex-global-state.sqlite'))
+    db.exec('create table settings (scope text, key text, value text)')
+    const put = (key, value, scope = 'global') => db.prepare('insert into settings values (?, ?, ?)').run(scope, key, JSON.stringify(value))
+    put('local-projects', Object.fromEntries(['a', 'b', 'c', 'd', 'pin'].map(id => [id, { name: id, rootPaths: [join(cwd, id)] }])))
+    put('project-order', ['c', 'a'])
+    put('pinned-project-ids', ['pin'])
+    put('thread-project-assignments', { [moved]: { projectId: 'removed', projectKind: 'local' } })
+    put('unified-sidebar-project-order-v1', ['codex:project:d', 'chatgpt:project:x', 'codex:project:b'], 'atom')
+    put('unified-sidebar-pinned-order-v1', ['codex:thread:local:' + two, 'codex:project:pin', 'codex:thread:local:gone', 'codex:thread:local:' + one], 'atom')
+    db.close()
+    const PIN = '01984de2-8f74-7c91-a3b2-5c5e937cf318', section = { id: PIN, name: 'Pinned' }
+    const pins = [{ id: one, cwd, section, recencyAt: 1 }, { id: two, cwd, section, recencyAt: 9 }, { id: late, cwd, section, recencyAt: 5 }]
+    const web = viewer(workspace(cwd, async (method, params) => {
+      if (method === 'project/list') return { data: [] }
+      if (params.sectionId) return { data: pins }
+      if (params.includedThreadIds) return { data: [] }
+      if (params.cursor) return { data: [pins[2]] }
+      return { data: [{ id: moved, cwd: join(cwd, 'a'), updatedAt: 90, recencyAt: 10 }, { id: 'below', cwd: join(cwd, 'a', 'sub') }], nextCursor: 'two' }
+    }, assert.fail, desktopFiles({ CODEX_HOME: dir, LOCALAPPDATA: dir })))
+    const { rows, space } = await web.call('list')
+    assert.deepEqual(space.projects.map(p => p.name), ['pin', 'c', 'a', 'd', 'b'])
+    // Saved: two, the project, one. Chats among themselves follow the section, and what is not placed comes last.
+    const order = Object.fromEntries([...rows.filter(r => r.pinned).map(r => [r.id, r.order]), ['pin', space.projects[0].order]])
+    assert.deepEqual(Object.keys(order).sort((x, y) => order[x] - order[y]), [one, 'pin', two, late])
+    assert.deepEqual(rows.filter(r => !r.pinned).map(r => [r.id, r.group, r.updated]), [[moved, 'a', 10], ['below', '', 0]])
+    assert.deepEqual(rows.filter(r => r.older).map(r => r.id).sort(), [one, two, late].sort())
+    // A later page keeps the same order, for the project and for a pinned chat that sits on it.
+    const second = await web.call('more')
+    assert.deepEqual([second.space.projects[0].order, second.rows.map(r => [r.id, r.order])], [space.projects[0].order, [[late, order[late]]]])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test('finds a renamed chat by its title, and fetches the old chats of one project without moving the page', async () => {
+  const project = { localId: 'a', name: '论文', roots: [join(cwd, 'frontend')], serverId: 'server' }
+  const chat = (id, extra) => ({ id, cwd: project.roots[0], ...extra })
+  const asked = []
+  const web = viewer(workspace(cwd, async (method, params) => {
+    if (method === 'project/list') return { data: [{ id: 'server', name: '论文', roots: [{ path: project.roots[0] }] }] }
+    if (method === 'thread/search') return { data: [{ thread: chat('text') }, { thread: chat('both') }] }
+    if (params.searchTerm) return { data: [chat('both'), chat('title')] }
+    if (params.sectionId) return { data: [] }
+    if (params.projectId) throw Error('unknown filter')
+    if (params.cwd) {
+      asked.push(params.cwd)
+      return { data: [chat('old'), chat('listed'), chat('private', { parentThreadId: 'x' }), { id: 'elsewhere', cwd }] }
+    }
+    return params.cursor ? { data: [chat('third')] } : { data: [chat('listed')], nextCursor: 'two' }
+  }, assert.fail, memoryFiles([project])))
+  assert.deepEqual((await web.call('list', { text: '论' })).rows.map(r => r.id), ['both', 'title', 'text'])
+  const { space } = await web.call('list')
+  const page = await web.call('more', { project: space.projects[0].key })
+  assert.deepEqual([page.mode, page.more, page.rows.map(r => [r.id, r.older])], ['append', true, [['old', true]]])
+  assert.deepEqual(asked, [project.roots])
+  assert.deepEqual((await web.call('more')).rows.map(r => r.id), ['third'])
+  assert.equal((await web.call('more', { project: 'gone' })).kind, 'error')
+})
+
+test('has one record of a pin, says when ChatGPT refuses one, and never pins after the account changed', async () => {
+  const PIN = '01984de2-8f74-7c91-a3b2-5c5e937cf318', section = { id: PIN, name: 'Pinned' }
+  const chats = new Map(['a', 'b'].map(id => [id, { id, cwd, status: { type: 'idle' } }]))
+  let move = () => ({}), reading = () => {}
+  const moves = [], files = memoryFiles()
+  const work = workspace(cwd, async (method, params) => {
+    if (method === 'project/list') return { data: [] }
+    if (method === 'thread/section/move') {
+      moves.push([params.threadId, params.beforeThreadId])
+      return move(params)
+    }
+    if (params.sectionId) reading()
+    return { data: [...chats.values()].filter(t => params.sectionId ? t.section : !params.includedThreadIds || params.includedThreadIds.includes(t.id)) }
+  }, assert.fail, files)
+  const a = viewer(work)
+  const pinned = m => m.rows.filter(r => r.pinned).map(r => r.id)
+  chats.get('a').section = section
+  files.savePins(['a'])
+  assert.deepEqual(pinned(await a.call('list')), ['a'])
+  assert.deepEqual(files.pins(), [])
+  chats.get('a').section = null // taken off in ChatGPT
+  assert.deepEqual(pinned(await a.call('list')), [])
+
+  move = () => { throw Error('refused') }
+  assert.match((await a.call('pin', { thread: 'b' })).note, /无法置顶/)
+  assert.deepEqual(files.pins(), [])
+  chats.get('a').section = section
+  moves.length = 0
+  move = p => { if (p.beforeThreadId) throw Error('not in section'); return {} } // it left the section a moment ago
+  assert.equal((await a.call('pin', { thread: 'b' })).kind, 'catalog')
+  assert.deepEqual(moves, [['b', 'a'], ['b', null]])
+
+  moves.length = 0
+  reading = () => work.observe({ method: 'account/updated' })
+  await a.call('pin', { thread: 'b' })
+  assert.deepEqual(moves, [])
+  assert.deepEqual(files.pins(), [])
+})
+
+test('sorts pins by time when ChatGPT does, breaks ties between projects by age, and reads a large project whole', async () => {
+  const PIN = '01984de2-8f74-7c91-a3b2-5c5e937cf318', section = { id: PIN }
+  const ids = Array.from({ length: 260 }, (_, i) => '01a2a114-0000-7000-8000-' + String(i).padStart(12, '0'))
+  const root = join(cwd, 'frontend')
+  const data = { projects: [{ localId: 'young', name: '新', roots: [root], createdAt: 9 }, { localId: 'old', name: '旧', roots: [root], createdAt: 3 },
+    { localId: 'pin', name: '钉', roots: [], pinned: true }], assignments: new Map(ids.map(id => [id, 'young'])),
+  pinned: { recent: true, order: ['codex:project:pin', 'codex:thread:local:late', 'codex:thread:local:new'] } }
+  const web = viewer(workspace(cwd, async (method, params) => {
+    if (method === 'project/list') return { data: [] }
+    if (params.sectionId) return { data: [{ id: 'late', cwd, section, recencyAt: 1 }, { id: 'new', cwd, section, recencyAt: 8 }] }
+    if (params.includedThreadIds) return { data: params.includedThreadIds.map(id => ({ id, cwd })) }
+    if (params.cwd) return params.cursor ? { data: [{ id: 'second', cwd: root }] } : { data: [{ id: 'first', cwd: root }], nextCursor: 'more' }
+    return { data: [{ id: 'cli', cwd: root }], nextCursor: 'two' }
+  }, assert.fail, { ...memoryFiles(), projects: async () => data }))
+  const { rows, space } = await web.call('list')
+  assert.equal(rows.find(r => r.id === 'cli').group, '旧')
+  const order = { late: rows.find(r => r.id === 'late').order, new: rows.find(r => r.id === 'new').order, pin: space.projects.find(p => p.name === '钉').order }
+  assert.deepEqual(order, { new: 0, late: 1, pin: 2 })
+  const key = name => space.projects.find(p => p.name === name).key
+  const listed = rows.filter(r => r.group === '新').length
+  assert.equal((await web.call('more', { project: key('新') })).rows.length + listed, 260)
+  assert.deepEqual((await web.call('more', { project: key('旧') })).rows.map(r => r.id), ['first', 'second'])
 })

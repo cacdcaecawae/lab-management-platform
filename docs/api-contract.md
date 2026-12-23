@@ -664,7 +664,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - 浏览器发 `{command}`，中继补上 `viewer` 再转发。电脑发 `{viewer, snapshot}`，中继只向对应窗口发 `{snapshot}`。窗口断开后中继通知电脑 `{left: viewer}`，不缓存历史或重放指令。
 - 本机账号变化或本机订阅断开时，助手保留设备连接，向对应窗口发送内容为 `{kind: "reconnect", retry}` 的加密快照并拒绝旧窗口指令。同一账号收到 `account/updated` 且原因为 `workspaceRoutingReady` 时保留本机订阅。其他账号通知立即清空原内容，首次立即续接，连续自动续接至少间隔 4 秒。本机连接异常时 `retry` 为真，网页等 4 秒再试。站点连接用过 10 秒以上才断开的，网页立即重试一次，之后每 4 秒一次。重连用新票据，只恢复列表和原选择，不重发操作。站点撤权仍按 4403 处理。
 - 双方使用 AES-256-GCM，附加认证数据为 `设备UUID/viewer/command` 或 `设备UUID/viewer/snapshot`。按随机 12 字节 IV、密文、16 字节认证标签拼接后转无填充 Base64URL。单帧上限 96 KiB，大页分段独立加密，按序重组，单条消息最多 4 MiB。
-- 电脑用 `list`、`more` 分页返回列表或搜索结果。`open`、`earlier` 按对话读取消息。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
+- 电脑用 `list`、`more` 分页返回列表或搜索结果。列表按最近一次活动排序。`more` 带 `project` 时补取这个项目较早的对话，不影响翻页位置。`open`、`earlier` 按对话读取消息。操作绑定窗口、当前选择、状态版本和 20 秒有效期，审批另核对请求编号及内容。电脑不接收网页指定的任意路径或 App Server 方法。
 - `pin`、`unpin`、`archive`、`delete` 成功后，助手在返回的 `catalog` 中用 `managed` 带回本次请求编号。其他列表的 `managed` 为空串。归档或删除获本机确认后才向正在查看的窗口发布 `unavailable`。读取本机连续失败三次，或对话在电脑上归档、删除时，也发布 `unavailable`。超时或断线只核对列表，不重发操作。
 - 允许读取原件时，轮次可带 `files: [{id, name}]`。标识只在当前电脑的任务内有效，name 是用于展示的相对路径。浏览器点击后发 `file`，带选择编号、文件标识 `file`、字节位置 `offset` 和上一批返回的 `version`。助手每批重新核对，单个文件上限 20 MiB。加密快照 `{kind: "file", request, selection, offset, total, version, more, data}` 的 data 是至多 48000 字节的 Base64，每批最多 4 帧，more 表示本批还有后续帧。接收方按序核对版本及总长度，未收齐再请求下一批。关闭、切换和断线均不重发。
 - 桌面版的输出引用由电脑在回答中转换为 `{role: "attachment", text, ref?}`。`ref` 只能引用同一轮 `files` 的标识。未完成、未授权或超出范围时只返回名称和 `note`。网页不根据名称匹配其他文件。
@@ -675,7 +675,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 - 轮次可带 `error`，是助手写好的失败原因，不含 Codex 的原文。`role: "step"` 且带 `omitted` 的条目代替一轮中间省略的若干项。
 - `task.retrying` 为 `network` 或 `service`，表示任务仍在运行，但 Codex 连不上模型服务。`task.occupied` 为真表示对话在另一个 Codex 进程里打开，只作提示，能否接续以发送结果为准。`task.approval.child` 为真表示请求来自这条对话的子任务。
 - 列表的 `space` 含这台电脑的项目、默认文件夹标识和创建能力。全局 `new` 使用设备默认位置。项目内新建另传 `project`，助手在选择和首次发送时核对项目和目录。`createProject` 用本次请求编号作为幂等键，可传名称、目录标识和作为来源的历史对话编号。验证归属并从 Codex 回读成功后，列表的 `created` 返回请求编号和项目标识。设备断开不重发。
-- `space.projects` 按本地桌面顺序返回 `key, name`，新版助手另带 `pinned` 和首个工作目录 `path`（未绑定时为空串）。路径只供展示和复制，选择仍用本机核对的 `key`。首次列表可补充置顶和项目中的旧对话，沿用当前账号可见范围和原分页游标，网页按电脑及对话编号去重。
+- `space.projects` 按本地桌面顺序返回 `key, name`，新版助手另带 `pinned`、`order` 和首个工作目录 `path`（未绑定时为空串）。置顶的项目和对话共用 `order`，按桌面版的顺序混排。`space.fill` 为真时支持按项目补取。列表行带 `older` 表示它是提前补取的，和前后对话之间还有没加载的记录。路径只供展示和复制，选择仍用本机核对的 `key`。首次列表可补充置顶和项目中的旧对话，沿用当前账号可见范围和原分页游标，网页按电脑及对话编号去重。
 - `task.access` 返回当前权限 `current`、可选项 `options` 和限制原因 `reason`。新对话首次 `start` 可带 `access`，已有空闲对话用 `access` 操作。值限 `read`、`ask`、`review`、`full`，最后一项还需 `confirmed: true`。助手检查本地授权、内置权限清单、策略和沙箱，核对实际结果。网页不能传审批策略或写入目录。缺少权限选择时新任务按只读启动，既有任务保留原设置。
 - 支持选模型的助手随首屏及清单变化发送 `models`，每项包含 id、name、efforts、defaultEffort、fast 和 isDefault。快照的 `task.settings` 给出当前 model、effort 和 serviceTier。未加载的历史可能暂缺 serviceTier。只展示电脑返回的可见模型，不转发原始配置。
 - 已有对话用 `settings` 改下一轮的模型、强度和 Fast。正式发送 `start` 带相同字段，`serviceTier` 只允许 `"priority"` 或 `null`。助手按本机模型清单复核。没有可用清单时不覆盖模型，发送普通档。旧记录首次接续才读到 Fast 时，若用户没有明确切换过档位（`tierChosen`），先返回真实状态让用户核对。运行中的补充指令不带这些参数。
