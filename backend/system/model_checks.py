@@ -158,7 +158,7 @@ class ModelChecksView(OpsAI):
         if not any(a["id"] == account and model in a["models"] for a in choices or []):
             raise ValidationError("账号或模型已变化，请刷新后重试")
         with transaction.atomic():
-            modules.lock_settings()
+            check_revision(request.data, modules.lock_settings())  # may have changed while the gateway was asked
             if ModelCheck.objects.filter(status="running", started_at__gte=timezone.now() - STALE).exists():
                 raise Conflict("另一个账号正在核验，请稍后再试", code="model_check_running")
             check = ModelCheck.objects.create(account=account, model=model)

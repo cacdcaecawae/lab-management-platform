@@ -136,6 +136,18 @@ def test_nothing_is_asked_without_consent_a_known_choice_or_while_one_runs(api, 
     assert begin(site).status_code == 201
 
 
+def test_settings_saved_while_the_gateway_is_asked_stop_the_check(api, ops, world, monkeypatch):
+    accounts = model_checks.accounts
+
+    def slow(*args):
+        ModuleSettings.objects.filter(pk=1).update(revision=1)
+        return accounts(*args)
+
+    monkeypatch.setattr(model_checks, "accounts", slow)
+    assert begin(api(ops)).status_code == 409
+    assert not ModelCheck.objects.exists() and not any(c[0].endswith("/responses") for c in world["calls"])
+
+
 def test_missing_modeltrace_or_gateway_leaves_an_empty_page(api, ops, world, settings):
     world["library"] = 503
     page = api(ops).get(URL, secure=True).data
