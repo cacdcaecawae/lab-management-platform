@@ -101,6 +101,7 @@ let page: VueWrapper
 const byIcon = (label: string) => page.get('button[aria-label="' + label + '"]')
 const byText = (label: string) => page.findAll('button').find(b => b.text() === label)!
 const input = () => page.get<HTMLTextAreaElement>('textarea')
+const pressable = (label: string) => vi.waitFor(() => expect(byText(label)?.attributes('disabled')).toBeUndefined())
 const sendable = () => vi.waitFor(() => expect(byIcon('发送问题').attributes('disabled')).toBeUndefined())
 const bolt = () => document.querySelector<HTMLButtonElement>('.el-popover button.fast')
 async function openSettings() {
@@ -342,10 +343,9 @@ it('holds an excerpt with the original draft, limits the entire question and cle
   await byIcon('引用回答').trigger('click')
   const excerpt = page.get('.quote').text()
   expect(excerpt).toMatch(/^参考结果 文+…$/)
-  expect(input().element.maxLength + excerpt.length + 4).toBe(800)
+  expect(excerpt).toHaveLength(320)
   await byIcon('移除引用').trigger('click')
   expect(input().element.value).toBe('继续核对')
-  expect(input().element.maxLength).toBe(800)
   await input().setValue('长'.repeat(799))
   await byIcon('引用回答').trigger('click')
   expect(page.find('.quote').exists()).toBe(false)
@@ -844,9 +844,9 @@ it('backs off on local Codex errors without dropping the online computer or repl
   const peer = await select()
   await peer.show({ state: 'command', approval })
   await vi.waitFor(() => expect(page.text()).toContain('允许一次'))
-  let accept!: () => void
-  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => { accept = () => resolve(confirmed) }))
+  await pressable('允许一次')
   await byText('允许一次').trigger('click')
+  await peer.waitFor('accept')
   vi.useFakeTimers()
   try {
     await peer.publish({ kind: 'reconnect', retry: true })
@@ -860,10 +860,9 @@ it('backs off on local Codex errors without dropping the online computer or repl
   } finally { vi.useRealTimers() }
   const next = Peer.all[1]!
   await next.ready()
-  accept()
   await next.waitFor('open')
   expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
-  expect((await peer.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
+  expect((await peer.actions()).map(op => op.kind).sort()).toEqual(['accept', 'list', 'open'])
 })
 
 it('suggests checking the PC after three local failures and keeps retrying until the list is readable', async () => {
@@ -957,9 +956,11 @@ it('shows the exact request as text, binds a single decision and never resends a
   await peer.show({ state: 'command', approval, approvals: 2 })
   await vi.waitFor(() => expect(page.get('pre').text()).toBe(approval.detail))
   expect(page.html()).not.toContain('src="x"')
-  expect(page.text()).toContain('work/data')
+  expect(page.get('.review').text()).toMatch(/执行命令实验室 · 待审批 2 项work\/data/)
+  await pressable('允许一次')
   await byText('允许一次').trigger('click')
   await byText('允许一次').trigger('click')
+  expect(ElMessageBox.confirm).not.toHaveBeenCalled()
   expect(await peer.last()).toMatchObject({ kind: 'accept', approval: 'a1', revision: 'v1' })
   expect(peer.sent).toHaveLength(4)
   peer.close(1006)
@@ -976,20 +977,18 @@ it('shows the exact request as text, binds a single decision and never resends a
   expect((await next.actions()).map(op => op.kind).sort()).toEqual(['list', 'open'])
 })
 
-it('drops an approval replaced during confirmation, and leaves incomplete file changes to the computer', async () => {
+it('never gives a tap to a request that has just replaced another, and leaves incomplete file changes to the computer', async () => {
   await visit()
   const peer = await select()
   await peer.show({ state: 'file', approval })
   await vi.waitFor(() => expect(page.text()).toContain('允许一次'))
-  let release!: () => void
-  vi.mocked(ElMessageBox.confirm).mockImplementationOnce(() => new Promise(resolve => {
-    release = () => resolve(confirmed)
-  }))
+  await pressable('允许一次')
+  await peer.show({ state: 'file', approval: { ...approval, id: 'a2', detail: 'rm' } })
+  await vi.waitFor(() => expect(page.get('pre').text()).toBe('rm'))
   await byText('允许一次').trigger('click')
   await peer.show({ state: 'file', approval: { ...approval, id: 'a2', canAccept: false } })
   await vi.waitFor(() => expect(page.text()).not.toContain('允许一次'))
-  release()
-  await vi.waitFor(() => expect(byText('拒绝').attributes('disabled')).toBeUndefined())
+  await pressable('拒绝')
   expect(peer.sent).toHaveLength(3)
   await byText('拒绝').trigger('click')
   expect(await peer.last()).toMatchObject({ kind: 'decline', approval: 'a2' })
@@ -1305,7 +1304,8 @@ it('keeps unsent text through a reload of this tab, for this account and without
   await vi.waitFor(() => expect(input().element.value).toBe('写到一半'))
   await input().setValue('')
   await flushPromises()
-  expect(JSON.stringify({ ...sessionStorage })).not.toContain('写到一半')
+  // Only which conversation was open, by its ids.
+  expect(JSON.parse(sessionStorage.getItem('lab.codex.drafts')!)).toEqual({ owner: 9, drafts: [], open: { pc: 'first', thread: 't1' } })
   sessionStorage.setItem('lab.codex.drafts', JSON.stringify({ owner: 8, drafts: [['first/t1', '别人的', '']] }))
   page.unmount()
   await visit()
@@ -1313,7 +1313,7 @@ it('keeps unsent text through a reload of this tab, for this account and without
   await peer.show({ state: 'done' })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
   expect(input().element.value).toBe('')
-  expect(sessionStorage.getItem('lab.codex.drafts')).toBeNull()
+  expect(sessionStorage.getItem('lab.codex.drafts')).not.toContain('别人的')
 })
 
 it('keeps the place read to while reconnecting', async () => {
@@ -1577,4 +1577,123 @@ it('fetches opened projects one after the other, again after a replaced list, an
   await send('update', [chat('新的'), chat('旧的', { group: '论文', groupKey: 'a', older: true })])
   await byIcon('按最近更新排序').trigger('click')
   expect(titles()).toEqual(['新的', '旧的'])
+})
+
+const ask = { id: 'q1', title: 'Codex 想先问你', text: '', items: [
+  { id: 'db', header: '数据库', text: '用哪个数据库？', options: [{ label: 'Postgres', description: '现有的' }, { label: 'SQLite', description: '' }] },
+  { id: 'note', header: '', text: '还有什么要求？', options: [] }] }
+it('answers a question of Codex with a choice or own words, or skips it', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'attention', question: ask })
+  await vi.waitFor(() => expect(page.find('.ask').exists()).toBe(true))
+  expect(page.text()).not.toContain('请在电脑上确认请求')
+  await pressable('跳过')
+  expect(byText('回答').attributes('disabled')).toBeDefined()
+  await page.findAll('.ask input[type="radio"]')[0]!.setValue()
+  await page.findAll('.ask textarea')[1]!.setValue(' 只用新数据 ')
+  await byText('回答').trigger('click')
+  expect(await peer.waitFor('answer')).toMatchObject({ approval: 'q1', revision: 'v1', answers: { db: 'Postgres', note: '只用新数据' } })
+  await peer.show({ state: 'attention', question: { ...ask, id: 'q2', title: '申请更多权限', text: '访问网络', items: [] }, revision: 'v2',
+    receipt: (await peer.waitFor('answer')).id, ok: true })
+  await vi.waitFor(() => expect(page.get('.ask').text()).toContain('申请更多权限'))
+  await pressable('拒绝')
+  expect(page.findAll('.ask button').map(b => b.text())).toEqual(['拒绝'])
+  await byText('拒绝').trigger('click')
+  expect(await peer.waitFor('decline')).toMatchObject({ approval: 'q2' })
+})
+
+it('counts a long text instead of cutting it, by the limit of this helper', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  await sendable().catch(() => {})
+  await input().setValue('长'.repeat(801))
+  expect(input().element.value).toHaveLength(801)
+  expect(page.get('.count.over').text()).toBe('801 / 800')
+  expect(byIcon('发送问题').attributes('disabled')).toBeDefined()
+  await peer.show({ state: 'done', maxText: 2500 })
+  await sendable()
+  expect(page.find('.count').exists()).toBe(false)
+  await input().setValue('长'.repeat(2400))
+  expect(page.get('.count').text()).toBe('2400 / 2500')
+  await byIcon('发送问题').trigger('click')
+  expect((await peer.waitFor('start')).text).toHaveLength(2400)
+})
+
+it('brings a sent question into view, and follows by where the reader was, not by a grown input', async () => {
+  await visit()
+  const peer = await select()
+  await peer.show({ state: 'done' })
+  const chat = page.get<HTMLElement>('.history')
+  let height = 300
+  Object.defineProperties(chat.element, { clientHeight: { get: () => height }, scrollHeight: { value: 5000 } })
+  await vi.waitFor(() => expect(page.find('.model-button, .access, textarea').exists()).toBe(true))
+  chat.element.scrollTop = 1200
+  await chat.trigger('scroll')
+  await input().setValue('追问')
+  await sendable()
+  await byIcon('发送问题').trigger('click')
+  const op = await peer.waitFor('start')
+  await peer.show({ state: 'running' })
+  await flushPromises()
+  expect(chat.element.scrollTop).toBe(1200)
+  await peer.show({ state: 'running', receipt: op.id, ok: true })
+  await vi.waitFor(() => expect(chat.element.scrollTop).toBe(5000))
+  chat.element.scrollTop = 4700
+  await chat.trigger('scroll')
+  height = 150 // five lines typed
+  await peer.show({ state: 'running', revision: 'v3' })
+  await vi.waitFor(() => expect(chat.element.scrollTop).toBe(5000))
+})
+
+it('keeps a half-written answer through a lost connection, and never offers one that is too long to send', async () => {
+  await visit()
+  let peer = await select()
+  const two = { ...ask, items: ask.items.map(q => ({ ...q, options: q.options })) }
+  await peer.show({ state: 'attention', question: two, maxText: 2500 })
+  await vi.waitFor(() => expect(page.find('.ask').exists()).toBe(true))
+  const texts = () => page.findAll<HTMLTextAreaElement>('.ask textarea')
+  const radios = () => page.findAll<HTMLInputElement>('.ask input[type="radio"]')
+  await radios()[0]!.setValue()
+  await texts()[0]!.setValue('用 DuckDB')
+  expect(radios()[0]!.element.checked).toBe(false)
+  await radios()[0]!.setValue()
+  expect(texts()[0]!.element.value).toBe('')
+  await texts()[1]!.setValue('写了很久的回答')
+  peer = await reconnect(peer)
+  await peer.waitFor('open')
+  await peer.show({ state: 'attention', question: { ...two, id: 'q9' }, maxText: 2500 })
+  await vi.waitFor(() => expect(page.find('.ask').exists()).toBe(true))
+  expect([radios()[0]!.element.checked, texts()[1]!.element.value]).toEqual([true, '写了很久的回答'])
+  await pressable('跳过')
+  await texts()[0]!.setValue('长'.repeat(1600))
+  await texts()[1]!.setValue('长'.repeat(1600))
+  expect(page.get('.ask .over').text()).toBe('3200 / 2500')
+  expect(byText('回答').attributes('disabled')).toBeDefined()
+})
+
+it('stops following for somebody who opens a step at the end, and shows the time from the first moment', async () => {
+  await visit()
+  const peer = await select()
+  const items: Turn['items'] = [{ role: 'user', text: '跑' }, { role: 'step', text: 'pytest', activity: 'command', status: 'completed' }]
+  const now = Date.now()
+  await peer.publish({ kind: 'view', now, selection: peer.selection, more: false, task: { cwd: 'work', source: 'existing', thread: 't1', state: 'running',
+    turn: 'x', revision: 'v1', latest: { id: 'one', at: now - 65_000, items } } })
+  await vi.waitFor(() => expect(page.get('.doing').text()).toMatch(/已用时 1 分 \d 秒/))
+  const chat = page.get<HTMLElement>('.history')
+  let height = 1000
+  Object.defineProperties(chat.element, { clientHeight: { value: 300 }, scrollHeight: { get: () => height } })
+  chat.element.scrollTop = 700
+  await chat.trigger('scroll')
+  height = 1600 // the steps open downwards
+  await page.get('.steps summary').trigger('click')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  await peer.show({ state: 'running', revision: 'v2', latest: { id: 'one', at: now, items: [...items, { role: 'assistant', text: '好' }] } })
+  await vi.waitFor(() => expect(page.text()).toContain('好'))
+  expect(chat.element.scrollTop).toBe(700)
+  // The connection drops: the turn is not over, nothing folds.
+  peer.close(1006)
+  await flushPromises()
+  expect(page.findComponent({ name: 'ThreadTurns' }).props('working')).toBe(true)
 })

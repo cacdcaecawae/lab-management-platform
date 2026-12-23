@@ -1955,3 +1955,46 @@ test('sorts pins by time when ChatGPT does, breaks ties between projects by age,
   assert.equal((await web.call('more', { project: key('新') })).rows.length + listed, 260)
   assert.deepEqual((await web.call('more', { project: key('旧') })).rows.map(r => r.id), ['first', 'second'])
 })
+
+test('a question is passed on and answered in full or skipped, and other requests can only be refused', async () => {
+  const c = mock()
+  await c.refresh()
+  const base = { threadId: 'local', turnId: 'current', itemId: 'q' }
+  const request = (method, params, id = 0) => c.observe({ method, id, params: { ...base, ...params } })
+  const questions = [{ id: 'db', header: '数据库', question: '用哪个？', isSecret: false, options: [{ label: '甲', description: '现有的' }, { label: '乙' }] },
+    { id: 'more', header: '', question: '还有吗？', options: null }]
+  request('item/tool/requestUserInput', { questions })
+  assert.equal(c.view.state, 'attention') // a state every page knows
+  assert.deepEqual(c.view.question.items.map(q => [q.id, q.text, q.options.map(o => o.label)]), [['db', '用哪个？', ['甲', '乙']], ['more', '还有吗？', []]])
+  const reply = (kind, answers) => c.send(kind, c.view.revision, { approval: c.view.question?.id, answers })
+  for (const bad of [undefined, {}, { db: '甲' }, { db: '甲', more: ' ' }, { db: '甲', more: ['x'] }, { db: '长'.repeat(1500), more: '长'.repeat(1500) }]) {
+    await reply('answer', bad)
+    assert.equal(c.view.ok, false)
+  }
+  assert.deepEqual(c.calls, [])
+  await reply('answer', { db: ' 都不要 ', more: '没有了', other: '不该传' })
+  assert.deepEqual(c.calls.pop(), { id: 0, result: { answers: { db: { answers: ['都不要'] }, more: { answers: ['没有了'] } } } })
+  assert.equal(c.view.question, undefined)
+
+  request('item/tool/requestUserInput', { questions: [{ ...questions[0], isSecret: true }] }, 1)
+  assert.equal(c.view.question.items.length, 0)
+  await reply('answer', { db: '密码' })
+  assert.deepEqual(c.calls, [])
+  await reply('decline')
+  assert.deepEqual(c.calls.pop(), { id: 1, result: { answers: {} } })
+
+  request('item/permissions/requestApproval', { reason: '要联网', permissions: { network: { enabled: true }, fileSystem: { write: ['C:\\Users\\someone'] } } }, 2)
+  assert.match(c.view.question.text, /要联网\n访问网络\n写入工作区以外的文件/)
+  assert.doesNotMatch(JSON.stringify(c.view), /someone/)
+  await reply('accept')
+  assert.deepEqual(c.calls, [])
+  await reply('decline')
+  assert.deepEqual(c.calls.pop(), { id: 2, result: { permissions: {}, scope: 'turn' } })
+
+  request('mcpServer/elicitation/request', { serverName: 'ask', message: '请确认' }, 3)
+  await reply('decline')
+  assert.deepEqual(c.calls.pop(), { id: 3, result: { action: 'decline' } })
+  request('item/tool/requestUserInput', { questions }, 4)
+  c.observe({ method: 'serverRequest/resolved', params: { threadId: 'local', requestId: 4 } }) // answered on the computer
+  assert.equal(c.view.question, undefined)
+})
