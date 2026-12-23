@@ -4,7 +4,6 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from rest_framework.exceptions import ValidationError
 
 from codex_access import ledger, magpie
 from core import ai_gateway, ai_service
@@ -36,8 +35,6 @@ def test_malformed_or_oversized_gateway_data(monkeypatch):
         response.read.return_value = raw
         with pytest.raises(magpie.Unavailable):
             ledger.read("usage/requests", {})
-    with pytest.raises(ValidationError):
-        ledger.period_of({"period": "all"})
     with pytest.raises(magpie.Unavailable):
         ledger.tokens({"input": 1, "output": 0, "cache_write": 0})
     assert ledger.tokens({"input": 1, "output": 2, "cache_read": 3, "cache_write": 4}) == 10

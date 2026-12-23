@@ -1,37 +1,51 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowRight, Clock, Histogram, Refresh, Wallet } from '@element-plus/icons-vue'
+import { ArrowRight, Clock, Histogram, List, Refresh, TrendCharts, Wallet } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
-import type { UsageMetric, UsagePeriod } from '@/api/types'
 import IconButton from '@/components/IconButton.vue'
+import ModelShares from '@/components/ModelShares.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
+import UsageActivity from '@/components/UsageActivity.vue'
 import UsagePlot from '@/components/UsagePlot.vue'
+import UsageSums from '@/components/UsageSums.vue'
+import { curve, curveLabels, spans } from '@/components/usageActivity'
+import type { UsageMetric } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage } from '@/utils/errors'
-import { effortNames, formatTime, formatUSD } from '@/utils/format'
-import { modelColor, modelLabel as label, modelNames } from '@/modules/assistant/api'
+import { effortNames, formatTime, formatTokens, formatUSD, modelColor, modelLabel as label } from '@/utils/format'
+import { modelNames } from '@/modules/assistant/api'
 import FastBolt from '../FastBolt.vue'
-import { codex, type MyUsage } from '../api'
+import { codex, type MyActivity, type MyUsage } from '../api'
 
 const auth = useAuthStore()
 const route = useRoute()
 const back = computed(() => (!auth.showModule('ai') || (route.query.from === 'codex' && auth.showModule('codex'))) ? 'codex' : 'ai')
-const period = ref<UsagePeriod>('7d')
-const metric = ref<UsageMetric>('cost')
+const day = ref('') // picked on the squares; empty: the last 30 days
 const model = ref('')
 const page = ref(1)
 const refresh = ref(0)
 const loading = ref(false)
 const failure = ref('')
 const data = ref<MyUsage>()
+const dataDay = ref('') // the day `data` is of
+const activity = ref<MyActivity | null>() // null: could not be read
+const span = ref(30)
+const metric = ref<UsageMetric>('tokens')
+// A picked day is drawn by the hour, from the same answer as its records.
+const recent = computed(() => {
+  if (day.value && failure.value) return { labels: [], points: [] } // not another range in place of the picked day
+  if (dataDay.value) return data.value?.trend ?? { labels: [], points: [] }
+  if (!activity.value) return { labels: [], points: [] }
+  const points = curve(activity.value, activity.value.to, span.value)
+  return { labels: curveLabels(points.length, activity.value.to, span.value), points }
+})
+const lines = computed(() => [{ name: metric.value === 'cost' ? '估算费用' : 'Token', color: 'var(--lab-chart-1)', values: recent.value.points.map(d => d[metric.value]) }])
 const quota = computed(() => data.value?.quota)
-const lines = computed(() => [{
-  name: metric.value === 'cost' ? '估算费用' : 'Token', color: model.value ? modelColor(model.value) : 'var(--lab-chart-1)',
-  values: data.value?.trend?.points.map(point => point[metric.value]) ?? [],
-}])
+const dayLabel = (date: string) => dayjs(date).format('M 月 D 日')
+const nothing = computed(() => model.value ? '没有符合条件的使用记录' : dataDay.value ? '这一天没有使用' : '暂无使用记录')
 const entries = ref<HTMLElement>()
 const local = (n: number | null) => n == null ? '—' : n.toLocaleString('zh-CN')
 const duration = (n: number | null) => n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
@@ -41,18 +55,34 @@ const modelLabel = (model: string) => label(model, names.value, data.value?.mode
 function inputTotal(row: MyUsage['results'][number], includeOutput = false) {
   return row.cache_read == null || row.cache_write == null ? null : row.input + row.cache_read + row.cache_write + (includeOutput ? row.output : 0)
 }
-watch([model, period, refresh], () => { page.value = 1 })
-watch([period, model, page, refresh], async (_, previous, cleanup) => {
+watch(refresh, async (_, __, cleanup) => {
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  // The records stay readable without the squares.
+  try {
+    const next = await codex.activity(controller.signal)
+    if (!controller.signal.aborted) activity.value = next
+  } catch { if (!controller.signal.aborted) activity.value = null }
+}, { immediate: true })
+watch([model, day, refresh], () => { page.value = 1 })
+const trend = ref<HTMLElement>()
+watch(day, async picked => {
+  if (!picked) return
+  await nextTick()
+  trend.value?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+})
+watch([day, model, page, refresh], async (_, previous, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
   loading.value = true
   failure.value = ''
   try {
-    const next = await codex.usage(period.value, model.value, page.value, controller.signal)
+    const next = await codex.usage(day.value, model.value, page.value, controller.signal)
     if (controller.signal.aborted) return
     if (page.value > 1 && !next.results.length) { page.value = 1; return }
     data.value = next
-    const sameFilter = previous[0] === period.value && previous[1] === model.value && previous[3] === refresh.value
+    dataDay.value = day.value
+    const sameFilter = previous[0] === day.value && previous[1] === model.value && previous[3] === refresh.value
     if (sameFilter && previous[2] !== page.value) {
       await nextTick()
       entries.value?.scrollIntoView?.({ block: 'start' })
@@ -60,6 +90,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
   } catch (error) {
     if (!controller.signal.aborted) {
       data.value = undefined
+      dataDay.value = ''
       failure.value = errorMessage(error)
     }
   } finally {
@@ -69,7 +100,7 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 </script>
 
 <template>
-  <div class="personal-usage" v-loading="loading">
+  <div class="personal-usage" v-loading="loading || activity === undefined">
     <el-card shadow="never">
       <template #header>
         <PageHeader title="我的用量" :back="{ name: back }">
@@ -97,19 +128,32 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
         </div>
       </div>
     </el-card>
-    <el-card v-if="!failure" shadow="never">
-      <div class="tools">
-        <h2>使用记录</h2>
-        <el-radio-group v-if="data?.trend" v-model="metric" aria-label="用量指标">
-          <el-radio-button value="cost">费用</el-radio-button>
+    <el-alert v-if="activity === null && !failure" title="Token 活动暂不可用，请稍后刷新" type="warning" :closable="false" />
+    <el-card v-if="activity" shadow="never"><UsageSums :days="activity.days" :to="activity.to" :unpriced="activity.unpriced" /></el-card>
+    <div v-if="activity" class="pair">
+      <el-card class="squares-card" shadow="never">
+        <UsageActivity v-model:day="day" title="Token 活动" :days="activity.days" :to="activity.to" pickable />
+      </el-card>
+      <el-card class="ring-card" shadow="never"><ModelShares :models="activity.models" :names="names" /></el-card>
+    </div>
+    <el-card v-if="activity" shadow="never">
+      <div ref="trend" class="tools trend">
+        <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-3)" aria-hidden="true"><TrendCharts /></el-icon>用量趋势 <small v-if="dataDay">{{ dayLabel(dataDay) }}，按小时{{ model && '，' + modelLabel(model) }}</small></h2>
+        <el-radio-group v-model="metric" aria-label="用量指标">
           <el-radio-button value="tokens">Token</el-radio-button>
+          <el-radio-button value="cost">费用</el-radio-button>
         </el-radio-group>
+        <el-radio-group :model-value="day ? 0 : span" aria-label="趋势范围" @update:model-value="day = ''; span = Number($event)">
+          <el-radio-button v-for="[n, name] in spans" :key="n" :value="n">{{ name }}</el-radio-button>
+        </el-radio-group>
+      </div>
+      <el-empty v-if="!recent.labels.length" :image-size="56" :description="data?.count === 0 ? nothing : '趋势暂不可用'" />
+      <UsagePlot v-else :labels="recent.labels" :metric="metric" :lines="lines" :height="220" title="用量趋势" />
+    </el-card>
+    <el-card v-if="!failure && activity !== undefined" shadow="never">
+      <div class="tools records">
+        <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-2)" aria-hidden="true"><List /></el-icon>使用记录 <el-tag v-if="day" class="picked" closable @close="day = ''">{{ dayLabel(day) }}</el-tag><small v-else>近 30 天</small></h2>
         <PageToolbar :foldable="false">
-          <el-radio-group v-model="period" aria-label="记录范围">
-            <el-radio-button value="today">今日</el-radio-button>
-            <el-radio-button value="7d">近 7 天</el-radio-button>
-            <el-radio-button value="30d">近 30 天</el-radio-button>
-          </el-radio-group>
           <el-select v-model="model" aria-label="筛选模型" placeholder="全部模型" clearable @clear="model = ''">
             <el-option v-for="name in data?.models" :key="name" :value="name" :label="modelLabel(name)" />
           </el-select>
@@ -118,14 +162,12 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
       <template v-if="data">
         <div class="totals" aria-live="polite">
           <span><b>{{ local(data.count) }}</b> 次调用</span>
-          <span><b>{{ local(data.tokens) }}</b> Token</span>
+          <span><b>{{ formatTokens(data.tokens) }}</b> Token</span>
           <span>估算 <b>{{ formatUSD(data.cost) }}</b></span>
           <span v-if="data.unpriced" class="unpriced">{{ local(data.unpriced) }} 次未计价</span>
-          <span v-if="data.count && !data.trend">趋势暂不可用</span>
         </div>
-        <UsagePlot v-if="data.trend" class="trend" title="个人用量趋势" :labels="data.trend.labels" :lines="lines" :metric="metric" />
-        <el-empty v-if="!data.results.length" :description="model ? '没有符合条件的使用记录' : '暂无使用记录'" />
-        <div v-else :key="refresh + '/' + period + '/' + page + '/' + model" ref="entries" class="entries">
+        <el-empty v-if="!data.results.length" :description="nothing" />
+        <div v-else :key="refresh + '/' + day + '/' + page + '/' + model" ref="entries" class="entries">
           <div class="head" aria-hidden="true">
             <span>时间</span><span>来源</span><span>模型</span><span>思考深度</span><span>首响</span><span>总耗时</span><span>输入</span>
             <span>输出</span><span>缓存读</span><span>缓存写</span><span>估算费用</span>
@@ -173,17 +215,28 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 
 <style scoped>
 .personal-usage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; font-variant-numeric: tabular-nums; }
-.budget { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 20px; }
-.budget > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; align-content: start; overflow-wrap: anywhere; }
-.budget > div > span { color: var(--lab-text-2); font-size: var(--lab-caption); }
-.budget .usage-icon { grid-row: span 2; }
-.budget > div + div { border-left: 1px solid var(--lab-border); padding-left: 20px; }
-.budget :deep(b) { font-size: var(--lab-usage-value); }
-.balance, .web { --usage-color: var(--lab-chart-2); }
-.reset, .local { --usage-color: var(--lab-chart-3); }
+/* The tip of the top row reaches over the card's edge. */
+.squares-card, .squares-card :deep(.el-card__body) { overflow: visible; }
+.ring-card { display: flex; flex-direction: column; }
+.ring-card :deep(.el-card__body) { flex: 1; }
+.pair { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(380px, 1fr); gap: 16px; }
+/* The same columns as the four sums below: the meter takes two. */
+.budget { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; }
+.budget > div:first-child { grid-column: span 2; padding-right: 24px; }
+.budget > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-content: start; overflow-wrap: anywhere; }
+.budget > div > * { grid-column: 2; }
+.budget > div > .usage-icon { grid-column: 1; grid-row: 1 / 3; }
+.budget > div > span { color: var(--lab-text-3); font-size: var(--lab-caption); }
+.budget :deep(b) { font-size: var(--lab-display); line-height: 1.25; }
+.balance { --usage-color: var(--lab-chart-2); }
+.reset { --usage-color: var(--lab-chart-3); }
+.web { --usage-color: var(--lab-chart-2); }
+.local { --usage-color: var(--lab-chart-3); }
 .tools, .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.tools h2 { font-size: var(--lab-heading); margin: 0 auto 0 0; }
+.tools h2 { display: flex; align-items: center; gap: 8px; font-size: var(--lab-heading); margin: 0 auto 0 0; }
+.tools h2 small { font-weight: normal; }
 .tools :deep(.page-toolbar) { margin: 0; }
+.trend { scroll-margin-top: 88px; }
 .tools .el-select { width: 192px; max-width: 100%; }
 .totals { padding: 16px 0; gap: 8px 20px; }
 .unpriced { color: var(--el-color-warning); }
@@ -194,7 +247,6 @@ watch([period, model, page, refresh], async (_, previous, cleanup) => {
 [data-effort="high"] { --usage-color: var(--lab-chart-3); }
 [data-effort="low"] { --usage-color: var(--lab-chart-6); }
 [data-effort="minimal"], [data-effort="none"] { --usage-color: var(--lab-chart-8); }
-.trend { margin: 0 0 16px; }
 .entries { container-type: inline-size; scroll-margin: 12px; color: var(--lab-text); }
 .head, summary {
   /* px, not em: the header's smaller text must not shift the columns */
@@ -233,18 +285,27 @@ details[open] .el-icon { transform: rotate(90deg); }
   .write { grid-area: 4 / 2; }
   .extra { grid-template-columns: repeat(2, minmax(0,1fr)); padding-inline: 0; }
 }
-@media (max-width: 960px) {
-  .budget > div:not(:first-child) { grid-template-columns: minmax(0, 1fr); }
-  .budget > div:not(:first-child) .usage-icon { grid-row: auto; }
+/* A phone shows what a record was and cost. The rest opens with it. */
+@container (max-width: 620px) {
+  details:not([open]) :is(.first, .duration, .input, .output, .read, .write, summary small) { display: none; }
+  details:not([open]) summary { row-gap: 8px; }
+}
+@media (max-width: 420px) {
+  .budget, .budget > div { column-gap: 8px; }
+  .budget .usage-icon { width: 28px; height: 28px; border-radius: 9px; font-size: 16px; }
+  .budget > div > b { white-space: nowrap; }
+}
+@media (max-width: 360px) { .trend :deep(.el-radio-button__inner) { padding-inline: 8px; } }
+/* The date of the reset stays on one line. */
+@media (max-width: 1320px) { .budget :deep(b) { font-size: var(--lab-usage-value); } }
+@media (max-width: 1160px) {
+  .pair { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 768px) {
-  .budget { grid-template-columns: 1fr 1fr; gap: 16px 8px; }
-  .budget > div:first-child { grid-column: 1 / -1; }
-  .budget > div:nth-child(2) { border: 0; padding: 0; }
-  .budget > div:last-child { padding-left: 12px; }
+  .budget { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
+  .budget > div:first-child { padding-right: 0; }
   .tools :deep(.page-toolbar) { width: 100%; }
   .tools .el-select { width: 100%; }
   .totals { font-size: var(--lab-caption); gap: 8px 12px; }
-  .el-radio-button :deep(.el-radio-button__inner) { padding-inline: 12px; }
 }
 </style>

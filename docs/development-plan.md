@@ -228,6 +228,8 @@ Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在�
 
 2026-12-18 增加[个人用量趋势](../.agents/notes/implemented/feature/2026-12-18-personal-usage-trend.md)（#138）。今日按小时、近 7 天和近 30 天按天查看估算费用或 Token。切换模型同时更新趋势和明细，翻页保留整个时段的趋势。
 
+2026-12-23 两页改为[一年的 Token 活动](../.agents/notes/implemented/feature/2026-12-23-usage-activity.md)。每天一格，共 53 周，另有四个时段的数字、模型占比和趋势。学生点一天看当天每小时的用量和记录。管理员点一个成员看此人的全部数据，最多比较 5 人。读不到或对不上时明确提示，不显示为零。
+
 ## 本地 Codex 试点
 
 [远程连接](codex-handoff.md)按[电脑授权](../.agents/notes/implemented/feature/2026-12-19-codex-history.md)。多台在线电脑的对话按更新时间合并。项目只用于分组和标识位置。通过原对话编号接续，不可接续时保留草稿并提示。旧助手需更新，已有的目录授权需本人重新确认。
