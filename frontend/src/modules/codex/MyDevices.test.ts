@@ -18,6 +18,14 @@ const secret = await webcrypto.subtle.importKey('raw', key, 'AES-GCM', false, ['
 
 const confirmed = 'confirm' as Awaited<ReturnType<typeof ElMessageBox.confirm>>
 
+const realTimeout = setTimeout, realNow = performance.now.bind(performance)
+// Moves a held clock on in small steps, so that what is being encrypted meanwhile is sent in time.
+async function pass(ms: number) {
+  for (; ms > 0; ms -= 500) {
+    await vi.advanceTimersByTimeAsync(Math.min(ms, 500))
+    await new Promise(resolve => realTimeout(resolve, 20))
+  }
+}
 class Peer {
   static readonly OPEN = 1
   static all: Peer[] = []
@@ -73,7 +81,9 @@ class Peer {
   async actions() { return Promise.all(this.sent.slice(1).map(s => this.decode(s))) }
   async waitFor(kind: string, count = 1) {
     const found = () => this.actions().then(all => all.filter(op => op.kind === kind))
-    await vi.waitFor(async () => expect((await found()).length).toBeGreaterThanOrEqual(count))
+    // Encryption takes real time, also in a test that holds the clock.
+    for (const end = realNow() + 3000; (await found()).length < count && realNow() < end;) await new Promise(resolve => realTimeout(resolve, 5))
+    expect((await found()).length, kind).toBeGreaterThanOrEqual(count)
     const op = (await found())[count - 1]!
     if (kind === 'open' || kind === 'new') {
       this.selection = op.id
@@ -1260,17 +1270,17 @@ it('notices a connection that died without a word, and tries again at once', asy
     await visit()
     const peer = await select()
     await peer.show({ state: 'running' })
-    await vi.advanceTimersByTimeAsync(11_000)
+    await pass(11_000)
     window.dispatchEvent(new Event('online'))
     await peer.waitFor('ping')
     await flushPromises()
-    await vi.advanceTimersByTimeAsync(9_000)
+    await pass(9_000)
     expect(Peer.all).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(3_000)
+    await pass(3_000)
     peer.silent = true
     window.dispatchEvent(new Event('online'))
     await peer.waitFor('ping', 2)
-    await vi.advanceTimersByTimeAsync(8_100)
+    await pass(8_100)
     expect(peer.readyState).toBe(3)
     expect(page.get('.pane').text()).toContain('运行中的回答')
     await vi.waitFor(() => expect(Peer.all).toHaveLength(2))
@@ -1497,16 +1507,16 @@ it('gives up a dead path even when the whole network is gone, but not a computer
     vi.mocked(devices.list).mockRejectedValue(new Error('offline'))
     peer.silent = true
     await input().setValue('继续')
-    await vi.advanceTimersByTimeAsync(12_000)
+    await pass(12_000)
     await byIcon('发送问题').trigger('click')
     await peer.waitFor('start')
-    await vi.advanceTimersByTimeAsync(20_000)
+    await pass(20_000)
     expect(peer.readyState).toBe(1)
     expect((await peer.actions()).some(op => op.kind === 'ping')).toBe(false)
     await peer.show({ state: 'done', receipt: (await peer.waitFor('start')).id, ok: true })
-    await vi.advanceTimersByTimeAsync(30_000)
+    await pass(30_000)
     await peer.waitFor('ping')
-    await vi.advanceTimersByTimeAsync(8_100)
+    await pass(8_100)
     expect(peer.readyState).toBe(3)
     expect(page.get('.pane').text()).toContain('运行中的回答')
   } finally { vi.useRealTimers() }
