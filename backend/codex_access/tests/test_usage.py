@@ -129,6 +129,22 @@ def test_filtered_trend_matches_overview_even_on_page_two(api, ledger, student_a
     assert trend == {"labels": overview["labels"], "points": overview["members"][0]["points"]}
 
 
+def test_retry_on_another_account_keeps_trend_and_models(api, ledger, student_a):
+    # Magpie lists a try handed on to another account as a row, but counts it in neither `calls` nor the series.
+    data, _ = ledger
+    summary = data["by"]["callerKey"][0]
+    data.update(total=21, offset=20, calls=19)
+    summary["calls"] = 19
+    data["by"]["modelAt"] = [{"id": "test/new", "calls": 19}, {"id": MODEL, "calls": 0}]
+    data["series"] = [{"time": f"2026-01-0{i}T00:00:00Z", "by": {"callerKey": {}}} for i in range(1, 8)]
+    point = {"tokens": 6420, "calls": 19, "cost": .0023}
+    data["series"][6]["by"]["callerKey"][summary["id"]] = point
+    result = api(student_a).get(URL, {"page": 2}, secure=True)
+    assert result.status_code == 200 and result.data["count"] == 21
+    assert result.data["trend"]["points"] == [{"calls": 0, "cost": 0, "tokens": 0}] * 6 + [point]
+    assert result.data["models"] == sorted([MODEL, "test/new"])
+
+
 def test_unverified_trend_keeps_records_without_inventing_zeros(api, ledger, student_a):
     data, _ = ledger
     caller = data["by"]["callerKey"][0]["id"]

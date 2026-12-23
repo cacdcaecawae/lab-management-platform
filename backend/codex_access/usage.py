@@ -1,5 +1,4 @@
 import re
-from collections import Counter
 
 from rest_framework.exceptions import NotFound, ValidationError
 
@@ -46,10 +45,9 @@ def personal_trend(data, caller, summary, totals):
     if not summary or totals["cost"] is None:
         return None
     try:
-        if number(summary, "calls") != data["total"]:
-            return None
         series, labels = series_with_labels(data, data["period"])
-        values = points(series, caller, {"calls": data["total"], **totals})
+        # `total` also lists a failed try handed on to another account. `calls` and the series leave it out.
+        values = points(series, caller, {"calls": number(summary, "calls"), **totals})
     except magpie.Unavailable:
         return None
     return {"labels": labels, "points": values} if values is not None else None
@@ -97,14 +95,14 @@ def personal(user, params):
     if summary and "calls" in data and number(summary, "calls") != number(data, "calls"):
         raise magpie.Unavailable()
     items = [record(row, grant.caller, model) for row in rows]
-    seen = Counter(r["model"] for r in items)
+    seen = {r["model"] for r in items}
     models = [m for m in seen if model_id(m)]
     # The modelAt breakdown retains the caller filter across pages. Ignore inconsistent facets.
     parts = by.get("modelAt")
     if not model and summary and 0 < len(items) < total and isinstance(parts, list):
         counts = {p["id"]: p["calls"] for p in parts if isinstance(p, dict) and model_id(p.get("id"))
-                  and type(p.get("calls")) is int and p["calls"] > 0}
-        if len(counts) == len(parts) and sum(counts.values()) == summary.get("calls") == total and seen <= Counter(counts):
+                  and type(p.get("calls")) is int and p["calls"] >= 0}
+        if len(counts) == len(parts) and sum(counts.values()) == summary.get("calls") <= total and seen <= counts.keys():
             models = list(counts)
     totals = {
         "tokens": tokens(summary) if summary else 0,
