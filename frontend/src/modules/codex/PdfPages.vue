@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
-import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import PreviewZoom from './PreviewZoom.vue'
+import { Back, ChevronRight } from './icons'
 import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?worker&url'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
 
@@ -78,9 +78,9 @@ onBeforeUnmount(() => {
     <nav v-if="current" aria-label="PDF 预览">
       <PreviewZoom v-model="zoom" />
       <div v-if="pages > 1" class="paging">
-        <IconButton :icon="ArrowLeft" label="上一页" :disabled="loading || current < 2" @click="show(current - 1)" />
+        <IconButton :icon="Back" label="上一页" :disabled="loading || current < 2" @click="show(current - 1)" />
         <span aria-live="polite">{{ current }} / {{ pages }}</span>
-        <IconButton :icon="ArrowRight" label="下一页" :disabled="loading || current === pages" @click="show(current + 1)" />
+        <IconButton :icon="ChevronRight" label="下一页" :disabled="loading || current === pages" @click="show(current + 1)" />
       </div>
     </nav>
   </div>

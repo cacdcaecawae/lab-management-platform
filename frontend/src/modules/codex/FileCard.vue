@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ArrowRight, Document, Grid, Picture, Tickets } from '@element-plus/icons-vue'
+import { Document, Grid, Picture, Tickets } from '@element-plus/icons-vue'
 import { computed } from 'vue'
 import { fileKind } from './threadFiles'
 import type { ThreadFile } from './handoff'
+import { ChevronRight } from './icons'
 
 const props = defineProps<{ file: ThreadFile; cover?: string }>()
 const kind = computed(() => fileKind(props.file.name))
@@ -18,7 +19,7 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
       <span v-if="file.change">改动　<b>+{{ file.change.added }}</b>　<i>−{{ file.change.removed }}</i></span>
       <span v-else>{{ kind }} · {{ file.name.includes('/') ? file.name.slice(0, file.name.lastIndexOf('/')) : '电脑原件' }}</span>
     </span>
-    <ArrowRight aria-hidden="true" />
+    <ChevronRight aria-hidden="true" />
   </button>
 </template>
 

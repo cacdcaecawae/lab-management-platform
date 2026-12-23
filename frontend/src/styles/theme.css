@@ -6,11 +6,14 @@
 
 :root {
   --lab-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --lab-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, 'Liberation Mono', monospace;
+  /* The Chinese fonts come before monospace: on Windows that alone means SimSun. */
+  --lab-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
   --lab-bg: #f2f3f5;
   --lab-bg-card: #ffffff;
   --lab-bg-subtle: #fafafc;
   --lab-bg-hover: #e6e7eb;
+  --lab-bg-code: #f7f7f9;
+  --lab-bg-side: linear-gradient(180deg, #f6fafd, #f1f7f9);
   --lab-selected-bg: #e1ecfb;
   --lab-selected-fg: #0066cc;
   --lab-link: #0066cc;
@@ -40,6 +43,7 @@
   --lab-chart-8: #595a68;
   --lab-caption: 13px;
   --lab-heading: 16px;
+  --lab-chat-tool: 15px;
   --lab-display: clamp(24px, 3vw, 32px);
   --lab-usage-value: clamp(16px, 2vw, 22px);
   --lab-composer-shadow: 0 4px 24px rgba(26, 42, 80, 0.08), 0 1px 4px rgba(26, 42, 80, 0.05);

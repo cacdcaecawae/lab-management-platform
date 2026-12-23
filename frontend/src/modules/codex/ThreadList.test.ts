@@ -26,7 +26,7 @@ it('names the computer with a green online tag, puts live conversations first an
   const list = mountList()
   expect(list.get('.name').text()).toBe('实验室电脑')
   expect(list.get('.online').text()).toBe('在线')
-  expect(list.get('.el-tag--success').text()).toBe('在线')
+  expect(list.get('.online.ready').text()).toBe('在线')
   expect(list.findAll('.section').map(h => h.text())).toEqual(['进行中', '最近'])
   expect(list.findAll('.entry').map(e => e.text())).toEqual(['跑着', '等我', '刚才刚刚', '上午3 小时前', '前天2 天前', '上月11/9'])
   expect(list.findAll('.live').map(s => s.attributes('aria-label'))).toEqual(['运行中', '待确认'])

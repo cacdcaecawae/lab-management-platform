@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive } from 'vue'
-import { ArrowRight, ArrowUp, ChatLineSquare, CopyDocument, Document } from '@element-plus/icons-vue'
+import { Document } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 import { copyText } from '@/utils/clipboard'
 import AnswerText from '@/components/AnswerText.vue'
 import { formatTime } from '@/utils/format'
 import { parseDelimitedRows } from '@/utils/preview'
 import FileCard from './FileCard.vue'
+import { ChevronRight, Copy, Quote, Up } from './icons'
 import ThreadSteps from './ThreadSteps.vue'
 import type { ThreadFile, Turn } from './handoff'
 
@@ -89,7 +90,7 @@ const timeline = computed(() => props.turns.map(turn => {
               <strong>{{ block.name || 'CSV' }}</strong>
               <span>{{ block.rows ? '生成时 · ' + block.rows.length + ' 行' : '查看生成时的内容' }}</span>
             </span>
-            <ArrowRight aria-hidden="true" />
+            <ChevronRight aria-hidden="true" />
           </summary>
           <div v-if="block.rows" class="sheet" tabindex="0" role="region" :aria-label="block.name || 'CSV'">
             <table>
@@ -111,19 +112,19 @@ const timeline = computed(() => props.turns.map(turn => {
       <FileCard v-for="file in turn.extra" :key="file.id" :file="file" :cover="covers?.get(file.id)" @click="$emit('preview', file)" />
     </div>
     <div v-if="turn.reply && (!live || index !== timeline.length - 1)" class="answer-actions">
-      <IconButton :icon="CopyDocument" label="复制回答" @click="copyText(turn.reply)" />
-      <IconButton v-if="canQuote" :icon="ChatLineSquare" label="引用回答" @click="$emit('quote', turn.reply)" />
-      <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="ArrowUp" label="回到提问" @click="back" />
+      <IconButton :icon="Copy" label="复制回答" @click="copyText(turn.reply)" />
+      <IconButton v-if="canQuote" :icon="Quote" label="引用回答" @click="$emit('quote', turn.reply)" />
+      <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="Up" label="回到提问" @click="back" />
     </div>
   </article>
 </template>
 
 <style scoped>
 .turn {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px;
-  color: var(--lab-text); font-size: var(--lab-heading); line-height: 1.7; overflow-wrap: anywhere;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px;
+  color: var(--lab-text); font-size: var(--lab-heading); line-height: 1.625; overflow-wrap: anywhere;
 }
-.turn + .turn { margin-top: 24px; }
+.turn + .turn { margin-top: 32px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(228px, 100%), 1fr)); gap: 10px; }
 .cards > :only-child, .inline-result { max-width: 380px; }
 .pending-file { display: flex; align-items: center; gap: 12px; font-size: var(--el-font-size-base); }
