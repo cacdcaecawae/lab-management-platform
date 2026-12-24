@@ -10,7 +10,7 @@ from rest_framework import serializers
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 from core.permissions import IsActiveMember, IsSupervisor, scope_group
 
 from .models import Booking, Equipment, UsageReport
@@ -122,7 +122,7 @@ class EquipmentUsageStatsView(APIView):
         sheet.title = "设备使用统计"
         sheet.append(["分组", "预约小时", "已登记预约小时", "预约数", "异常数"])
         for item in rows:
-            sheet.append([item["key"]["label"], item["booked_hours"], item["reported_hours"], item["bookings"], item["abnormal"]])
+            append_row(sheet, [item["key"]["label"], item["booked_hours"], item["reported_hours"], item["bookings"], item["abnormal"]])
         response = HttpResponse(xlsx_bytes(book), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         response["Content-Disposition"] = f'attachment; filename="equipment-usage-{first}_{last}.xlsx"'
         return response

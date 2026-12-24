@@ -18,7 +18,7 @@ from rest_framework.response import Response
 from accounts.models import ResearchGroup, User
 from core import audit, mail
 from core.exceptions import Conflict, MailFailed
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 from core.files import delete_on_commit, download
 from core.filters import Ordering, Search, equal
 from core.history import serialize_history
@@ -193,7 +193,7 @@ class PurchaseViewSet(viewsets.ModelViewSet):
         sheet.append(["编号", "申请人", "经费号", "经费名称", "用途", "明细", "合计（元）", "状态", "提交时间"])
         for p in self.filter_queryset(self.get_queryset()):
             lines = "；".join(f"{i.name} {i.spec} × {i.quantity}".replace("  ", " ") for i in p.items.all())
-            sheet.append([
+            append_row(sheet, [
                 p.code, p.owner.display_name, p.fund.code if p.fund else "", p.fund.name if p.fund else "", p.purpose, lines,
                 p.total, p.get_status_display(), local_day(p.submitted_at),
             ])
@@ -655,12 +655,12 @@ class ReimbursementViewSet(viewsets.ModelViewSet):
         summary.title = "汇总"
         summary.append([STATS_BY[by], "笔数", "金额（元）"])
         for row in rows:
-            summary.append([row["label"], row["count"], row["total"]])
+            append_row(summary, [row["label"], row["count"], row["total"]])
         summary.append(["合计", overall["count"], overall["total"]])
         details = book.create_sheet("明细")
         details.append(["编号", "报销人", "经费号", "经费名称", "类别", "金额（元）", "发生日期", "状态", "交财务", "到账", "关联采购", "说明"])
         for r in reimbursements.select_related("owner", "fund", "purchase"):
-            details.append([
+            append_row(details, [
                 r.code, r.owner.display_name, r.fund.code, r.fund.name, r.get_category_display(), r.amount, r.occurred_on,
                 r.get_status_display(), local_day(r.submitted_at), local_day(r.paid_at),
                 r.purchase.code if r.purchase else "", r.description,

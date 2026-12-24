@@ -16,9 +16,10 @@ from PIL import Image
 from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
 
 from core.disk import check_write_space
+from core.export import clean_text
 from core.files import checked_upload, delete_on_commit, open_stored
 
-from .gateway import Unavailable, clean_text, post
+from .gateway import Unavailable, post
 from .ledger import draft_since, writable
 from .models import Attachment
 
