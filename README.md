@@ -9,15 +9,15 @@
 课题组自己部署的科研管理平台。<br>
 实验记录、原始数据、设备预约、周报组会、采购报销放在一处，还能给每个人分配 AI 额度。
 
-[![许可证 MIT](https://img.shields.io/badge/许可证-MIT-0071e3?style=flat-square)](LICENSE)
-[![最新版本](https://img.shields.io/github/v/release/cacdcaecawae/lab-management-platform?style=flat-square&label=最新版本&color=7c4dcc)](https://github.com/cacdcaecawae/lab-management-platform/releases/latest)
-[![自动检查](https://img.shields.io/github/actions/workflow/status/cacdcaecawae/lab-management-platform/ci.yml?branch=main&style=flat-square&label=自动检查)](https://github.com/cacdcaecawae/lab-management-platform/actions/workflows/ci.yml)
+[![许可证 MIT](https://img.shields.io/badge/许可证-MIT-0071e3)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/cacdcaecawae/lab-management-platform?label=最新版本&color=7c4dcc)](https://github.com/cacdcaecawae/lab-management-platform/releases/latest)
+[![自动检查](https://img.shields.io/github/actions/workflow/status/cacdcaecawae/lab-management-platform/ci.yml?branch=main&label=自动检查)](https://github.com/cacdcaecawae/lab-management-platform/actions/workflows/ci.yml)
 <br>
-![Vue 3](https://img.shields.io/badge/Vue-3-42b883?style=flat-square&logo=vuedotjs&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?style=flat-square&logo=typescript&logoColor=white)
-![Django 5.2](https://img.shields.io/badge/Django-5.2_LTS-0c4b33?style=flat-square&logo=django&logoColor=white)
-![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169e1?style=flat-square&logo=postgresql&logoColor=white)
-![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ed?style=flat-square&logo=docker&logoColor=white)
+![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178c6?logo=typescript&logoColor=white)
+![Django 5.2](https://img.shields.io/badge/Django-5.2_LTS-0c4b33?logo=django&logoColor=white)
+![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169e1?logo=postgresql&logoColor=white)
+![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ed?logo=docker&logoColor=white)
 
 [功能](#功能) · [一键安装](#一键安装) · [部署与运维](docs/deployment.md) · [更新记录](https://github.com/cacdcaecawae/lab-management-platform/releases) · [反馈问题](https://github.com/cacdcaecawae/lab-management-platform/issues)
 
@@ -46,7 +46,7 @@
 <td width="50%" valign="top">
 <img src="docs/images/bookings.webp" alt="设备预约的周视图，不同设备用不同颜色">
 <h3>设备预约</h3>
-全组设备共用一张日历，同一时段不会约重。用完登记使用情况，要校准的设备一点就能筛出来。
+全组设备共用一张日历，同一时段不会约重。用完登记使用情况，校准到期的设备一键筛出。
 </td>
 <td width="50%" valign="top">
 <img src="docs/images/purchase.webp" alt="采购申请详情，下面是初审和终审记录">
