@@ -45,7 +45,7 @@ def test_a_student_manager_runs_affairs_without_other_students_records(api, mana
     client = api(manager)
     assert client.get("/api/members/?status=active").status_code == 200
     assert client.post("/api/equipment/", {"code": "UT-1", "name": "探伤仪", "status": "available"}, format="json").status_code == 201
-    assert client.get("/api/reports/missing/").status_code == 403
+    assert client.get("/api/reports/digest/").status_code == 403
 
 
 def test_the_identity_goes_with_the_base_role(api, group, student_a, manager, ops):

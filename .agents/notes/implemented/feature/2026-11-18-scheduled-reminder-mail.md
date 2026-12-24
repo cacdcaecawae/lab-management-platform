@@ -25,7 +25,7 @@ Status: implemented
 | 逾期未还汇总 | 本组管理员 | 每周一，列出全部逾期 |
 | 设备校准 | 本组管理员 | `calibration_due` 等于今天 + 30、今天 + 7、今天 |
 | 组会行动项 | 负责人 | 截止日期是明天；截止日期是昨天且仍未完成 |
-| 周报未交 | 本周未交的学生 | 每周五（`reports.queries.missing_students`） |
+| 周报未交 | 本周[要交](./2026-12-24-weekly-report-package.md)而没交的人 | 每周五（`reports.queries.owing`） |
 
 - **每人每天只收一封**：把同一个人当天的所有事项合并成一封，标题为"[课题组管理平台] 今日提醒（N 项）"，正文按事项分段，每项附上页面链接。
 - **链接**：用新设置 `SITE_URL`（环境变量，例如 `https://lab.example.edu.cn`）拼完整地址；没设时只写页面路径。

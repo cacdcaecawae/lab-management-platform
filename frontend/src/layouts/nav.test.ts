@@ -66,7 +66,7 @@ it("gives ops 系统管理's pages as the sidebar itself, and a superuser with a
 
 it('keeps the pages a user opens as tabs: lists and records, not the workbench or -new forms, at most ten', async () => {
   const { router } = await setup('manager')
-  const { trackTab, openedTabs, setTabTitle, closeTab, neighborTab, closeOtherTabs, closeAllTabs } = await import('./nav')
+  const { trackTab, openedTabs, setTabTitle, closeTab, moveTab, neighborTab, closeOtherTabs, closeAllTabs } = await import('./nav')
   router.addRoute({ path: '/equipment/new', name: 'equipment-new', component: page, meta: { menu: 'equipment' } })
   const visit = async (path: string) => {
     await router.push(path)
@@ -86,6 +86,11 @@ it('keeps the pages a user opens as tabs: lists and records, not the workbench o
   for (const id of [4, 5, 6, 7, 8, 9, 10, 11]) await visit(`/equipment/${id}`)
   expect(openedTabs()).toHaveLength(10)
   expect(openedTabs()[0]!.path).toBe('/equipment/3') // the oldest went
+  moveTab('/equipment/11', '/equipment/12') // on to the next in the same tab: ten are open and none is lost
+  await visit('/equipment/12')
+  expect(openedTabs()).toHaveLength(10)
+  expect(openedTabs()[0]!.path).toBe('/equipment/3')
+  moveTab('/equipment/12', '/equipment/11')
   expect(neighborTab('/equipment/5', openedTabs())!.path).toBe('/equipment/6')
   expect(neighborTab('/equipment/11', openedTabs())!.path).toBe('/equipment/10')
   expect(neighborTab('/equipment/5', openedTabs().filter(t => t.path !== '/equipment/6'))!.path).toBe('/equipment/7')

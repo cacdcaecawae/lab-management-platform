@@ -1,60 +1,53 @@
-# 周报：写、提交、需补充、重新提交、已阅
+# 周报：每周交一个压缩包，导师在线翻看其中的 PPT
 
-`paused-feedback` 导师在本周汇总填写评语，运维关闭周报。点「留下」应能复制评语，已阅、需补充、切周和导出暂停。此时仍能在侧栏修改个人信息。重开周报后原评语可提交一次，数据库核对内容。详情页的反馈提交在关闭时也应暂停。
-
-`pending-citations` 带入本周记录或移除关联后先不保存。运维关闭科研记录，作者看到尚未保存关联的提示。保存或提交都要先确认，取消后重新开放能看到原选择。确认继续时只写正文，仍使用上次保存的关联。
-
-`reports-alone` 运维仅开放周报。学生能写、保存、提交，导师能看汇总和处理周报。页面不请求科研记录和成员目录，导师仍可按姓名筛选。已引用的实验、处理记录和数据集保留文字，没有打开关闭模块的链接。修改正文后再开放科研记录，详情和汇总应恢复原链接和固定版本。
-
-学生每周写一份周报，可以关联自己的实验与原始数据和数据处理（旧周报已关联的数据集只读列出），"一键带入本周记录"把本周新建或提交的记录勾上；可以上传附图、附件。提交后导师还没批阅时，学生可以"撤回修改"。导师给出反馈："需补充"必须写明补充什么，学生修改后重新提交；"已阅"后流程结束；在"本周汇总"里每张卡片可以直接"一键已阅"或写评语。每次修改都有历史。
+学生每周交一个 zip、7z 或 rar，传完就算已提交，以前没交的周在自己的格子里补交。导师按周看，未看的一份接一份往下翻，评语写在旁边。压缩包满 15 天删除，预览图和评语一直保留。规则见[笔记](../../../../.agents/notes/implemented/feature/2026-12-24-weekly-report-package.md)。
 
 ## Sub-features
 
-- `reports-write`：新建周报并保存，出现提示"已保存"。
-- `reports-submit`：提交后出现提示"周报已提交"，状态为"已提交"。
-- `reports-revision`：导师选"需补充"并填写内容后提交反馈，出现提示"反馈已提交"，学生页面显示"导师要求补充（导师甲）"，状态为"需补充"。
-- `reports-resubmit`：学生修改后点"修改后重新提交"，状态回到"已提交"。
-- `reports-reviewed`：导师选"已阅"提交反馈，状态为"已阅"。
-- `reports-remind`：导师在 tab "未交名单" 点 button "提醒未交的人"，提示"已提醒 N 人"；名单里的人通知中心出现"请提交 <周一> 这一周的周报"。同一天再点，提示"今天已经提醒过这些同学"，不再发。工作台"未交周报"那一行打开的就是这一周的未交名单（地址带 `?tab=missing&week=`）。
-- `reports-manager-not-advisor`：`mgr`（学生 + 管理员）看不到学生甲的周报，没有"本周汇总"和"未交名单"，自己有"写本周周报"。
-- `reports-week-fixed`：已保存的周报（草稿、需补充）周一日期框是灰的，不能改；内容照常能改。
-- `reports-feedback-guard`：导师在"反馈内容"里写了字没提交，点菜单或"下一份待反馈"会先弹出"离开这一页"。
-- `reports-withdraw`：`s_a` 提交后（导师还没批阅）有 button "撤回修改"，确认框 "撤回修改" 点 "撤回" 后提示"已撤回，可以修改了"，状态回到"草稿"、表单可以改；被要求补充后再交的，撤回后回到"需补充"，导师的反馈还在。导师批阅后没有这个按钮，接口 409。
-- `reports-files`：保存过的周报下面有卡片 "附图与附件"，button "上传附件"；传 `photo.png` 后列表出现缩略图和文件名，点开预览。提交后不能上传、删除（没有按钮，接口 409）。附件还在上传或删除时，"提交""删除草稿"不可点；保存或提交还没返回时，"上传附件""删除"不可点，表单也不能输入。导师在详情和"本周汇总"的卡片里都看得到这张图；别的学生接口 404。
-- `reports-week-records`：button "一键带入本周记录" 把本人这一周新建或提交的实验与原始数据、数据处理加进两个关联下拉，提示"已带入 N 条本周记录"；再点一次提示"本周的记录都已关联"，不重复。
-- `reports-digest-review`：导师在 tab "本周汇总"，"已提交"的卡片右上角有 button "写评语"、"一键已阅"。点 "一键已阅"，提示"<姓名> 的周报已阅"，卡片状态变"已阅"、按钮换成链接"查看详情"。点 "写评语" 展开输入框，空着点 "需补充" 提示要写明补充的内容，写了再点，状态变"需补充"。
-- `reports-duplicate-week`：从列表写本周周报时会打开已有记录；两个新建页同时保存同一周时，后保存的一页出现"<日期> 这一周的周报已经存在，请在周报列表中打开它继续编辑"。
+- `reports-hand-in`：`s_a` 在「本周周报」把压缩包拖进去或点「选择压缩包」，显示文件名、大小和「交到 <日期>」，点 button「提交」，提示「已提交」，状态为「已提交」。文件名里的日期是以前某一周时，「交到」自动换成那一周，可以改。
+- `reports-formats`：zip、7z、rar 都能交。`.tar` 当场提示「只收 zip、7z 和 rar」。有密码的提示「压缩包有密码，请去掉密码再交」，截断的或分卷中的一个提示「压缩包不完整，或是分卷中的一个，请重新压缩成一个文件」。选好的文件都还在。没有 PPT、没有 `01_周报` 的照收，回执旁有提示。
+- `reports-preview`：交完先是一页淡紫色的轮廓，几秒后自己变成 PPT 里「研究成果」的一页，下面是本周任务，不用刷新。
+- `reports-missed`：没交的周在「以前的周报」里占一格，写「<日期>」「未提交」。点它选文件，进度和文件名显示在格子里，传完原地变成卡片并标「迟交」，上面的本周不变。上传中点「取消上传」恢复成空白格。
+- `reports-replace`：回执旁和单份周报页的 button「替换」直接选文件，留在当前页，状态回到「已提交」。提交时间不变。
+- `reports-leave`：上传中点菜单，先弹出「离开这一页」。选离开后上传停止，数据库里没有这份周报。
+- `reports-week-board`：`adv` 打开周报页是已到截止日的最近一周（周六换周）。顶部「还有 N 份没看」、已阅 / 未看 / 未交的进度条和未交名单。周次下拉里写着哪一周还有几份没看，这周看完后按钮直接带过去。
+- `reports-read-through`：点「开始看」，标题栏写「1 / N」。翻到最后一页就变「已阅」。点「下一位 <姓名>」只走未看的，顶栏始终只有一个周报标签，最后一份是「看完了，返回」。没翻到底就返回的仍是未看。
+- `reports-comment`：写评语点「发送」，提示「评语已发送」，学生在首页卡片和通知里看到。写了一半点「下一位」先问，选「留下」时文字还在，仍是未看。放大图片翻到最后一页也算看完。
+- `reports-replaced-meanwhile`：导师打开后学生替换压缩包，导师翻到底，提示「<姓名>刚替换了压缩包」，页面换成新的，仍是未看。改成写评语再试一次：评语保存，周报仍是未看。
+- `reports-member`：导师选一个成员，看到他每周的卡片，顶部列出没交的周。点开一份，用「返回」、标签、浏览器后退、刷新四种方式回来，成员和周次都不变。
+- `reports-owing`：导师点「N 人要交」，按身份分组勾选，「其他」默认不勾。取消一个学生后，他不在未交名单、不收提醒，自己的页面没有截止天数，仍然能交。
+- `reports-remind`：点「提醒这 N 人」，提示「已提醒 N 人」，按钮变「已提醒」。同一天再发，提示「今天已经提醒过这些同学」。
+- `reports-template`：导师在「周报设置」里「上传周报模板」，学生页出现「下载周报模板」，下载到的文件逐字节一致。没有模板时学生页没有这个按钮。
+- `reports-scope`：`s_b`、`mgr`（学生 + 管理员）看不到 `s_a` 的周报，页面图片、PPT 和压缩包的地址都是 404，没有导师的视图和名单。
+- `reports-old`：改版以前写的周报仍能打开，文字、引用的记录和附件只读，引用的数据版本仍锁着不能删文件。新实例里没有旧周报，先按下面「旧周报」造一份。
+- `reports-damaged`：包能打开、但里面的 PPT 坏了，照收，不久显示「无法预览」，压缩包仍能下载，后面别人交的照常出预览。
+- `reports-alone`：运维只开放周报。学生能交，导师能看和设置名单，旧周报里引用的记录只留文字、没有链接。
 
 ## How to get to it (user POV)
 
-- 左侧展开 "周报组会" → menuitem "周报" → 学生（包括学生 + 管理员）看到按钮"写本周周报"；导师没有这个按钮。
-- 周报列表里点进某一份周报；导师在周报页底部的反馈表单里给结论。
-- 编辑页：两个关联下拉 "关联实验与原始数据"、"关联数据处理"，下面是 button "一键带入本周记录"；保存后出现卡片 "附图与附件"。已提交的本人周报卡片右上角有 "撤回修改"。
+- 左侧「周报」（或「周报组会 → 周报」）。学生看到自己的页面，导师看到按周的页面，地址都是 `/reports`。
+- 单份周报是 `/reports/<编号>`，从卡片、已阅列表、通知和搜索打开。
 
 ## Driving it with chrome-devtools MCP
 
 前提：
 
-- 刚启动的实例。`s_a` 本周还没有周报。
-- 证据目录：`backend/var/verify-evidence/<日期>-reports/`。
+- 刚启动的实例。`s_a` 本周没有周报。证据目录 `backend/var/verify-evidence/<日期>-reports/`。
+- 预览、7z 和 rar 要有文档预览容器：`docker build -t phase-preview infra/ai-preview`，带 `--memory 900m --cpus 1 --read-only --tmpfs /tmp:size=256m,mode=1777 -v scratch:/scratch` 运行，后端设 `PHASE_AI_PREVIEW_URL`，再另开一个进程运行 `python manage.py process_packages`。没有容器时只能验证 zip 的提交、名单和评语，卡片停在等待预览。
+- 压缩包自己做：一层 `<日期>_16W_学生甲/`，下面 `01_周报/<任意名>.pptx`。文件名 `学生甲_<本周六 8 位日期>_导波检测.zip`。
 
 步骤：
 
-- **写周报。** 以 `s_a` 登录，在左侧展开 "周报组会"、点 menuitem "周报"，点 button "写本周周报"。"周一日期"默认为本周一，保持不变。在"本周目标""完成工作""主要发现与证据""下周计划"四个输入框分别填一句话。点 button "保存草稿"，用 `wait_for` 等 "已保存"。
-- **提交。** 点 button "提交"，用 `wait_for` 等 "周报已提交"。状态标签为"已提交"。
-- **需补充。** 新开 `isolatedContext` 为 `adv` 的页面，用 `adv` 登录，从"周报"列表进入学生甲的这份周报。在反馈表单的"结论"里点 radio "需补充"，在占位为"写明需要补充什么（必填）"的"反馈内容"框填 `补充导波幅值的重复性数据`，点 button "提交反馈"，用 `wait_for` 等 "反馈已提交"。
-- **重新提交。** 回到 `s_a` 页面刷新，看到 alert "导师要求补充（导师甲）"，状态"需补充"。修改"完成工作"，点 button "修改后重新提交"，用 `wait_for` 等 "周报已提交"。
-- **已阅。** 在导师页面刷新，"结论"选 radio "已阅"，点 "提交反馈"。状态变为"已阅"。截图存证。
-- **第二视角。** 运行 `bash .claude/skills/verify-lab/scripts/query.sh 'from reports.models import WeeklyReport; r = WeeklyReport.objects.get(); print(r.status, list(r.feedback.values_list("verdict", "content")), r.history.count())'`，状态为 `reviewed`，有一条 `needs_revision` 和一条 `reviewed` 反馈，历史条数大于 1。
-- **同周重复。** `s_a` 返回列表，再点 "写本周周报"，核对地址和打开的周报与刚保存的一致。
-
-- 学生从周报列表点“写本周周报”，已有本周记录时直接进入编辑。新建时选周一，点“带入上周计划”，核对本周目标来自上一周；上周缺报时目标保持原值。本人草稿可删除。
-- 导师进入“未交名单”，让名单请求失败，确认出现“未交名单加载失败”，恢复连接后点“重试”。在“本周汇总”切换周次，核对正文和未交名单，下载“导出汇总 Markdown”。在全部周报按学生和关键词筛选，提交反馈后点“下一份待反馈”。
-
-- **撤回、附件、带入、秒批。** `s_a` 先建一条本周的实验记录，再写周报点 "一键带入本周记录"，核对下拉里出现这条记录；保存后在 "附图与附件" 上传 `photo.png`；提交后点 "撤回修改" 再提交。`adv` 在 "本周汇总" 里核对图片缩略图，点 "一键已阅"。query.sh 读 `reports.models.ReportFile` 和周报的 `status`、`history`（有一条"本人撤回修改"）。
+- **交。** 以 `s_a` 登录，点「周报」，`upload_file` 选压缩包，点「提交」，用 `wait_for` 等「已提交」，再等卡片上出现图片。
+- **看。** `isolatedContext` 为 `adv` 的页面登录，打开 `/reports?week=<本周一>`，点「开始看」，滚到最后一页，状态变「已阅」。写一句评语，点「发送」。
+- **替换。** 回到 `s_a`，点「替换」选另一个包。导师页刷新后又是未看。
+- **补交。** 用 `query.sh` 把 `s_a` 的 `reports_since` 改到两周前，刷新后点空白格交一份，导师在那一周看到「迟交」。
+- **第二视角。** `bash .claude/skills/verify-lab/scripts/query.sh 'from reports.models import *; r = WeeklyReport.objects.get(owner__username="s_a", week_start="<本周一>"); print(r.status, r.package.preview, r.package.pages, ReportPackage.objects.filter(report=r).count(), list(r.feedback.values_list("content", flat=True)))'`，只有一行压缩包。
+- **旧周报。** 先让 `s_a` 提交一条带原始数据文件的实验，再运行 `bash .claude/skills/verify-lab/scripts/query.sh 'from datetime import date; from django.core.files.base import ContentFile; from django.db import transaction; from django.utils import timezone; from datasets.versions import pin_versions; from research.models import Experiment; from reports.models import *; e = Experiment.objects.filter(owner__username="s_a", status="submitted", dataset__isnull=False).latest("id"); r = WeeklyReport.objects.create(owner=e.owner, week_start=date(2026, 11, 2), status="submitted", submitted_at=timezone.now(), goals="旧目标", done="旧进展", findings="旧发现", next_plan="旧计划", data_versions=transaction.atomic(pin_versions)([e.dataset], e.owner)); r.experiments.add(e); r.datasets.add(e.dataset); ReportFile(report=r, name="旧附件.txt", size=3, uploaded_by=e.owner).file.save("旧附件.txt", ContentFile(b"old")); print(r.pk)'`，打开 `/reports/<编号>`。
+- **到期。** 把 `uploaded_at` 改到 16 天前，运行 `python manage.py process_packages --once`，压缩包和 PPT 的下载没有了，图片还能翻。
 
 ## Gotchas
 
-- 选"需补充"却不写内容，会出现"选择"需补充"时请写明需要补充的内容"，这是预期的校验。
-- 反馈表单只对导师显示，并且只在周报处于"已提交"时可用。
-- "周一日期"是必填项，快照里的名称带星号："*周一日期"。
+- 导师页周六才换周。周一到周五交的本周周报，要在周次下拉里选到本周才看得到。
+- 新实例里的学生从当天这一周起要交，以前的周不会显示成未交。
+- 「没翻到底仍是未看」要用长一点的 PPT 验证，只有一两页的一打开就到底了。

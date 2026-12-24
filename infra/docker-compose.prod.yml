@@ -80,7 +80,8 @@ services:
     restart: unless-stopped
     logging: *logging
 
-  # Only backend can reach the renderer. No credentials, data volumes, host ports or external network.
+  # Only backend can reach the renderer. No credentials, host ports or external network, and its one volume holds
+  # nothing but the weekly package it is reading: up to 1 GB, too much for a tmpfs, which counts as memory.
   ai-preview:
     image: ${IMAGE_PREFIX:-ghcr.io/cacdcaecawae/lab-management-platform}/backend:preview-${APP_VERSION:-local}
     build:
@@ -92,6 +93,8 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=256m,mode=1777
+    volumes:
+      - scratch:/scratch
     mem_limit: 900m
     cpus: 1.0
     pids_limit: 96
@@ -173,4 +176,5 @@ volumes:
   pgdata:
   labdata:
   modeltrace:
+  scratch:
   static:

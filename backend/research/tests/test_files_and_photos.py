@@ -8,6 +8,7 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from datasets.models import DataFile, Dataset, DatasetSnapshot
+from datasets.versions import pin_versions
 from equipment.models import Equipment
 from projects.models import Project
 from reports.models import WeeklyReport
@@ -128,12 +129,16 @@ def test_a_file_a_submitted_record_pins_is_locked_until_the_record_is_returned(a
     assert not DatasetSnapshot.objects.filter(dataset=experiment.dataset).exists()
 
 
-def test_a_submitted_weekly_report_pinning_a_dataset_locks_it(api, student_a, project):
+def test_a_weekly_report_from_before_packages_still_locks_the_dataset_it_pins(api, student_a, project):
     experiment = make_experiment(student_a, project)
     data_file = add_file(experiment.dataset)
-    report = WeeklyReport.objects.create(owner=student_a, week_start=datetime.date(2026, 11, 16))
+    report = WeeklyReport.objects.create(
+        owner=student_a, week_start=datetime.date(2026, 11, 16), status=WeeklyReport.Status.SUBMITTED,
+        data_versions=pin_versions([experiment.dataset], student_a),
+    )
     report.datasets.add(experiment.dataset)
-    assert api(student_a).post(f"/api/reports/{report.pk}/submit/").status_code == 200
+    [cited] = api(student_a).get(f"/api/reports/{report.pk}/").json()["datasets"]
+    assert cited["version"] == report.data_versions[str(experiment.dataset_id)]
     assert api(student_a).delete(f"/api/files/{data_file.pk}/").status_code == 409
 
 

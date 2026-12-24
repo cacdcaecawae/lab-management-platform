@@ -140,6 +140,9 @@ STATIC_ROOT = BASE_DIR / "var" / "static"
 # storage API (FileField / default_storage) so the backend can be switched to S3-compatible
 # object storage by changing STORAGES only.
 MEDIA_ROOT = Path(os.environ.get("DATA_ROOT") or BASE_DIR / "var" / "data")
+# The packages of the weekly reports stay for 15 days. Beside MEDIA_ROOT, not in it: scripts/backup.sh saves that folder
+# and scripts/restore.sh deletes whatever a backup does not have.
+PACKAGE_ROOT = MEDIA_ROOT.parent / "packages"
 LAB_NAS_STORAGE_ID = os.environ.get("LAB_NAS_STORAGE_ID", "")
 STORAGES = {
     # both remove a file whose write fails halfway (core.storage)

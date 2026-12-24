@@ -10,6 +10,7 @@ from equipment.models import Equipment
 from knowledge.models import Doc
 from procurement.models import PurchaseRequest
 from reports.models import WeeklyReport
+from reports.tests.packages import owe_since, zipped
 from research.models import Experiment
 from specimens.models import Specimen
 from workbench.reminders import build_digests
@@ -102,32 +103,29 @@ def test_one_module_at_a_time_and_no_backdoor_via_post_or_download(api, ops, man
     assert member.post("/api/projects/", {}, format="json").status_code == 403
     for resource in ("tasks", "milestones"):
         assert member.patch(f"/api/{resource}/1/", {}, format="json").status_code == 403
-    assert member.post("/api/reports/1/files/", {"file": SimpleUploadedFile("data.txt", b"abc")}).status_code == 403
+    assert member.post("/api/reports/package/", {"file": SimpleUploadedFile("data.zip", b"abc")}).status_code == 403
     assert member.get("/api/auth/me/").status_code == 200
 
 
-def test_reports_remain_editable_without_research_or_directory(api, ops, student_a, advisor, other_advisor, project):
+def test_reports_work_without_research_or_directory(api, ops, student_a, advisor, other_advisor, project):
     record = Experiment.objects.create(owner=student_a, project=project, title="已引用的实验", date="2026-12-14")
-    report = WeeklyReport.objects.create(owner=student_a, week_start="2026-12-14")
+    report = WeeklyReport.objects.create(owner=student_a, week_start="2026-12-14")  # written before packages
     report.experiments.add(record)
     url = f"/api/reports/{report.pk}/"
     client = api(student_a)
     site = api(ops)
     assert save(site, ["reports"]).status_code == 200
-    assert client.get("/api/reports/week-records/").status_code == 403
     assert client.get("/api/auth/member-options/").status_code == 403
     assert api(advisor).get("/api/members/").status_code == 403
     options = api(advisor).get("/api/auth/member-options/").data["results"]
     assert all(set(row) == {"id", "name"} and row["id"] != other_advisor.id for row in options)
     assert any(row["id"] == student_a.id for row in options)
-    assert client.patch(url, {"experiment_ids": []}, format="json").status_code == 403
-    assert client.patch(url, {"done": "完成试验"}, format="json").status_code == 200
-    assert client.post(url + "submit/").status_code == 200
+    assert client.post("/api/reports/package/", {"week_start": "2026-12-14", "file": zipped()}).status_code == 201
+    assert api(advisor).get("/api/reports/digest/", {"week_start": "2026-12-14"}).data["reports"][0]["id"] == report.pk
     assert client.get(f"/api/experiments/{record.pk}/").status_code == 403
     assert save(site, ["research", "reports"], 1).status_code == 200
     assert client.get(f"/api/experiments/{record.pk}/").status_code == 200
     assert client.get(url).data["experiments"][0]["id"] == record.pk
-    assert client.get(url).data["done"] == "完成试验"
 
 
 def test_member_options_do_not_expose_an_unnamed_teammates_login(api, ops, student_a, advisor):
@@ -227,4 +225,5 @@ def test_aggregate_views_and_reminders_filter_closed_features(api, ops, student_
     assert user.get("/api/search/?q=复核").data[0]["module"] == "experiments"
     assert user.get("/api/notifications/").data["results"][0]["id"] == item.pk
     assert save(site, ["reports"], 2).status_code == 200
+    owe_since(date(2026, 12, 14))
     assert len(list(build_digests(date(2026, 12, 18), "https://example.invalid"))) == 1

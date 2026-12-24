@@ -352,13 +352,11 @@ export type RunBrief = ExperimentBrief
 
 // ---- weekly reports ----
 
-export type ReportStatus = 'draft' | 'submitted' | 'needs_revision' | 'reviewed'
-export type Verdict = 'reviewed' | 'needs_revision'
+export type ReportStatus = 'draft' | 'submitted' | 'reviewed'
 
 export interface Feedback {
   id: number
   author: UserBrief
-  verdict: Verdict
   content: string
   created_at: string
 }
@@ -368,7 +366,39 @@ export interface WeeklyReportBrief {
   owner: UserBrief
   week_start: string
   status: ReportStatus
-  submitted_at: string | null
+  submitted_at: string | null // the first hand-in: a replaced package keeps it
+}
+
+// A student or 其他 of the group, and whether they owe a weekly report. 其他 do not until the advisor says so.
+export interface Reporter extends UserBrief {
+  role: Role
+  identity: Identity | ''
+  required: boolean
+}
+
+// What the reader still owes: past weeks without a report, the latest first.
+export interface Owed {
+  required: boolean
+  weeks: string[]
+  template: string // the file name of the group's form, '' without one
+}
+
+// The package (zip, 7z or rar) of a week. The slides are pictures at /api/report-packages/{id}/pages/{n}/, n = 0 for the small picture
+// of a result slide: the first slides all look alike.
+export interface ReportPackage {
+  id: number
+  name: string
+  size: number
+  uploaded_at: string
+  kept_until: string // date; the package is deleted then, the slides stay
+  available: boolean
+  direction: string
+  topics: string[] // this week's work as the first slide lists it
+  ppt: string // its name while it can be downloaded by itself
+  pages: number
+  preview: 'waiting' | 'ready' | 'failed' | 'none'
+  notes: string[]
+  files?: { name: string; size: number }[] // one report only, not in lists
 }
 
 export interface WeeklyReport extends WeeklyReportBrief {
@@ -380,6 +410,7 @@ export interface WeeklyReport extends WeeklyReportBrief {
   datasets: DatasetBrief[]
   runs: RunBrief[]
   feedback: Feedback[]
+  package: ReportPackage | null // null: a report written on the page, before packages
   files: ReportFile[]
   created_at: string
   updated_at: string
@@ -388,32 +419,11 @@ export interface WeeklyReport extends WeeklyReportBrief {
 // images and files of the week's work: same shape as a meeting file; url is /api/report-files/{id}/file/
 export type ReportFile = MeetingFile
 
-// GET /api/reports/week-records/: the user's own records created or submitted that week
-export interface WeekRecords {
-  experiments: ExperimentBrief[]
-  runs: RunBrief[]
-}
-
-export interface ReportWrite {
-  week_start: string
-  goals: string
-  done: string
-  findings: string
-  next_plan: string
-  experiment_ids?: number[]
-  dataset_ids?: number[]
-  run_ids?: number[]
-}
-
-export interface FeedbackWrite {
-  verdict: Verdict
-  content: string
-}
-
 export interface WeeklyReportDigest {
   week_start: string
   reports: WeeklyReport[]
   missing: UserBrief[]
+  unread: { week_start: string; count: number }[] // every week with reports the advisor has not been through
 }
 
 // ---- history & dashboard ----
@@ -443,8 +453,6 @@ export interface Dashboard {
     action_items_count?: number
     tasks: WorkbenchTask[]
     tasks_count?: number
-    reports_needing_revision: WeeklyReportBrief[]
-    reports_needing_revision_count?: number
     draft_experiments: ExperimentBrief[]
     draft_experiments_count?: number
     draft_runs: RunBrief[]
@@ -456,6 +464,7 @@ export interface Dashboard {
     reimbursements_without_invoice: Reimbursement[]
     reimbursements_without_invoice_count?: number
     current_week_report: WeeklyReportBrief | null
+    report_owed: boolean // this week's, not handed in yet
     upcoming_bookings: Booking[]
     upcoming_bookings_count?: number
     unreported_bookings: Booking[]

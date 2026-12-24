@@ -5,8 +5,9 @@ sorted by file name. It depends only on which files the dataset holds, not on up
 files always give the same code. Files are never changed, so a dataset moves to a new version by gaining
 files, or by its owner deleting a file that no submitted record holds (see held_versions()).
 
-When a record (experiment, processing run, weekly report) is submitted it stores {dataset id: version code}
-for every dataset it cites, and a DatasetSnapshot keeps that version's exact file list.
+When a record (experiment, processing run) is submitted it stores {dataset id: version code} for every dataset it
+cites, and a DatasetSnapshot keeps that version's exact file list. Weekly reports did so too until they became
+packages (2026-12); what the old ones hold stays held.
 """
 
 import hashlib

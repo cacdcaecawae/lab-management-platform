@@ -55,8 +55,8 @@ describe('route guard', () => {
       await router.push(path)
       expect(router.currentRoute.value.name).toBe('reports')
     }
-    await router.push('/reports/new')
-    expect(router.currentRoute.value.name).toBe('report-new')
+    await router.push('/reports/7')
+    expect(router.currentRoute.value.name).toBe('report-edit')
     const auth = useAuthStore()
     auth.user = { ...student, is_manager: true, modules: ['inventory', 'procurement'] }
     expect(auth.home).toBe('consumables')
@@ -191,15 +191,15 @@ describe('route guard', () => {
     expect(auth.showModule('codex')).toBe(false)
     Object.assign(auth.user, { codex_enabled: true })
     expect(auth.showModule('codex')).toBe(true)
-    for (const path of ['/projects', '/reports/new', '/ai/usage']) {
+    for (const path of ['/projects', '/reports/7', '/ai/usage']) {
       await router.push(path)
       expect(router.currentRoute.value.name).toBe('ai')
     }
     await router.push({ name: 'experiment-edit', params: { id: 42 } })
     expect(router.currentRoute.value.name).toBe('ai')
     auth.user = { ...student, ai_mode: 'ai-reports', role: 'advisor', is_supervisor: true }
-    await router.push('/reports/new')
-    expect(router.currentRoute.value.name).toBe('report-new')
+    await router.push('/reports/7')
+    expect(router.currentRoute.value.name).toBe('report-edit')
     for (const name of ['experiment-edit', 'run-edit', 'dataset-detail']) {
       await router.push({ name, params: { id: 42 } })
       expect(router.currentRoute.value.name).toBe(name)

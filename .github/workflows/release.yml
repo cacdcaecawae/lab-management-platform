@@ -46,6 +46,8 @@ jobs:
           push: true
           tags: ${{ env.IMAGE }}/backend:preview-${{ github.ref_name }}
           labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      # The tests replace this container. LibreOffice and the fonts are not pinned: a change in them stops the release here.
+      - run: docker run --rm -i "$IMAGE/backend:preview-$GITHUB_REF_NAME" python - < infra/ai-preview/check.py
       - uses: docker/build-push-action@v7
         with:
           context: .

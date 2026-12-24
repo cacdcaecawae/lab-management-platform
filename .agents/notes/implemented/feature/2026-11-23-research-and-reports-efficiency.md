@@ -9,6 +9,8 @@ Status: implemented
 
 ## Decision
 
+周报部分已由[周报压缩包](./2026-12-24-weekly-report-package.md)取代：导师页改为按周看压缩包里的 PPT，Markdown 导出、「下一份待反馈」和带入上周计划不再有。`digest/` 接口保留，科研记录和数据集的部分不变。
+
 - **周报汇总、导出与搜索（`backend/reports/views.py` + `ReportsView.vue` / `ReportEditView.vue`）**：
   - `WeeklyReportViewSet` 启用 `SearchFilter`，覆盖学生姓名与四段正文（`owner__name`, `goals`, `done`, `findings`, `next_plan`）。
   - 新增导师专属 `GET /api/reports/digest/?week_start=` 与 `GET /api/reports/digest/export/?week_start=`：仅汇总本组非草稿周报与未交名单，导出 UTF-8 Markdown（`Cache-Control: private, no-store`）。

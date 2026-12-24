@@ -13,7 +13,6 @@ describe('StatusTag', () => {
   it.each([
     ['draft', '草稿'],
     ['submitted', '已提交'],
-    ['needs_revision', '需补充'],
     ['reviewed', '已阅'],
   ])('shows %s as %s', (status, label) => {
     expect(mount(StatusTag, { props: { status }, global }).text()).toBe(label)

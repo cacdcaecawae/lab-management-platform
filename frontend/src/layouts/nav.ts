@@ -131,6 +131,13 @@ export function neighborTab(path: string, tabs: OpenedTab[]): OpenedTab | undefi
   return tabs[i + 1] ?? tabs[i - 1]
 }
 
+// On to the next record in the same tab (周报的下一位): it keeps its place, and no other tab has to go for it.
+export function moveTab(from: string, to: string) {
+  closeTab(to)
+  const tab = opened.tabs.find((t) => t.path === from)
+  if (tab) Object.assign(tab, { path: to, full: to })
+}
+
 export function closeTab(path: string) {
   opened.tabs = opened.tabs.filter((t) => t.path !== path)
 }
