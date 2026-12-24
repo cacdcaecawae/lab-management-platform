@@ -133,12 +133,18 @@ class FundViewSet(
 
     def get_queryset(self):
         funds = scope_group(Fund.objects.select_related("owner"), self.request.user)
+        if self.action == "partial_update":
+            return funds.select_for_update(of=("self",), no_key=True)
         if self.action == "list" and self.request.query_params.get("active") == "1":
             funds = funds.filter(active=True)
         return equal(funds, self.request.query_params, owner="owner_id") if self.action == "list" else funds
 
     def perform_create(self, serializer):
         serializer.save(group=self.request.user.group)
+
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        return super().partial_update(request, *args, **kwargs)
 
 
 class PurchaseViewSet(viewsets.ModelViewSet):
