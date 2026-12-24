@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, ProtectedError, Q, Sum
 from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
@@ -133,7 +134,10 @@ class DatasetViewSet(viewsets.ModelViewSet):
         serializer.save(owner=self.request.user)
         serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
 
+    @transaction.atomic
     def perform_update(self, serializer):
+        # The initial read checks ownership but has a GROUP BY, so lock the row separately.
+        serializer.instance = get_object_or_404(Dataset.objects.select_for_update(no_key=True), pk=serializer.instance.pk)
         serializer.save()
         serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
 
