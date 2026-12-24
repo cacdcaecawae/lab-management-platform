@@ -40,6 +40,14 @@ networks:
 
 每条异机转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。长任务较多时优先用「同一服务器」，同机直转不受此限制。
 
+### Magpie 镜像与升级（按上游账号固定安装 UUID）
+
+本站使用 [cacdcaecawae/magpie](https://github.com/cacdcaecawae/magpie) 维护的补丁。在向 ChatGPT 转发 Codex 请求前，网关按实际选中的账号替换已有的非空安装编号。HTTP、WebSocket 和限流切号重试共用这条规则。同机部署保留 Nginx 直转路径。缺少 Codex 标记的通用 `installation_id` 保持原样。
+
+1. 升级时按 [FORK.md](https://github.com/cacdcaecawae/magpie/blob/main/FORK.md) 把补丁变基到目标上游版本，核对差异，等待 fork 的 Test 通过再合入 `main`。直接换回 `yetone/magpie` 会丢失此行为，除非已验证上游提供等效能力。详见[决策笔记](../.agents/notes/implemented/process/2026-12-23-magpie-fork-codex-uuid.md)。
+2. 等待同一提交的 [Docker 构建](https://github.com/cacdcaecawae/magpie/actions/workflows/docker.yml)成功。`main` 更新 `ghcr.io/cacdcaecawae/magpie:edge`，正式版本标签才会更新 `:latest`。核对该次构建的镜像摘要，在 Compose 中固定 `ghcr.io/cacdcaecawae/magpie@sha256:<摘要>`。私有镜像需要有读取权限的凭据。
+3. 保留原镜像和配置备份，先试拉取新镜像，再只重建 Magpie。保留 `/config` 挂载和 Phase 专用网络，检查网关健康、模型列表和成员鉴权。若仅需停用编号改写，可给 Magpie 设置 `MAGPIE_CODEX_ACCOUNT_UUID=0` 并重建容器。若启动或兼容性检查失败，回退镜像与匹配的配置。
+
 ## 填写密钥和开放范围
 
 1. 在专用 Magpie 里接入获准的上游，再按[网关密钥说明](https://github.com/yetone/magpie/blob/main/docs/reference.md)创建管理密钥。它须能管理网关调用方，且允许来自 Phase 容器的请求。先在网络层限制来源。网关须支持 `gateway-keys` 管理接口和按费用设限，额度条需要 `spend` 和 `used`，两个用量页需要按日期查询的 `usage/requests`（已用 v0.1.6651 核对）。
