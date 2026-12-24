@@ -61,7 +61,7 @@ it('asks first, sends one request, then follows it to the result', async () => {
   page.unmount()
 })
 
-it('lists what every earlier check looked like, not only the latest', async () => {
+it('shows the percentage of every earlier check, not only the latest', async () => {
   const { page } = await open([
     row({ id: 3, verdict: 'same', top: [['gpt-6.3-astra', 96]] }), row({ id: 2 }),
     row({ id: 1, status: 'failed', verdict: '', error: 'flagged', top: [] }),
@@ -70,9 +70,9 @@ it('lists what every earlier check looked like, not only the latest', async () =
   await flushPromises()
   const rows = [...document.querySelectorAll('.log > div')].map(r => r.textContent)
   expect(rows).toHaveLength(3)
-  expect(rows[0]).toContain('实际像 gpt-6.3-astra 96%')
-  expect(rows[1]).toContain('实际像 gpt-5.6-luna 99%')
-  expect(rows[2]).not.toContain('实际像')
+  expect(rows[0]).toContain('96%')
+  expect(rows[1]).toContain('99%')
+  expect(rows[2]).not.toContain('%')
   page.unmount()
 })
 
