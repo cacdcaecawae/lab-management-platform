@@ -156,7 +156,7 @@ async function start(account: CheckAccount) {
       </div>
       <div class="log">
         <div v-for="c in log(shown)" :key="c.id">
-          <span class="cap">{{ time(c) }}</span><span>{{ bare(c.model) }}</span>
+          <span class="cap">{{ time(c) }}</span><span>{{ bare(c.model) }}<small v-if="c.top[0]" class="cap">实际像 {{ c.top[0][0] }} {{ c.top[0][1] }}%</small></span>
           <el-tag class="status-tag" :type="tone(c)">{{ word(c) }}</el-tag>
         </div>
       </div>
@@ -233,6 +233,7 @@ p { margin: 12px 0 0; }
 .el-progress.other { --el-color-primary: var(--el-color-info-light-5); }
 .log { margin-top: 22px; border-top: 1px solid var(--lab-border); max-height: 40vh; overflow-y: auto; }
 .log div { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
+.log small { display: block; }
 @media (max-width: 720px) { .checks { padding: 16px; } }
 @media (max-width: 380px) {
   .checks { padding: 12px; }

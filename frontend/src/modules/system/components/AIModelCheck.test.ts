@@ -61,6 +61,21 @@ it('asks first, sends one request, then follows it to the result', async () => {
   page.unmount()
 })
 
+it('lists what every earlier check looked like, not only the latest', async () => {
+  const { page } = await open([
+    row({ id: 3, verdict: 'same', top: [['gpt-6.3-astra', 96]] }), row({ id: 2 }),
+    row({ id: 1, status: 'failed', verdict: '', error: 'flagged', top: [] }),
+  ])
+  await page.findAll('.account').find(c => c.text().includes('3146'))!.get('.trail').trigger('click')
+  await flushPromises()
+  const rows = [...document.querySelectorAll('.log > div')].map(r => r.textContent)
+  expect(rows).toHaveLength(3)
+  expect(rows[0]).toContain('实际像 gpt-6.3-astra 96%')
+  expect(rows[1]).toContain('实际像 gpt-5.6-luna 99%')
+  expect(rows[2]).not.toContain('实际像')
+  page.unmount()
+})
+
 it('says why a check did not finish and hides the section where it is not set up', async () => {
   const { page } = await open([row({ status: 'failed', verdict: '', error: 'flagged', top: [] })])
   expect(page.text()).toContain('提问被 OpenAI 拒绝')
