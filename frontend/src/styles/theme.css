@@ -351,6 +351,13 @@ a:focus-visible {
   border-radius: 12px;
   font-size: 20px;
 }
+/* Before a card's title. */
+.el-icon.usage-icon.small {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  font-size: 16px;
+}
 
 .el-descriptions__label.el-descriptions__cell.is-bordered-label {
   background: var(--lab-bg-subtle);

@@ -3,13 +3,13 @@ import json
 import math
 from http.client import HTTPException
 
-from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from rest_framework.exceptions import ValidationError
 
 from core import ai_gateway, ai_service
 
 from . import magpie
+
+OLD_MODEL = "历史模型"
 
 
 def read(path, params, timeout=4):
@@ -60,25 +60,33 @@ def timestamp(value):
     raise magpie.Unavailable()
 
 
-def period_of(params):
-    period = params.get("period", "7d")
-    if period not in ("today", "7d", "30d"):
-        raise ValidationError("请选择今日、近 7 天或近 30 天")
-    return period
-
-
-def series_with_labels(data, period):
+def buckets(data, count):
     series = data.get("series")
-    if (not isinstance(series, list) or len(series) != {"today": 24, "7d": 7, "30d": 30}[period]
-            or not all(isinstance(p, dict) for p in series)):
+    if not isinstance(series, list) or len(series) != count or not all(isinstance(p, dict) for p in series):
         raise magpie.Unavailable()
     times = [timestamp(point.get("time")) for point in series]
-    now = timezone.now()
-    end = sum(t <= now for t in times) if period == "today" else len(times)
-    if not end or any(b <= a for a, b in zip(times, times[1:])):
+    if any(b <= a for a, b in zip(times, times[1:])):
         raise magpie.Unavailable()
-    labels = [t.strftime("%H:%M" if period == "today" else "%m/%d") for t in times[:end]]
-    return series[:end], labels
+    return series, times
+
+
+def totals(data, callers):
+    """The callers with any use, each with its totals. Other callers never leave this function."""
+    by = data.get("by")
+    values = by.get("callerKey") if isinstance(by, dict) else None
+    if not isinstance(values, list):
+        raise magpie.Unavailable()
+    found = {}
+    for row in values:
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            raise magpie.Unavailable()
+        if row["id"] not in callers:
+            continue
+        if row["id"] in found or magpie.cost(row) is None:
+            raise magpie.Unavailable()
+        found[row["id"]] = {"calls": number(row, "calls"), "cost": magpie.cost(row), "tokens": tokens(row),
+                            "unpriced": number(row, "unpriced")}
+    return found
 
 
 def points(series, caller, summary):

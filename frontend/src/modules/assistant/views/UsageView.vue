@@ -5,6 +5,8 @@ import { Refresh, Search } from '@element-plus/icons-vue'
 import AIHealthCard from '@/components/AIHealthCard.vue'
 import IconButton from '@/components/IconButton.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
+import UsageSums from '@/components/UsageSums.vue'
+import type { UsageDay } from '@/components/usageActivity'
 import { errorMessage } from '@/utils/errors'
 import { codex, type Overview } from '@/modules/codex/api'
 import { assistant } from '../api'
@@ -27,12 +29,13 @@ const failures = ref<Record<number, string>>({})
 const loading = ref(false)
 const failure = ref('')
 const reload = ref(0)
+const shown = ref<{ days: UsageDay[]; to: string; unpriced: number; who?: string }>()
 const keys = ref<Overview>()
 const filtered = (row: { name: string }) => row.name.toLowerCase().includes(search.value.trim().toLowerCase())
 
 const memberRows = computed(() => (keys.value?.members ?? []).filter(row =>
   filtered(row) && (status.value === 'all' || row.enabled === (status.value === 'on'))))
-watch(tab, () => { status.value = 'all'; search.value = ''; failures.value = {} })
+watch(tab, () => { status.value = 'all'; search.value = ''; failures.value = {}; shown.value = undefined })
 watch([tab, reload], async (_, __, cleanup) => {
   const controller = new AbortController()
   cleanup(() => controller.abort())
@@ -53,7 +56,7 @@ watch([tab, reload], async (_, __, cleanup) => {
 </script>
 
 <template>
-  <el-card class="ai-admin" shadow="never">
+  <div class="ai-admin"><el-card shadow="never">
     <div class="admin-head">
       <el-tabs v-model="tab">
         <el-tab-pane label="总览" name="traffic" />
@@ -64,7 +67,7 @@ watch([tab, reload], async (_, __, cleanup) => {
         <IconButton label="刷新总览" :icon="Refresh" @click="reload++" />
       </div>
     </div>
-    <GroupOverview v-if="tab === 'traffic'" :reload="reload" />
+    <template v-if="tab === 'traffic'"><UsageSums v-if="shown" class="sums" v-bind="shown" /></template>
     <AIHealthCard v-else-if="tab === 'health'" :read="assistant.health" />
     <PageToolbar v-else>
       <el-input v-model="search" :prefix-icon="Search" placeholder="搜索成员" aria-label="搜索成员" clearable />
@@ -83,9 +86,13 @@ watch([tab, reload], async (_, __, cleanup) => {
       <MemberKeys v-if="keys" v-model:failures="failures" :rows="memberRows" @saved="reload++" />
     </div>
   </el-card>
+    <GroupOverview v-if="tab === 'traffic'" :reload="reload" @shown="shown = $event" />
+  </div>
 </template>
 
 <style scoped>
+.ai-admin { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.sums { margin-top: 8px; }
 .admin-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .admin-head .el-tabs { min-width: 0; }
 .admin-tools { display: flex; }

@@ -8,9 +8,9 @@ Status: implemented
 
 ## Decision
 
-[个人明细](./2026-12-17-personal-ai-records.md)、筛选单个模型后的[个人趋势](./2026-12-18-personal-usage-trend.md)和[组内总览](./2026-12-17-ai-group-summary.md)的占比环图与图例，共用[按完整模型标识选色的规则](../../../../frontend/src/modules/assistant/api.ts)。颜色取自[主题](../../../../frontend/src/styles/theme.css)的八个图表色，名称沿用[当前用户的模型目录](./2026-12-18-answer-code-and-model-names.md)。全组和个人的汇总曲线保留原色。
+[个人明细](./2026-12-17-personal-ai-records.md)以及个人页和[组内总览](./2026-12-17-ai-group-summary.md)的占比环图与图例，共用[按完整模型标识选色的规则](../../../../frontend/src/utils/format.ts)。颜色取自[主题](../../../../frontend/src/styles/theme.css)的八个图表色，名称沿用[当前用户的模型目录](./2026-12-18-answer-code-and-model-names.md)。全组和个人的汇总曲线保留原色。
 
-按[界面规范](../../../../DESIGN.md)区分分类和状态。来源、模型、思考深度和[成员额度周期](./2026-12-17-advisor-ai.md)用浅底深字的静态标签。调用失败另加带圆点的红色「失败」标签。成功但未计价的记录保留费用占位和未计价提示。个人已用、余额、重置时间分别用蓝色柱形图、青绿色钱包和紫色时钟，组内今日、本月、累计费用也用不同图标。
+按[界面规范](../../../../DESIGN.md)区分分类和状态。来源、模型、思考深度和[成员额度周期](./2026-12-17-advisor-ai.md)用浅底深字的静态标签。调用失败另加带圆点的红色「失败」标签。成功但未计价的记录保留费用占位和未计价提示。个人已用、余额、重置时间分别用蓝色柱形图、青绿色钱包和紫色时钟，两页的今日、近 7 天、近 30 天和近一年也用不同图标，卡片标题前有同款小图标。
 
 ## Alternatives considered
 

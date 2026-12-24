@@ -41,74 +41,117 @@ it('uses the same weekly amount and controls for a web-only group', async () => 
   } finally { wrapper.unmount() }
 })
 
-const amount = { ...spend, unpriced: 0 }
-const sample = { cost: 2, tokens: 4, calls: 1 }
-const low = { ...spend, tokens: 1000 }
+const zero = { tokens: 0, cost: 0 }
+const quota = { period: 'month' as const, amount: 10, used: 9 }
 const dashboard: Dashboard = {
-  as_of: '2026-12-17T01:00:00Z', incomplete: false,
-  spend: { today: amount, month: { ...amount, cost: 2.000045 }, total: { ...amount, cost: 12, unpriced: 1 } },
-  trend: {
-    labels: ['12/16', '12/17'],
-    members: [
-      { ...low, id: 3, name: '学生乙', unpriced: 0, points: [low, { cost: 0, tokens: 0, calls: 0 }] },
-      { ...sample, id: 4, name: '学生丙', unpriced: 0, points: [{ cost: 0, tokens: 0, calls: 0 }, sample] },
-    ],
-    models: [{ ...low, model: 'test/a' }, { ...sample, model: 'test/b' }],
-  },
+  as_of: '2026-12-17T01:00:00Z', incomplete: false, to: '2026-12-17',
+  members: [
+    { id: 3, name: '学生乙', quota, unpriced: 0, hours: [zero, { tokens: 1000, cost: .01 }],
+      days: [{ date: '2026-12-16', tokens: 3000, cost: .02 }, { date: '2026-12-17', tokens: 1000, cost: .01 }],
+      models: [{ model: 'test/a', tokens: 4000, cost: .03 }] },
+    { id: 4, name: '学生丙', quota, unpriced: 0, hours: [{ tokens: 4, cost: 2 }, zero],
+      days: [{ date: '2026-01-05', tokens: 50000, cost: 1 }, { date: '2026-12-17', tokens: 4, cost: 2 }],
+      models: [{ model: 'test/a', tokens: 1, cost: 1 }, { model: 'test/b', tokens: 3, cost: 1 }] },
+    { id: 5, name: '学生丁', quota: null, unpriced: 1200, hours: [zero, zero], days: [{ date: '2026-12-11', tokens: 2, cost: 0 }], models: [] },
+    { id: 6, name: '学生戊', quota, unpriced: 0, hours: [zero, zero], days: [], models: [] },
+  ],
   accounts: [{ plan: 'Pro', state: 'ready', read_at: null, week: null,
     short: { used: 45, reset: '2026-12-17T04:30:00Z', elapsed: 30, blocked: false } }],
 }
+const text = (all: { text(): string }[]) => all.map(el => el.text())
 
-it('changes metrics and comparison without sending another request, preserving dollar totals', async () => {
+it('adds up the group, then shows one member and compares several without another request', async () => {
   const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
   vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'test/a', name: 'Test A', efforts: [] }])
   const { wrapper } = await page(['ai'], '/')
   try {
-    expect(wrapper.findAll('[role="tab"]').map(t => t.text())).toEqual(['总览', '成员密钥', '健康'])
-    expect(wrapper.findAll('.stats strong').map(el => el.text())).toEqual(['<$0.0001', '$2.00', '$12.00'])
-    expect(wrapper.get('.stats').text()).toContain('部分未计价')
-    const modelColors = () => wrapper.findAll('.models .entry').map(e => ({
-      name: e.get('.usage-chip').text(), color: (e.element as HTMLElement).style.getPropertyValue('--usage-color'),
-    }))
-    const byCost = modelColors()
-    expect(byCost.map(m => m.name)).toEqual(['b', 'Test A'])
-    expect(new Set(byCost.map(m => m.color)).size).toBe(2)
-    const ring = wrapper.get('.ring').attributes('style')
-    for (const model of byCost) expect(ring).toContain(model.color)
-    expect(ring).toContain('var(--lab-bg-card)')
-    expect(wrapper.get('.rank button').text()).toContain('学生丙')
+    expect(text(wrapper.findAll('[role="tab"]'))).toEqual(['总览', '成员密钥', '健康'])
+    const sums = () => wrapper.get('.sums').text()
+    const plot = () => wrapper.get('[aria-label="用量趋势"]').attributes('aria-valuetext')
+    const ranked = () => text(wrapper.findAll('.rank .who b'))
+    expect(sums()).toContain('1,004')
+    expect(sums()).toContain('4,006')
+    expect(sums()).toContain('5.4万')
+    expect(ranked()).toEqual(['学生乙', '学生丙', '学生丁', '学生戊'])
+    expect(text(wrapper.findAll('.rank .who small'))).toEqual(['今天用过', '今天用过', '12 月 11 日用过', '近一年没有使用'])
+    expect(wrapper.findAll('.sums .money').at(-1)!.text()).toBe('$3.03 · 1,200 次未计价')
+    expect(wrapper.findAll('.rank .limit')[2]!.text()).toBe('未设额度')
+    expect(plot()).toBe('12/17，全组 1,004')
+    await wrapper.get('[aria-label="用量趋势"]').trigger('keydown', { key: 'ArrowLeft' })
+    expect(plot()).toBe('12/16，全组 3,000')
+    await wrapper.get('[aria-label="用量趋势"]').trigger('keydown', { key: 'Escape' })
+    expect(text(wrapper.findAll('.shares li span'))).toEqual(['Test A', 'b']) // the chat's names
+    expect(wrapper.get('.ring').attributes('style')).toContain('var(--lab-bg-card)')
+
+    await wrapper.get('input[value="cost"]').setValue()
+    expect(ranked()).toEqual(['学生丙', '学生乙', '学生丁', '学生戊'])
+    expect(wrapper.findAll('.rank .who small')[2]!.text()).toBe('1,200 次未计价') // unknown, not $0
+    expect(plot()).toBe('12/17，全组 $2.01')
+    await wrapper.get('.controls input[value="1"]').setValue()
+    expect(plot()).toBe('01:00，全组 $0.01')
+
+    const pick = (name: string) => wrapper.findAll('.rank button').find(b => b.text().includes(name))!.trigger('click')
+    await pick('学生乙')
+    expect(wrapper.get('.activity h2').text()).toContain('学生乙的 Token 活动')
+    expect(sums()).toContain('学生乙')
+    expect(sums()).not.toContain('5.4万')
+    expect(sums()).not.toContain('未计价')
+    expect(text(wrapper.findAll('.shares li span'))).toEqual(['Test A'])
+    await pick('学生丙')
+    expect(wrapper.get('.activity h2').text()).toContain('全组 Token 活动')
+    expect(plot()).toBe('01:00，学生乙 $0.01，学生丙 $0.00')
+    await wrapper.get('[aria-label="不再对比学生乙"]').trigger('click')
+    expect(plot()).toBe('01:00，学生丙 $0.00')
+    await wrapper.get('.activity h2 button').trigger('click')
+    expect(plot()).toContain('全组')
     expect(wrapper.get('.bar i').attributes('style')).toContain('30%')
     expect(wrapper.get('.reading button').text()).toContain('3 小时 30 分钟后重置')
-    const plot = wrapper.get('[aria-label="全组趋势"]')
-    await plot.trigger('keydown', { key: 'ArrowLeft' })
-    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 <$0.0001')
-    await wrapper.get('input[value="tokens"]').setValue()
-    expect(modelColors()).toEqual(byCost.slice().reverse())
-    expect(wrapper.get('.rank button').text()).toContain('学生乙')
-    expect(wrapper.findAll('.models .entry').map(e => e.text().replace(/\d.*/, ''))).toEqual(['Test A', 'b']) // the chat's names
-    expect(plot.attributes('aria-valuetext')).toBe('12/16，全组 1,000')
-    expect(wrapper.get('.stats').text()).toContain('$2.00')
-    await wrapper.get('[aria-label="隐藏学生乙"]').trigger('click')
-    expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).not.toContain('乙')
-    await wrapper.get('.rank button').trigger('click')
-    expect(wrapper.get('[aria-label="成员趋势"]').attributes('aria-valuetext')).toContain('乙')
     expect(read).toHaveBeenCalledOnce()
-    await wrapper.get('input[value="30d"]').setValue()
-    await flushPromises()
-    expect(read.mock.calls.map(([p]) => p)).toEqual(['7d', '30d'])
   } finally { wrapper.unmount() }
 })
 
-it('keeps verified totals and ranking if only part of a read is available', async () => {
-  vi.spyOn(assistant, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true,
-    trend: { ...dashboard.trend!, models: null, members: [{ ...dashboard.trend!.members[0]!, points: null }] } })
+it('keeps what could be read and forgets a compared member who is no longer listed', async () => {
+  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true })
   const { wrapper } = await page(['codex'], '/')
   try {
     expect(wrapper.text()).toContain('仅统计已核对的成员')
-    expect(wrapper.get('.rank button').text()).toContain('学生乙')
-    expect(wrapper.find('[aria-label="全组趋势"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('模型分布暂不可用')
     expect(wrapper.text()).toContain('账号额度暂不可用')
+    await wrapper.findAll('.rank button')[1]!.trigger('click')
+    read.mockResolvedValueOnce({ ...dashboard, members: dashboard.members!.slice(0, 1) })
+    await wrapper.get('[aria-label="刷新总览"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[aria-label="用量趋势"]').attributes('aria-valuetext')).toBe('12/17，全组 1,000')
+    expect(wrapper.find('.legend button').exists()).toBe(false)
+    read.mockResolvedValueOnce({ ...dashboard, members: [{ ...dashboard.members![0]!, models: null }, dashboard.members![1]!] })
+    await wrapper.get('[aria-label="刷新总览"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.ring-card').text()).toContain('模型占比暂不可用')
+    expect(wrapper.findAll('.rank button')).toHaveLength(2)
+    await wrapper.findAll('.rank button')[1]!.trigger('click')
+    expect(wrapper.findAll('.shares li')).toHaveLength(2) // the other member's own split is known
+    read.mockResolvedValueOnce({ ...dashboard, members: null, to: null })
+    await wrapper.get('[aria-label="刷新总览"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('成员用量暂不可用')
+    expect(wrapper.find('.sums').exists()).toBe(false)
+    expect(wrapper.find('.rank').exists()).toBe(false)
+    expect(wrapper.get('.pool').text()).toContain('Pro')
+  } finally { wrapper.unmount() }
+})
+
+it('forgets the picked member when another tab was open', async () => {
+  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  vi.spyOn(codex, 'overview').mockResolvedValue(local)
+  const { wrapper } = await page(['codex'], '/')
+  try {
+    await wrapper.findAll('.rank button')[0]!.trigger('click')
+    expect(wrapper.get('.sums').text()).toContain('学生乙')
+    await wrapper.findAll('[role="tab"]')[1]!.trigger('click')
+    await flushPromises()
+    read.mockRejectedValueOnce(new Error('private'))
+    await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.sums').exists()).toBe(false)
   } finally { wrapper.unmount() }
 })
 

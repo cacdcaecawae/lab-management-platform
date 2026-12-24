@@ -182,6 +182,13 @@ class MyUsage(BudgetView):
         return Response(usage.personal(request.user, request.query_params))
 
 
+class MyActivity(BudgetView):
+    def get(self, request):
+        if shared.restore_pending():
+            raise NotFound()
+        return Response(usage.year(request.user, request.query_params))
+
+
 class Overview(BudgetView):
     def get(self, request):
         user = request.user

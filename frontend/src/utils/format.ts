@@ -24,6 +24,7 @@ export const roleText = (u: { role: string; is_manager?: boolean; is_approver?: 
 export function renamedMessage(before: string | undefined, after: string): string {
   return before !== undefined && before !== after ? `已保存。学号 / 工号改成了 ${after}，下次登录要用新的` : '已保存'
 }
+// Reasoning effort as the chat's model picker names it; Codex's own levels (persistent) included.
 export const effortNames: Record<string, string> = {
   none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max',
   ultra: 'Ultra', persistent: 'Persistent',
@@ -62,6 +63,13 @@ export const STAGE_LABELS: Record<string, string> = { initial: '初审', final: 
 export const REVIEW_VERDICT_LABELS: Record<string, string> = { approve: '通过', return: '退回修改' }
 
 // A short model call may cost much less than one cent, so amounts under a dollar keep up to four decimals.
+// 9.9亿, 918万, 6,420: how the usage pages say a number of tokens.
+export function formatTokens(value: number): string {
+  const [unit, name] = value >= 1e8 ? [1e8, '亿'] : value >= 1e4 ? [1e4, '万'] : [1, '']
+  const n = value / unit!
+  return n.toLocaleString('zh-CN', { maximumFractionDigits: name && n < 1000 ? 1 : 0 }) + name
+}
+
 export function formatUSD(value: number | null | undefined): string {
   if (value == null) return '—'
   if (value > 0 && value < 0.0001) return '<$0.0001'
@@ -182,4 +190,18 @@ export function formatSize(bytes: number): string {
 export function mergeById<T extends { id: number }>(list: T[], extra: (T | null | undefined)[]): T[] {
   const ids = new Set(list.map((x) => x.id))
   return [...list, ...extra.filter((x): x is T => !!x && !ids.has(x.id))]
+}
+
+// Usage pages name a model as the chat does: its name in the reader's own catalog, else the id without the
+// provider, and the full id where two models would read the same.
+export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
+  const label = (m: string) => names.get(m) ?? m.slice(m.indexOf('/') + 1)
+  return shown.some(m => m !== id && label(m) === label(id)) ? id : label(id)
+}
+
+// The two usage pages can see different catalogs. Neither display name nor rank identifies a series.
+export function modelColor(id: string) {
+  let index = 0
+  for (const ch of id) index = (31 * index + ch.charCodeAt(0)) % 8
+  return 'var(--lab-chart-' + (index + 1) + ')'
 }

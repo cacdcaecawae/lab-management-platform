@@ -1,23 +1,24 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { formatUSD } from '@/utils/format'
+import { formatTokens, formatUSD } from '@/utils/format'
 import type { UsageMetric } from '@/api/types'
 
-const props = defineProps<{
-  title: string; labels: string[]; metric: UsageMetric
+const props = withDefaults(defineProps<{
+  title: string; labels: string[]; metric: UsageMetric; height?: number; fill?: boolean // fill: as tall as its place in a flex column
   lines: { name: string; color: string; values: number[] }[]
-}>()
+}>(), { height: 194 })
 const root = useTemplateRef('root')
 const width = ref(440)
-const height = 194
 const top = 12
-const bottom = height - 28
+const tall = ref(0)
+const height = computed(() => props.fill ? Math.max(280, tall.value) : props.height)
+const bottom = computed(() => height.value - 28)
 const last = computed(() => props.labels.length - 1)
 const left = computed(() => props.metric === 'cost' ? 74 : 52)
 const span = computed(() => width.value - left.value - 24)
 const selected = ref<number>()
 const index = computed(() => selected.value ?? last.value)
-const value = (v: number) => props.metric === 'cost' ? formatUSD(v) : v.toLocaleString('zh-CN')
+const value = (v: number) => props.metric === 'cost' ? formatUSD(v) : formatTokens(v)
 const axis = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 2 })
 const step = computed(() => {
   const max = Math.max(...props.lines.flatMap(l => l.values))
@@ -26,7 +27,7 @@ const step = computed(() => {
   return Math.ceil(max / 4 / magnitude) * magnitude
 })
 const x = (i: number) => left.value + (last.value ? span.value * i / last.value : span.value / 2)
-const y = (n: number) => bottom - (bottom - top) * n / (4 * step.value)
+const y = (n: number) => bottom.value - (bottom.value - top) * n / (4 * step.value)
 const ticks = computed(() => {
   const stride = Math.max(1, Math.ceil(52 * last.value / Math.max(1, span.value)))
   const n = Math.floor(last.value / stride)
@@ -48,7 +49,7 @@ const text = computed(() => [props.labels[index.value], ...props.lines.map(line 
   line.name + ' ' + value(line.values[index.value] ?? 0))].join('，'))
 let observer: ResizeObserver
 onMounted(() => {
-  observer = new ResizeObserver(([entry]) => { if (entry?.contentRect.width) width.value = entry.contentRect.width })
+  observer = new ResizeObserver(([entry]) => { if (entry?.contentRect.width) { width.value = entry.contentRect.width; tall.value = entry.contentRect.height } })
   observer.observe(root.value!)
 })
 onBeforeUnmount(() => observer.disconnect())
@@ -56,7 +57,7 @@ watch(() => props.labels, () => { selected.value = undefined })
 </script>
 
 <template>
-  <div ref="root" class="plot" role="slider" :aria-label="title" tabindex="0"
+  <div ref="root" class="plot" :class="{ fill }" role="slider" :aria-label="title" tabindex="0"
     :aria-valuemin="0" :aria-valuemax="last" :aria-valuenow="index" :aria-valuetext="text"
     @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)" @keydown.home.prevent="selected = 0"
     @keydown.end.prevent="selected = last" @keydown.esc="selected = undefined" @blur="selected = undefined"
@@ -66,7 +67,7 @@ watch(() => props.labels, () => { selected.value = undefined })
       <g v-for="n in [0,1,2,3,4]" :key="n">
         <line :x1="left" :x2="left + span" :y1="y(step*n)" :y2="y(step*n)" />
         <text :x="left - 8" :y="y(step*n) + 4" text-anchor="end">
-          {{ metric === 'cost' && step < 1 ? formatUSD(step*n) : (metric === 'cost' ? '$' : '') + axis.format(step*n) }}
+          {{ metric === 'tokens' ? formatTokens(step*n) : step < 1 ? formatUSD(step*n) : '$' + axis.format(step*n) }}
         </text>
       </g>
       <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" text-anchor="middle">{{ labels[i] }}</text>
@@ -90,6 +91,8 @@ watch(() => props.labels, () => { selected.value = undefined })
 
 <style scoped>
 .plot { position: relative; touch-action: pan-y; margin-top: 8px; min-width: 0; cursor: crosshair; }
+.fill { flex: 1; min-height: 280px; }
+.fill svg { position: absolute; }
 svg { display: block; max-width: 100%; }
 text { fill: var(--lab-text-3); font-size: var(--lab-caption); }
 line { stroke: var(--lab-border); stroke-dasharray: 3 4; }

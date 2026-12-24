@@ -1,12 +1,13 @@
 import re
 
+from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from core.ai_gateway import WEB_SESSION
-from core.params import plain_int
+from core.params import day_param, plain_int
 
-from . import magpie, shared
-from .ledger import model_id, number, period_of, points, read, series_with_labels, timestamp, tokens
+from . import activity, magpie, shared
+from .ledger import OLD_MODEL, buckets, model_id, number, points, read, timestamp, tokens
 
 PAGE_SIZE = 20
 EFFORT = re.compile(r"[a-z_]{1,16}")
@@ -19,7 +20,7 @@ def record(row, caller, selected):
     provider, model = row.get("provider"), row.get("model")
     name = f"{provider}/{model}" if isinstance(provider, str) and isinstance(model, str) else ""
     if not model_id(name):
-        name = "历史模型"
+        name = OLD_MODEL
     if selected and name.lower() != selected.lower():
         raise magpie.Unavailable()
     # Magpie splits cached tokens out of input. A provider which withholds cache data is not a cache miss.
@@ -40,38 +41,66 @@ def record(row, caller, selected):
     }
 
 
-def personal_trend(data, caller, summary, totals):
+def hourly(data, caller, summary, totals):
     # A page of verified records remains useful if the gateway omits or truncates the chart.
     if not summary or totals["cost"] is None:
         return None
     try:
-        series, labels = series_with_labels(data, data["period"])
+        series, times = buckets(data, 24)
         # `total` also lists a failed try handed on to another account. `calls` and the series leave it out.
         values = points(series, caller, {"calls": number(summary, "calls"), **totals})
     except magpie.Unavailable:
         return None
-    return {"labels": labels, "points": values} if values is not None else None
+    passed = [t.strftime("%H:%M") for t in times if t <= timezone.now()]
+    return {"labels": passed, "points": values[:len(passed)]} if values and passed else None
 
 
-def personal(user, params):
-    if set(params) - {"period", "model", "page"}:
-        raise NotFound()
-    period = period_of(params)
-    page = plain_int(params.get("page", "1"), digits=8)
-    model = params.get("model")
-    if not page or (model and not model_id(model)):
-        raise ValidationError("请核对页码和模型")
+def confirmed(user):
+    """The member's grant and its row at the gateway, or neither before the first use."""
     grant = shared.active(user).first()
     if not grant and shared.has_default(user):
-        return {
-            "quota": magpie.quota(shared.initial(user), None, None), "models": [], "count": 0, "results": [],
-            "trend": None, "tokens": 0, "cost": 0, "unpriced": 0,
-        }
+        return None, None
     if not grant or not grant.caller or not grant.quota_period:
         raise NotFound()
     entry = magpie.confirmed_caller(grant, magpie.request())
     if not entry:
         raise magpie.Unavailable()
+    return grant, entry
+
+
+def recheck(user, grant):
+    if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
+        raise NotFound()
+
+
+def year(user, params):
+    if params:
+        raise NotFound()
+    grant, _ = confirmed(user)
+    to, idle, used = activity.read([grant.caller] if grant else [])
+    result = used[grant.caller] if grant else idle
+    if result is None:
+        raise magpie.Unavailable()
+    if grant:
+        recheck(user, grant)
+    return {"to": to, **result}
+
+
+def personal(user, params):
+    if set(params) - {"day", "model", "page"}:
+        raise NotFound()
+    day = day_param(params, "day")
+    period = f"{day}..{day}" if day else "30d"
+    page = plain_int(params.get("page", "1"), digits=8)
+    model = params.get("model")
+    if not page or (model and not model_id(model)):
+        raise ValidationError("请核对页码和模型")
+    grant, entry = confirmed(user)
+    if not grant:
+        return {
+            "quota": magpie.quota(shared.initial(user), None, None), "models": [], "count": 0, "results": [],
+            "trend": None, "tokens": 0, "cost": 0, "unpriced": 0,
+        }
     offset = (page - 1) * PAGE_SIZE
     query = {"callerKey": grant.caller, "period": period, "via": "through", "limit": PAGE_SIZE, "offset": offset}
     if model:
@@ -109,9 +138,8 @@ def personal(user, params):
         "cost": magpie.cost(summary) if summary else 0,
         "unpriced": number(summary, "unpriced") if summary else 0,
     }
-    trend = personal_trend(data, grant.caller, summary, totals)
-    if not shared.active(user).filter(pk=grant.pk, identity=grant.identity, caller=grant.caller).exists():
-        raise NotFound()
+    trend = hourly(data, grant.caller, summary, totals) if day else None
+    recheck(user, grant)
     return {
         "quota": magpie.quota(grant, entry, magpie.usage(entry)), "models": sorted(models),
         "count": total, "results": items, "trend": trend, **totals,

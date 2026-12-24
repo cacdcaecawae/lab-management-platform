@@ -288,7 +288,7 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 
 指定账号组后，每次通过成员校验的本地模型请求还会从私网核对网关状态，发现未覆盖的供应商时追加一次只读目录查询。组内漏掉一个提供商时，[Magpie 可能允许选用该提供商的全部账号](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/internal/access/accounts.go#L120-L153)，所以 Phase 在整组恢复前拒绝转发。核对和实际路由有先后，变更账号组前应先暂停入口并等待在途请求结束。不同付费范围请使用独立网关。
 
-在[AI 管理的总览](docs/ai-service.md#组内总览)查看今日、本月和累计用量。按网关时区，周一或每月 1 日刷新额度。美元额度采用网关的模型估价，未定价的模型可能记为零。[Magpie 在请求开始前预留估算的用量](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/docs/reference.md#L723-L732)，完成后按实际使用量结算。正在处理的回答可能使总量超过上限。服务商计费口径可能不同，费用硬上限要在供应商侧另设。站点不保存本地会话。本地只开放 Responses。普通 HTTP 请求经 Phase 鉴权后，同机直达 Magpie，异机经后端转发。使用专用的获准 API，按实际流量核对模型价格、隐私及预算。
+在[AI 管理的总览](docs/ai-service.md#组内总览)查看今日、近 7 天、近 30 天和近一年的用量。按网关时区，周一或每月 1 日刷新额度。美元额度采用网关的模型估价，未定价的模型可能记为零。[Magpie 在请求开始前预留估算的用量](https://github.com/yetone/magpie/blob/8f76b4568e087545bd7f6647fcc957ccdfb54e5f/docs/reference.md#L723-L732)，完成后按实际使用量结算。正在处理的回答可能使总量超过上限。服务商计费口径可能不同，费用硬上限要在供应商侧另设。站点不保存本地会话。本地只开放 Responses。普通 HTTP 请求经 Phase 鉴权后，同机直达 Magpie，异机经后端转发。使用专用的获准 API，按实际流量核对模型价格、隐私及预算。
 
 **同机增量传输**需要支持 Responses WebSocket 的 Magpie，已用 0.1.6651 和模拟上游验证。外层反向代理须允许 `/codex/v1/responses` 升级连接。由现有后台进程逐轮核对成员权限，无需新增容器、公开端口或环境变量。异机网关继续使用 HTTP。首次发送、断线重连和上下文变化时可能上传完整历史。
 
@@ -296,7 +296,9 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 
 开通前在后端容器运行 `python manage.py shell -c 'from codex_access import magpie; print(len(magpie.request()["keys"]))'`。只输出条数。出现权限或连通错误先排查管理模式和私有网络。禁止把管理端口发布到公网。
 
-流量来自网关返回的 `spend`（今日、本月、累计），本期用量和下次刷新时间来自 `used`。缺失的统计显示为横线。上面链接的 2026-11-27 版本 `8f76b45` 还没有这个字段：额度照常生效，但页面上的用量一直是横线。导师保存第一笔额度后，把上面命令里的 `print(...)` 换成 `print(all("spend" in k for k in magpie.request()["keys"]))`，输出 `True` 才能让导师按页面看用量；否则先升级 Magpie。
+额度条和本地 Codex 页的用量来自网关返回的 `spend`（今日、本月、累计），本期用量和下次刷新时间来自 `used`。缺失的统计显示为横线。上面链接的 2026-11-27 版本 `8f76b45` 还没有这个字段：额度照常生效，但这两处一直是横线。导师保存第一笔额度后，把上面命令里的 `print(...)` 换成 `print(all("spend" in k for k in magpie.request()["keys"]))`，输出 `True` 才算正常，否则先升级 Magpie。
+
+「AI 管理 → 总览」和「我的用量」改从网关的请求账本按日期读取，已用 Magpie v0.1.6651 核对。页面提示「成员用量暂不可用」或「Token 活动暂不可用」时先刷新一次，仍不行就在后端容器运行 `python manage.py shell -c 'from codex_access import ledger; p = "2026-12-01..2026-12-07"; d = ledger.read("usage/requests", {"period": p, "via": "through", "limit": 1}); print(d.get("period") == p, len(d.get("series", [])))'`。正常输出 `True 7`，其他结果先升级 Magpie。
 
 只能由 Phase 写入这些调用方的额度。首次设置正额度即在网关创建只读记录，网关离线时不可开通。成员首次读取网页模型目录或领取设备密钥时才启用网关调用方。
 

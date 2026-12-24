@@ -1,5 +1,6 @@
 import type { AIHealth } from '@/utils/aiStatus'
-import type { GatewayModel, UsagePeriod, UsagePoint } from '@/api/types'
+import type { GatewayModel } from '@/api/types'
+import type { ModelUse, UsageDay, UsageHour } from '@/components/usageActivity'
 import { api, ApiError, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
@@ -60,40 +61,24 @@ export type PoolAccount = {
 export type Dashboard = {
   as_of: string
   incomplete: boolean
-  spend: Record<'today' | 'month' | 'total', { calls: number; cost: number | null; unpriced: number } | null>
-  trend: {
-    labels: string[]
-    members: (UsagePoint & { id: number; name: string; unpriced: number; points: UsagePoint[] | null })[]
-    models: (UsagePoint & { model: string })[] | null
-  } | null
+  to: string | null
+  members: {
+    id: number; name: string; quota: { period: 'month' | 'week'; amount: number; used: number | null } | null
+    days: UsageDay[]; hours: UsageHour[]; models: ModelUse[] | null; unpriced: number
+  }[] | null
   accounts: PoolAccount[] | null
 }
 export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
 export const isImage = (file: Attachment) => /\.(jpe?g|png)$/i.test(file.name)
-// Usage pages name a model as the chat does: its name in the reader's own catalog, else the id without the
-// provider, and the full id where two models would read the same.
-// Reasoning effort as the chat's model picker names it; Codex's own levels (persistent) included.
 export const modelNames = () => assistant.catalog({ existing_only: true }).then(
   list => new Map(list.map(m => [m.id, m.name])), () => new Map<string, string>())
-export function modelLabel(id: string, names: Map<string, string>, shown: string[]) {
-  const label = (m: string) => names.get(m) ?? m.slice(m.indexOf('/') + 1)
-  return shown.some(m => m !== id && label(m) === label(id)) ? id : label(id)
-}
-
-// The two usage pages can see different catalogs. Neither display name nor rank identifies a series.
-export function modelColor(id: string) {
-  let index = 0
-  for (const ch of id) index = (31 * index + ch.charCodeAt(0)) % 8
-  return 'var(--lab-chart-' + (index + 1) + ')'
-}
 
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
   catalog: (options: { existing_only?: true } = {}) => api.post<GatewayModel[]>(base + 'catalog/', options),
-  dashboard: (period: UsagePeriod, signal: AbortSignal) =>
-    api.get<Dashboard>('/api/codex/dashboard/', { period }, signal),
+  dashboard: (signal: AbortSignal) => api.get<Dashboard>('/api/codex/dashboard/', {}, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   async overview(cached?: GatewayModel[]): Promise<Overview> {

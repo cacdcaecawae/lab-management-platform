@@ -1,5 +1,6 @@
 import { api, downloadAttachment } from '@/api/client'
-import type { UsagePeriod, UsagePoint } from '@/api/types'
+import type { UsagePoint } from '@/api/types'
+import type { ModelUse, UsageDay, UsageHour } from '@/components/usageActivity'
 
 type Spend = { calls: number; cost: number | null }
 export type Budget = { period: 'month' | 'week'; amount: number }
@@ -37,11 +38,14 @@ export type MyUsage = {
     effort: string | null; web: boolean; fast: boolean
   }[]
 }
+export type MyActivity = { to: string; days: UsageDay[]; hours: UsageHour[]; models: ModelUse[] | null; unpriced: number }
 const base = '/api/codex/'
 
 export const codex = {
-  usage: (period: UsagePeriod, model: string, page: number, signal: AbortSignal) =>
-    api.get<MyUsage>(base + 'usage/', { period, model, page }, signal),
+  // Without a day: the last 30.
+  usage: (day: string, model: string, page: number, signal: AbortSignal) =>
+    api.get<MyUsage>(base + 'usage/', { day, model, page }, signal),
+  activity: (signal: AbortSignal) => api.get<MyActivity>(base + 'activity/', {}, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
   change: (member: Grant, budget: Budget | null, recover: boolean, batch?: string) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {

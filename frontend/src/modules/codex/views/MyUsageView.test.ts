@@ -2,11 +2,11 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Me } from '@/api/types'
 import { assistant } from '@/modules/assistant/api'
 import { useAuthStore } from '@/stores/auth'
-import { codex, type MyUsage } from '../api'
+import { codex, type MyActivity, type MyUsage } from '../api'
 import MyUsageView from './MyUsageView.vue'
 
 const usage: MyUsage = {
@@ -19,55 +19,98 @@ const usage: MyUsage = {
   }],
 }
 
+const activity: MyActivity = {
+  to: '2026-12-17', hours: [{ tokens: 20, cost: 0 }, { tokens: 5400, cost: .01 }],
+  days: [{ date: '2026-12-16', tokens: 1000, cost: 0 }, { date: '2026-12-17', tokens: 5420, cost: .01 }],
+  models: [{ model: 'test/model', tokens: 6420, cost: .01 }], unpriced: 1,
+}
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.spyOn(codex, 'activity').mockResolvedValue(activity)
+})
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
 async function mountPage() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: MyUsageView }] })
   await router.push('/')
   return mount(MyUsageView, { global: { plugins: [ElementPlus, createPinia(), router] } })
 }
 
-it('plots the full period and switches metric locally before filtering by model', async () => {
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const first = { calls: 20, cost: 0, tokens: 1000 }
-  const last = { calls: 1, cost: .01, tokens: 5420 }
-  const read = vi.spyOn(codex, 'usage').mockResolvedValue({
-    ...usage, trend: { labels: ['12/16', '12/17'], points: [first, last] },
-  })
+it('draws the year from one answer and a picked day by the hour with its records', async () => {
+  const read = vi.spyOn(codex, 'usage').mockResolvedValue(usage)
   const wrapper = await mountPage()
   try {
     await flushPromises()
-    const chart = () => wrapper.get('[role="slider"][aria-label="个人用量趋势"]')
-    expect(chart().attributes('aria-valuetext')).toBe('12/17，估算费用 $0.01')
+    const chart = () => wrapper.get('[role="slider"][aria-label="用量趋势"]').attributes('aria-valuetext')
+    expect(chart()).toBe('12/17，Token 5,420')
+    await wrapper.get('[aria-label="用量趋势"]').trigger('keydown', { key: 'Home' })
+    expect(chart()).toBe('11/18，Token 0')
+    await wrapper.get('[aria-label="用量趋势"]').trigger('keydown', { key: 'End' })
+    await wrapper.get('input[value="cost"]').setValue()
+    expect(chart()).toBe('12/17，估算费用 $0.01')
     await wrapper.get('input[value="tokens"]').setValue()
-    expect(chart().attributes('aria-valuetext')).toBe('12/17，Token 5,420')
-    await chart().trigger('keydown', { key: 'Home' })
-    expect(chart().attributes('aria-valuetext')).toBe('12/16，Token 1,000')
+    await wrapper.get('.trend input[value="1"]').setValue()
+    expect(chart()).toBe('01:00，Token 5,400')
     expect(read).toHaveBeenCalledTimes(1)
+    expect(read).toHaveBeenLastCalledWith('', '', 1, expect.any(AbortSignal))
     await wrapper.get('.btn-next').trigger('click')
     await flushPromises()
-    expect(read).toHaveBeenLastCalledWith('7d', '', 2, expect.any(AbortSignal))
-    expect(chart().findAll('circle')).toHaveLength(2)
-    read.mockResolvedValueOnce({
-      ...usage, count: 1, tokens: 5420,
-      trend: { labels: ['12/16', '12/17'], points: [{ calls: 0, cost: 0, tokens: 0 }, last] },
-    })
+    expect(read).toHaveBeenLastCalledWith('', '', 2, expect.any(AbortSignal))
+
+    // One day: its hours come with its records. The first page again.
+    const squares = wrapper.get('[role="slider"][aria-label="Token 活动"]')
+    await squares.trigger('keydown', { key: 'ArrowUp' })
+    read.mockResolvedValue({ ...usage, count: 1, trend: { labels: ['00:00', '01:00'], points: [{ calls: 0, cost: 0, tokens: 0 }, { calls: 1, cost: .01, tokens: 1000 }] } })
+    await squares.trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(read).toHaveBeenLastCalledWith('2026-12-16', '', 1, expect.any(AbortSignal))
+    expect(chart()).toBe('01:00，Token 1,000')
+    expect(wrapper.get('.trend h2').text()).toContain('12 月 16 日，按小时')
     wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'test/model')
     await flushPromises()
-    expect(read).toHaveBeenLastCalledWith('7d', 'test/model', 1, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith('2026-12-16', 'test/model', 1, expect.any(AbortSignal))
+    expect(wrapper.get('.trend h2').text()).toContain('按小时，model')
     const color = (wrapper.get('.model .usage-chip').element as HTMLElement).style.getPropertyValue('--usage-color')
     expect(color).toMatch(/^var\(--lab-chart-[1-8]\)$/)
-    expect(chart().get('g[style]').attributes('style')).toContain(color)
-    await chart().trigger('keydown', { key: 'Home' })
-    expect(chart().attributes('aria-valuetext')).toBe('12/16，Token 0')
-    read.mockResolvedValueOnce({ ...usage, count: 0, results: [] })
-    await wrapper.get('input[value="30d"]').setValue()
+
+    // Unknown is not zero, and neither is drawn as the last 30 days.
+    read.mockResolvedValue({ ...usage, trend: null })
+    await wrapper.get('[aria-label="刷新用量"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="slider"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('没有符合条件的使用记录')
+    expect(wrapper.text()).toContain('趋势暂不可用')
+    expect(wrapper.find('[aria-label="用量趋势"]').exists()).toBe(false)
+    read.mockResolvedValue({ ...usage, count: 0, results: [], trend: null })
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(wrapper.text()).toContain('这一天没有使用')
     expect(wrapper.text()).not.toContain('趋势暂不可用')
+    // A day that cannot be read is not drawn as another range either.
+    read.mockRejectedValueOnce(new Error('private'))
+    await wrapper.get('[aria-label="刷新用量"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('趋势暂不可用')
+    expect(wrapper.find('[aria-label="用量趋势"]').exists()).toBe(false)
+    await wrapper.get('.trend input[value="30"]').setValue()
+    await flushPromises()
+    expect(read).toHaveBeenLastCalledWith('', '', 1, expect.any(AbortSignal))
+    expect(chart()).toBe('12/17，Token 5,420')
   } finally {
     wrapper.unmount()
-    vi.unstubAllGlobals()
-    read.mockRestore()
+  }
+})
+
+it('keeps the records without the squares, and says so', async () => {
+  vi.spyOn(codex, 'usage').mockResolvedValue(usage)
+  vi.mocked(codex.activity).mockRejectedValue(new Error('private'))
+  const wrapper = await mountPage()
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('Token 活动暂不可用')
+    expect(wrapper.text()).not.toContain('private')
+    expect(wrapper.find('.squares').exists()).toBe(false)
+    expect(wrapper.findAll('summary')).toHaveLength(1)
+  } finally {
+    wrapper.unmount()
   }
 })
 
@@ -76,12 +119,10 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
   const wrapper = await mountPage()
   try {
     await flushPromises()
-    expect(read).toHaveBeenCalledWith('7d', '', 1, expect.any(AbortSignal))
+    expect(read).toHaveBeenCalledWith('', '', 1, expect.any(AbortSignal))
     expect(wrapper.text()).toContain('$9.00')
     expect(wrapper.text()).toContain('21 次调用')
     expect(wrapper.text()).toContain('1 次未计价')
-    expect(wrapper.text()).toContain('趋势暂不可用')
-    expect(wrapper.find('[aria-label="用量指标"]').exists()).toBe(false)
     expect(wrapper.get('summary').text()).toContain('270 ms')
     expect(wrapper.get('.source').text()).toBe('来源网页')
     expect(wrapper.get('.effort').text()).toBe('思考深度Extra High')
@@ -93,11 +134,11 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     await wrapper.get('.btn-next').trigger('click')
     await flushPromises()
     const args = read.mock.lastCall!
-    expect(args[2]).toBe(2)
+    expect(args.slice(0, 3)).toEqual(['', '', 2])
     read.mockResolvedValue({ ...usage, results: [{ ...usage.results[0]!, first: null, cache_read: null, effort: null, web: false, fast: false }] })
-    await wrapper.get('input[type="radio"][value="today"]').setValue()
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'test/model')
     await flushPromises()
-    expect(read).toHaveBeenLastCalledWith('today', '', 1, expect.any(AbortSignal))
+    expect(read).toHaveBeenLastCalledWith('', 'test/model', 1, expect.any(AbortSignal))
     expect(args[3].aborted).toBe(true)
     finish(usage)
     await flushPromises()
@@ -114,7 +155,7 @@ it('separates cache reads, shows missing timing as unknown and clears an older p
     expect(wrapper.text()).toContain('用量暂不可用')
     expect(wrapper.text()).not.toContain('private')
     read.mockResolvedValue({ ...usage, results: [], count: 0 })
-    await wrapper.get('.el-result button').trigger('click')
+    await wrapper.get('.el-result button').trigger('click') // also drops the filter
     await flushPromises()
     expect(wrapper.text()).toContain('暂无使用记录')
   } finally {
