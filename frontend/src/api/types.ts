@@ -1,7 +1,7 @@
 // Types mirror docs/api-contract.md. Keep them in sync with the contract, not with guesses.
 
 // Base role; 管理员 and 终审人 are tags on top (is_manager, is_approver), see the roles-and-identity note.
-export type Role = 'student' | 'advisor'
+export type Role = 'student' | 'advisor' | 'other'
 export type Identity = 'teacher' | 'postdoc' | 'phd' | 'master' | 'undergraduate' | 'assistant'
 export type MemberStatus = 'active' | 'graduated' | 'disabled'
 

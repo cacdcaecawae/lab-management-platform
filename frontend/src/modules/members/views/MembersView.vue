@@ -38,6 +38,9 @@ function refreshMembers() {
 const tagOptions = computed(() => [...new Set(everyone.value.flatMap((m) => m.tags))].sort())
 const yearOptions = computed(() => [...new Set(everyone.value.map((m) => m.enrollment_year).filter((y) => y))].sort().reverse())
 const filtered = computed(() => !!(filters.search || filters.role || filters.identity || filters.flag || filters.tag || filters.year))
+// What the identity chip says: the base role for whoever has none. In the order of the card's head.
+const KINDS: Record<string, string> = { advisor: ROLE_LABELS.advisor!, ...IDENTITY_LABELS, ...ROLE_LABELS }
+const kind = (m: MemberListItem) => m.identity || m.role
 // The directory used for the filters includes every page. Never describe a partial search as the whole group.
 const composition = computed(() => {
   if (filtered.value || filters.status !== 'active') return []
@@ -45,14 +48,14 @@ const composition = computed(() => {
   if (active.length !== count.value) return []
   const totals: Record<string, number> = {}
   for (const m of active) {
-    const key = m.role === 'advisor' ? 'advisor' : m.identity || 'student'
+    const key = m.role === 'advisor' ? 'advisor' : kind(m)
     totals[key] = (totals[key] ?? 0) + 1
   }
-  return Object.entries({ advisor: ROLE_LABELS.advisor, ...IDENTITY_LABELS, student: ROLE_LABELS.student })
+  return Object.entries(KINDS)
     .filter(([key]) => totals[key]).map(([key, label]) => ({ key, label, total: totals[key] }))
 })
-// A plain student: the accounts a manager may edit (with their own); others are managed in 系统管理.
-const plain = (m: MemberListItem) => m.role === 'student' && !m.is_manager && !m.is_approver
+// Plain accounts: those a manager may edit (with their own); others are managed in 系统管理.
+const plain = (m: MemberListItem) => m.role !== 'advisor' && !m.is_manager && !m.is_approver
 
 // ---- create / edit ----
 const dialog = ref(false)
@@ -120,7 +123,7 @@ async function toggleManager(m: MemberListItem) {
   try {
     await ElMessageBox.confirm(
       on
-        ? `${m.name} 将能维护设备、试件、耗材、经费来源和组会，审核注册、做采购初审。${m.role === 'student' ? '看不到别的同学的实验记录和周报。' : ''}`
+        ? `${m.name} 将能维护设备、试件、耗材、经费来源和组会，审核注册、做采购初审。${m.role !== 'advisor' ? '看不到别的同学的实验记录和周报。' : ''}`
         : `${m.name} 将不再是管理员。`,
       on ? '设为管理员' : '取消管理员',
       { confirmButtonText: on ? '设为管理员' : '取消管理员', type: on ? 'info' : 'warning' },
@@ -233,8 +236,7 @@ async function doReset() {
       </el-table-column>
       <el-table-column label="身份" :min-width="auth.isSupervisor ? 78 : 96" :align="auth.isSupervisor ? 'center' : 'left'">
         <template #default="{ row }">
-          <span v-if="row.identity" class="identity" :data-identity="row.identity">{{ IDENTITY_LABELS[row.identity] }}</span>
-          <span v-else-if="!auth.isSupervisor">{{ ROLE_LABELS[row.role] }}</span>
+          <span class="identity" :data-identity="kind(row as MemberListItem)">{{ KINDS[kind(row as MemberListItem)] }}</span>
         </template>
       </el-table-column>
       <el-table-column v-if="auth.isSupervisor" label="权限" min-width="68" align="center">
@@ -272,7 +274,7 @@ async function doReset() {
       <el-table-column v-if="isManager || auth.isApprover" label="操作" width="124" fixed="right" align="center">
         <template #default="{ row }">
           <template v-if="isManager">
-            <!-- Managers handle plain student accounts and their own profile; the rest are managed by ops in 系统管理. -->
+            <!-- Managers handle plain accounts and their own profile; the rest are managed by ops in 系统管理. -->
             <IconButton v-if="plain(row as MemberListItem) || row.id === auth.user?.id" label="编辑" :icon="EditPen" @click="openForm(row as MemberListItem)" />
             <template v-if="plain(row as MemberListItem)">
               <IconButton label="重置密码" :icon="Key" @click="openReset(row as MemberListItem)" />
@@ -322,7 +324,7 @@ async function doReset() {
       <el-form-item v-if="editing && (editing.is_manager || editing.is_approver)" label="权限">
         <span>{{ permissionsOf(editing).join('、') }}</span>
       </el-form-item>
-      <el-form-item label="身份" :error="formErrors.fe('identity')">
+      <el-form-item v-if="editing?.role !== 'other'" label="身份" :error="formErrors.fe('identity')">
         <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
           <el-option v-for="(label, value) in identities" :key="value" :label="label" :value="value" />
         </el-select>
@@ -417,7 +419,7 @@ async function doReset() {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--tone, var(--lab-chart-8));
+  background: var(--tone);
 }
 [data-identity="advisor"], [data-identity="teacher"] { --tone: var(--lab-chart-4); }
 [data-identity="phd"] { --tone: var(--lab-chart-3); }
@@ -425,6 +427,7 @@ async function doReset() {
 [data-identity="undergraduate"] { --tone: var(--lab-chart-2); }
 [data-identity="postdoc"] { --tone: var(--lab-chart-5); }
 [data-identity="assistant"] { --tone: var(--lab-chart-6); }
+[data-identity="student"], [data-identity="other"] { --tone: var(--lab-chart-8); }
 .identity {
   display: inline-block;
   padding: 0 8px;

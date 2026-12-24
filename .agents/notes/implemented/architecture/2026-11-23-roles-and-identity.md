@@ -18,7 +18,7 @@ Status: implemented
 
 ### 数据
 
-- 基础角色 `User.role` 只有 `student` 学生、`advisor` 导师。
+- 基础角色 `User.role` 有 `student` 学生、`advisor` 导师，后来加了 `other` [其他](../feature/2026-12-24-other-role.md)。
 - 两个可叠加的标签：`is_manager` 管理员、`is_approver` 终审人。
 - 成员资料只用于展示和筛选，不参与权限：
   - `identity` 身份（教师、博士后、博士生、硕士生、本科生、科研助理）。

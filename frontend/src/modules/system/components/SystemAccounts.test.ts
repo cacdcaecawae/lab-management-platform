@@ -42,6 +42,10 @@ it('offers the identities of the base role, and drops one the role cannot have',
   await pick('身份', 'postdoc')
   await pick('基础角色', 'student')
   expect(field('身份').getComponent(ElSelect).props('modelValue')).toBe('postdoc') // either role can have it
+  await pick('基础角色', 'other')
+  expect(field('身份')).toBeUndefined()
+  await pick('基础角色', 'student')
+  expect(field('身份').getComponent(ElSelect).props('modelValue')).toBe('') // 其他 has none
 
   await click('编辑')
   expect(field('身份').getComponent(ElSelect).props('modelValue')).toBe('')

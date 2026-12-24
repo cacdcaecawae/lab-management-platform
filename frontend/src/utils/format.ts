@@ -1,14 +1,15 @@
 // Display labels and formatting shared by the pages.
 
-export const ROLE_LABELS: Record<string, string> = { student: '学生', advisor: '导师' }
+export const ROLE_LABELS: Record<string, string> = { student: '学生', advisor: '导师', other: '其他' }
 export const IDENTITY_LABELS: Record<string, string> = {
   teacher: '教师', postdoc: '博士后', phd: '博士生', master: '硕士生', undergraduate: '本科生', assistant: '科研助理',
 }
 // The identities an account of a base role can have, as the server checks them (User.ROLE_OF_IDENTITY): 教师 goes with
-// 导师, the three kinds of student with 学生, 博士后 and 科研助理 with either.
+// 导师, the three kinds of student with 学生, 博士后 and 科研助理 with either, and 其他 has none.
 const ROLE_OF_IDENTITY: Record<string, string> = { teacher: 'advisor', phd: 'student', master: 'student', undergraduate: 'student' }
 export const identitiesOf = (role: string) =>
-  Object.fromEntries(Object.entries(IDENTITY_LABELS).filter(([identity]) => (ROLE_OF_IDENTITY[identity] ?? role) === role))
+  Object.fromEntries(Object.entries(IDENTITY_LABELS)
+    .filter(([identity]) => role !== 'other' && (ROLE_OF_IDENTITY[identity] ?? role) === role))
 export const MEMBER_STATUS: Record<string, { label: string; type: 'success' | 'info' }> = {
   active: { label: '在籍', type: 'success' },
   graduated: { label: '已毕业', type: 'info' },

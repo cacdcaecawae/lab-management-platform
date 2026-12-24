@@ -134,6 +134,19 @@ it('offers a student the identities a student can have', async () => {
   wrapper.unmount()
 })
 
+it('labels everyone with an identity or the base role, and offers 其他 no identity', async () => {
+  const people = [student, advisor, person(4, '没填的'), person(5, '访客', { role: 'other' })]
+  const { wrapper, row } = await show({ is_manager: true, is_supervisor: true }, people)
+  expect(people.map(p => row(p.name).get('.identity').text())).toEqual(['博士生', '教师', '学生', '其他'])
+  expect(wrapper.findAll('.group-composition span').map(item => item.text())).toEqual(['导师 1', '博士生 1', '学生 1', '其他 1'])
+  await row('访客').get('button[aria-label="编辑"]').trigger('click')
+  await flushPromises()
+  const labels = wrapper.findAllComponents(ElFormItem).map(i => i.props('label'))
+  expect(labels).toContain('入学年份')
+  expect(labels).not.toContain('身份')
+  wrapper.unmount()
+})
+
 it('lets a 管理员 edit plain students only, and hand out no tag', async () => {
   const { wrapper, row } = await show({ is_manager: true, is_supervisor: true })
   const labels = (name: string) => row(name).findAll('button').map((b) => b.attributes('aria-label') || b.text())

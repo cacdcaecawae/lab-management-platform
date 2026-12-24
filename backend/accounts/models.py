@@ -36,6 +36,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         STUDENT = "student", "学生"
         ADVISOR = "advisor", "导师"
+        OTHER = "other", "其他"  # may do what a student may, has no identity and is not asked for weekly reports
 
     class Identity(models.TextChoices):
         TEACHER = "teacher", "教师"

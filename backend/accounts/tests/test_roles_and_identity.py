@@ -9,6 +9,7 @@ from openpyxl import load_workbook
 
 from accounts.models import User
 from conftest import make_user
+from reports.queries import current_week_start, missing_students
 
 pytestmark = pytest.mark.django_db
 
@@ -72,6 +73,29 @@ def test_the_identity_goes_with_the_base_role(api, group, student_a, manager, op
     User.objects.filter(pk=student_a.pk).update(role="student", identity="teacher")
     assert system.patch(url, {"name": "改名"}, format="json").status_code == 200
     assert refused(system.patch(url, {"identity": "teacher"}, format="json"), "基础角色是学生，身份不能是教师")
+
+
+def test_other_has_a_students_rights_no_identity_and_no_weekly_report(api, group, student_a, student_b, manager, advisor, ops):
+    User.objects.filter(pk=student_a.pk).update(identity="master")
+    url = f"/api/system/accounts/{student_a.id}/"
+    refused = api(ops).patch(url, {"role": "other"}, format="json")
+    assert refused.status_code == 400 and refused.data["errors"] == {"identity": ["基础角色是其他，身份不能是硕士生"]}
+    assert api(ops).patch(url, {"role": "other", "identity": ""}, format="json").status_code == 200
+    student_a.refresh_from_db()
+    missing = missing_students(advisor, current_week_start())
+    assert student_b in missing and student_a not in missing
+    # the person: nothing of an advisor's or manager's, and no identity of their own choosing
+    me = api(student_a)
+    assert me.patch("/api/auth/me/", {"identity": "postdoc"}, format="json").status_code == 400
+    assert me.get("/api/auth/me/").data["is_supervisor"] is False
+    assert me.get("/api/members/export/").status_code == 403
+    assert "username" not in me.get("/api/members/", {"search": student_b.name}).data["results"][0]
+    # the group's manager still looks after the account, but not its role
+    members, member = api(manager), f"/api/members/{student_a.id}/"
+    assert members.patch(member, {"research_direction": "超声", "role": "advisor"}, format="json").data["role"] == "other"
+    assert members.patch(member, {"identity": "assistant"}, format="json").status_code == 400
+    assert members.patch(f"/api/members/{advisor.id}/", {"research_direction": "超声"}, format="json").status_code == 404
+    assert [m["id"] for m in members.get("/api/members/", {"role": "other"}).data["results"]] == [student_a.id]
 
 
 def test_member_details_status_filters_and_roster(api, group, student_a, student_b, manager, advisor):
