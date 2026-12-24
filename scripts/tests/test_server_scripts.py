@@ -565,6 +565,7 @@ class ServerScripts(unittest.TestCase):
         sql = (self.root / 'codex_sql').read_text()
         self.assertLess(sql.index("DELETE FROM public.codex_access_deviceticket;"),
                         sql.index("DELETE FROM public.codex_access_handoff;"))
+        self.assertIn("DELETE FROM public.agent_access_agentkey;", sql)
         self.assertIn("SET digest = NULL, suffix = '';", sql)
         self.assertIn('sync_pending = (monthly_tokens > 0)', sql)
         self.assertIn('SET unconfirmed_tokens = 0', sql)
