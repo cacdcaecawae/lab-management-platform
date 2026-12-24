@@ -4,7 +4,7 @@ import { systemApi } from '@/modules/system/api'
 import type { SystemGroup, SystemGroupWrite } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { formatTime } from '@/utils/format'
-import { useFieldErrors } from '@/utils/errors'
+import { useFormDialog } from '@/composables/useFormDialog'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 
@@ -12,30 +12,19 @@ const { items, count, page, pageSize, loading, load } = usePagedList(systemApi.g
 
 const blank: SystemGroupWrite = { name: '', finance_email: '' }
 const form = reactive({ ...blank })
-const errors = useFieldErrors(Object.keys(blank))
 const editing = ref<SystemGroup | null>(null)
-const open = ref(false)
-const saving = ref(false)
+const { open, saving, errors, show, submit } = useFormDialog(Object.keys(blank))
 
 function openDialog(g: SystemGroup | null) {
   editing.value = g
   Object.assign(form, blank, g && { name: g.name, finance_email: g.finance_email })
-  errors.clear()
-  open.value = true
+  show()
 }
 
 async function save() {
-  saving.value = true
-  try {
-    if (editing.value) await systemApi.updateGroup(editing.value.id, form)
-    else await systemApi.createGroup(form)
-    open.value = false
-    load()
-  } catch (e) {
-    errors.handle(e)
-  } finally {
-    saving.value = false
-  }
+  if (editing.value) await systemApi.updateGroup(editing.value.id, form)
+  else await systemApi.createGroup(form)
+  load()
 }
 </script>
 
@@ -65,7 +54,7 @@ async function save() {
     hide-on-single-page
   />
 
-  <FormDialog v-model="open" :title="editing ? '编辑课题组' : '新建课题组'" size="sm" :loading="saving" @submit="save">
+  <FormDialog v-model="open" :title="editing ? '编辑课题组' : '新建课题组'" size="sm" :loading="saving" @submit="submit(save)">
     <el-form-item label="名称" :error="errors.fe('name')" required><el-input v-model="form.name" /></el-form-item>
     <el-form-item label="财务邮箱" :error="errors.fe('finance_email')">
       <el-input v-model="form.finance_email" placeholder="每周一收到“已交财务、尚未到账”的报销提醒；可不填" />

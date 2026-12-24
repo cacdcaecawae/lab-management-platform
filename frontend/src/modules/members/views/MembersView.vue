@@ -6,12 +6,13 @@ import type { Identity, MemberListItem, MemberStatus } from '@/api/types'
 import { useDirectory } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
+import { useFormDialog } from '@/composables/useFormDialog'
 import { suggest } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
 import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, permissionsOf, renamedMessage } from '@/utils/format'
 import { authApi } from '@/api/auth'
 import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
-import { showError, useFieldErrors } from '@/utils/errors'
+import { showError } from '@/utils/errors'
 import StorageUsage from '@/components/StorageUsage.vue'
 import MemberSignups from '@/modules/members/components/MemberSignups.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
@@ -58,15 +59,13 @@ const composition = computed(() => {
 const plain = (m: MemberListItem) => m.role !== 'advisor' && !m.is_manager && !m.is_approver
 
 // ---- create / edit ----
-const dialog = ref(false)
 const editing = ref<MemberListItem | null>(null)
 const blank = {
   username: '', name: '', identity: '' as Identity | '', enrollment_year: null as number | null, member_status: 'active' as MemberStatus,
   tags: [] as string[], email: '', phone: '', wechat: '', research_direction: '', password: '',
 }
 const form = reactive({ ...blank })
-const formErrors = useFieldErrors(Object.keys(blank), 'username')
-const saving = ref(false)
+const { open: dialog, saving, errors: formErrors, show, submit } = useFormDialog(Object.keys(blank), 'username')
 // The identities of the account's base role (a new member is a student): the form sets no role.
 const identities = computed(() => identitiesOf(editing.value?.role ?? 'student'))
 
@@ -75,29 +74,20 @@ function openForm(m: MemberListItem | null) {
   const { name, enrollment_year, member_status, tags, research_direction, username = '', email = '', phone = '', wechat = '' } = m ?? blank
   const identity = m && m.identity in identities.value ? m.identity : '' // an old account's, if its role cannot have it
   Object.assign(form, blank, { name, identity, enrollment_year, member_status, tags: [...tags], research_direction, username, email, phone, wechat })
-  formErrors.clear()
-  dialog.value = true
+  show()
 }
 
 async function save() {
-  saving.value = true
-  try {
-    const { username, password, email, member_status, enrollment_year, ...common } = form
-    const before = editing.value
-    const year = enrollment_year ?? null
-    if (before) {
-      // one's own status stays 在籍 (the server refuses otherwise)
-      await membersApi.update(before.id, { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) })
-    } else await membersApi.create({ ...common, enrollment_year: year, username, password, email })
-    ElMessage.success(renamedMessage(before?.username, username))
-    if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
-    dialog.value = false
-    refreshMembers()
-  } catch (e) {
-    formErrors.handle(e)
-  } finally {
-    saving.value = false
-  }
+  const { username, password, email, member_status, enrollment_year, ...common } = form
+  const before = editing.value
+  const year = enrollment_year ?? null
+  if (before) {
+    // one's own status stays 在籍 (the server refuses otherwise)
+    await membersApi.update(before.id, { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) })
+  } else await membersApi.create({ ...common, enrollment_year: year, username, password, email })
+  if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name
+  refreshMembers()
+  return renamedMessage(before?.username, username)
 }
 
 async function toggleActive(m: MemberListItem) {
@@ -144,30 +134,20 @@ async function toggleManager(m: MemberListItem) {
 const disableTarget = ref<MemberListItem>()
 
 // ---- reset password ----
-const resetVisible = ref(false)
 const resetTarget = ref<MemberListItem | null>(null)
 const newPassword = ref('')
-const resetErrors = useFieldErrors(['password'])
+const { open: resetVisible, saving: resetting, errors: resetErrors, show: showReset, submit: submitReset } =
+  useFormDialog(['password'])
 
 function openReset(m: MemberListItem) {
   resetTarget.value = m
   newPassword.value = ''
-  resetErrors.clear()
-  resetVisible.value = true
+  showReset()
 }
 
-const resetting = ref(false)
 async function doReset() {
-  resetting.value = true
-  try {
-    await membersApi.resetPassword(resetTarget.value!.id, newPassword.value)
-    ElMessage.success('密码已重置，该成员下次登录时需修改密码')
-    resetVisible.value = false
-  } catch (e) {
-    resetErrors.handle(e)
-  } finally {
-    resetting.value = false
-  }
+  await membersApi.resetPassword(resetTarget.value!.id, newPassword.value)
+  return '密码已重置，该成员下次登录时需修改密码'
 }
 </script>
 
@@ -310,7 +290,7 @@ async function doReset() {
     />
   </el-card>
 
-  <FormDialog v-model="dialog" :title="editing ? '编辑成员' : '新建成员'" :loading="saving" @submit="save">
+  <FormDialog v-model="dialog" :title="editing ? '编辑成员' : '新建成员'" :loading="saving" @submit="submit(save)">
     <div class="form-grid">
       <el-form-item label="学号 / 工号（登录名）" :error="formErrors.fe('username')" required>
         <el-input v-model="form.username" />
@@ -366,7 +346,8 @@ async function doReset() {
 
   <TwoFactorDialog v-if="disableTarget" mode="disable" :managed="{ account: disableTarget, disable: membersApi.disableTwoFactor }"
     @close="disableTarget = undefined" @saved="load" />
-  <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">
+  <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting"
+    @submit="submitReset(doReset)">
     <template #before>
       <p>为 {{ resetTarget?.name }} 设置新的初始密码，对方下次登录时需修改。</p>
     </template>

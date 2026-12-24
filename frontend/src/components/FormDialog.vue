@@ -36,7 +36,7 @@ function submit() {
     <el-alert v-if="closed && !readonly && !disabled" type="warning" :closable="false"
       title="此功能已关闭，暂不能保存。" />
     <slot name="before" />
-    <el-form label-position="top" :disabled="readonly" @submit.prevent="submit">
+    <el-form label-position="top" :disabled="readonly || loading" @submit.prevent="submit">
       <slot />
     </el-form>
     <slot name="after" />

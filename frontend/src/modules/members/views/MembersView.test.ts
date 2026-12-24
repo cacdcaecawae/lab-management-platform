@@ -4,6 +4,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElFormItem, ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { ApiError } from '@/api/client'
+import FormDialog from '@/components/FormDialog.vue'
 import { membersApi } from '@/modules/members/api'
 import type { Me, MemberListItem } from '@/api/types'
 import MembersView from './MembersView.vue'
@@ -39,6 +41,35 @@ async function show(me: Partial<Me>, results = [student, advisor]) {
 }
 
 beforeEach(() => vi.clearAllMocks())
+
+it.each(['success', 'error'])('keeps the next editor independent of a late %s', async (outcome) => {
+  let finish!: () => void
+  vi.mocked(membersApi.update).mockImplementationOnce(() => new Promise((resolve, reject) => {
+    finish = () => outcome === 'success' ? resolve({} as never) : reject(new ApiError(409, { code: 'conflict', message: '登录名已存在' }))
+  }))
+  const { wrapper, row } = await show({ is_manager: true, is_supervisor: true }, [student, person(4, '学生丙')])
+  const dialog = wrapper.getComponent(FormDialog)
+  const edit = async (name: string) => {
+    await row(name).get('button[aria-label="编辑"]').trigger('click')
+    await flushPromises()
+  }
+  await edit('学生乙')
+  dialog.vm.$emit('submit')
+  await flushPromises()
+  const locked = dialog.get('input').element.disabled
+  dialog.vm.$emit('update:modelValue', false)
+  await edit('学生丙')
+  const field = dialog.findAllComponents(ElFormItem).find(item => item.props('label') === '姓名')!
+  await field.get('input').setValue('丙的草稿')
+  finish()
+  await flushPromises()
+  expect(dialog.props('modelValue')).toBe(true)
+  expect(field.get('input').element.value).toBe('丙的草稿')
+  expect(dialog.findAllComponents(ElFormItem).some(item => item.props('error'))).toBe(false)
+  expect(locked).toBe(true)
+  expect(field.get('input').element.disabled).toBe(false)
+  wrapper.unmount()
+})
 
 it('separates name, login, role, identity and permissions while keeping the roster details', async () => {
   const { wrapper, row } = await show({ role: 'advisor', is_approver: true, is_supervisor: true })
