@@ -46,7 +46,15 @@ watch(visible, async (v) => {
 async function save() {
   const p = props.project
   const body: Partial<ProjectWrite> = { ...form, leader_id: form.leader_id ?? undefined }
-  if (p && (!auth.isSupervisor || form.leader_id === p.leader.id)) delete body.leader_id
+  if (p) {
+    for (const key of ['name', 'stage', 'status', 'description'] as const) {
+      if (body[key] === p[key]) delete body[key]
+    }
+    if (!auth.isSupervisor || form.leader_id === p.leader.id) delete body.leader_id
+    // A former member may stay on the project but cannot be selected again.
+    const selected = new Set(form.member_ids)
+    if (p.members.length === selected.size && p.members.every(m => selected.has(m.id))) delete body.member_ids
+  }
   saving.value = true
   try {
     const saved = p ? await projectsApi.update(p.id, body) : await projectsApi.create(body as ProjectWrite)

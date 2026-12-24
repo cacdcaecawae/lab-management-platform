@@ -29,9 +29,16 @@ function openDialog(f: Fund | null) {
 }
 
 async function save() {
+  const fund = editing.value
   const body = { ...form, owner_id: form.owner_id ?? null }
-  if (editing.value) await fundsApi.update(editing.value.id, body)
-  else await fundsApi.create(body)
+  if (fund) {
+    const changes: Partial<FundWrite> = body
+    for (const key of ['code', 'name', 'active', 'notes'] as const) {
+      if (changes[key] === fund[key]) delete changes[key]
+    }
+    if (changes.owner_id === (fund.owner?.id ?? null)) delete changes.owner_id
+    await fundsApi.update(fund.id, changes)
+  } else await fundsApi.create(body)
   load()
 }
 </script>
