@@ -156,6 +156,11 @@ def test_unverified_hours_keep_records_without_inventing_zeros(api, ledger, stud
     for bad in ({"calls": 0}, {"tokens": 6419}, {"cost": .003}, {"cost": None}):
         empty[0]["by"]["callerKey"] = {"foreign": point, caller: {**point, **bad}}
         assert client.get(URL, {"day": DAY}, secure=True).data["trend"] is None
+    empty[0]["by"]["callerKey"] = {caller: point}
+    for bucket in empty:
+        bucket["time"] = (datetime.fromisoformat(bucket["time"]) - timedelta(days=1)).isoformat()
+    result = client.get(URL, {"day": DAY}, secure=True)
+    assert result.data["trend"] is None and len(result.data["results"]) == 1
 
 
 def test_pagination_no_timing_and_unknown_price(api, ledger, student_a):

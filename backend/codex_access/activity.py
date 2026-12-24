@@ -46,8 +46,12 @@ def spread(query, period, count, callers):
     data = query(period)
     series, times = ledger.buckets(data, count)
     result = {}
-    for caller, total in ledger.totals(data, callers).items():
-        points = ledger.points(series, caller, total)
+    totals = ledger.totals(data, callers)
+    for caller in callers:
+        total = totals.get(caller)
+        points = ledger.points(series, caller, total or ZERO)
+        if total is None and points is not None:
+            continue
         if points is None and len(callers) > 1:
             # Magpie limits each series dimension to 24 entries. The period totals retain every caller.
             try:
@@ -115,9 +119,10 @@ def collect(callers):
     query = reader(**({"callerKey": callers[0]} if len(callers) == 1 else {}))
     # The gateway's zone decides where a day begins, so its "today" is the last one.
     times, today = spread(query, "today", 24, callers)
-    to, passed = times[0].date(), sum(t <= timezone.now() for t in times)
-    if not passed:
-        raise magpie.Unavailable()
+    now = timezone.now()
+    to = now.astimezone(times[0].tzinfo).date()
+    ledger.check_hours(times, to)
+    passed = sum(t <= now for t in times)
     idle = {"days": [], "hours": [ZERO] * passed, "models": [], "unpriced": 0}
     result = {caller: {**idle, "days": []} for caller in callers}
     for caller, (points, _) in today.items():

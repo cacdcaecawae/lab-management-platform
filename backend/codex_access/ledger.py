@@ -1,6 +1,7 @@
 """Read the gateway ledger. Only explicitly selected fields ever cross the API boundary."""
 import json
 import math
+from datetime import time
 from http.client import HTTPException
 
 from django.utils.dateparse import parse_datetime
@@ -68,6 +69,11 @@ def buckets(data, count):
     if any(b <= a for a, b in zip(times, times[1:])):
         raise magpie.Unavailable()
     return series, times
+
+
+def check_hours(times, day):
+    if any(t.date() != day or t.time() != time(hour) for hour, t in enumerate(times)):
+        raise magpie.Unavailable()
 
 
 def totals(data, callers):

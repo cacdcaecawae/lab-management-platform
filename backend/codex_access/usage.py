@@ -7,7 +7,7 @@ from core.ai_gateway import WEB_SESSION
 from core.params import day_param, plain_int
 
 from . import activity, magpie, shared
-from .ledger import OLD_MODEL, buckets, model_id, number, points, read, timestamp, tokens
+from .ledger import OLD_MODEL, buckets, check_hours, model_id, number, points, read, timestamp, tokens
 
 PAGE_SIZE = 20
 EFFORT = re.compile(r"[a-z_]{1,16}")
@@ -41,12 +41,13 @@ def record(row, caller, selected):
     }
 
 
-def hourly(data, caller, summary, totals):
+def hourly(data, caller, summary, totals, day):
     # A page of verified records remains useful if the gateway omits or truncates the chart.
     if not summary or totals["cost"] is None:
         return None
     try:
         series, times = buckets(data, 24)
+        check_hours(times, day)
         # `total` also lists a failed try handed on to another account. `calls` and the series leave it out.
         values = points(series, caller, {"calls": number(summary, "calls"), **totals})
     except magpie.Unavailable:
@@ -138,7 +139,7 @@ def personal(user, params):
         "cost": magpie.cost(summary) if summary else 0,
         "unpriced": number(summary, "unpriced") if summary else 0,
     }
-    trend = hourly(data, grant.caller, summary, totals) if day else None
+    trend = hourly(data, grant.caller, summary, totals, day) if day else None
     recheck(user, grant)
     return {
         "quota": magpie.quota(grant, entry, magpie.usage(entry)), "models": sorted(models),

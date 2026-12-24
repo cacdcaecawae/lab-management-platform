@@ -145,6 +145,10 @@ def shifted(data):
     ("..", shifted),
     ("..", lambda d: d.update(period="30d")),
     ("..", lambda d: d["by"].pop("callerKey")),
+    ("today", lambda d: d["by"]["callerKey"].clear()),
+    ("..", lambda d: d["by"]["callerKey"].clear()),
+    ("today", lambda d: d["series"][9].update(time="2026-12-23T09:30:00+08:00")),
+    ("today", lambda d: d["series"][-1].update(time="2026-12-24T00:00:00+08:00")),
     ("today", lambda d: [p["by"]["callerKey"].clear() for p in d["series"]]),
     ("..", lambda d: [p["by"]["callerKey"].clear() for p in d["series"]]),
 ])
@@ -164,6 +168,28 @@ def test_a_year_that_does_not_add_up_is_refused(api, book, manager, student_a, o
     assert response.status_code == 503 and b"private" not in response.content
     book.change = lambda params, data: data
     assert client.get(URL, secure=True).status_code == 200  # nothing wrong was kept
+
+
+def test_missing_total_does_not_make_an_active_member_idle(api, book, manager, student_a, student_b):
+    admin = api(manager)
+    one, two = enable(admin, student_a, student_b)
+    book.add(one, FIRST)
+    book.add(two, FIRST)
+
+    def change(params, data):
+        totals = data["by"]["callerKey"]
+        data["by"]["callerKey"] = [part for part in totals if part["id"] != one]
+        return data
+
+    book.change = change
+    data = admin.get(GROUP, secure=True).json()
+    members = {m["id"]: m for m in data["members"]}
+    assert data["incomplete"] and student_a.pk not in members
+    assert members[student_b.pk]["days"] and not members[manager.pk]["days"]
+    book.change = lambda params, data: data
+    dashboard.cache.clear()
+    data = admin.get(GROUP, secure=True).json()
+    assert not data["incomplete"] and next(m for m in data["members"] if m["id"] == student_a.pk)["days"]
 
 
 def lost(data):
