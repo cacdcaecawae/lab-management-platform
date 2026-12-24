@@ -102,7 +102,7 @@ Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在�
 
 ## 管理操作日志
 
-运维从系统管理回查近期账号、权限、AI 额度和设置变动，可按人筛选和展开整批提交。详见[保留期限和清理](../README.md#操作日志保留)和[处理规则](../.agents/notes/implemented/feature/2026-12-17-management-audit.md)。
+运维从系统管理回查近期账号、权限、AI 额度和设置变动，可按人筛选和展开整批提交。详见[保留期限和清理](deployment.md#操作日志保留)和[处理规则](../.agents/notes/implemented/feature/2026-12-17-management-audit.md)。
 
 ## 系统管理（完成，2026-11-17）
 
@@ -214,7 +214,7 @@ Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在�
 
 ## Phase AI 网页试用
 
-管理员或导师按组开通成员和查看网页请求、token。学生在网页上选择模型和思考深度、看文档首页、提问和下载 Word。对话仅本人可见。入口默认关闭，可只显示 AI 或同时保留周报。参见[接入与清理](../README.md#phase-ai)与[浏览器清单](../.claude/skills/verify-lab/features/ai.md)。
+管理员或导师按组开通成员和查看网页请求、token。学生在网页上选择模型和思考深度、看文档首页、提问和下载 Word。对话仅本人可见。入口默认关闭，可只显示 AI 或同时保留周报。参见[接入与清理](deployment.md#phase-ai)与[浏览器清单](../.claude/skills/verify-lab/features/ai.md)。
 
 打开 Phase AI 时，展开的电脑侧栏显示本人的[最近八条对话](../.agents/notes/implemented/bug-fix/2026-12-18-ai-recent-sidebar.md)，同时开放其他模块也能使用。切到其他页面后隐藏。手机和电脑都可以从右上角时钟查看全部对话。
 
@@ -234,7 +234,7 @@ Windows 助手、Mac 手动配置和演示按系统显示。个人密钥只在�
 
 [远程连接](codex-handoff.md)按[电脑授权](../.agents/notes/implemented/feature/2026-12-19-codex-history.md)。多台在线电脑的对话按更新时间合并。项目只用于分组和标识位置。通过原对话编号接续，不可接续时保留草稿并提示。旧助手需更新，已有的目录授权需本人重新确认。
 
-按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。由 Magpie 决定模型范围。Windows 助手支持换钥和可选的本人设备授权。见[配置说明](../README.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
+按组启用，本组管理员和导师在「AI 管理」中查看[本组趋势、模型占比和账号池](../.agents/notes/implemented/feature/2026-12-17-ai-group-summary.md)、筛选成员后批量启停，管理[网页与本地共用的每周或每月美元额度](../.agents/notes/implemented/feature/2026-12-17-one-ai-budget.md)。本人可领取、刷新或撤销密钥。网关独立运行，同机模式下 Nginx 只把设备授权检查交给网站。由 Magpie 决定模型范围。Windows 助手支持换钥和可选的本人设备授权。见[配置说明](deployment.md#本地-codex)和[验证清单](../.claude/skills/verify-lab/features/codex.md)。
 
 通过隔离浏览器、临时 PostgreSQL、真实 Nginx 和 Magpie 验证成员操作、权限失效和流量记账。用模拟上游验证 Codex CLI 的独立配置。未接入个人订阅、生产域名或付费供应商，未验证真实账单和长期容量。
 
