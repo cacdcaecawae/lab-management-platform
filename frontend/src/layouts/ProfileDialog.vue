@@ -72,7 +72,7 @@ async function save() {
         <el-autocomplete v-model="form.research_direction" :fetch-suggestions="auth.showModule('members') ? suggest('member.research_direction') : []" />
       </el-form-item>
       <template v-if="auth.user?.group">
-        <el-form-item label="身份" :error="errors.fe('identity')">
+        <el-form-item v-if="auth.user.role !== 'other'" label="身份" :error="errors.fe('identity')">
           <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
             <el-option v-for="(label, value) in identities" :key="value" :label="label" :value="value" />
           </el-select>

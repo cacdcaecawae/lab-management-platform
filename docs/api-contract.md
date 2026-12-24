@@ -85,7 +85,7 @@
 
 `modules` 是本组有效的业务功能名数组，`codex_enabled` 与其中的 `codex` 一致。仍须逐项检查角色、对象范围与个人授权。运维保存选择后，关闭功能的业务接口返回 403 `module_disabled`，AI 接口返回 404，本地推理密钥校验返回 401。原有精简部署在未自定义时保留旧接口权限和引用详情，菜单另受 `ai_mode` 限制。
 
-`role`（基础角色）: `student` | `advisor`；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
+`role`（基础角色）: `student` | `advisor` | `other`（其他：权限同学生，没有 `identity`，不催周报，由运维设置）；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
 
 ## Phase AI `/api/ai/`
 
@@ -198,7 +198,7 @@
 | GET | `/api/members/{id}/` | 本组全员 | 外组成员 404 |
 | GET | `/api/members/{id}/avatar/` | 本组全员 | 同组成员的头像图片，每次请求核对课题组。无头像、外组成员和待审核账号返回 404。只能在个人信息里更换本人的头像 |
 | POST | `/api/members/` | 管理员 | `{username, name, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?, password}` → 201 `MemberDetail`；新账号是学生、在籍（`role` 和两个标签只读，传了也忽略）；学号 / 工号已被任何账号使用 → 409 `conflict`（"这个学号 / 工号已经有账号在用"）；课题组强制为操作者所在组；`must_change_password=true`；密码按 Django 规则校验 |
-| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
+| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生、其他和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
 | POST | `/api/members/{id}/disable-two-factor/` | 管理员 | 仅本组普通学生。`{identity_checked: true, password, code?}` 验证操作人本人，已启用二次验证时需动态码或恢复码。成功 204，退出目标账号全部网页会话，记录操作并通知其已验证邮箱 |
 | POST | `/api/members/{id}/manager/` | 终审人 | `{is_manager: bool}` → `MemberDetail`；本组任何成员（运维账号 404） |
@@ -211,9 +211,9 @@
 
 待审核的申请不是成员：成员列表、详情、修改都看不到它们（404），选人的地方也不接受。
 
-不提供删除（离组用 `is_active=false`）。管理员只能修改、停用、重置**没有标签的学生**账号（以及修改自己的资料），不能改任何人的基础角色和标签；导师、带标签的账号由运维在"系统管理 → 账号"里管理（终审人只能开关管理员标签），运维账号只在 `/admin/` 管理；对它们 PATCH / 重置密码返回 404。
+不提供删除（离组用 `is_active=false`）。管理员只能修改、停用、重置**没有标签的学生和其他**账号（以及修改自己的资料），不能改任何人的基础角色和标签；导师、带标签的账号由运维在"系统管理 → 账号"里管理（终审人只能开关管理员标签），运维账号只在 `/admin/` 管理；对它们 PATCH / 重置密码返回 404。
 
-管理命令：`python manage.py import_members <file.csv> --group <课题组名>`。CSV 列：`username,name,role,email,phone,research_direction`（UTF-8，可带 BOM；`role` 是 `student` 或 `advisor`，旧的 `manager` 按"学生 + 管理员"导入）。为每个新用户生成随机初始密码，`must_change_password=true`；已存在的用户名跳过并报告；结果（用户名, 初始密码）输出到 stdout 或 `--output` 指定的 CSV。
+管理命令：`python manage.py import_members <file.csv> --group <课题组名>`。CSV 列：`username,name,role,email,phone,research_direction`（UTF-8，可带 BOM；`role` 是 `student`、`advisor` 或 `other`，旧的 `manager` 按"学生 + 管理员"导入）。为每个新用户生成随机初始密码，`must_change_password=true`；已存在的用户名跳过并报告；结果（用户名, 初始密码）输出到 stdout 或 `--output` 指定的 CSV。
 
 ## 项目 `/api/projects/`（Agent A）
 

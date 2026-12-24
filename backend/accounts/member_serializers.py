@@ -46,7 +46,7 @@ YEAR_RANGE = {"min_value": 1950, "max_value": 2100}
 
 def identity_error(role, identity):
     """The identity goes with the base role (User.ROLE_OF_IDENTITY); the message when it does not."""
-    if User.ROLE_OF_IDENTITY.get(identity, role) != role:
+    if identity and (role == User.Role.OTHER or User.ROLE_OF_IDENTITY.get(identity, role) != role):
         return f"基础角色是{User.Role(role).label}，身份不能是{User.Identity(identity).label}"
     return None
 

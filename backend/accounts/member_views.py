@@ -79,9 +79,9 @@ class MemberViewSet(
         pending = self.action in SIGNUP_ACTIONS
         members = scope_group(User.objects.filter(pending=pending).order_by("id"), self.request.user)
         if self.action in ("update", "partial_update", "reset_password", "disable_two_factor"):
-            # Managers handle plain student accounts and their own profile. Advisors, other managers, approvers and ops
+            # Managers handle plain accounts (学生, 其他) and their own profile. Advisors, other managers, approvers and ops
             # are managed in 系统管理: otherwise a manager could take one over (e.g. to pass the final approval).
-            plain = Q(role=User.Role.STUDENT, is_manager=False, is_approver=False)
+            plain = Q(is_manager=False, is_approver=False) & ~Q(role=User.Role.ADVISOR)
             members = members.filter(plain | Q(pk=self.request.user.pk), is_superuser=False, is_staff=False)
         if self.action == "manager":
             members = members.filter(is_superuser=False, is_staff=False)  # any member's 管理员 tag, never ops
