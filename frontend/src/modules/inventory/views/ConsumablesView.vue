@@ -77,10 +77,8 @@ const itemErrors = useFieldErrors(Object.keys(blankItem))
 const editing = ref<Consumable | null>(null)
 const itemOpen = ref(false)
 const saving = ref(false)
-let dialogSeq = 0 // A late response belongs to the opening that submitted it, even for the same item.
 
 function openItem(c: Consumable | null) {
-  dialogSeq++
   editing.value = c
   Object.assign(itemForm, blankItem, c && { name: c.name, spec: c.spec, unit: c.unit, category: c.category, location: c.location, safety_stock: c.safety_stock, notes: c.notes })
   itemErrors.clear()
@@ -88,21 +86,14 @@ function openItem(c: Consumable | null) {
 }
 
 async function saveItem() {
-  if (saving.value) return
-  const item = editing.value
-  const seq = dialogSeq
   saving.value = true
   try {
-    if (item) {
-      const keys = Object.keys(blankItem) as (keyof ConsumableWrite)[]
-      const changes = Object.fromEntries(keys.filter(k => itemForm[k] !== item[k]).map(k => [k, itemForm[k]]))
-      await consumablesApi.update(item.id, changes)
-    } else await consumablesApi.create({ ...itemForm })
-    if (seq === dialogSeq) itemOpen.value = false
+    if (editing.value) await consumablesApi.update(editing.value.id, itemForm)
+    else await consumablesApi.create(itemForm)
+    itemOpen.value = false
     load()
   } catch (e) {
-    if (seq === dialogSeq) itemErrors.handle(e)
-    else showError(e)
+    itemErrors.handle(e)
   } finally {
     saving.value = false
   }
@@ -115,7 +106,6 @@ const openingBatch = reactive({ batch_no: '', expires_on: '' })
 const batchModeError = ref('')
 const enablingBatchMode = computed(() => !batchTarget.value?.tracks_batches)
 function openBatchMode(c: Consumable) {
-  dialogSeq++
   batchTarget.value = c
   Object.assign(openingBatch, { batch_no: '', expires_on: '' })
   batchModeError.value = ''
@@ -125,7 +115,6 @@ function openBatchMode(c: Consumable) {
 async function saveBatchMode() {
   const item = batchTarget.value
   if (!item || saving.value) return
-  const seq = dialogSeq
   saving.value = true
   batchModeError.value = ''
   try {
@@ -136,15 +125,14 @@ async function saveBatchMode() {
       tracks_batches: enablingBatchMode.value, stock_version_seen: item.stock_version, opening_batch,
     })
     ElMessage.success('已更新批次管理方式')
-    if (seq === dialogSeq) batchModeOpen.value = false
+    batchModeOpen.value = false
     load()
   } catch (e) {
     if (e instanceof ApiError && e.body.code === 'stale_stock') {
-      if (seq === dialogSeq) batchModeOpen.value = false
+      batchModeOpen.value = false
       ElMessage.warning('库存流水已变化，请重新核对批次管理方式')
       load()
-    } else if (seq === dialogSeq) batchModeError.value = e instanceof ApiError ? e.message : '批次管理设置失败'
-    else showError(e)
+    } else batchModeError.value = e instanceof ApiError ? e.message : '批次管理设置失败'
   } finally {
     saving.value = false
   }
@@ -216,7 +204,6 @@ watch(items, (list) => {
 
 function openTxn(c: Consumable, kind: TxnKind) {
   if (kind === 'in' && purchase.value && !stockFor.value) return
-  dialogSeq++
   txnTarget.value = c
   Object.assign(txnForm, {
     kind, quantity: 1, batch_id: null, batch_no: '', expires_on: '', project_id: null, purchase_id: null, note: '',
@@ -231,32 +218,29 @@ function openTxn(c: Consumable, kind: TxnKind) {
 async function saveTxn() {
   const c = txnTarget.value
   if (!c || saving.value || !auth.showModule('consumables')) return
-  const seq = dialogSeq
-  const { kind } = txnForm
   saving.value = true
   try {
-    const quantity = kind === 'adjust' ? diff.value : txnForm.quantity
-    const purchase_id = kind === 'in' && auth.showModule('purchases') ? txnForm.purchase_id ?? null : null
+    const quantity = txnForm.kind === 'adjust' ? diff.value : txnForm.quantity
+    const purchase_id = txnForm.kind === 'in' && auth.showModule('purchases') ? txnForm.purchase_id ?? null : null
     const project_id = auth.showModule('projects') ? txnForm.project_id ?? null : null
     const lost = txnForm.purchase_id && !purchase_id ? '采购申请' : txnForm.project_id && !project_id ? '项目' : ''
     if (lost && !await confirmSkippedLinks(lost, '登记')) return
-    if (seq !== dialogSeq || !txnOpen.value || !auth.showModule('consumables')) return
-    const stock_version_seen = kind === 'adjust' ? c.stock_version : undefined
-    const batch = !c.tracks_batches ? {} : kind === 'in'
+    if (!txnOpen.value || !auth.showModule('consumables')) return
+    const stock_version_seen = txnForm.kind === 'adjust' ? c.stock_version : undefined
+    const batch = !c.tracks_batches ? {} : txnForm.kind === 'in'
       ? { batch_no: txnForm.batch_no, expires_on: txnForm.expires_on || undefined }
       : { batch_id: txnForm.batch_id ?? undefined }
-    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind, quantity, project_id, purchase_id, note: txnForm.note })
-    ElMessage.success(`已登记${TXN_KIND_LABELS[kind]}`)
-    if (seq === dialogSeq) txnOpen.value = false
+    await consumablesApi.addTxn(c.id, { ...batch, stock_version_seen, kind: txnForm.kind, quantity, project_id, purchase_id, note: txnForm.note })
+    ElMessage.success(`已登记${TXN_KIND_LABELS[txnForm.kind]}`)
+    txnOpen.value = false
     load()
   } catch (e) {
     if (e instanceof ApiError && e.status === 409 && e.body.code === 'stale_stock') {
       // Never rebase and retry the old difference onto a new ledger.
-      if (seq === dialogSeq) txnOpen.value = false
+      txnOpen.value = false
       ElMessage.warning('库存流水已变化，请重新打开盘点并核对实际数量')
       load()
-    } else if (seq === dialogSeq) txnErrors.handle(e)
-    else showError(e)
+    } else txnErrors.handle(e)
   } finally {
     saving.value = false
   }
