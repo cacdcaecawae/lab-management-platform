@@ -16,6 +16,7 @@ from rest_framework.test import APIClient
 from accounts.models import ResearchGroup, User
 from core.models import SiteSettings
 from projects.models import Project
+from reports.models import ReportPackage
 
 # Local evidence can include standalone scripts from other worktrees.
 collect_ignore = ["var"]
@@ -24,8 +25,10 @@ PASSWORD = "Passw0rd!x"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_settings(settings, tmp_path):
+def _isolated_settings(settings, tmp_path, monkeypatch):
     settings.MEDIA_ROOT = tmp_path / "data"
+    for field in ("file", "deck"):  # their storage is made once, when the model loads
+        monkeypatch.setattr(ReportPackage._meta.get_field(field).storage, "location", str(tmp_path / "packages"))
     settings.MIN_FREE_DISK = 0  # whatever the test machine's disk; datasets/tests/test_disk_guard.py sets it
     settings.PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
 

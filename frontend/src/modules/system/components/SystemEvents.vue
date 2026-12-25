@@ -63,7 +63,7 @@ function summary(row: AdminEvent) {
       <el-date-picker v-model="filters.from" value-format="YYYY-MM-DD" placeholder="开始日期" aria-label="开始日期" />
       <el-date-picker v-model="filters.to" value-format="YYYY-MM-DD" placeholder="结束日期" aria-label="结束日期" />
       <template #actions>
-        <IconButton label="刷新操作日志" :icon="Refresh" :disabled="loading || invalid" @click="load" />
+        <IconButton label="刷新操作日志" :icon="Refresh" :loading="loading" :disabled="invalid" @click="load" />
       </template>
     </PageToolbar>
     <el-alert v-if="invalid" title="结束日期不能早于开始日期" type="warning" :closable="false" />

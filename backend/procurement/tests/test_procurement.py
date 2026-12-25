@@ -588,12 +588,19 @@ def test_statistics_and_export_agree_with_the_records(api, group, student_a, stu
     assert details.max_row == 1 + len(rows)
 
 
-def test_export_keeps_typed_text_as_text(api, student_a, manager, fund):
+@pytest.mark.parametrize("description, expected", [
+    ("=1+1", "=1+1"),
+    ("#N/A", "#N/A"),
+    ("#REF!", "#REF!"),
+    ("备注\f\t一\n二\uffff", "备注\t一\n二"),
+    ("\x0b=1+1", "=1+1"),
+])
+def test_export_keeps_typed_text_as_text(api, student_a, manager, fund, description, expected):
     Reimbursement.objects.create(owner=student_a, fund=fund, category="other", amount=Decimal("1"), occurred_on="2026-11-01",
-                                 description="=1+1")
+                                 description=description)
     details = load_workbook(io.BytesIO(api(manager).get("/api/reimbursements/export/").content))["明细"]
     note = details.cell(row=2, column=12)
-    assert note.value == "=1+1" and note.data_type == "s"  # not a formula Excel would evaluate
+    assert note.value == expected and note.data_type == "s"
     assert details.cell(row=2, column=6).data_type == "n"  # amounts stay numbers
 
 

@@ -5,6 +5,7 @@ from rest_framework.generics import GenericAPIView
 
 from meetings.models import ActionItem, Meeting
 from procurement.models import Attachment, Fund, PurchaseRequest, Reimbursement
+from reports.models import WeeklyReport
 
 pytestmark = pytest.mark.django_db
 
@@ -24,7 +25,6 @@ def delete_after_lookup(monkeypatch, parent=None):
 @pytest.mark.parametrize("path, draft", [
     ("experiments", {"title": "试验", "date": "2026-12-21"}),
     ("runs", {"title": "处理"}),
-    ("reports", {"week_start": "2026-12-21"}),
     ("purchases", {"purpose": "耗材"}),
 ])
 def test_save_deleted_draft(api, student_a, monkeypatch, path, draft):
@@ -33,6 +33,14 @@ def test_save_deleted_draft(api, student_a, monkeypatch, path, draft):
     pk = client.post(url, draft, format="json").data["id"]
     delete_after_lookup(monkeypatch)
     assert client.patch(f"{url}{pk}/", draft, format="json").status_code == 404
+
+
+@pytest.mark.parametrize("act", ["read", "feedback"])
+def test_review_after_report_deleted(api, student_a, advisor, monkeypatch, act):
+    report = WeeklyReport.objects.create(owner=student_a, week_start="2026-12-21", status="submitted")
+    delete_after_lookup(monkeypatch)
+    body = {"content": "补一张误差图"} if act == "feedback" else {}
+    assert api(advisor).post(f"/api/reports/{report.pk}/{act}/", body, format="json").status_code == 404
 
 
 def test_complete_action_after_meeting_deleted(api, student_a, manager, group, monkeypatch):

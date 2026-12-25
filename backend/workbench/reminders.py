@@ -11,8 +11,7 @@ from equipment.models import Equipment
 from equipment.queries import CALIBRATION_REMINDER_DAYS, calibration_within
 from inventory.queries import batches_with_balance
 from meetings.models import ActionItem
-from reports.models import WeeklyReport
-from reports.queries import HANDED_IN
+from reports.queries import owing
 from specimens.queries import open_loans, overdue_loans
 
 
@@ -68,15 +67,9 @@ def build_digests(today, site_url):
     for item in actions:
         notice(item.owner_id, "组会行动项", f"{item.content}（{item.due_date} 到期）", f"/meetings/{item.meeting_id}")
 
-    if today.weekday() == 4:
-        week_start = today - timedelta(days=4)
-        submitted = WeeklyReport.objects.filter(
-            owner_id__in=eligible, week_start=week_start, status__in=HANDED_IN,
-        ).values_list("owner_id", flat=True)
-        submitted = set(submitted)
-        for user in eligible.values():
-            if user.role == User.Role.STUDENT and user.pk not in submitted:
-                notice(user.pk, "周报未交", "尚未提交本周周报。", "/reports")
+    if today.weekday() == 4:  # the day before it is due
+        for pk in owing(today - timedelta(days=4)).values_list("pk", flat=True):
+            notice(pk, "周报未交", "尚未提交本周周报，明天截止。", "/reports")
 
     for pk, items in sorted(digests.items()):
         sections = defaultdict(list)

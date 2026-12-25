@@ -44,6 +44,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   function showModule(name: string, page?: string): boolean {
     if (name === 'security') return !!user.value
+    if (name === 'agent') return !isSuperuser.value && !!user.value?.modules?.includes(name)
     if (name === 'my-usage') return showModule('ai') || showModule('codex')
     if (name === 'ai-usage') return isSupervisor.value && (showModule('ai') || showModule('codex'))
     if (user.value?.modules && !user.value.modules.includes(moduleKeys[name] ?? name)) return false

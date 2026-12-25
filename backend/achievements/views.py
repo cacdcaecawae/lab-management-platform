@@ -17,7 +17,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
-from core.export import xlsx_bytes
+from core.export import append_row, clean_text, xlsx_bytes
 from core.files import FileTooLarge, checked_upload, delete_name_on_commit, delete_on_commit, download, open_stored
 from core.filters import Ordering
 from core.history import serialize_history
@@ -36,7 +36,7 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 def file_safe(title):
-    return re.sub(r'[\\/:*?"<>|\s]+', "_", title).strip("_")[:60] or "全文"
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", clean_text(title)).strip("_")[:60] or "全文"
 
 
 class AchievementViewSet(viewsets.ModelViewSet):
@@ -172,7 +172,7 @@ class AchievementViewSet(viewsets.ModelViewSet):
                         raise FileTooLarge(f"全文总大小超过打包上限{hint}，请缩小筛选范围或只导出 Excel。", code="too_large_for_zip")
                     path = f"全文/{row:03d}-{file_safe(a.title)}.pdf"
                     files.append((path, a.fulltext))
-            sheet.append([
+            append_row(sheet, [
                 row, a.get_type_display(), a.title, a.authors, "、".join(m.display_name for m in a.members.all()), a.venue,
                 a.date, a.get_status_display(), a.link, path or ("（无）" if with_files else ("有" if a.fulltext else "")),
             ])

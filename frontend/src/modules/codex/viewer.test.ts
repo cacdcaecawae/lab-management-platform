@@ -1,3 +1,4 @@
+import 'docx-preview' // Load the real renderer before the layout assertions start their timers.
 import { strToU8, zipSync } from 'fflate'
 import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'

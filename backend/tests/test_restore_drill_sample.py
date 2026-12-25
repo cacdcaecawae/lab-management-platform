@@ -9,6 +9,7 @@ import pytest
 from accounts.models import User
 from achievements.models import Achievement
 from assistant.models import Access, Attachment
+from reports.models import ReportPackage, WeeklyReport
 
 pytestmark = pytest.mark.django_db
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "restore-drill-verify.py"
@@ -45,3 +46,12 @@ def test_preview_uses_its_own_size(drill, student_a, group, capsys, preview_size
         ["assistant.Attachment.original", original, "size:193"],
         ["assistant.Attachment.preview", preview, expected],
     ]
+
+
+def test_weekly_packages_are_not_expected_in_a_backup(drill, student_a, capsys):
+    report = WeeklyReport.objects.create(owner=student_a, week_start="2026-12-21")
+    package, slides = "reports/" + "a" * 32, "reports/" + "b" * 32 + ".zip"
+    ReportPackage.objects.create(report=report, file=package + ".7z", deck=package + ".pptx", size=10, ppt_size=5,
+                                 slides=slides, slides_size=178, preview="ready")
+    drill.sample(20, "seed")
+    assert json.loads(capsys.readouterr().out) == [["reports.ReportPackage.slides", slides, "size:178"]]

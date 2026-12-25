@@ -10,7 +10,7 @@ import { errorMessage, showActionError } from '@/utils/errors'
 import { systemApi, type ModulePanel } from '../api'
 
 const sections = [
-  { label: 'AI 与周报', icon: MagicStick, keys: ['ai', 'codex', 'handoff', 'reports'] },
+  { label: 'AI 与周报', icon: MagicStick, keys: ['ai', 'codex', 'handoff', 'agent', 'reports'] },
   { label: '科研协作', icon: Collection, keys: ['meetings', 'projects', 'research', 'achievements'] },
   { label: '实验室', icon: OfficeBuilding, keys: ['equipment', 'specimens', 'inventory', 'procurement'] },
   { label: '资料与日常', icon: Setting, keys: ['knowledge', 'workbench', 'notifications', 'members'] },

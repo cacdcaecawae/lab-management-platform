@@ -7,6 +7,7 @@ MODULES = {
     "ai": "网页 AI",
     "codex": "本地 Codex",
     "handoff": "远程连接",
+    "agent": "AI 接入",
     "reports": "周报",
     "meetings": "组会",
     "projects": "项目与任务",
@@ -21,13 +22,13 @@ MODULES = {
     "notifications": "通知",
     "members": "成员管理",
 }
-AI = {"ai", "codex", "handoff"}
+AI = {"ai", "codex", "handoff", "agent"}  # off until ops turns them on
 BUSINESS = MODULES.keys() - AI
 
 # The remaining apps have the same key as their Django app.
 APP_KEYS = {
     "accounts": "members", "datasets": "research", "assistant": "ai",
-    "core": "notifications", "codex_access": "codex",
+    "core": "notifications", "codex_access": "codex", "agent_access": "agent",
 }
 PAGE_KEYS = {
     "experiments": "research", "runs": "research", "datasets": "research",

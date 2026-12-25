@@ -5,6 +5,7 @@ import { loadOptions } from '@/composables/useOptions'
 import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectStatus, ProjectWrite, UserBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { changed } from '@/utils/changed'
 import { mergeById } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import FormDialog from '@/components/FormDialog.vue'
@@ -45,11 +46,12 @@ watch(visible, async (v) => {
 
 async function save() {
   const p = props.project
-  const body: Partial<ProjectWrite> = { ...form, leader_id: form.leader_id ?? undefined }
-  if (p && (!auth.isSupervisor || form.leader_id === p.leader.id)) delete body.leader_id
+  const body = { ...form, leader_id: form.leader_id ?? undefined } as ProjectWrite
   saving.value = true
   try {
-    const saved = p ? await projectsApi.update(p.id, body) : await projectsApi.create(body as ProjectWrite)
+    const saved = p
+      ? await projectsApi.update(p.id, changed(body, { ...p, leader_id: p.leader.id, member_ids: p.members.map((m) => m.id) }))
+      : await projectsApi.create(body)
     emit('saved', saved)
     visible.value = false
   } catch (e) {

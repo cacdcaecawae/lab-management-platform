@@ -6,6 +6,7 @@ import { Download, Edit } from '@element-plus/icons-vue'
 import { datasetsApi } from '@/modules/datasets/api'
 import type { Dataset, DatasetReferences } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { changed } from '@/utils/changed'
 import { KIND_LABELS, formatSize, formatTime } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import PageHeader from '@/components/PageHeader.vue'
@@ -77,11 +78,13 @@ const editOpen = ref(false)
 const editForm = reactive({ name: '', description: '' })
 const editErrors = useFieldErrors(['name', 'description'])
 const savingEdit = ref(false)
+let opened: Dataset
 
 function openEdit() {
   if (!dataset.value) return
-  editForm.name = dataset.value.name
-  editForm.description = dataset.value.description
+  opened = dataset.value
+  editForm.name = opened.name
+  editForm.description = opened.description
   editErrors.clear()
   editOpen.value = true
 }
@@ -89,7 +92,7 @@ function openEdit() {
 async function saveEdit() {
   savingEdit.value = true
   try {
-    dataset.value = await datasetsApi.update(id, { name: editForm.name, description: editForm.description })
+    dataset.value = await datasetsApi.update(id, changed(editForm, opened))
     editOpen.value = false
     ElMessage.success('已保存')
   } catch (e) {

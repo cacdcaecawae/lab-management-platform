@@ -172,6 +172,28 @@ it('hides the empty list and requires explicit confirmation with the displayed o
   expect(post).toHaveBeenCalledWith('/api/codex/handoffs/', { challenge, label: first.label, owner: 9 })
 })
 
+it('shows a refresh by hand until the list is in, also when it fails', async () => {
+  await visit()
+  let answer!: (rows: Device[]) => void, fail!: (error: Error) => void
+  const list = vi.spyOn(devices, 'list').mockImplementation(() => new Promise((yes, no) => { answer = yes; fail = no }))
+  const busy = () => byIcon('刷新设备').attributes('aria-busy')
+  expect(busy()).toBeUndefined()
+  await byIcon('刷新设备').trigger('click')
+  expect(busy()).toBe('true')
+  answer([first])
+  await flushPromises()
+  expect(busy()).toBeUndefined()
+  await byIcon('刷新设备').trigger('click')
+  fail(new Error('offline'))
+  await flushPromises()
+  expect(busy()).toBeUndefined()
+  expect(page.text()).toContain('无法更新设备列表')
+  document.dispatchEvent(new Event('visibilitychange')) // on its own: nothing turns
+  await flushPromises()
+  expect(list).toHaveBeenCalledTimes(4) // with the one on opening the page
+  expect(busy()).toBeUndefined()
+})
+
 it('keeps offline computers visible, renames and revokes only the chosen device without connecting', async () => {
   const patch = vi.spyOn(devices, 'rename').mockResolvedValue(second)
   const revoke = vi.spyOn(devices, 'revoke').mockResolvedValue()

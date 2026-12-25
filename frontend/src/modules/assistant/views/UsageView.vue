@@ -76,7 +76,7 @@ watch([tab, reload], async (_, __, cleanup) => {
         <el-option label="已启用" value="on" />
         <el-option label="未启用" value="off" />
       </el-select>
-      <template #actions><IconButton label="刷新数据" :icon="Refresh" :disabled="loading" @click="reload++" /></template>
+      <template #actions><IconButton label="刷新数据" :icon="Refresh" :loading="loading" @click="reload++" /></template>
     </PageToolbar>
     <div v-if="tab === 'keys'" v-loading="loading" class="content">
       <el-alert v-if="failure" type="error" :closable="false" :title="failure">

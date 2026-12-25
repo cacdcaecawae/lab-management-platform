@@ -1,7 +1,6 @@
 """Responses payloads and answers for the web chat."""
 import base64
 import json
-import re
 from http.client import HTTPException
 from urllib.parse import urlsplit
 
@@ -9,12 +8,8 @@ from rest_framework.exceptions import NotFound
 
 from core import ai_service
 from core.ai_gateway import Unavailable, events, exchange as post
+from core.export import clean_text
 from core.files import open_stored
-
-
-def clean_text(value):
-    # PostgreSQL and the Word XML format cannot represent these characters.
-    return re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", value)
 
 
 def messages(turn):

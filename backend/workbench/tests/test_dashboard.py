@@ -7,7 +7,8 @@ from conftest import make_user
 from equipment.models import Booking, Equipment
 from inventory.models import Batch, Consumable, StockTxn
 from reports.models import WeeklyReport
-from reports.queries import current_week_start
+from reports.queries import current_week_start, due_week_start
+from reports.tests.packages import owe_since
 from research.models import Experiment
 from specimens.models import Defect, Specimen, SpecimenLoan
 
@@ -19,25 +20,29 @@ def report(owner, status, week_start=None):
 
 
 def test_student_sees_own_todos_only(api, project, student_a, student_b):
-    report(student_a, WeeklyReport.Status.NEEDS_REVISION)
-    report(student_b, WeeklyReport.Status.NEEDS_REVISION)
+    report(student_a, WeeklyReport.Status.SUBMITTED)
     Experiment.objects.create(owner=student_a, project=project, title="mine", date="2026-11-16")
     Experiment.objects.create(owner=student_b, project=project, title="theirs", date="2026-11-16")
 
     data = api(student_a).get("/api/dashboard/").data
-    assert [r["owner"]["id"] for r in data["my"]["reports_needing_revision"]] == [student_a.id]
     assert [e["title"] for e in data["my"]["draft_experiments"]] == ["mine"]
-    assert data["my"]["current_week_report"]["owner"]["id"] == student_a.id
+    assert data["my"]["current_week_report"]["owner"]["id"] == student_a.id and data["my"]["report_owed"] is False
+    assert api(student_b).get("/api/dashboard/").data["my"]["report_owed"] is True
+    report(student_b, WeeklyReport.Status.DRAFT)  # from before packages: not handed in
+    assert api(student_b).get("/api/dashboard/").data["my"]["report_owed"] is True
+    owe_since(None)  # an advisor unticked them
+    assert api(student_b).get("/api/dashboard/").data["my"]["report_owed"] is False
     assert data["supervisor"] is None
 
 
 def test_advisor_sees_missing_and_pending_in_own_group(api, project, student_a, student_b, manager, advisor, other_group):
     outsider = make_user("outsider", other_group)
-    report(student_a, WeeklyReport.Status.SUBMITTED)
-    report(outsider, WeeklyReport.Status.SUBMITTED)
+    owe_since(due_week_start())
+    report(student_a, WeeklyReport.Status.SUBMITTED, due_week_start())
+    report(outsider, WeeklyReport.Status.SUBMITTED, due_week_start())
 
     sup = api(advisor).get("/api/dashboard/").json()["supervisor"]
-    assert sup["week_start"] == current_week_start().isoformat()
+    assert sup["week_start"] == due_week_start().isoformat()
     # the manager is a student too (the 管理员 tag): one more weekly report to hand in
     assert sorted(u["id"] for u in sup["missing_reports"]) == sorted([student_b.id, manager.id])
     assert [r["owner"]["id"] for r in sup["pending_reviews"]] == [student_a.id]
@@ -135,6 +140,7 @@ def test_all_previews_have_scoped_totals_and_no_extra_columns(api, group, adviso
     for i in range(22):
         make_user(f"missing-{i}", group)
     make_user("outside", other_group)
+    owe_since(due_week_start())
     dashboard = api(advisor).get("/api/dashboard/").json()
     sup = dashboard["supervisor"]
     assert len(sup["missing_reports"]) == 20

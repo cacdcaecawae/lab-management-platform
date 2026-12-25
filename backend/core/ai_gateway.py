@@ -87,6 +87,8 @@ def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, 
     if managed and target.scheme == "https":
         client._create_connection = public_connect
     headers = {"Content-Type": content_type}
+    if hasattr(data, "read"):  # a stored file: without its size http.client would send it in chunks
+        headers["Content-Length"] = str(data.size)
     if key:
         headers["Authorization"] = f"Bearer {key}"
         headers["Accept"] = "text/event-stream" if target.path.endswith("/responses") else "application/json"

@@ -21,8 +21,8 @@ const loan = {
 const base: Dashboard = {
   my: {
     borrowed_specimens: [loan], borrowed_specimens_count: 21,
-    tasks: [], action_items: [], reports_needing_revision: [], draft_experiments: [],
-    current_week_report: null, upcoming_bookings: [], unreported_bookings: [], returned_purchases: [],
+    tasks: [], action_items: [], draft_experiments: [],
+    current_week_report: null, report_owed: false, upcoming_bookings: [], unreported_bookings: [], returned_purchases: [],
     draft_runs: [], draft_purchases: [], reimbursements_without_invoice: [],
   },
   supervisor: null,
@@ -30,7 +30,7 @@ const base: Dashboard = {
 }
 const names = {
   workbench: '/', specimens: '/specimens', 'specimen-detail': '/specimens/:id',
-  equipment: '/equipment', 'equipment-detail': '/equipment/:id', 'report-new': '/reports/new',
+  equipment: '/equipment', 'equipment-detail': '/equipment/:id',
   reports: '/reports', experiments: '/experiments', bookings: '/bookings', consumables: '/consumables',
   'project-detail': '/projects/:id',
   runs: '/runs', 'run-edit': '/runs/:id', purchases: '/purchases', 'purchase-detail': '/purchases/:id', members: '/members',
@@ -150,7 +150,7 @@ it('reminds a student manager of the weekly report and links new kinds to their 
   const purchase = { id: 4, code: 'PR-2026-0004', owner: { id: 2, name: '学生甲' }, purpose: '探头' }
   const { global } = await setup('/', {
     ...base,
-    my: { ...base.my, draft_runs: [{ id: 3, code: 'RUN-2026-0003', title: '成像', status: 'draft' }] },
+    my: { ...base.my, report_owed: true, draft_runs: [{ id: 3, code: 'RUN-2026-0003', title: '成像', status: 'draft' }] },
     supervisor: { week_start: '2026-11-16', missing_reports: [{ id: 5, name: '学生乙' }], pending_reviews: [], purchases_to_review: [] },
     overdue_tasks: 2,
     manager: {
@@ -163,8 +163,8 @@ it('reminds a student manager of the weekly report and links new kinds to their 
   const wrapper = mount(WorkbenchView, { global })
   await flushPromises()
   const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
-  expect(wrapper.text()).toContain('写本周周报')
-  expect(hrefs).toContain('/reports?tab=missing&week=2026-11-16')
+  expect(wrapper.text()).toContain('交本周周报')
+  expect(hrefs).toContain('/reports?week=2026-11-16')
   expect(hrefs).toContain('/runs/3')
   expect(hrefs).toContain('/members')
   expect(hrefs).toContain('/purchases/4')
@@ -214,7 +214,7 @@ it('keeps the missing report list as one todo with a visible headcount', async (
   await flushPromises()
   expect(wrapper.text()).toContain('1 件事等你处理 · 接下来 24 个预约')
   expect(wrapper.text()).toContain('这里只列出最近 20 个预约')
-  const names = wrapper.get('a[href="/reports?tab=missing&week=2026-11-16"]').text()
+  const names = wrapper.get('a[href="/reports?week=2026-11-16"]').text()
   expect(names).toContain('22 人 · 同学0、同学1、同学2等')
   expect(names).not.toContain('同学3')
   wrapper.unmount()

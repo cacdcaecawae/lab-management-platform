@@ -1,11 +1,12 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import './nav' // Loaded once before the first test starts its timer: a cold import takes seconds on a busy computer.
 
 const wide = 'lab.sidebar.folded'
 const narrow = 'lab.sidebar.narrow.folded'
+beforeEach(() => vi.resetModules())
 afterEach(() => {
   localStorage.clear()
   vi.unstubAllGlobals()
-  vi.resetModules()
 })
 
 it('starts compact only on a narrow desktop and remembers explicit choices by width', async () => {

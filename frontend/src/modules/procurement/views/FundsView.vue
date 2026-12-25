@@ -6,6 +6,7 @@ import type { Fund, FundWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
+import { changed } from '@/utils/changed'
 import { mergeById } from '@/utils/format'
 import { useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
@@ -34,9 +35,9 @@ function openDialog(f: Fund | null) {
 async function save() {
   saving.value = true
   try {
-    const body = { ...form, owner_id: form.owner_id ?? null }
-    if (editing.value) await fundsApi.update(editing.value.id, body)
-    else await fundsApi.create(body)
+    const fund = editing.value
+    if (fund) await fundsApi.update(fund.id, changed(form, { ...fund, owner_id: fund.owner?.id ?? null }))
+    else await fundsApi.create(form)
     open.value = false
     load()
   } catch (e) {

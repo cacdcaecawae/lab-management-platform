@@ -2,14 +2,17 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Cellphone, Lock, Message, Monitor, Refresh } from '@element-plus/icons-vue'
+import { Cellphone, Connection, Lock, Message, Monitor, Refresh } from '@element-plus/icons-vue'
+import { agentApi, type AgentConnection } from '@/api/agent'
 import { authApi, type AccountSecurity, type WebDevice } from '@/api/auth'
+import { ApiError } from '@/api/client'
 import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useAuthStore } from '@/stores/auth'
 import { errorMessage, showError } from '@/utils/errors'
 import { formatTime } from '@/utils/format'
+import AgentConnectDialog from './AgentConnectDialog.vue'
 import SecurityEmailDialog from './SecurityEmailDialog.vue'
 
 const auth = useAuthStore()
@@ -19,16 +22,27 @@ const busy = ref(false)
 const failure = ref('')
 const edit = ref<'bind' | 'verify' | 'change'>()
 const factor = ref<'setup' | 'regenerate' | 'disable'>()
+const agents = ref<AgentConnection[]>() // undefined: not open to this account
+const connecting = ref(false)
 const devices = computed(() => [...(data.value?.devices ?? [])].sort((a, b) => Number(b.current) - Number(a.current)))
 const masked = computed(() => data.value?.email.replace(/^(.).*@/, '$1***@'))
+// Switched off since the menu was read: only this section goes, the rest of the page is needed.
+const connections = () => agentApi.connections().catch((e) => {
+  if (e instanceof ApiError && e.body.code === 'module_disabled') return undefined
+  throw e
+})
+
 async function load() {
   const account = auth.user
   busy.value = true
   failure.value = ''
   try {
-    const result = await authApi.security()
+    const [result, clients] = await Promise.all([
+      authApi.security(), auth.showModule('agent') ? connections() : undefined,
+    ])
     if (!account || auth.user !== account) return
     data.value = result
+    agents.value = clients
     account.email = result.email
     account.needs_email = result.mail_enabled && !result.verified
     account.two_factor_enabled = result.two_factor_enabled
@@ -57,6 +71,21 @@ async function revoke(device?: WebDevice) {
   }
 }
 
+async function disconnect(row: AgentConnection) {
+  if (!await ElMessageBox.confirm(`${row.client}（${row.computer}）将不能再以您的身份使用 Phase。`, '断开', {
+    type: 'warning', confirmButtonText: '断开', cancelButtonText: '取消',
+  }).then(() => true, () => false)) return
+  busy.value = true
+  try {
+    await agentApi.disconnect(row.id)
+    ElMessage.success('已断开')
+  } catch (e) {
+    showError(e)
+  } finally {
+    await load()
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -64,7 +93,7 @@ onMounted(load)
   <el-card class="form-page security" shadow="never">
     <template #header>
       <PageHeader :back="{ name: auth.home }" title="账号与安全">
-        <IconButton :icon="Refresh" label="刷新安全信息" :disabled="busy" @click="load" />
+        <IconButton :icon="Refresh" label="刷新安全信息" :loading="busy" @click="load" />
       </PageHeader>
     </template>
     <el-result v-if="failure" icon="error" :title="failure">
@@ -117,6 +146,22 @@ onMounted(load)
           </div>
         </section>
 
+        <section v-if="agents">
+          <div class="heading">
+            <h2>AI 接入</h2>
+            <el-button @click="connecting = true">接入 AI 工具</el-button>
+          </div>
+          <div v-for="row in agents" :key="row.id" class="item">
+            <el-icon class="symbol agent"><Connection /></el-icon>
+            <div class="copy">
+              <strong>{{ row.client }}</strong>
+              <small>{{ row.computer }} · <span class="whole">最近使用 {{ formatTime(row.seen_at) }}</span> · <span class="whole">{{ formatTime(row.expires_at).slice(0, 10) }} 到期</span></small>
+            </div>
+            <el-button @click="disconnect(row)">断开</el-button>
+          </div>
+          <el-empty v-if="!agents.length" description="暂无已接入的 AI 工具" :image-size="64" />
+        </section>
+
         <section>
           <div class="heading">
             <h2>登录设备</h2>
@@ -152,6 +197,8 @@ onMounted(load)
   </el-card>
   <SecurityEmailDialog v-if="edit && data" :mode="edit" :current="data.email" :two-factor="data.two_factor_enabled"
     @close="edit = undefined" @saved="load" />
+  <AgentConnectDialog v-if="connecting && data && agents" :two-factor="data.two_factor_enabled"
+    @close="connecting = false" @saved="load" />
   <TwoFactorDialog v-if="factor" :mode="factor" @close="factor = undefined" @saved="load" />
 </template>
 
@@ -171,12 +218,13 @@ h2 { margin: 0; font-size: var(--lab-heading); }
 .browser { background: var(--lab-bg-subtle); color: var(--lab-text-2); }
 small { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .copy small { display: block; margin-top: 5px; }
+.whole { white-space: nowrap; }
 .actions .el-button + .el-button { margin: 0; }
 .event { font-variant-numeric: tabular-nums; }
 .event span:nth-child(2) { flex: 1; overflow-wrap: anywhere; }
 @container (max-width: 480px) {
   .actions:has(.el-button + .el-button) { flex-basis: 100%; justify-content: flex-end; }
-  .symbol.browser { display: none; }
+  .symbol:is(.browser, .agent) { display: none; }
   .event { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; }
   .event .status-tag { grid-area: 1 / 2 / 3 / 3; }
 }

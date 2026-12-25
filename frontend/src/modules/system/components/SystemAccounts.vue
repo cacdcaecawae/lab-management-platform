@@ -213,7 +213,7 @@ async function doReset() {
         <el-checkbox v-model="form.is_manager">管理员</el-checkbox>
         <el-checkbox v-model="form.is_approver">终审人</el-checkbox>
       </el-form-item>
-      <el-form-item label="身份" :error="formErrors.fe('identity')">
+      <el-form-item v-if="form.role !== 'other'" label="身份" :error="formErrors.fe('identity')">
         <el-select v-model="form.identity" placeholder="未填" clearable value-on-clear="">
           <el-option v-for="(label, value) in identitiesOf(form.role)" :key="value" :label="label" :value="value" />
         </el-select>

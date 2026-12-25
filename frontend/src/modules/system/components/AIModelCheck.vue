@@ -20,6 +20,7 @@ const starting = ref(false)
 const picked = ref<Record<string, string>>({})
 const shown = ref<CheckAccount>()
 const open = ref(false)
+const past = ref<number>() // the record clicked in the dialog, none: the latest
 
 const accounts = computed(() => [...panel.value?.accounts ?? []].sort((a, b) => +b.on - +a.on))
 const checks = computed(() => panel.value?.checks ?? [])
@@ -35,7 +36,8 @@ const time = (c: ModelCheck) => formatTime(c.started_at).slice(5)
 const short = (name: string) => '账号 ···' + (name.split('@')[0] ?? '').slice(-4)
 const word = (c: ModelCheck) => c.verdict ? WORDS[c.verdict] : c.status === 'failed' ? '未完成' : '核验中'
 const tone = (c: ModelCheck) => c.verdict ? TONES[c.verdict] : 'info'
-const shownResult = computed(() => shown.value && history(shown.value).find(c => c.verdict))
+const shownResult = computed(() => shown.value
+  && (log(shown.value).find(c => c.id === past.value) ?? history(shown.value).find(c => c.verdict)))
 
 let timer = 0
 let active = true
@@ -69,6 +71,7 @@ onBeforeUnmount(() => { active = false; window.clearTimeout(timer) })
 
 function show(account: CheckAccount, model = chosen(account)) {
   picked.value[account.id] = model
+  past.value = undefined
   shown.value = account
   open.value = true
 }
@@ -155,10 +158,11 @@ async function start(account: CheckAccount) {
         <span>{{ percent }}%</span>
       </div>
       <div class="log">
-        <div v-for="c in log(shown)" :key="c.id">
+        <button v-for="c in log(shown)" :key="c.id" type="button" :disabled="!c.verdict" :aria-pressed="c.id === shownResult.id" @click="past = c.id">
           <span class="cap">{{ time(c) }}</span><span>{{ bare(c.model) }}</span>
+          <span>{{ c.top[0] ? c.top[0][1] + '%' : '' }}</span>
           <el-tag class="status-tag" :type="tone(c)">{{ word(c) }}</el-tag>
-        </div>
+        </button>
       </div>
     </template>
   </el-dialog>
@@ -231,8 +235,17 @@ p { margin: 12px 0 0; }
 .el-progress.diff { --el-color-primary: var(--el-color-danger); }
 .el-progress.unsure { --el-color-primary: var(--el-color-warning); }
 .el-progress.other { --el-color-primary: var(--el-color-info-light-5); }
-.log { margin-top: 22px; border-top: 1px solid var(--lab-border); max-height: 40vh; overflow-y: auto; }
-.log div { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
+.log { margin: 22px -8px 0; border-top: 1px solid var(--lab-border); max-height: 40vh; overflow-y: auto; }
+.log button {
+  display: grid; grid-template-columns: 96px 1fr auto 72px; column-gap: 4px; align-items: center; width: 100%; padding: 10px 8px;
+  border: 0; border-bottom: 1px solid var(--el-border-color-lighter); background: none; font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.log button[aria-pressed="false"]:enabled:hover { background: var(--lab-bg-hover); }
+.log button:disabled { cursor: default; }
+.log button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+.log button[aria-pressed="true"] { background: var(--lab-selected-bg); }
+.log button[aria-pressed="true"], .log button[aria-pressed="true"] .cap { color: var(--lab-selected-fg); }
+.log .el-tag { justify-self: end; }
 @media (max-width: 720px) { .checks { padding: 16px; } }
 @media (max-width: 380px) {
   .checks { padding: 12px; }
@@ -241,6 +254,7 @@ p { margin: 12px 0 0; }
   .compare { padding: 4px 10px; }
   .compare .el-select { width: 148px; }
   .real { gap: 4px; white-space: nowrap; }
+  .log button { grid-template-columns: 72px 1fr auto 72px; }
 }
 @media (prefers-reduced-motion: reduce) { .run { transition: none; } }
 </style>

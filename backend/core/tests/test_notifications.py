@@ -178,10 +178,8 @@ def test_meeting_assignment_and_reassignment_report_review_and_specimen_return(a
     report = WeeklyReport.objects.create(owner=student_a, week_start=current_week_start(), status=WeeklyReport.Status.SUBMITTED)
     feedback = f"/api/reports/{report.pk}/feedback/"
     reviewer = api(advisor)  # weekly reports are reviewed by advisors
-    assert reviewer.post(feedback, {"verdict": "needs_revision", "content": "补充"}, format="json").status_code == 200
-    assert api(student_a).post(f"/api/reports/{report.pk}/submit/").status_code == 200
-    assert reviewer.post(feedback, {"verdict": "reviewed", "content": "已阅"}, format="json").status_code == 200
-    assert notices(student_a)[1:] == [(title, f"/reports/{report.pk}") for title in ("周报需补充", "周报已阅")]
+    assert reviewer.post(feedback, {"content": "补充"}, format="json").status_code == 200
+    assert notices(student_a)[1:] == [("周报有新评语", f"/reports/{report.pk}")]
 
     specimen = Specimen.objects.create(group=group, code="NOTICE", name="试件")
     loan = SpecimenLoan.objects.create(specimen=specimen, borrower=student_a)
@@ -190,4 +188,4 @@ def test_meeting_assignment_and_reassignment_report_review_and_specimen_return(a
     assert notices(student_a)[-1] == ("管理员已登记试件归还", f"/specimens/{specimen.pk}")
     own = SpecimenLoan.objects.create(specimen=specimen, borrower=student_a)
     assert api(student_a).post(endpoint, {"loan_id_seen": own.pk}, format="json").status_code == 200
-    assert len(notices(student_a)) == 4
+    assert len(notices(student_a)) == 3

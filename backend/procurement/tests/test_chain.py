@@ -103,7 +103,7 @@ def test_batch_requires_complete_valid_versions_when_provided(api, manager, stud
 
 
 def test_purchase_export_follows_the_list(api, student_a, student_b, manager, fund):
-    for owner, purpose, price in ((student_a, "探头", "1200"), (student_b, "耦合剂", "45.5")):
+    for owner, purpose, price in ((student_a, "探\f头", "1200"), (student_b, "耦合剂", "45.5")):
         p = PurchaseRequest.objects.create(owner=owner, fund=fund, purpose=purpose)
         PurchaseItem.objects.create(request=p, name=purpose, spec="Φ10", quantity=2, unit_price=Decimal(price))
     response = api(manager).get("/api/purchases/export/", {"ordering": "total_amount"})

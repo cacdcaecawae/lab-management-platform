@@ -24,7 +24,7 @@ from procurement.models import Attachment, PurchaseRequest, Reimbursement
 from procurement.queries import awaiting_review, returned_flag
 from procurement.serializers import PurchaseSerializer, ReimbursementSerializer
 from reports.models import WeeklyReport
-from reports.queries import current_week_start, missing_students
+from reports.queries import current_week_start, due_week_start, missing_students, owing
 from reports.serializers import WeeklyReportBriefSerializer
 from research.models import Experiment, ProcessingRun, RecordStatus
 from research.serializers import ExperimentBriefSerializer, RunBriefSerializer
@@ -92,11 +92,6 @@ class DashboardView(APIView):
                     WorkbenchTaskSerializer,
                 ),
                 **preview(
-                    "reports_needing_revision",
-                    mine.filter(status=WeeklyReport.Status.NEEDS_REVISION),
-                    WeeklyReportBriefSerializer,
-                ),
-                **preview(
                     "draft_experiments",
                     Experiment.objects.filter(owner=user, status=RecordStatus.DRAFT).order_by("-updated_at"),
                     ExperimentBriefSerializer,
@@ -122,6 +117,7 @@ class DashboardView(APIView):
                     ReimbursementSerializer,
                 ),
                 "current_week_report": WeeklyReportBriefSerializer(current).data if current else None,
+                "report_owed": "reports" in request.modules and owing(week_start).filter(pk=user.pk).exists(),
                 # current and future bookings, soonest first
                 **preview("upcoming_bookings", bookings.filter(end_at__gt=now).order_by("start_at"), BookingSerializer),
                 # use bookings that ended lately and still need a usage report (the bookings list's 待登记 too)
@@ -150,6 +146,7 @@ class DashboardView(APIView):
         if is_advisor(user) or is_finance(user):
             advising = is_advisor(user)  # weekly reports are research records: the advisor's
             pending = scope_private(WeeklyReport.objects.filter(status=WeeklyReport.Status.SUBMITTED), user)
+            week_start = due_week_start()
             data["supervisor"] = {
                 "week_start": week_start,
                 **preview(

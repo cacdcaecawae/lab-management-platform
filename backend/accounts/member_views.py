@@ -17,7 +17,7 @@ from rest_framework.response import Response
 
 from core import audit
 from core.exceptions import Conflict
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 from core.files import download
 from core.filters import Ordering
 from core.params import plain_int
@@ -25,7 +25,7 @@ from core.permissions import IsApprover, IsManager, is_supervisor, scope_group
 
 from .member_serializers import STATUSES, IdsSerializer, MemberCreateSerializer, MemberSerializer, PendingMemberSerializer
 from .mixins import ManagedAccountMixin
-from .models import ResearchGroup, User
+from .models import ResearchGroup, User, this_monday
 
 SIGNUP_ACTIONS = ("pending", "approve", "reject", "signup")
 STATUS_LOOKUPS = {
@@ -79,9 +79,9 @@ class MemberViewSet(
         pending = self.action in SIGNUP_ACTIONS
         members = scope_group(User.objects.filter(pending=pending).order_by("id"), self.request.user)
         if self.action in ("update", "partial_update", "reset_password", "disable_two_factor"):
-            # Managers handle plain student accounts and their own profile. Advisors, other managers, approvers and ops
+            # Managers handle plain accounts (学生, 其他) and their own profile. Advisors, other managers, approvers and ops
             # are managed in 系统管理: otherwise a manager could take one over (e.g. to pass the final approval).
-            plain = Q(role=User.Role.STUDENT, is_manager=False, is_approver=False)
+            plain = Q(is_manager=False, is_approver=False) & ~Q(role=User.Role.ADVISOR)
             members = members.filter(plain | Q(pk=self.request.user.pk), is_superuser=False, is_staff=False)
         if self.action == "manager":
             members = members.filter(is_superuser=False, is_staff=False)  # any member's 管理员 tag, never ops
@@ -141,7 +141,7 @@ class MemberViewSet(
         sheet.title = "花名册"
         sheet.append(["姓名", "学号 / 工号", "基础角色", "管理员", "终审人", "身份", "入学年份", "状态", "词条", "邮箱", "电话", "研究方向"])
         for m in self.filter_queryset(self.get_queryset()):
-            sheet.append([
+            append_row(sheet, [
                 m.name, m.username, m.get_role_display(), "是" if m.is_manager else "", "是" if m.is_approver else "",
                 m.get_identity_display(), f"{m.enrollment_year}级" if m.enrollment_year else "", STATUSES[m.member_status],
                 "、".join(m.tags), m.email, m.phone, m.research_direction,
@@ -171,7 +171,7 @@ class MemberViewSet(
                          before={"状态": "待审核"}, after={"状态": "在籍" if approve else "已拒绝"})
         selected = User.objects.filter(pk__in=[m.pk for m in members])
         if approve:
-            selected.update(is_active=True, pending=False)
+            selected.update(is_active=True, pending=False, reports_since=this_monday())
         else:
             selected.delete()
         return Response({"count": len(members)})

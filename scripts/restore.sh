@@ -87,6 +87,9 @@ BEGIN
   IF to_regclass('public.codex_access_handoff') IS NOT NULL THEN
     DELETE FROM public.codex_access_handoff;
   END IF;
+  IF to_regclass('public.agent_access_agentkey') IS NOT NULL THEN
+    DELETE FROM public.agent_access_agentkey;
+  END IF;
   IF to_regclass('public.codex_access_codexgrant') IS NOT NULL THEN
     UPDATE public.codex_access_codexgrant
        SET digest = NULL, suffix = '';

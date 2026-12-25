@@ -1,10 +1,17 @@
 import uuid
+from datetime import timedelta
 
 from django.contrib.auth.models import AbstractUser
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.utils import timezone
 
 from core.files import stored_name
+
+
+def this_monday():
+    today = timezone.localdate()
+    return today - timedelta(days=today.weekday())
 
 
 def avatar_upload_to(instance, filename):
@@ -36,6 +43,7 @@ class User(AbstractUser):
     class Role(models.TextChoices):
         STUDENT = "student", "学生"
         ADVISOR = "advisor", "导师"
+        OTHER = "other", "其他"  # may do what a student may, has no identity; owes weekly reports only when an advisor says so
 
     class Identity(models.TextChoices):
         TEACHER = "teacher", "教师"
@@ -73,6 +81,9 @@ class User(AbstractUser):
     totp_enabled_at = models.DateTimeField(null=True, editable=False)
     totp_last_step = models.BigIntegerField(null=True, editable=False)
     recovery_hashes = ArrayField(models.CharField(max_length=64), default=list, editable=False)
+    # The Monday of the first weekly report they owe; empty: none. A student starts with the week they join, the advisors
+    # change it in 周报. Not a yes or no: whoever is ticked today has not missed the weeks before.
+    reports_since = models.DateField("从哪一周起交周报", null=True, blank=True)
     # A student who registered through the group's link; inactive until a manager approves (or deletes) it.
     pending = models.BooleanField("待审核", default=False)
 
@@ -85,8 +96,19 @@ class User(AbstractUser):
             ),
         ]
 
+    def _reports_since(self):
+        """Whoever becomes an active student owes weekly reports from this week on; a change of role ends it."""
+        was = User.objects.filter(pk=self.pk).values_list("role", "is_active").first()
+        if self.role == self.Role.STUDENT and self.is_active and was != (self.role, True):
+            return (self.reports_since if was is None else None) or this_monday()
+        return None if was and was[0] != self.role else self.reports_since
+
     def save(self, *args, **kwargs):
         changed = set()
+        written = kwargs.get("update_fields")
+        if written is None or {"role", "is_active"} & set(written):
+            self.reports_since = self._reports_since()
+            changed.add("reports_since")
         # Switched on (系统管理, /admin/) or given another role by ops: no longer an application for the managers.
         if self.pending and (self.is_active or self.role != self.Role.STUDENT):
             self.pending = False

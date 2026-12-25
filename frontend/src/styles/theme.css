@@ -157,6 +157,9 @@ a:hover {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+a.el-button:hover {
+  text-decoration: none;
+}
 a:focus-visible {
   outline: 2px solid var(--el-color-primary);
   outline-offset: 2px;
@@ -184,10 +187,16 @@ a:focus-visible {
   color: var(--lab-text-2);
   font-size: 16px;
 }
-.el-button.icon-only:not(.is-disabled):hover,
-.el-button.icon-only:not(.is-disabled):focus-visible {
+.el-button.icon-only:not(.is-disabled):is(:hover, :active, :focus-visible) {
   background: var(--lab-bg-hover);
   color: var(--lab-text);
+}
+/* a finger leaves :hover behind after a tap */
+@media (hover: none) {
+  .el-button.icon-only:not(.is-disabled, :active, :focus-visible):hover {
+    background: none;
+    color: var(--lab-text-2);
+  }
 }
 .el-button.icon-only.is-disabled {
   opacity: 0.4; /* e.g. 打印标签 before any row is ticked */

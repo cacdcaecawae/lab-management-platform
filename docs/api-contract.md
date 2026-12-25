@@ -5,7 +5,7 @@
 ## 通用约定
 
 - 前缀 `/api/`，JSON，UTF-8。日期 `YYYY-MM-DD`，时间 ISO 8601（带时区）。
-- 认证：Session Cookie。所有非 GET 请求带 `X-CSRFToken`（值取 `csrftoken` Cookie）。
+- 认证：Session Cookie。所有非 GET 请求带 `X-CSRFToken`（值取 `csrftoken` Cookie）。例外是成员自己的 AI 客户端，用密钥访问，见 [AI 接入](#ai-接入)。
 - 更新用 `PATCH`（部分更新）。`PUT` 不作为契约的一部分。
 - 列表分页：`?page=1&page_size=20`（最大 100），响应 `{"count", "next", "previous", "results": [...]}`。
 - 内嵌用户统一为 `UserBrief = {"id": 1, "name": "陈同学"}`；内嵌项目为 `{"id", "name"}`。
@@ -85,7 +85,7 @@
 
 `modules` 是本组有效的业务功能名数组，`codex_enabled` 与其中的 `codex` 一致。仍须逐项检查角色、对象范围与个人授权。运维保存选择后，关闭功能的业务接口返回 403 `module_disabled`，AI 接口返回 404，本地推理密钥校验返回 401。原有精简部署在未自定义时保留旧接口权限和引用详情，菜单另受 `ai_mode` 限制。
 
-`role`（基础角色）: `student` | `advisor`；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
+`role`（基础角色）: `student` | `advisor` | `other`（其他：权限同学生，没有 `identity`，默认不用交周报，由运维设置）；`is_manager` 管理员、`is_approver` 终审人是可叠加的标签
 
 ## Phase AI `/api/ai/`
 
@@ -118,12 +118,12 @@
 ```json
 {
   "my": {
-    "reports_needing_revision": [WeeklyReportBrief],
     "draft_experiments": [ExperimentBrief],
     "draft_runs": [RunBrief],           // 本人的处理记录草稿
     "draft_purchases": [Purchase],      // 本人从没提交过的采购草稿（被退回的在 returned_purchases）
     "reimbursements_without_invoice": [Reimbursement],  // 本人待提交、还没有发票的报销
     "current_week_report": WeeklyReportBrief | null,
+    "report_owed": false,              // 本人要交周报，本周还没交（旧草稿不算交）
     "upcoming_bookings": [Booking],     // 本人进行中和将来的预约，按开始时间
     "unreported_bookings": [Booking],   // 本人最近 14 天内结束、还没登记使用结果的"使用"类预约
     "returned_purchases": [Purchase],   // 本人被退回、还没重新提交的采购申请
@@ -155,7 +155,7 @@
 
 每个直接位于 `my`、`supervisor`、`manager` 中的列表最多预览 20 条。每个列表同层都返回一个以列表名加 `_count` 命名的整数，表示当前权限和筛选条件下的完整总数。上例只列出其中三个。比如 `my.upcoming_bookings_count` 含全部进行中和将来的本人预约，`manager.low_stock_count` 按耗材品类计，`manager.expiring_batches_count` 按批次计。无结果返回空列表和总数 0。
 
-未交名单 `supervisor.missing_reports` 同样限制为 20 人，完整名单从周报模块按 `week_start` 查。非导师的财务人员仍只收到空名单和总数 0。整个区块无权查看时仍返回 `null`。前端兼容旧服务端未给出总数的列表。
+`supervisor.week_start` 是已到截止日的最近一周，周六换周。未交名单 `supervisor.missing_reports` 同样限制为 20 人，完整名单从周报模块按 `week_start` 查。非导师的财务人员仍只收到空名单和总数 0。整个区块无权查看时仍返回 `null`。前端兼容旧服务端未给出总数的列表。
 `BorrowedSpecimenReminder = {loan_id, specimen: SpecimenBrief, borrowed_at, due_date: date | null, overdue}`；不含缺陷参数。
 逾期是到期日小于应用所在时区的当日且未归还。校准提醒包含到期日在当日后 30 天以内及已过期的非停用设备。
 
@@ -171,7 +171,8 @@
 
 - 任务指派给你（指派给自己不发；改别的字段不重复发），正文是项目和任务名。
 - 你被排进组会议程（新加进来的汇报人；自己排自己不发）。
-- 学生提交周报，发给本组导师。
+- 学生交周报，或替换导师已经看过的，发给本组导师。
+- 导师写了周报评语，发给学生。
 - 报销被别人标为已到账或退回待提交，发给报销人。
 - 管理员取消了你的设备预约。
 - 耗材因一次领用、调整跌破安全库存时发给管理员；之后还在线下不再发，补货回到线上后再跌破才再发。
@@ -198,7 +199,7 @@
 | GET | `/api/members/{id}/` | 本组全员 | 外组成员 404 |
 | GET | `/api/members/{id}/avatar/` | 本组全员 | 同组成员的头像图片，每次请求核对课题组。无头像、外组成员和待审核账号返回 404。只能在个人信息里更换本人的头像 |
 | POST | `/api/members/` | 管理员 | `{username, name, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?, password}` → 201 `MemberDetail`；新账号是学生、在籍（`role` 和两个标签只读，传了也忽略）；学号 / 工号已被任何账号使用 → 409 `conflict`（"这个学号 / 工号已经有账号在用"）；课题组强制为操作者所在组；`must_change_password=true`；密码按 Django 规则校验 |
-| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
+| PATCH | `/api/members/{id}/` | 管理员 | 可改 `username, name, identity, enrollment_year, member_status, tags, phone, wechat, research_direction, is_active`（本组没有标签的学生、其他和自己；`role`、`is_manager`、`is_approver` 只读）；`username` 是登录名，用来改正注册时填错的学号，格式同新建，已被使用 → 409 `conflict`，改后用新登录名登录，记录不受影响；不可改课题组；管理员不能停用自己，停用会撤销该成员的网页会话 |
 | POST | `/api/members/{id}/reset-password/` | 管理员 | `{password}` → 204，并置 `must_change_password=true` |
 | POST | `/api/members/{id}/disable-two-factor/` | 管理员 | 仅本组普通学生。`{identity_checked: true, password, code?}` 验证操作人本人，已启用二次验证时需动态码或恢复码。成功 204，退出目标账号全部网页会话，记录操作并通知其已验证邮箱 |
 | POST | `/api/members/{id}/manager/` | 终审人 | `{is_manager: bool}` → `MemberDetail`；本组任何成员（运维账号 404） |
@@ -211,9 +212,9 @@
 
 待审核的申请不是成员：成员列表、详情、修改都看不到它们（404），选人的地方也不接受。
 
-不提供删除（离组用 `is_active=false`）。管理员只能修改、停用、重置**没有标签的学生**账号（以及修改自己的资料），不能改任何人的基础角色和标签；导师、带标签的账号由运维在"系统管理 → 账号"里管理（终审人只能开关管理员标签），运维账号只在 `/admin/` 管理；对它们 PATCH / 重置密码返回 404。
+不提供删除（离组用 `is_active=false`）。管理员只能修改、停用、重置**没有标签的学生和其他**账号（以及修改自己的资料），不能改任何人的基础角色和标签；导师、带标签的账号由运维在"系统管理 → 账号"里管理（终审人只能开关管理员标签），运维账号只在 `/admin/` 管理；对它们 PATCH / 重置密码返回 404。
 
-管理命令：`python manage.py import_members <file.csv> --group <课题组名>`。CSV 列：`username,name,role,email,phone,research_direction`（UTF-8，可带 BOM；`role` 是 `student` 或 `advisor`，旧的 `manager` 按"学生 + 管理员"导入）。为每个新用户生成随机初始密码，`must_change_password=true`；已存在的用户名跳过并报告；结果（用户名, 初始密码）输出到 stdout 或 `--output` 指定的 CSV。
+管理命令：`python manage.py import_members <file.csv> --group <课题组名>`。CSV 列：`username,name,role,email,phone,research_direction`（UTF-8，可带 BOM；`role` 是 `student`、`advisor` 或 `other`，旧的 `manager` 按"学生 + 管理员"导入）。为每个新用户生成随机初始密码，`must_change_password=true`；已存在的用户名跳过并报告；结果（用户名, 初始密码）输出到 stdout 或 `--output` 指定的 CSV。
 
 ## 项目 `/api/projects/`（Agent A）
 
@@ -290,7 +291,7 @@
 - 提供了 `sha256` 且与服务器计算值不一致 → 400 `validation_error`（`errors.sha256`），不保存。
 - 单文件超过 `MAX_UPLOAD_SIZE` → 413 `file_too_large`。
 - 文件不能修改或覆盖。没被已提交记录固定的文件，本人可以删除，删除时一并去掉含它的、已没有记录固定的旧快照。
-- 版本码 `version`（64 位十六进制，界面显示前 12 位）：数据集内所有文件按文件名排序，逐行拼接 `<文件 sha256>  <文件名>` 后再算 SHA256。文件相同则版本码相同。数据集可以一直追加文件；实验、处理记录、周报**提交时**为引用的每个数据集记下当时的版本码和文件清单（退回草稿时清空，再次提交时重新记录）。非草稿记录固定的版本里的文件不能删除。
+- 版本码 `version`（64 位十六进制，界面显示前 12 位）：数据集内所有文件按文件名排序，逐行拼接 `<文件 sha256>  <文件名>` 后再算 SHA256。文件相同则版本码相同。数据集可以一直追加文件；实验和处理记录**提交时**为引用的每个数据集记下当时的版本码和文件清单（退回草稿时清空，再次提交时重新记录）。改交压缩包以前的周报也记过，仍然有效。非草稿记录固定的版本里的文件不能删除。
 - 文件名：不带 `path` 时只取 basename；带 `path` 时去掉空段、`.` 和 `..` 后用 `/` 连接，超过 255 字符或含 NUL 时 400。
 
 ## 实验与原始数据 `/api/experiments/`（Agent B）
@@ -302,7 +303,7 @@
 `Experiment = {id, code, project: {id,name} | null, owner: UserBrief, title, date, equipment_item: EquipmentBrief | null, equipment, specimen, specimen_items: [SpecimenBrief], params: object, steps, anomalies, dataset: DatasetBrief, datasets: [DatasetBrief], photos: [ExperimentPhoto], file_count, status, submitted_at, created_at, updated_at}`
 - `dataset`：这条记录自己的原始数据，创建记录时一起建好；文件用上面的数据集接口上传、列出、删除。`file_count` 是它的文件里看的人读得到的个数（本人和导师是全部）。
 - `datasets`：早期关联的数据集，只读展示（`dataset_ids` 仍可写，页面不再使用）。
-- `DatasetBrief = {id, code, name, kind}`；内嵌在实验、处理记录、周报里的数据集另有 `version`（提交时记下的版本码，草稿和旧记录为 `null`）和 `changed`（看的人读得到提交之后追加的文件；项目成员读不到的追加不算）。
+- `DatasetBrief = {id, code, name, kind}`；内嵌在实验、处理记录、旧周报里的数据集另有 `version`（提交时记下的版本码，草稿和旧记录为 `null`）和 `changed`（看的人读得到提交之后追加的文件；项目成员读不到的追加不算）。
 - `ExperimentPhoto = {id, name, size, uploaded_by: UserBrief, url, created_at}`（`url` = `/api/experiment-photos/{id}/file/`，图片内联打开，带 `sandbox` CSP）。
 
 `status`: `draft` | `submitted`
@@ -344,38 +345,42 @@
 
 校验：`experiment_ids` 必须是请求人看得到的实验（自己的，或项目里共享给自己的已提交记录），其他 id 与不存在的一样返回 400；引用的数据集必须属于记录所有者；`script_dataset` 的 `kind` 必须是 `script`，`output_dataset` 的 `kind` 必须是 `result`。
 
-## 周报 `/api/reports/`（Agent D）
+## 周报 `/api/reports/`
 
-关闭科研记录时，创建和修改周报应省略 `experiment_ids`、`dataset_ids` 和 `run_ids`。已有引用继续保留。提交这些字段或读取本周科研记录会返回 403 `module_disabled`。
+每人每周交一个压缩包，传完即已提交（[笔记](../.agents/notes/implemented/feature/2026-12-24-weekly-report-package.md)）。`week_start` 是周一，周六截止。学生不能再写文字、关联记录或传附图，旧周报里的这些内容只读。
 
-`WeeklyReport = {id, owner: UserBrief, week_start, goals, done, findings, next_plan, experiments: [ExperimentBrief], datasets: [DatasetBrief], runs: [RunBrief], status, submitted_at, feedback: [Feedback], files: [ReportFile], created_at, updated_at}`
+`WeeklyReport = {id, owner: UserBrief, week_start, status, submitted_at, package: ReportPackage | null, feedback: [Feedback], goals, done, findings, next_plan, experiments: [ExperimentBrief], datasets: [DatasetBrief], runs: [RunBrief], files: [ReportFile], created_at, updated_at}`
+`ReportPackage = {id, name, size, uploaded_at, kept_until, available, direction, number, notes: [string], ppt, preview, pages, topics: [string]}`。读单份周报时另有 `files: [{name, size}]`，最多 1000 条
 `ReportFile = {id, name, size, uploaded_by: UserBrief, url, created_at}`；`url` 为 `/api/report-files/{id}/file/`
 `WeeklyReportBrief = {id, owner: UserBrief, week_start, status, submitted_at}`
 `ExperimentBrief = {id, code, title, status}`；`RunBrief = {id, code, title, status}`
-`Feedback = {id, author: UserBrief, verdict, content, created_at}`
-`status`: `draft` | `submitted` | `needs_revision` | `reviewed`；`verdict`: `reviewed` | `needs_revision`
+`Feedback = {id, author: UserBrief, content, created_at}`。旧的「已阅」可能没有文字
+`Reporter = {id, name, role, identity, required}`
+
+- `status`: `draft`（只有旧草稿） | `submitted` | `reviewed`。`submitted_at` 是第一次提交的时间，替换压缩包不变，晚于周六即为迟交。
+- `preview`: `waiting` 等待转换 | `ready` 可以翻看 | `failed` 无法预览 | `none` 没有 PPT。
+- `available` 表示压缩包还在，`kept_until` 是最后一天。`ppt` 是能单独下载时的文件名，否则为空。
+- `number`（第几周）和 `direction` 取自包内文件夹名和压缩包文件名，只作显示。`topics` 取自 PPT 首页。
 
 | 方法 | 路径 | 权限 | 说明 |
 |---|---|---|---|
-| GET | `/api/reports/?owner=&week_start=&status=&search=` | 个人数据范围 | `search` 匹配学生姓名及周报四段正文；可排序：`week_start`、`submitted_at` |
-| POST | `/api/reports/` | 登录成员 | `{week_start, goals, done, findings, next_plan, experiment_ids, dataset_ids, run_ids}`；`week_start` 必须是周一（400）；同人同周重复 → 409 `conflict` |
+| GET | `/api/reports/?owner=&week_start=&status=&search=` | 个人数据范围 | `search` 匹配学生姓名、压缩包文件名和旧周报正文；可排序：`week_start`、`submitted_at` |
 | GET | `/api/reports/{id}/` | 个人数据范围 | |
-| PATCH | `/api/reports/{id}/` | 本人，状态为 `draft` 或 `needs_revision` | 否则 409 `invalid_state` |
-| DELETE | `/api/reports/{id}/` | 本人，仅 `draft` | 连同附件文件 |
-| POST | `/api/reports/{id}/submit/` | 本人 | `draft`/`needs_revision` → `submitted` |
-| POST | `/api/reports/{id}/withdraw/` | 本人，仅 `submitted`（导师还没批阅） | 回到提交前：第一次提交的回到 `draft`（清空 `submitted_at`），被要求补充后再交的回到 `needs_revision`（反馈保留）；清空固定的数据版本，下次提交重新固定；其他状态 409 `invalid_state` |
-| POST | `/api/reports/{id}/files/` | 本人，`draft`/`needs_revision` | `multipart/form-data`：`file` → 201 `ReportFile`；任意类型；其他状态 409 `invalid_state` |
-| GET | `/api/report-files/{id}/file/` | 个人数据范围 | 下载（PDF、图片在页面里打开） |
-| DELETE | `/api/report-files/{id}/` | 本人，`draft`/`needs_revision` | 其他状态 409 `invalid_state` |
-| GET | `/api/reports/week-records/?week_start=` | 登录成员 | 本人在这一周（周一到周日，北京时间）新建或提交的实验与处理记录 → `{experiments: [ExperimentBrief], runs: [RunBrief]}`；`week_start` 缺省本周一，不是周一 400 |
-| POST | `/api/reports/{id}/feedback/` | 本组管理员/导师，且不是周报本人 | `{verdict, content}`；仅 `submitted` 状态可反馈；`needs_revision` 时 `content` 必填；状态随 `verdict` 变化；返回 `WeeklyReport` |
-| GET | `/api/reports/{id}/history/` | 个人数据范围 | `[HistoryEntry]` |
-| GET | `/api/reports/missing/?week_start=` | 本组导师 | 本组在籍学生中该周没有 `submitted`/`reviewed`/`needs_revision` 周报的人 → `[UserBrief]`；`week_start` 缺省为本周一 |
-| GET | `/api/reports/digest/?week_start=` | 本组导师 | 指定周（默认本周一）本组汇总：`{week_start, reports: [WeeklyReport], missing: [UserBrief]}`（不含草稿） |
-| GET | `/api/reports/digest/export/?week_start=` | 本组导师 | 导出指定周本组汇总 Markdown（`weekly-digest-<week_start>.md`，UTF-8，不含草稿） |
-| POST | `/api/reports/remind-missing/` | 本组导师 | `{week_start?}`（缺省本周一）：给该周的未交名单里每人发站内通知"请提交 <周一> 这一周的周报"，平台启用邮件时再发一封密送给有邮箱的人；同一人、同一周一天只提醒一次 → `{reminded, already}` |
+| POST | `/api/reports/package/` | 登录成员，导师 403 | `multipart/form-data`：`file`、`week_start`（周一，不能是还没开始的周）→ 201 `WeeklyReport`。同一周再传即替换，重新变成 `submitted`。以前的周随时可以补交 |
+| GET | `/api/reports/owed/?owner=` | 登录成员 | `{required, weeks: [date], template}`：是否要交、哪几周没交（新的在前）、本组模板的文件名（没有时为空）。只有导师能用 `owner` 查本组别人，其他人 404 |
+| GET | `/api/reports/digest/?week_start=` | 本组导师 | `{week_start, reports: [WeeklyReport], missing: [UserBrief], unread: [{week_start, count}]}`，不含草稿。`unread` 是每一周还有几份没看。缺省为已到截止日的最近一周 |
+| POST | `/api/reports/{id}/read/` | 本组导师 | `{package}`：看到的压缩包 `id`，没有压缩包时为 `null`。记为已阅。学生刚替换过返回 409 `replaced` |
+| POST | `/api/reports/{id}/feedback/` | 本组导师 | `{content, package}`，`content` 必填。保存评语并通知学生，平台启用邮件时另发一封，已阅后还能再写。`package` 同 `read/`，和现在的压缩包一致时才记为已阅 |
+| POST | `/api/reports/remind-missing/` | 本组导师 | `{week_start?}`（缺省同 `digest`）：给该周未交的人发站内通知“请提交 <周六> 的周报”，平台启用邮件时再密送一封；同一人、同一周一天只提醒一次 → `{reminded, already}` |
+| GET / PATCH | `/api/reports/reporters/` | 本组导师 | 本组在籍的学生和「其他」→ `[Reporter]`。`PATCH` 只交改动过的 `[{id, required}]`，返回完整名单。勾上的人从当周算起 |
+| GET / POST | `/api/reports/template/` | 读：登录成员；写：supervisor | 下载或更换本组的周报模板。`POST` 为 `multipart/form-data` 的 `file`，至多 50 MB → `{template}`。没有模板时 404 |
+| GET | `/api/report-packages/{id}/pages/{n}/` | 个人数据范围 | JPEG。`0` 是卡片上的图，页码从 1 到 `pages` |
+| GET | `/api/report-packages/{id}/package/`、`/ppt/` | 个人数据范围 | 下载压缩包、其中的 PPT。满 15 天删除后 404 |
+| GET | `/api/report-files/{id}/file/` | 个人数据范围 | 旧周报的附件 |
 
-校验：关联的实验、数据集、处理记录必须属于周报所有者本人。状态变化与反馈写入在同一事务中。页面上不再选数据集，`dataset_ids` 仍然接受，旧周报的关联原样保留。
+压缩包收 zip、7z 和 rar，按文件内容认，至多 1 GB，超过 413。格式不对、有密码、不完整、是分卷中的一个或文件太多时 400，原因在 `file` 字段。没有 PPT、没有 `01_周报` 文件夹、PPT 与别的周相同或文件超过 1000 个时照收，提示写在 `notes`。读 7z 和 rar 需要文档预览容器，它没有运行或一直在读别的压缩包时 503 `preview_unavailable`，zip 不受影响。
+
+草稿不能批阅，409 `invalid_state`。自己的周报自己不能批阅，403。状态变化与评语写入在同一事务中。
 
 ---
 
@@ -645,6 +650,33 @@
 
 仅同机的 WebSocket 由内部中继连接私网 Magpie 的固定 Responses 入口。握手和每条客户端消息均重新检查授权。无效密钥拒绝握手，已连接时撤销授权以 1008 关闭。站点不跟随网关重定向，不缓存、拼接或重放历史。禁用或使用异机网关时该 GET 入口不提供支持标志。
 
+### AI 接入
+
+成员让自己电脑上的 Codex 或 Claude Code 以本人身份使用 Phase（[笔记](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)）。功能键 `agent`。网页会话的接口在功能未开放时和对运维账号返回 404 `module_disabled`，没改初始密码时返回 403 `password_change_required`。功能关闭后 `/api/mcp/` 返回 401。只接受 HTTPS，开发环境除外。
+
+网页会话访问，相对路径在 `/api/agent/` 下：
+
+| 方法 | 相对路径 | 约定 |
+|---|---|---|
+| GET | `connections/` | 本人已连上过的客户端 `[{id, client, computer, created_at, seen_at, expires_at}]`，不返回密钥 |
+| DELETE | `connections/{id}/` | 断开，204。密钥和它签出的文件令牌同时失效。别人的 404 |
+| POST | `code/` | `{password, code?}`，开了二次验证时 `code` 必须是动态码。返回 `{code}`，即接入码，10 分钟内用一次。密码不对 400 `errors.password` |
+
+客户端访问，不带 Cookie：
+
+| 方法 | 路径 | 约定 |
+|---|---|---|
+| GET | `/api/agent/connect.sh`、`connect.ps1` | 接入脚本，内容对所有人相同。参数依次是站点地址、接入码、`codex` 或 `claude` |
+| POST | `/api/agent/connect/` | 表单 `code, client, computer`。返回纯文本，第一行密钥，第二行姓名。接入码用过、过期，或账号状态在签发后变过，返回 400。密钥先有效 10 分钟，第一次调用 `/api/mcp/` 后延长到 90 天 |
+| POST | `/api/mcp/` | MCP，`Authorization: Bearer <密钥>`。每次一条 JSON-RPC 消息，回一个 JSON，无会话。支持 `2025-11-25` 和 `2025-06-18` 的 `initialize`、`ping`、`tools/list`、`tools/call`。密钥失效 401，带 `Origin` 头 403，GET 和 DELETE 405 |
+| GET | `/api/agent/files/week/` | 文件令牌。返回 curl 配置，逐个下载这一周的压缩包 |
+| GET | `/api/agent/files/packages/{id}/`、`files/template/` | 文件令牌。压缩包、周报模板的原件 |
+| POST | `/api/agent/files/weekly-report/` | 文件令牌，`multipart` 的 `week_start` 和 `file`。成功返回纯文本「已提交」。周次和令牌不一致 400，这一周的压缩包在签发后变过 409 `replaced` |
+
+文件令牌由工具签发，放在同一个 `Authorization` 头里，2 小时有效，只对签发时写明的文件和周次有用。
+
+工具列表按功能开关和成员角色生成，写在 `backend/agent_access/tools/`。工具转调本文件里的现有接口，权限、校验、通知和修改历史与网页相同，只返回写明的字段。每人每分钟 60 次调用，其中写入最多 10 次。操作没有成功时返回 `isError: true` 和原来的提示。
+
 ### 本人设备和远程连接
 
 `handoff` 表示当前课题组开放远程。以下相对路径均在 `/api/codex/handoffs/` 下。本人还需具备本地入口，无须持有个人模型密钥或金额额度。只有助手的 `claim/` 改用独立 Bearer 凭证。详见[远程连接](codex-handoff.md)。
@@ -714,7 +746,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 
 `PUT /api/system/modules/` 需要 CSRF，提交 `{revision, enabled}`，响应同 GET。版本过旧返回 409 `modules_changed`，应重新加载再编辑。重复、未知功能和只开手机接续未开本地 Codex 返回 400。保存是全量替换。关闭手机接续清除临时配对。已有密钥在关闭期间暂停，原用量保留。
 
-功能名为 `ai`、`codex`、`handoff`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
+功能名为 `ai`、`codex`、`handoff`、`agent`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
 
 ### 其他运维接口
 

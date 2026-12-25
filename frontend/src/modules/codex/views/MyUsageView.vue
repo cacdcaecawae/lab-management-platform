@@ -104,7 +104,7 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
     <el-card shadow="never">
       <template #header>
         <PageHeader title="我的用量" :back="{ name: back }">
-          <IconButton label="刷新用量" :icon="Refresh" :disabled="loading" @click="refresh++" />
+          <IconButton label="刷新用量" :icon="Refresh" :loading="loading" @click="refresh++" />
         </PageHeader>
       </template>
       <el-result v-if="failure" icon="warning" title="用量暂不可用" :sub-title="failure">

@@ -4,7 +4,9 @@ import os
 import re
 import shutil
 import sys
+import zipfile
 from contextlib import ExitStack
+from datetime import timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -19,7 +21,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as ec
 
 django.setup()
-from accounts.models import User
+from accounts.models import User, this_monday
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from datasets.models import Dataset
@@ -31,7 +33,7 @@ APP = "http://127.0.0.1:5273"
 EVIDENCE = Path(os.environ["BROWSER_EVIDENCE"])
 EXPERIMENT = "合成验证-螺栓预紧力扫描"
 REASON = "合成验证-参数表缺少采样率"
-REVISION = "合成验证-补充导波幅值重复性数据"
+COMMENT = "合成验证-补充导波幅值重复性数据"
 SEED_PASSWORD = "Verify-2026!"
 
 
@@ -229,69 +231,58 @@ def experiments(stack):
                                  "return_status": record.status, "history": historical})
 
 
-def fill_report(student):
-    for field in ("本周目标", "完成工作", "主要发现与证据", "下周计划"):
-        label_input(student, field, "textarea").send_keys(f"合成验证：{field}")
+def hand_in(student, package, press=True):
+    # The input of el-upload is hidden, and takes a path all the same.
+    WebDriverWait(student, 12).until(ec.presence_of_element_located((By.CSS_SELECTOR, "input[type=file]"))).send_keys(str(package))
+    if press:
+        button(student, "提交").click()
+    body_has(student, "已提交")
 
 
 def reports(stack):
+    """A zip, without the preview container: handed in, commented on, replaced. The slides stay on their way."""
+    week = this_monday()
+    package = EVIDENCE / f"学生甲_{week + timedelta(days=5):%Y%m%d}_导波检测.zip"
+    with zipfile.ZipFile(package, "w") as z:
+        z.writestr("合成_16W_学生甲/01_周报/周报.pptx", b"synthetic")
     student = browser(stack)
     login(student, "s_a")
     visit(student, "/reports")
-    button(student, "写本周周报").click()
-    fill_report(student)
-    button(student, "保存草稿").click()
-    body_has(student, "已保存")
-    detail = record_path(student, "reports")
+    body_has(student, "本周周报")
+    hand_in(student, package)
     report = WeeklyReport.objects.get(owner__username="s_a")
-    assert report.status == "draft"
-    screenshot(student, "reports-write")
-
-    button(student, "提交").click()
-    body_has(student, "周报已提交")
-    report.refresh_from_db()
-    assert report.status == "submitted"
-    screenshot(student, "reports-submit")
+    first = report.package.pk
+    assert (report.week_start, report.status, report.package.number) == (week, "submitted", "16")
+    assert report.package.ppt.endswith("/01_周报/周报.pptx") and report.package.direction == "导波检测"
+    screenshot(student, "reports-hand-in")
 
     advisor = browser(stack)
     login(advisor, "adv")
-    visit(advisor, "/reports")
-    assert not advisor.find_elements(By.XPATH, "//button[normalize-space(.)='写本周周报']")
-    visible(advisor, By.CSS_SELECTOR, f'a[href="{detail}"]').click()
-    visible(advisor, By.XPATH, "//label[contains(@class,'el-radio')][normalize-space(.)='需补充']").click()
-    visible(advisor, By.CSS_SELECTOR, 'textarea[placeholder="写明需要补充什么（必填）"]').send_keys(REVISION)
-    button(advisor, "提交反馈").click()
-    body_has(advisor, "反馈已提交")
+    visit(advisor, f"/reports?week={week}")
+    body_has(advisor, "还有 1 份没看")
+    screenshot(advisor, "reports-week")
+    button(advisor, "开始看").click()
+    visible(advisor, By.CSS_SELECTOR, "textarea[aria-label=评语]").send_keys(COMMENT)
+    button(advisor, "发送").click()
+    body_has(advisor, "评语已发送")
+    report.refresh_from_db()
+    assert report.status == "reviewed" and list(report.feedback.values_list("content", flat=True)) == [COMMENT]
+    screenshot(advisor, "reports-comment")
 
+    detail = f"/reports/{report.pk}"
     visit(student, detail)
-    body_has(student, "导师要求补充（导师甲）")
-    report.refresh_from_db()
-    assert report.status == "needs_revision"
-    screenshot(student, "reports-revision")
-    label_input(student, "完成工作", "textarea").send_keys("，已补充合成证据")
-    button(student, "修改后重新提交").click()
-    body_has(student, "周报已提交")
-    report.refresh_from_db()
-    assert report.status == "submitted" and "已补充合成证据" in report.done
-    screenshot(student, "reports-resubmit")
+    body_has(student, COMMENT)
+    hand_in(student, package, press=False)
+    report = WeeklyReport.objects.get(owner__username="s_a")
+    assert report.status == "submitted" and report.package.pk != first and report.feedback.count() == 1
+    screenshot(student, "reports-replace")
 
-    advisor.refresh()
-    visible(advisor, By.XPATH, "//label[contains(@class,'el-radio')][normalize-space(.)='已阅']").click()
-    button(advisor, "提交反馈").click()
-    body_has(advisor, "反馈已提交")
-    report.refresh_from_db()
-    feedback = dict(report.feedback.values_list("verdict", "content"))
-    assert report.status == "reviewed" and feedback == {"needs_revision": REVISION, "reviewed": ""}
-    assert report.feedback.count() == 2 and report.history.count() > 1
-    screenshot(advisor, "reports-reviewed")
-
-    visit(student, "/reports/new?week_start=" + str(report.week_start))
-    fill_report(student)
-    button(student, "保存草稿").click()
-    body_has(student, "这一周的周报已经存在")
-    screenshot(student, "reports-duplicate-week")
-    assert WeeklyReport.objects.filter(owner__username="s_a").count() == 1
-    evidence("reports-db", {"status": report.status, "feedback": feedback, "history": report.history.count()})
+    peer = browser(stack)
+    login(peer, "s_b")
+    visit(peer, detail)
+    body_has(peer, "记录不存在或无权查看")
+    screenshot(peer, "reports-isolation")
+    evidence("reports-db", {"status": report.status, "comments": 1, "history": report.history.count()})
 
 
 def wait_path(session, path):

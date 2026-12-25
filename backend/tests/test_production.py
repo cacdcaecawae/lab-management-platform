@@ -10,12 +10,12 @@ from config import production
 
 @pytest.mark.parametrize("stop_site", [False, True])
 def test_only_exited_worker_restarts_and_shutdown_reaps_everyone(monkeypatch, tmp_path, stop_site):
-    web, monitor, relay, replacement = [Mock() for _ in range(4)]
-    for child in (web, monitor, relay, replacement):
+    web, monitor, relay, packages, replacement = [Mock() for _ in range(5)]
+    for child in (web, monitor, relay, packages, replacement):
         child.poll.return_value = None
     monitor.poll.return_value = monitor.returncode = 1
     relay.wait.side_effect = [subprocess.TimeoutExpired("relay", 2), 0]
-    launch = Mock(side_effect=[web, monitor, relay, replacement])
+    launch = Mock(side_effect=[web, monitor, relay, packages, replacement])
     signals = {}
     clock = Mock()
     now = 0
@@ -24,7 +24,7 @@ def test_only_exited_worker_restarts_and_shutdown_reaps_everyone(monkeypatch, tm
         nonlocal now
         now += seconds
         assert now < 10
-        if launch.call_count == 4:
+        if launch.call_count == 5:
             assert now >= 2
             if stop_site:
                 signals[signal.SIGTERM](signal.SIGTERM, None)
@@ -38,8 +38,9 @@ def test_only_exited_worker_restarts_and_shutdown_reaps_everyone(monkeypatch, tm
     monkeypatch.setattr(signal, "signal", signals.__setitem__)
     monkeypatch.setattr(subprocess, "Popen", launch)
     assert production.serve() == (0 if stop_site else 4)
-    assert [call.args[0][2] for call in launch.call_args_list[1:]] == ["monitor_ai", "relay_devices", "monitor_ai"]
-    for child in (web, relay, replacement):
+    assert [call.args[0][2] for call in launch.call_args_list[1:]] == [
+        "monitor_ai", "relay_devices", "process_packages", "monitor_ai"]
+    for child in (web, relay, packages, replacement):
         child.terminate.assert_called_once()
         child.wait.assert_called()
     relay.kill.assert_called_once()
