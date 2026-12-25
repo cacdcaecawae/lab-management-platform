@@ -487,7 +487,8 @@ def test_inline_preview_and_explicit_original_download(api, grant, student_a, na
 
 def test_preview_and_original_must_fit_before_either_is_saved(api, grant, student_a, monkeypatch, settings):
     settings.MIN_FREE_DISK = 1024
-    monkeypatch.setattr("core.disk.free_bytes", lambda: settings.MIN_FREE_DISK + 4096)
+    # Not free_bytes itself: a module first imported during this test would keep the stand-in for good.
+    monkeypatch.setattr("core.disk.shutil.disk_usage", lambda _: SimpleNamespace(free=settings.MIN_FREE_DISK + 4096))
     monkeypatch.setattr(documents, "render", lambda *_: (b"x" * 4096, 1, "文档"))
     monkeypatch.setattr(documents, "ContentFile", lambda *_: pytest.fail("started writing"))
     result = api(student_a).post(BASE + "files/", {"file": SimpleUploadedFile("paper.pdf", b"original")})
