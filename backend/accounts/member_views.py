@@ -17,7 +17,7 @@ from rest_framework.response import Response
 
 from core import audit
 from core.exceptions import Conflict
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 from core.files import download
 from core.filters import Ordering
 from core.params import plain_int
@@ -141,7 +141,7 @@ class MemberViewSet(
         sheet.title = "花名册"
         sheet.append(["姓名", "学号 / 工号", "基础角色", "管理员", "终审人", "身份", "入学年份", "状态", "词条", "邮箱", "电话", "研究方向"])
         for m in self.filter_queryset(self.get_queryset()):
-            sheet.append([
+            append_row(sheet, [
                 m.name, m.username, m.get_role_display(), "是" if m.is_manager else "", "是" if m.is_approver else "",
                 m.get_identity_display(), f"{m.enrollment_year}级" if m.enrollment_year else "", STATUSES[m.member_status],
                 "、".join(m.tags), m.email, m.phone, m.research_direction,
