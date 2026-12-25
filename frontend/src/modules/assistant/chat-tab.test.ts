@@ -31,7 +31,7 @@ const models = [
   { id: 'lab/text', name: 'Text', efforts: [] },
 ]
 const conversation = { id: 17, title: '温度', updated_at: '' }
-const turn = { id: 8, question: '温度', answer: '温度 20', model: models[0]!.id, effort: 'max', files: [], sources: [], state: 'done' as const }
+const turn = { id: 8, question: '温度', answer: '温度 20', model: models[0]!.id, effort: 'max', files: [], pictures: [], sources: [], state: 'done' as const }
 
 async function setup(unavailable = false, chats: typeof conversation[] = [], start = '/ai') {
   HTMLElement.prototype.scrollIntoView = vi.fn()

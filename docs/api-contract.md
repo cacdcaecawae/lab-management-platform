@@ -99,7 +99,7 @@
 | GET | `/api/codex/dashboard/` | 本组管理员或导师，不接受参数。返回 `{as_of, incomplete, to, members, accounts}`。members 按姓名列出在册成员，已离开的只列用过的人，每行 `{id, name, quota, days, hours, models, unpriced}`。quota 同成员概览，未设额度为 null。days、hours、models、unpriced、to 同下文的 `/api/codex/activity/`。incomplete 表示有成员的身份或用量无法核对，这些人不在 members 里。accounts 仅含匹配账号的套餐、状态、读取时间、5 小时及周窗口的已用比例、时间进度和重置时间。读不到用量时 members 和 to 为 null，读不到账号时 accounts 为 null。无网关地址、调用方或账号标识 |
 | GET | `management/health/` | 本组管理员和导师查看全站选定模型的健康记录，只需开放网页或本地其中一项。与运维的 `GET ai/probes/` 共用快照，不含网关地址、凭证、账号、提示词和回答。要求 HTTPS，只读，不触发检测 |
 | GET | `conversations/` | 分页 `{id, title, updated_at}`，最近发问排前 |
-| GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files}]`。删除返回 204，一并删除附件，生成中返回 409 |
+| GET / DELETE | `conversations/{id}/` | 详情带 `turns: [{id, question, answer, model, effort, state, sources, files, pictures}]`。files 是提问的附件，pictures 是回答里画的图，字段相同，都用 `files/{id}/` 读取。删除返回 204，一并删除附件，生成中返回 409 |
 | POST | `files/` | multipart 字段 `file`，201 返回 `{id, name, pages, size, truncated}`。最多暂存 12 份，每份 8 MiB。AI 请求体上限为 9 MiB，超出返回 413。只收可解码且不超过 1600 万像素的静态 PNG 或 JPEG 图片。图片无效返回 400，原件和预览合计会使磁盘余量过低时返回 507。文档预览未配置或不可用时返回 503 |
 | GET / DELETE | `files/{id}/` | 取原件，`?download=1` 强制下载，`?text=1` 取 `{text}`。仅未发附件能单独删除 |
 | GET | `files/{id}/pages/{page}/` | JPEG，页码从 1 到 pages，最多前 12 页 |
@@ -107,7 +107,7 @@
 | POST | `turns/{id}/stop/` | 仅本人可请求停止该轮生成。返回 `{stopped}`，已完成时为 false。请求生效后直到生成线程退出仍占用原有并发名额，等待结束帧后再重试 |
 | POST | `send/` | `{request_id, conversation_id?, last_turn_id?, model, effort?, question, files?}`。追问须同时带会话和最后看到的轮次编号。上下文所需图片无法读取时，返回 404 `missing_image`，提示本人核对文件，不发给模型。发现新轮次时返回 409 `stale_conversation`，不发给模型，核对对话后再发。请求编号用 UUID，模型为网关完整标识，由 Magpie 判定访问权限。深度可留空，或使用目录提供的 none / minimal / low / medium / high / xhigh / max。问题至多 12000 字，至多 3 份附件，可用未发送的草稿或同一会话中失败、中断轮次的原件编号，按数组顺序提交，共 80000 字，每条会话最多 100 轮 |
 
-成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，收到停止请求为 stopping，结束后为 done / interrupted / failed。连接丢失应从历史核对。首帧未确认时，重发未改动的草稿沿用原请求编号。当前或历史上下文中的图片缺失返回 404，指出文件名，保留草稿且不扣次数。相同编号或本人并发返回 409，旧模式次数超额、站点忙或文档预览正忙返回 429，模型未配置返回 503。 统一模式下，网关返回 429 会通过流的结束行提示限流或额度不足。
+成功的发送按行返回 `application/x-ndjson`。首行 `{conversation, turn}`，其后是若干 `{delta}`，画图时另有 `{drawing: true}`（开始画）和 `{picture}`（画好并已保存），结束行 `{state, error, sources: [{title, url}]}`。生成中为 running，收到停止请求为 stopping，结束后为 done / interrupted / failed。连接丢失应从历史核对。首帧未确认时，重发未改动的草稿沿用原请求编号。当前或历史上下文中的图片缺失返回 404，指出文件名，保留草稿且不扣次数。相同编号或本人并发返回 409，旧模式次数超额、站点忙或文档预览正忙返回 429，模型未配置返回 503。 统一模式下，网关返回 429 会通过流的结束行提示限流或额度不足。
 
 统一模式下 `usage` 仅统计网页请求 `{requests, completed}`，金额以网关汇总为准。旧模式的`usage` 为空或 `{requests, completed, unmetered, input_tokens, cached_tokens, output_tokens}`。次数包括已受理但失败或中断的请求。缓存已包含在输入中。缺少输入或输出统计的次数计入 unmetered，合计只加已知值。
 

@@ -175,6 +175,7 @@ PHASE_AI_PREVIEW_URL = os.environ.get("PHASE_AI_PREVIEW_URL", "").rstrip("/")
 MODELTRACE_URL = os.environ.get("MODELTRACE_URL", "").rstrip("/")
 PHASE_AI_HISTORY_DAYS = max(1, int(os.environ.get("PHASE_AI_HISTORY_DAYS") or "14"))
 PHASE_AI_PARALLEL = max(1, int(os.environ.get("PHASE_AI_PARALLEL") or "4"))
+PHASE_AI_PICTURES = max(0, int(os.environ.get("PHASE_AI_PICTURES") or "20"))  # per member and day, 0 turns drawing off
 # GitHub repository whose latest release 系统管理 → 版本 compares against (a fork sets its own).
 UPDATE_REPO = os.environ.get("UPDATE_REPO") or "cacdcaecawae/lab-management-platform"
 # run/update/ of the server's checkout, mounted by docker-compose.prod.yml: request/ (written here) and status/

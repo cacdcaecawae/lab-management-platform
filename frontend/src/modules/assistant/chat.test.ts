@@ -110,7 +110,7 @@ it('waits for all files and keeps a failed upload visible until the user dismiss
   const current = { id: 9, title: '原对话', updated_at: '' }
   chat.current.value = current
   vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [
-    { id: 3, question: '旧问题', answer: '新回答', state: 'done', files: [], effort: '', sources: [], model: 'test' },
+    { id: 3, question: '旧问题', answer: '新回答', state: 'done', files: [], pictures: [], effort: '', sources: [], model: 'test' },
   ] })
   await chat.open(current.id)
   expect(chat.turns.value[0]?.answer).toBe('新回答')
@@ -141,7 +141,7 @@ it('uses the last turn settings only when switching chats and never selects an u
   })
   const prior = { id: 3, title: '试验报告', updated_at: '' }
   const other = { ...prior, id: 4 }
-  const turn = { id: 1, question: '问题', answer: '回答', state: 'done' as const, files: [], effort: '', sources: [], model: 'default' }
+  const turn = { id: 1, question: '问题', answer: '回答', state: 'done' as const, files: [], pictures: [], effort: '', sources: [], model: 'default' }
   const open = vi.spyOn(assistant, 'open').mockResolvedValue({ ...prior, turns: [
     turn, { ...turn, id: 2, model: 'second', effort: 'high' },
   ] })
@@ -172,7 +172,7 @@ it('reloads a stale transcript without resending and restarts history pagination
     documents: true, search: false, history_days: 14, drafts: [],
   })
   const current = { id: 9, title: '当前', updated_at: '' }
-  const prior = { id: 12, question: '原问题', answer: '回答', state: 'done' as const, files: [], effort: '', sources: [], model: 'test' }
+  const prior = { id: 12, question: '原问题', answer: '回答', state: 'done' as const, files: [], pictures: [], effort: '', sources: [], model: 'test' }
   vi.spyOn(assistant, 'open').mockResolvedValue({ ...current, turns: [prior, { ...prior, id: 13 }] })
   const send = vi.spyOn(assistant, 'send').mockRejectedValue(new ApiError(409, { code: 'stale_conversation', message: '有新内容' }))
   let chat!: ReturnType<typeof useChat>
@@ -253,7 +253,7 @@ it('reads the canonical answer after a lost final frame and recovers files witho
   })
   const file = { id: 44, name: '试件.docx', pages: 2, size: 600, truncated: false }
   const conversation = { id: 1, title: '测试', updated_at: '' }
-  const turn = { id: 5, question: '问题', answer: '', files: [file], model: 'test', effort: 'high', sources: [] }
+  const turn = { id: 5, question: '问题', answer: '', files: [file], pictures: [], model: 'test', effort: 'high', sources: [] }
   const send = vi.spyOn(assistant, 'send').mockImplementation(async (_, __, receive) => {
     receive({ conversation, turn: { ...turn, state: 'running' } })
     receive({ delta: '一半' })
@@ -297,7 +297,7 @@ it('keeps the turn locked after Stop until the server settles it', async () => {
     signal = request
     receive({
       conversation: { id: 1, title: '测试', updated_at: '' },
-      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], pictures: [], state: 'running', sources: [] },
     })
     settle = () => {
       receive({ state: 'interrupted', error: '', sources: [] })
@@ -348,7 +348,7 @@ it('copies the answer with its Markdown on a plain HTTP page, which has no clipb
   vi.spyOn(assistant, 'send').mockImplementation(async (_draft, _signal, receive) => {
     receive({
       conversation: { id: 1, title: '测试', updated_at: '' },
-      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], pictures: [], state: 'running', sources: [] },
     })
     receive({ delta: '**结论**' })
     receive({ state: 'done', error: '', sources: [] })
@@ -384,7 +384,7 @@ it('lets the next question be typed while an answer streams, never while the sen
   const send = vi.spyOn(assistant, 'send').mockImplementation((_draft, _signal, receive) => new Promise(resolve => {
     taken = () => receive({
       conversation: { id: 1, title: '测试', updated_at: '' },
-      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], state: 'running', sources: [] },
+      turn: { id: 5, model: 'test', question: '问题', answer: '', effort: '', files: [], pictures: [], state: 'running', sources: [] },
     })
     settle = () => {
       receive({ state: 'done', error: '', sources: [] })
@@ -409,5 +409,43 @@ it('lets the next question be typed while an answer streams, never while the sen
   await flushPromises()
   expect(box.element.value).toBe('下一句')
   expect(page.get('[aria-label="发送"]').attributes('disabled')).toBeUndefined()
+  page.unmount()
+})
+
+it('shows a drawing under the answer, opens it beside the chat and offers Word without any text', async () => {
+  vi.spyOn(assistant, 'overview').mockResolvedValue({
+    configured: true, enabled: true, usage: null, models: [{ id: 'test', name: 'test', efforts: [] }],
+    documents: true, search: false, history_days: 14, drafts: [],
+  })
+  vi.spyOn(assistant, 'history').mockResolvedValue({ count: 0, results: [], previous: null, next: null })
+  let draw!: () => void, finish!: () => void
+  vi.spyOn(assistant, 'send').mockImplementation((_draft, _signal, receive) => new Promise(resolve => {
+    receive({
+      conversation: { id: 1, title: '测试', updated_at: '' },
+      turn: { id: 5, model: 'test', question: '画一片叶子', answer: '', effort: '', files: [], pictures: [], state: 'running', sources: [] },
+    })
+    receive({ drawing: true })
+    draw = () => receive({ picture: { id: 31, name: '画图.jpg', size: 9, pages: 0, truncated: false } })
+    finish = () => {
+      receive({ state: 'done', error: '', sources: [] })
+      resolve()
+    }
+  }))
+  const page = await onRoute(ChatView)
+  await flushPromises()
+  await page.get('textarea[aria-label="问题"]').setValue('画一片叶子')
+  await page.get('[aria-label="发送"]').trigger('click')
+  await flushPromises()
+  expect(page.get('.messages [role=status]').text()).toBe('正在画图…')
+  draw()
+  await flushPromises()
+  expect(page.get('.messages [role=status]').text()).toBe('正在生成…')
+  expect(page.get('.pictures img').attributes('src')).toBe('/api/ai/files/31/')
+  finish()
+  await flushPromises()
+  expect(page.find('[aria-label="复制回答"]').exists()).toBe(false)
+  expect(page.find('[aria-label="下载 Word"]').exists()).toBe(true)
+  await page.get('[aria-label="预览 画图.jpg"]').trigger('click')
+  expect(page.get('.doc-view strong').text()).toBe('画图.jpg')
   page.unmount()
 })

@@ -13,12 +13,13 @@ class FileInfo(serializers.ModelSerializer):
 
 class TurnInfo(serializers.ModelSerializer):
     files = FileInfo(source="input_files", many=True)
+    pictures = FileInfo(many=True)
     state = serializers.CharField(source="usage.state")
     model = serializers.CharField(source="usage.model")
 
     class Meta:
         model = Turn
-        fields = ["id", "question", "answer", "effort", "files", "state", "model", "sources"]
+        fields = ["id", "question", "answer", "effort", "files", "pictures", "state", "model", "sources"]
 
 
 class ConversationInfo(serializers.ModelSerializer):
