@@ -70,7 +70,7 @@ async function confirm() {
       </el-table-column>
     </el-table>
     <FormDialog v-model="reviewing" title="核对首次开通" size="sm" confirm-text="确认核对" :loading="saving"
-      :disabled="!confirmed" :before-close="(done: () => void) => { if (!saving) done() }" @submit="confirm">
+      :disabled="!confirmed" @submit="confirm">
       <template v-if="selected">
         <p>{{ selected.group }} · {{ selected.member }} · {{ steps[selected.stage] }}</p>
         <el-form-item label="Magpie 调用方">

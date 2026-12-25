@@ -58,7 +58,7 @@ async function submit() {
 <template>
   <FormDialog :model-value="true" size="sm" :title="title" :loading="busy" :disabled="disabled"
     :confirm-text="step === 'start' ? '发送验证码' : '确认' + title"
-    :before-close="(done: () => void) => { if (!busy) done() }" @update:model-value="emit('close')" @submit="submit">
+    @update:model-value="emit('close')" @submit="submit">
     <template #extra>
       <el-button v-if="step !== 'start'" link :disabled="busy" @click="restart">重新开始</el-button>
     </template>

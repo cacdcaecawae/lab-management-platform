@@ -12,6 +12,7 @@ import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
+import { changed } from '@/utils/changed'
 import { DOC_CATEGORY_LABELS, formatSize, formatTime, mergeById } from '@/utils/format'
 import { showActionError, showError, useFieldErrors } from '@/utils/errors'
 import { confirmSkippedLinks } from '@/utils/confirmLinks'
@@ -66,13 +67,7 @@ function fields(doc: DocDetail | null): DocWrite {
   }
 }
 
-// Never send a stale, untouched field over another editor's change.
-function changesSince(base: DocWrite): Partial<DocWrite> {
-  const keys = Object.keys(base) as (keyof DocWrite)[]
-  return Object.fromEntries(keys.filter(k => JSON.stringify(form[k]) !== JSON.stringify(base[k])).map(k => [k, form[k]]))
-}
-
-const changes = computed(() => changesSince(fields(current.value)))
+const changes = computed(() => changed(form, fields(current.value)))
 const dirty = computed(() => Object.keys(changes.value).length > 0)
 const editable = () => dialogOpen.value && writer.value
 const pending = () => dirty.value || !!note.value.trim() || busy.value
@@ -181,7 +176,7 @@ async function save() {
     const saved = id ? await docsApi.update(id, patch) : await docsApi.create(payload)
     load()
     if (!isCurrent(generation)) return
-    const typedWhileSaving = changesSince(snapshot)
+    const typedWhileSaving = changed(form, snapshot)
     fill(saved)
     Object.assign(form, typedWhileSaving)
     ElMessage.success(dirty.value ? '已保存，后续修改请再次保存' : id ? '已保存' : '已新建，可以上传文件')
@@ -324,9 +319,10 @@ watch(() => route.query.doc, (doc, previous) => {
     />
   </el-card>
 
+  <!-- no loading: it would lock the form, and typing goes on during a save here (typedWhileSaving) -->
   <FormDialog
     :model-value="dialogOpen" :before-close="closeDetail" :title="current ? current.title : '新建文档'"
-    :readonly="!writer" :loading="saving" :disabled="busy || (!!current && !dirty)" @submit="save"
+    :readonly="!writer" :disabled="busy || (!!current && !dirty)" @submit="save"
   >
     <template #before>
       <div v-if="current" class="meta-line">

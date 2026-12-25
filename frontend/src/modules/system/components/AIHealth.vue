@@ -83,8 +83,7 @@ async function run(stop = false) {
   </div>
 
   <FormDialog v-model="dialog" size="sm" :title="manual ? '试问一次' : '持续检测'" :loading="busy"
-    :confirm-text="manual ? '发送试问' : options.interval ? '保存' : '开启检测'" :disabled="!model || conflict"
-    :close-on-click-modal="false" :before-close="(done: () => void) => { if (!busy) done() }" @submit="run()">
+    :confirm-text="manual ? '发送试问' : options.interval ? '保存' : '开启检测'" :disabled="!model || conflict" @submit="run()">
     <el-form-item label="检测模型">
       <el-select v-model="model" :disabled="busy" filterable>
         <el-option v-for="m in options.models" :key="m" :value="m" />

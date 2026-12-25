@@ -31,8 +31,10 @@ function submit() {
 
 <template>
   <!-- phone: the whole screen, 取消 / 保存 stay at the bottom while the form scrolls (theme.css).
-       A click outside (or a text drag released outside) must not throw away what is being typed: only 取消, × or Esc close. -->
-  <el-dialog ref="dialog" v-model="open" :title="title" :width="WIDTHS[size]" :fullscreen="phone" :close-on-click-modal="false">
+       A click outside (or a text drag released outside) must not throw away what is being typed: only 取消, × or Esc close.
+       Nothing closes it during a save: the answer would close, or put its errors on, whatever is opened next. -->
+  <el-dialog ref="dialog" v-model="open" :title="title" :width="WIDTHS[size]" :fullscreen="phone" :close-on-click-modal="false"
+    :before-close="(done: () => void) => { if (!loading) done() }">
     <el-alert v-if="closed && !readonly && !disabled" type="warning" :closable="false"
       title="此功能已关闭，暂不能保存。" />
     <slot name="before" />

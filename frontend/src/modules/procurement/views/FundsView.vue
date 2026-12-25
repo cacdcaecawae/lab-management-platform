@@ -6,8 +6,9 @@ import type { Fund, FundWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { usePagedList } from '@/composables/usePagedList'
 import { useLiveSearch } from '@/composables/useLiveSearch'
+import { changed } from '@/utils/changed'
 import { mergeById } from '@/utils/format'
-import { useFormDialog } from '@/composables/useFormDialog'
+import { useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
 
@@ -18,28 +19,32 @@ const members = useOptions(() => membersApi.options({ is_active: true, page_size
 
 const blank: FundWrite = { code: '', name: '', owner_id: null, active: true, notes: '' }
 const form = reactive<FundWrite>({ ...blank })
+const errors = useFieldErrors(Object.keys(blank))
 const editing = ref<Fund | null>(null)
-const { open, saving, errors, show, submit } = useFormDialog(Object.keys(blank))
+const open = ref(false)
+const saving = ref(false)
 const ownerOptions = computed(() => mergeById(members.value, [editing.value?.owner]))
 
 function openDialog(f: Fund | null) {
   editing.value = f
   Object.assign(form, blank, f && { code: f.code, name: f.name, owner_id: f.owner?.id ?? null, active: f.active, notes: f.notes })
-  show()
+  errors.clear()
+  open.value = true
 }
 
 async function save() {
-  const fund = editing.value
-  const body = { ...form, owner_id: form.owner_id ?? null }
-  if (fund) {
-    const changes: Partial<FundWrite> = body
-    for (const key of ['code', 'name', 'active', 'notes'] as const) {
-      if (changes[key] === fund[key]) delete changes[key]
-    }
-    if (changes.owner_id === (fund.owner?.id ?? null)) delete changes.owner_id
-    await fundsApi.update(fund.id, changes)
-  } else await fundsApi.create(body)
-  load()
+  saving.value = true
+  try {
+    const fund = editing.value
+    if (fund) await fundsApi.update(fund.id, changed(form, { ...fund, owner_id: fund.owner?.id ?? null }))
+    else await fundsApi.create(form)
+    open.value = false
+    load()
+  } catch (e) {
+    errors.handle(e)
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 
@@ -83,7 +88,7 @@ async function save() {
     />
   </el-card>
 
-  <FormDialog v-model="open" :title="editing ? '编辑经费来源' : '新建经费来源'" :loading="saving" @submit="submit(save)">
+  <FormDialog v-model="open" :title="editing ? '编辑经费来源' : '新建经费来源'" :loading="saving" @submit="save">
     <div class="form-grid">
       <el-form-item label="经费号" :error="errors.fe('code')" required><el-input v-model="form.code" /></el-form-item>
       <el-form-item class="span-2" label="名称" :error="errors.fe('name')" required>

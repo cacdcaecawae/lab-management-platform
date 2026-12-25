@@ -6,9 +6,8 @@ import type { Account, Identity, Role } from '@/api/types'
 import { usePagedList } from '@/composables/usePagedList'
 import { useDirectory } from '@/composables/useOptions'
 import { useLiveSearch } from '@/composables/useLiveSearch'
-import { useFormDialog } from '@/composables/useFormDialog'
 import { MEMBER_STATUS, ROLE_LABELS, formatTime, identitiesOf, renamedMessage, roleText } from '@/utils/format'
-import { showError } from '@/utils/errors'
+import { showError, useFieldErrors } from '@/utils/errors'
 import PageToolbar from '@/components/PageToolbar.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -21,6 +20,7 @@ const { items, count, page, pageSize, loading, load } = usePagedList(systemApi.a
 const { list: groups, reload: loadGroups } = useDirectory(() => systemApi.groups({ page_size: 100 }))
 
 // ---- create / edit ----
+const dialog = ref(false)
 const editing = ref<Account | null>(null)
 const blank = {
   username: '',
@@ -39,7 +39,8 @@ const blank = {
   password: '',
 }
 const form = reactive({ ...blank })
-const { open: dialog, saving, errors: formErrors, show, submit } = useFormDialog(Object.keys(blank), 'username')
+const formErrors = useFieldErrors(Object.keys(blank), 'username')
+const saving = ref(false)
 // The identity goes with the base role: one the role cannot have is dropped (another role picked, or an old account).
 watchEffect(() => {
   if (form.identity && !(form.identity in identitiesOf(form.role))) form.identity = ''
@@ -52,18 +53,26 @@ function openForm(a: Account | null) {
     username, name, role, is_manager, is_approver, identity, enrollment_year, tags: [...tags], email, phone, wechat, research_direction,
     group_id: a?.group?.id ?? null,
   })
-  show()
+  formErrors.clear()
+  dialog.value = true
   loadGroups() // a group may have been created on the other tab meanwhile
 }
 
 async function save() {
-  const before = editing.value
-  const { username, password, email, group_id, enrollment_year, ...common } = form
-  const year = enrollment_year ?? null
-  if (before) await systemApi.updateAccount(before.id, { ...common, enrollment_year: year, username })
-  else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, email, group_id: group_id! })
-  load()
-  return before ? renamedMessage(before.username, username) : '已新建，对方首次登录时需修改密码'
+  saving.value = true
+  try {
+    const { username, password, email, group_id, enrollment_year, ...common } = form
+    const year = enrollment_year ?? null
+    if (editing.value) await systemApi.updateAccount(editing.value.id, { ...common, enrollment_year: year, username })
+    else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, email, group_id: group_id! })
+    ElMessage.success(editing.value ? renamedMessage(editing.value.username, username) : '已新建，对方首次登录时需修改密码')
+    dialog.value = false
+    load()
+  } catch (e) {
+    formErrors.handle(e)
+  } finally {
+    saving.value = false
+  }
 }
 
 async function toggleActive(a: Account) {
@@ -86,20 +95,30 @@ async function toggleActive(a: Account) {
 const disableTarget = ref<Account>()
 
 // ---- reset password ----
+const resetVisible = ref(false)
 const resetTarget = ref<Account | null>(null)
 const newPassword = ref('')
-const { open: resetVisible, saving: resetting, errors: resetErrors, show: showReset, submit: submitReset } =
-  useFormDialog(['password'])
+const resetErrors = useFieldErrors(['password'])
 
 function openReset(a: Account) {
   resetTarget.value = a
   newPassword.value = ''
-  showReset()
+  resetErrors.clear()
+  resetVisible.value = true
 }
 
+const resetting = ref(false)
 async function doReset() {
-  await systemApi.resetPassword(resetTarget.value!.id, newPassword.value)
-  return '密码已重置，对方下次登录时需修改密码'
+  resetting.value = true
+  try {
+    await systemApi.resetPassword(resetTarget.value!.id, newPassword.value)
+    ElMessage.success('密码已重置，对方下次登录时需修改密码')
+    resetVisible.value = false
+  } catch (e) {
+    resetErrors.handle(e)
+  } finally {
+    resetting.value = false
+  }
 }
 </script>
 
@@ -172,7 +191,7 @@ async function doReset() {
     hide-on-single-page
   />
 
-  <FormDialog v-model="dialog" :title="editing ? '编辑账号' : '新建账号'" :loading="saving" @submit="submit(save)">
+  <FormDialog v-model="dialog" :title="editing ? '编辑账号' : '新建账号'" :loading="saving" @submit="save">
     <div class="form-grid">
       <el-form-item label="学号 / 工号（登录名）" :error="formErrors.fe('username')" required>
         <el-input v-model="form.username" />
@@ -226,8 +245,7 @@ async function doReset() {
   <TwoFactorDialog v-if="disableTarget" mode="disable" :managed="{ account: disableTarget, disable: systemApi.disableTwoFactor }"
     @close="disableTarget = undefined" @saved="load" />
 
-  <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting"
-    @submit="submitReset(doReset)">
+  <FormDialog v-model="resetVisible" title="重置密码" size="sm" confirm-text="重置" :loading="resetting" @submit="doReset">
     <template #before>
       <p>为 {{ resetTarget?.name }} 设置新的初始密码，对方下次登录时需修改。</p>
     </template>
