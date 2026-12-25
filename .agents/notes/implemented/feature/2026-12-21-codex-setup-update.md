@@ -10,7 +10,7 @@ Status: implemented
 
 从 HTTPS 网站下载时，文件名附带公开的站点主机和端口。助手将其作为可编辑的地址建议，优先采用原有本地配置或已授权设备的站点。不在程序中写死地址，不在文件名中附带用户身份或密钥。用户仍需核对站点。文件改名或地址不合规时可手填。
 
-在[已有设置总览](../../implemented/feature/2026-12-21-codex-helper-setup.md)基础上，首次保存时若站点支持增量，在 Phase 提供商下写入 `supports_websockets = true`。本机已有有效格式的密钥时，仅在支持且配置缺项时提示更新。点「下一步」后才补该项，再由用户决定何时重启 ChatGPT。不改当前提供商、Fast、个人登录、密钥和授权。显式关闭的自定义设置不自动覆盖。
+在[已有设置总览](../../implemented/feature/2026-12-21-codex-helper-setup.md)基础上，首次保存时若站点支持增量，在 Phase 提供商下写入 `supports_websockets = true`。本机已有有效格式的密钥时，仅在支持且配置缺项时提示更新。点「下一步」后才补该项，再由用户决定何时重启 ChatGPT。不改当前提供商、Fast、个人登录、密钥和授权。显式关闭的自定义设置不自动覆盖。[画图和联网搜索](2026-12-24-codex-images.md)的两行沿用同一流程。
 
 ## Alternatives considered
 

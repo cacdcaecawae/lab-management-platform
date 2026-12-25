@@ -149,7 +149,7 @@
       <StackPanel Name="Local">
         <Border Name="Update" Style="{StaticResource Card}" Visibility="Collapsed">
           <StackPanel>
-            <TextBlock Style="{StaticResource Label}" Text="启用增量传输，减少长对话重复上传" />
+            <TextBlock Name="UpdateText" Style="{StaticResource Label}" TextWrapping="Wrap" />
             <TextBlock Style="{StaticResource DetailText}" Margin="0,5,0,0"
                        Text="原密钥和设置会保留。点「下一步」保存，再重启 ChatGPT。" />
           </StackPanel>

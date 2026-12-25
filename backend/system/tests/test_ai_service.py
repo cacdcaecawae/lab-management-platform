@@ -343,7 +343,8 @@ def test_late_results_cannot_turn_a_new_credential_green(api, ops, config, gatew
     assert not AIProbe.objects.exists() and not ai_service.current().interval
 
 
-def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, student_a, advisor, group, gateway):
+@pytest.mark.parametrize("endpoint", ["responses", "images/generations", "images/edits", "alpha/search"])
+def test_codex_uses_selected_gateway_and_invalidates_keys(endpoint, api, ops, config, student_a, advisor, group, gateway):
     site = api(ops)
     save(site, config, url=REMOTE)
     gateway.clear()
@@ -356,16 +357,17 @@ def test_codex_uses_selected_gateway_and_invalidates_keys(api, ops, config, stud
     grant.save()
     auth = {"HTTP_AUTHORIZATION": "Bearer " + caller}
     check = "/api/codex/check/"
-    relay = "/api/codex/relay/"
+    relay = f"/api/codex/relay/{endpoint}/"
     assert api().get(check, **auth).status_code == 403
-    result = api().get(check, HTTP_X_PHASE_ROUTING="1", **auth)
+    result = api().get(check, HTTP_X_PHASE_ROUTING="1", HTTP_X_PHASE_ENDPOINT=endpoint, **auth)
     assert result.status_code == 204 and result["X-Phase-Route"].endswith(relay)
     assert api().post(relay, {}, format="json", secure=True).status_code == 403
     assert api().post(relay, {}, format="json", **auth).status_code == 404
+    assert api().post("/api/codex/relay/magpie/keys/", {}, format="json", secure=True, **auth).status_code == 404
     body = {"model": MODEL, "stream": True}
     result = api().post(relay, body, format="json", secure=True, **auth)
     assert result.status_code == 200 and b"".join(result.streaming_content) == OK
-    assert gateway == [(REMOTE + "/responses", internal, body)]
+    assert gateway == [(REMOTE + "/" + endpoint, internal, body)]
     assert save(site, config, revision=1, url=ai_service.LOCAL).status_code == 200
     grant.refresh_from_db()
     assert api().get(check, **auth).status_code == 401

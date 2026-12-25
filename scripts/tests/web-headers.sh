@@ -12,6 +12,14 @@ if grep -qi 'data:font/' /usr/share/nginx/html/assets/*.css; then
     echo 'Inline font blocked by the application CSP' >&2
     exit 1
 fi
+# Codex may only reach these addresses. Without HTTPS an open one answers 403 before any key check.
+code() { curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1$1"; }
+for path in responses images/generations images/edits alpha/search; do test "$(code "/codex/v1/$path")" = 403; done
+for path in codex/v1/models codex/v1/images/other codex/v1/alpha/other codex/v1/responses/x api/codex/relay/images/edits/ api/codex/check/; do
+    test "$(code "/$path")" = 404
+done
+# A missing file would answer with the application's page, which the copied Mac command would run.
+curl -fsS http://127.0.0.1/codex-mac.sh | head -1 | grep -Fx '#!/bin/bash'
 for path in / /projects/1; do
     headers=$(curl -fsSI "http://127.0.0.1$path" | tr -d '\r')
     echo "$headers" | grep -Fx 'Server: nginx'

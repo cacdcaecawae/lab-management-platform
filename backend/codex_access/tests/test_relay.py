@@ -37,9 +37,9 @@ def relay(api, gateway, student_a, rf, monkeypatch):
         def open_stream(failure="ok"):
             nonlocal mode
             mode = failure
-            request = rf.post(BASE + "relay/", {}, content_type="application/json", secure=True,
+            request = rf.post(BASE + "relay/responses/", {}, content_type="application/json", secure=True,
                               HTTP_AUTHORIZATION="Bearer " + key)
-            return stack.enter_context(closing(views.relay(request)))
+            return stack.enter_context(closing(views.relay(request, "responses")))
 
         yield open_stream, streams
 

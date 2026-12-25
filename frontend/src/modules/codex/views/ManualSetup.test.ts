@@ -53,34 +53,27 @@ it.each(['retry', 'review', ''])('only offers key issuance when a pending first 
   } finally { page.unmount() }
 })
 
-it('opens the Mac walkthrough on demand and releases the player on close', async () => {
+it('sets a Mac up with one command and keeps the manual steps for Windows', async () => {
   const { page, mac } = await manualSetup(true)
   try {
     expect(page.text()).toContain('Windows 配置助手')
     expect(page.find('.fields [aria-label="复制接口地址"]').exists()).toBe(false)
     expect(page.find('details [aria-label="复制接口地址"]').exists()).toBe(true)
-    expect(page.text()).not.toContain('观看演示')
+    expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
+    expect(page.text()).toContain('画图和联网搜索需要打开上方的助手')
+    expect(page.text()).not.toContain('复制命令')
     await mac()
     expect(page.find('.fields [aria-label="复制接口地址"]').exists()).toBe(true)
     expect(page.text()).not.toContain('Windows 配置助手')
-    expect(page.text()).toContain('PHASE_CODEX_KEY')
-    expect(page.text()).toContain('模型提供商 → 添加 → 网关或自定义提供商')
+    expect(page.text()).not.toContain('PHASE_CODEX_KEY')
+    expect(page.text()).not.toContain('模型提供商 → 添加')
     expect(page.find('details[open]').exists()).toBe(false)
-    expect(page.find('video').exists()).toBe(false)
-    await page.findAll('button').find(b => b.text() === '观看演示')!.trigger('click')
-    await flushPromises()
-    const video = page.get('video')
-    expect(video.attributes('src')).toContain('codex-mac.mp4')
-    expect(video.element.controls).toBe(true)
-    expect(video.element.playsInline).toBe(true)
-    await page.get('.el-dialog__headerbtn').trigger('click')
-    await vi.waitFor(() => expect(page.find('video').exists()).toBe(false))
   } finally {
     page.unmount()
   }
 })
 
-it('copies only the site endpoint, the environment variable name and a one-launch prompt', async () => {
+it('copies the site endpoint and a command that never holds the key', async () => {
   const { page, mac } = await manualSetup()
   const copy = vi.fn()
   try {
@@ -90,12 +83,12 @@ it('copies only the site endpoint, the environment variable name and a one-launc
     expect(page.text()).toContain('用户变量')
     await mac()
     await page.get('summary').trigger('click')
-    for (const label of ['复制接口地址', '复制变量名', '复制 Mac 启动命令']) {
+    for (const label of ['复制接口地址', '复制 Mac 配置命令']) {
       await page.get(`button[aria-label="${label}"]`).trigger('click')
     }
+    await page.findAll('button').find(b => b.text() === '复制命令')!.trigger('click')
     expect(copy.mock.calls.map(([text]) => text)).toEqual([
-      `${location.origin}/codex/v1`, 'PHASE_CODEX_KEY',
-      `(printf 'Phase 密钥：' && read -rs PHASE_CODEX_KEY && export PHASE_CODEX_KEY && echo && test -n "$PHASE_CODEX_KEY" && open -a ChatGPT)`,
+      `${location.origin}/codex/v1`, ...Array(2).fill(`curl -fsSL ${location.origin}/codex-mac.sh | bash -s ${location.origin}`),
     ])
     await flushPromises()
     expect(document.querySelectorAll('.el-message--success')).toHaveLength(1)

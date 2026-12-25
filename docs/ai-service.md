@@ -36,9 +36,27 @@ networks:
 
 两端都用该成员在网关的同一个调用方。设备只持有随机的 Phase 密钥。本站使用加密保存的内部凭证向网关请求。本地 Codex 始终连 Phase 的 `/codex/v1`。同机的普通请求由 Nginx 向 Django 校验个人密钥，正文只发往私网 Magpie。异机时 Django 再校验当前授权、核对账号组，并把正文流式转发给 Magpie，应用不存储正文。
 
+本地 Codex 的画图、改图和联网搜索见[下文](#本地画图和联网搜索)。
+
 同机还可使用 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/)。Phase 每次收到新消息都核对设备密钥、成员和当前授权，转发到同一条网关连接。换钥或停用会拦住后续消息，已经发出的请求仍可能完成。能否减少上传取决于客户端和网关能否续接上下文。这个连接与「我的设备」和 Fast 档位互相独立。
 
 每条异机转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。长任务较多时优先用「同一服务器」，同机直转不受此限制。
+
+### 本地画图和联网搜索
+
+画图走 `/codex/v1/images/generations`，改图走 `/codex/v1/images/edits`，搜索走 `/codex/v1/alpha/search`，都用个人密钥。画图计入预算，用量里记为 `gpt-image-2`。Magpie 0.1.6651 不记录搜索，因此搜索不占预算，也不出现在用量里。
+
+Codex 只对带有下面两行的自定义提供商提供这些工具。Windows 助手和 Mac 命令会自动写入，不需要登录 ChatGPT。用 WSL 或自定义 `CODEX_HOME` 时，自己加到 `config.toml` 的 `[model_providers.phase]` 下，再重启 ChatGPT。
+
+```toml
+http_headers = { "x-openai-actor-authorization" = "local-image-extension" }
+supports_standalone_web_search = true
+```
+
+- 第一行是固定标记，不是凭证，Phase 不会转发它。助手里打开「显示桌面版 Fast 按钮」（`requires_openai_auth = true`）后它不起作用，这时要在 ChatGPT 登录付费账号才能画图。搜索不受影响。
+- 按 Codex 源码，电脑上登录着免费版 ChatGPT 时不提供画图。可以退出登录，或在网页画图。
+- 先更新网站，再让成员更新助手。旧网站没有这些地址，助手会先询问，不支持时不写入。
+- 这个标记没有写进 OpenAI 的公开文档，Codex 更新后可能失效，届时对话不受影响。
 
 ### Magpie 镜像与升级（按上游账号固定安装 UUID）
 
