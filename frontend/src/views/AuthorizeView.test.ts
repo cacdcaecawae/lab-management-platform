@@ -43,7 +43,8 @@ it.each([['授权', true], ['取消', false]])('%s goes back to the client once,
   expect([sent.get('client_id'), sent.get('state'), decide.mock.calls[0]![1]]).toEqual(['c+1', 'a&b', allow])
   expect(asked.mock.calls[0]![0]).toBe(decide.mock.calls[0]![0])
   expect(assign).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:7000/callback?x=1')
-  expect(button('授权')!.attributes('disabled')).toBeDefined()
+  expect(wrapper.get('[role=status]').text()).toBe(allow ? '已授权，请回到 Codex' : '已取消，请回到 Codex') // a program's address leaves this page open
+  expect(wrapper.findAll('button')).toHaveLength(0)
 })
 
 it('offers nothing to agree to when the request is wrong', async () => {

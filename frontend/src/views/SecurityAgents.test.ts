@@ -48,6 +48,10 @@ it('shows a command for each tool, without a password or a secret, and notices t
   await click('接入')
   const address = `${location.origin}/api/mcp`
   const shown = () => wrapper.findAll('pre').map(c => c.text())
+  await wrapper.get('button[aria-label=复制]').trigger('click') // the prompt comes first: any client can follow it
+  const prompt = copy.mock.lastCall![0]
+  for (const word of [address, 'Streamable HTTP', 'OAuth', '不需要 API Key', 'my_profile']) expect(prompt).toContain(word)
+  await wrapper.get('input[value=codex]').setValue(true)
   expect(shown()).toEqual([`codex mcp add phase --url ${address}`])
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
   await wrapper.get('input[value=claude]').setValue(true)

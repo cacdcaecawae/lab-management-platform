@@ -10,8 +10,20 @@ import { copyText } from '@/utils/clipboard'
 const props = defineProps<{ connected: AgentConnection[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const ADDRESS = `${location.origin}/api/mcp`
+// For any client, so that nobody has to know where its settings are. Holds no secret.
+const PROMPT = `请把 Phase（课题组科研平台）接入你自己。它是一个远程 MCP 服务器：
+- 名称：phase
+- 地址：${ADDRESS}
+- 传输方式：Streamable HTTP，不是 SSE，也不是本地命令
+- 认证：OAuth，自动发现、动态注册，不需要 API Key、Client ID 或请求头
+
+步骤：
+1. 按你这个客户端的官方方式，添加到用户级（全局）配置。已有 phase 就先移除，不要改动其他 MCP 服务器。
+2. 发起 OAuth 登录，我会在浏览器里点「授权」。只能由我操作时，直接告诉我点哪里或输入什么。Claude Code 就是这样，要我另开一个终端窗口运行 claude mcp login phase。
+3. 登录好后调用 my_profile 工具，告诉我连上的是谁。要重启或新开对话才能用时，给我一句到时候可以直接发的话。`
 // What to do, what to copy. One command at a time: the Windows command prompt drops the lines pasted behind the first.
 const TOOLS = {
+  prompt: { name: '让 AI 配置', steps: [['粘贴给 Cursor、VS Code、Codex 等 AI 工具，浏览器打开后点「授权」', PROMPT]] },
   codex: { name: 'Codex', steps: [['在终端运行，浏览器打开后点「授权」', `codex mcp add phase --url ${ADDRESS}`]] },
   claude: { name: 'Claude Code', steps: [
     ['在终端运行', `claude mcp add --scope user --transport http phase ${ADDRESS}`],
@@ -20,7 +32,7 @@ const TOOLS = {
   ] },
   desktop: { name: 'ChatGPT 桌面端', steps: [['', ADDRESS]] },
 } as const
-const picked = ref<keyof typeof TOOLS>('codex')
+const picked = ref<keyof typeof TOOLS>('prompt')
 const tool = computed(() => TOOLS[picked.value])
 
 // The member agrees in another tab or window and comes back here.
@@ -61,7 +73,7 @@ onBeforeUnmount(() => {
       <template v-for="[text, copy] in tool.steps" :key="copy">
         <p v-if="text">{{ text }}</p>
         <div class="command">
-          <pre tabindex="0" :aria-label="picked === 'desktop' ? '地址' : '命令'">{{ copy }}</pre>
+          <pre tabindex="0" :aria-label="{ prompt: '提示词', desktop: '地址' }[picked as string] ?? '命令'">{{ copy }}</pre>
           <IconButton :icon="CopyDocument" label="复制" @click="copyText(copy)" />
         </div>
       </template>
