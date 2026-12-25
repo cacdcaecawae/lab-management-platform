@@ -37,6 +37,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 | 底座 | `core` | 数据范围（`scope_private` / `scope_research` / `scope_group`）、权限类、统一错误格式、分页、修改历史、文件存取（`files.py`）、Excel 导出、邮件发送与 SMTP 配置（`SiteSettings`）、站内通知 | 运行期只用 Django / DRF；通知迁移引用账号及课题组模型 |
 | 账号 | `accounts` | 课题组 `ResearchGroup`、自定义用户 `User`、登录/退出/改密、成员管理接口 | core |
 | 可选 | `codex_access` | 网页和本地共用的网关授权、计量、个人密钥和用量。同机 POST 直达网关，WebSocket 经后台中继，异机经后端流式转发。管理员和导师管理本组授权，成员本人领取密钥 | accounts、core |
+| 可选 | `agent_access` | 成员自己的 Codex 和 Claude Code 的接入：接入码、密钥、MCP 端点、工具和文件令牌。只通过 REST 接口使用别的模块 | accounts、core |
 | 项目 | `projects` | 项目、项目成员、项目进展、任务、里程碑 | accounts、core |
 | 业务 | `datasets` | 记录的文件（数据集）：上传/下载、SHA256、不可覆盖、版本、未锁定文件的删除；文件的共享范围（`queries.py`） | projects 及以下 |
 | 业务 | `procurement` | 经费来源、采购申请与两级审批、报销与统计、财务提醒 | projects 及以下 |
@@ -144,6 +145,12 @@ Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router。
 [二次验证](../.agents/notes/implemented/feature/2026-12-21-authenticator.md)按账号自愿开启。密码正确后保留 5 分钟的待验证会话，验证完成才建立登录状态。应用密钥用站点密钥加密，恢复码只保存摘要。账号行锁串行处理验证、消费和重置。管理员和运维经身份核实可以为受管账号关闭二次验证，此操作写入管理日志。
 
 `WebDevice` 用 UUID 标识一条 Django 网页会话。仅展示未过期的登录，登记浏览器类别和操作系统，不保存原始 UA。退出设备时删除对应会话。新浏览器提醒使用按账号签名的 Cookie 去重，浏览器标记没有认证权限。网页会话、登录记录、本地 Codex 和网关授权各自独立。
+
+### AI 接入
+
+[成员自己的 AI 客户端](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)凭密钥调用 `POST /api/mcp/`。每个工具在进程内以成员身份调用现有的 REST 视图，不直接查业务表，所以角色、数据范围、功能开关、事务、通知和修改历史只有视图里的一套。新增工具写在 `agent_access/tools/`，用 `pick()` 列出要返回的字段：返回的内容会发给成员所用的模型公司。导师的工具不返回学生周报和科研记录里写的内容。
+
+密钥只存摘要，绑定签发时的账号状态和课题组。每次请求都重新核对，改密码、改邮箱、开关二次验证、停用或换组时删除。文件不进入工具的回答：工具返回一条 curl 命令，带限时的签名令牌，由客户端在成员的电脑上运行。
 
 ### 登录记录
 

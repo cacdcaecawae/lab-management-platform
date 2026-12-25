@@ -91,7 +91,7 @@ def test_one_module_at_a_time_and_no_backdoor_via_post_or_download(api, ops, man
         "workbench": "dashboard", "specimens": "specimens", "meetings": "meetings", "procurement": "purchases",
         "knowledge": "docs",
     }
-    assert set(endpoints) | {"ai", "codex", "handoff"} == MODULES.keys()
+    assert set(endpoints) | {"ai", "codex", "handoff", "agent"} == MODULES.keys()
     for version, (key, name) in enumerate(endpoints.items()):
         assert save(site, [key], version).status_code == 200
         assert member.get(f"/api/{name}/").status_code == 200, key

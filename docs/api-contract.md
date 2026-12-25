@@ -5,7 +5,7 @@
 ## 通用约定
 
 - 前缀 `/api/`，JSON，UTF-8。日期 `YYYY-MM-DD`，时间 ISO 8601（带时区）。
-- 认证：Session Cookie。所有非 GET 请求带 `X-CSRFToken`（值取 `csrftoken` Cookie）。
+- 认证：Session Cookie。所有非 GET 请求带 `X-CSRFToken`（值取 `csrftoken` Cookie）。例外是成员自己的 AI 客户端，用密钥访问，见 [AI 接入](#ai-接入)。
 - 更新用 `PATCH`（部分更新）。`PUT` 不作为契约的一部分。
 - 列表分页：`?page=1&page_size=20`（最大 100），响应 `{"count", "next", "previous", "results": [...]}`。
 - 内嵌用户统一为 `UserBrief = {"id": 1, "name": "陈同学"}`；内嵌项目为 `{"id", "name"}`。
@@ -650,6 +650,33 @@
 
 仅同机的 WebSocket 由内部中继连接私网 Magpie 的固定 Responses 入口。握手和每条客户端消息均重新检查授权。无效密钥拒绝握手，已连接时撤销授权以 1008 关闭。站点不跟随网关重定向，不缓存、拼接或重放历史。禁用或使用异机网关时该 GET 入口不提供支持标志。
 
+### AI 接入
+
+成员让自己电脑上的 Codex 或 Claude Code 以本人身份使用 Phase（[笔记](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)）。功能键 `agent`。网页会话的接口在功能未开放时和对运维账号返回 404 `module_disabled`，没改初始密码时返回 403 `password_change_required`。功能关闭后 `/api/mcp/` 返回 401。只接受 HTTPS，开发环境除外。
+
+网页会话访问，相对路径在 `/api/agent/` 下：
+
+| 方法 | 相对路径 | 约定 |
+|---|---|---|
+| GET | `connections/` | 本人已连上过的客户端 `[{id, client, computer, created_at, seen_at, expires_at}]`，不返回密钥 |
+| DELETE | `connections/{id}/` | 断开，204。密钥和它签出的文件令牌同时失效。别人的 404 |
+| POST | `code/` | `{password, code?}`，开了二次验证时 `code` 必须是动态码。返回 `{code}`，即接入码，10 分钟内用一次。密码不对 400 `errors.password` |
+
+客户端访问，不带 Cookie：
+
+| 方法 | 路径 | 约定 |
+|---|---|---|
+| GET | `/api/agent/connect.sh`、`connect.ps1` | 接入脚本，内容对所有人相同。参数依次是站点地址、接入码、`codex` 或 `claude` |
+| POST | `/api/agent/connect/` | 表单 `code, client, computer`。返回纯文本，第一行密钥，第二行姓名。接入码用过、过期，或账号状态在签发后变过，返回 400。密钥先有效 10 分钟，第一次调用 `/api/mcp/` 后延长到 90 天 |
+| POST | `/api/mcp/` | MCP，`Authorization: Bearer <密钥>`。每次一条 JSON-RPC 消息，回一个 JSON，无会话。支持 `2025-11-25` 和 `2025-06-18` 的 `initialize`、`ping`、`tools/list`、`tools/call`。密钥失效 401，带 `Origin` 头 403，GET 和 DELETE 405 |
+| GET | `/api/agent/files/week/` | 文件令牌。返回 curl 配置，逐个下载这一周的压缩包 |
+| GET | `/api/agent/files/packages/{id}/`、`files/template/` | 文件令牌。压缩包、周报模板的原件 |
+| POST | `/api/agent/files/weekly-report/` | 文件令牌，`multipart` 的 `week_start` 和 `file`。成功返回纯文本「已提交」。周次和令牌不一致 400，这一周的压缩包在签发后变过 409 `replaced` |
+
+文件令牌由工具签发，放在同一个 `Authorization` 头里，2 小时有效，只对签发时写明的文件和周次有用。
+
+工具列表按功能开关和成员角色生成，写在 `backend/agent_access/tools/`。工具转调本文件里的现有接口，权限、校验、通知和修改历史与网页相同，只返回写明的字段。每人每分钟 60 次调用，其中写入最多 10 次。操作没有成功时返回 `isError: true` 和原来的提示。
+
 ### 本人设备和远程连接
 
 `handoff` 表示当前课题组开放远程。以下相对路径均在 `/api/codex/handoffs/` 下。本人还需具备本地入口，无须持有个人模型密钥或金额额度。只有助手的 `claim/` 改用独立 Bearer 凭证。详见[远程连接](codex-handoff.md)。
@@ -719,7 +746,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 
 `PUT /api/system/modules/` 需要 CSRF，提交 `{revision, enabled}`，响应同 GET。版本过旧返回 409 `modules_changed`，应重新加载再编辑。重复、未知功能和只开手机接续未开本地 Codex 返回 400。保存是全量替换。关闭手机接续清除临时配对。已有密钥在关闭期间暂停，原用量保留。
 
-功能名为 `ai`、`codex`、`handoff`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
+功能名为 `ai`、`codex`、`handoff`、`agent`、`reports`、`meetings`、`projects`、`research`、`equipment`、`specimens`、`inventory`、`procurement`、`knowledge`、`achievements`、`workbench`、`notifications`、`members`。运维与个人账号不在此列表中。
 
 ### 其他运维接口
 

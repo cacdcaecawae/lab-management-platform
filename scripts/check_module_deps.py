@@ -35,6 +35,7 @@ ALLOWED = {
     "workbench": BASE | BUSINESS,
     "system": {"accounts", "core"},
     "codex_access": {"accounts", "core"},
+    "agent_access": {"accounts", "core"},  # reaches the other apps through their REST API only
 }
 PRIVATE = re.compile(r"^(views|urls|admin)$|_(views|urls)$")
 

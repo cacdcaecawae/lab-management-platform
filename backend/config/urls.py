@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from agent_access.mcp import endpoint as mcp
 from codex_access.first_use import ConfirmFirstUse, FirstUseHolds
 from codex_access.views import check as codex_check
 from system.ai import GroupHealth
@@ -42,4 +43,6 @@ urlpatterns = [
     path("api/", include("specimens.urls")),
     path("_internal/codex/check/", codex_check, {"exchange": True}),
     path("api/codex/", include("codex_access.urls")),
+    path("api/mcp/", mcp),
+    path("api/agent/", include("agent_access.urls")),
 ]

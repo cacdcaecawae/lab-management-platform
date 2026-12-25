@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "core",
     "accounts",
     "codex_access",
+    "agent_access",
     "projects",
     "datasets",
     "research",
