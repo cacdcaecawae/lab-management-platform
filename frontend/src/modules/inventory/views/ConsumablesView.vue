@@ -280,6 +280,7 @@ function more(c: Consumable, command: string) {
 function openHistory(c: Consumable) {
   historyOf.value = c
   txns.value = []
+  hasMore.value = false
   loadTxns(c, true)
 }
 

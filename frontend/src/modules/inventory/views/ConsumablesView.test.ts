@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { consumablesApi } from '../api'
 import type { Consumable, Me } from '@/api/types'
 import { reactive } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
@@ -97,6 +98,23 @@ function purchaseLink(manager: boolean, detail: (url: string) => Promise<Respons
   const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)
   return { wrapper, router, button, auth: useAuthStore(pinia) }
 }
+
+it('does not offer the previous page cursor while reopening the transaction history', async () => {
+  const { wrapper, button } = purchaseLink(false, vi.fn())
+  await flushPromises()
+  vi.spyOn(consumablesApi, 'txns')
+    .mockResolvedValueOnce({ count: 21, results: [], next: 'page-2', previous: null })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  await button('流水')!.trigger('click')
+  await flushPromises()
+  expect(button('加载更多')).toBeDefined()
+  await wrapper.get('.el-drawer__close-btn').trigger('click')
+  await flushPromises()
+  await button('流水')!.trigger('click')
+  await flushPromises()
+  expect(button('加载更多')).toBeUndefined()
+  wrapper.unmount()
+})
 
 it('pins the verified order even when it is missing from the recent arrivals', async () => {
   const detail = vi.fn(async () => Response.json({ id: 3, code: 'PR-03', purpose: '补货', status: 'arrived' }))
