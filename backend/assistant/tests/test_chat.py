@@ -226,6 +226,18 @@ def test_a_drawing_stays_with_its_chat_and_can_be_changed_later(api, grant, stud
     assert sum(Usage.objects.values_list("pictures", flat=True)) == 2  # deleting a chat gives no drawings back
 
 
+def test_stop_prevents_the_next_drawing(api, grant, student_a, monkeypatch, photo):
+    client = api(student_a)
+    draws(monkeypatch, *[b64encode(photo).decode()] * 2)
+    frames = client.post(BASE + "send/", prompt(model="codex/test"), format="json").streaming_content
+    turn = json.loads(next(frames))["turn"]["id"]
+    assert json.loads(next(frames)) == {"drawing": True}
+    assert client.post(f"{BASE}turns/{turn}/stop/").data["stopped"]
+    rest = [json.loads(frame) for frame in frames]
+    assert [next(iter(frame)) for frame in rest] == ["picture", "state"] and rest[-1]["state"] == "interrupted"
+    assert Attachment.objects.count() == Usage.objects.get().pictures == 1
+
+
 def test_a_broken_drawing_is_reported_and_not_kept(api, grant, student_a, monkeypatch, photo):
     draws(monkeypatch, b64encode(photo[:5000]).decode(), text="画好了")
     frames = consume(api(student_a).post(BASE + "send/", prompt(model="codex/test"), format="json"))

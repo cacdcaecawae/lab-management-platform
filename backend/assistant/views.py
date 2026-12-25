@@ -156,6 +156,8 @@ def stream(turn, data, service):
                 yield line(delta=event["delta"])
                 continue
             if "drawing" in event:
+                if not running.exists():
+                    break
                 yield line(drawing=True)
                 continue
             if "picture" in event:
