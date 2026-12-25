@@ -3,6 +3,7 @@ import socket
 import time
 import uuid
 import zipfile
+from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
@@ -158,6 +159,90 @@ def test_thread_context_export_and_stats(api, grant, advisor, student_a, provide
     assert sum(item["requests"] for item in result.data["daily"]) == 2
     assert "对比" not in result.content.decode()
     assert MEMBER_KEY not in result.content.decode()
+
+
+def draws(monkeypatch, *results, text=""):
+    calls = []
+
+    @contextmanager
+    def fake(url, data, content_type, key, managed, *, session):
+        calls.append(json.loads(data))
+        body = b"".join(
+            event("response.image_generation_call.in_progress", item_id="ig")
+            + event("response.output_item.done", item={"type": "image_generation_call", "status": "completed", "result": r})
+            for r in results)
+        if text:
+            body += event("response.output_text.delta", delta=text)
+        stream = BytesIO(body + event("response.completed", response={"usage": {}, "output": []}))
+        stream.status = 200
+        yield stream
+
+    monkeypatch.setattr(gateway, "post", fake)
+    return calls
+
+
+@pytest.fixture
+def photo():
+    out = BytesIO()
+    Image.effect_noise((1400, 1000), 90).convert("RGB").save(out, "JPEG", quality=95)
+    assert len(out.getvalue()) > 2**20  # longer than one ordinary stream line may be
+    return out.getvalue()
+
+
+def test_a_drawing_stays_with_its_chat_and_can_be_changed_later(api, grant, student_a, student_b, advisor, monkeypatch, photo,
+                                                                settings, django_capture_on_commit_callbacks):
+    client = api(student_a)
+    update_ai(search=True)
+    calls = draws(monkeypatch, b64encode(photo).decode())
+    frames = consume(client.post(BASE + "send/", prompt(model="codex/test"), format="json"))
+    assert calls[0]["tools"] == [{"type": "web_search"}, gateway.DRAW]
+    assert frames[1] == {"drawing": True} and frames[-1]["state"] == "done" and not frames[-1]["error"]
+    picture = frames[2]["picture"]
+    assert picture["name"].startswith("画图 ") and picture["name"].endswith(".jpg") and picture["size"] == len(photo)
+    chat, turn = frames[0]["conversation"]["id"], frames[0]["turn"]["id"]
+    saved = client.get(f"{BASE}conversations/{chat}/").data["turns"][0]
+    assert saved["pictures"] == [picture] and saved["files"] == [] and saved["answer"] == ""
+    file = f"{BASE}files/{picture['id']}/"
+    assert b"".join(client.get(file).streaming_content) == photo
+    enable(student_b, advisor)
+    assert api(student_b).get(file).status_code == api(advisor).get(file).status_code == 404
+    assert client.delete(file).status_code == 404  # only with its conversation
+    word = Document(BytesIO(b"".join(client.get(f"{BASE}turns/{turn}/word/").streaming_content)))
+    assert len(word.inline_shapes) == 1
+
+    settings.PHASE_AI_PICTURES = 1
+    consume(client.post(BASE + "send/", prompt(model="codex/test", question="改成蓝色", conversation_id=chat, last_turn_id=turn),
+                        format="json"))
+    asked = calls[1]["input"][-1]["content"]
+    assert calls[1]["input"][-2] == {"role": "assistant", "content": "（只画了图）"}
+    assert [part["type"] for part in asked] == ["input_text", "input_text", "input_image", "input_text"]
+    assert asked[2]["image_url"] == "data:image/jpeg;base64," + b64encode(photo).decode()
+    assert calls[1]["tools"] == [{"type": "web_search"}] and "画图次数已用完" in calls[1]["instructions"]
+    assert "画图次数已用完" not in calls[0]["instructions"]
+
+    with django_capture_on_commit_callbacks(execute=True):
+        assert client.delete(f"{BASE}conversations/{chat}/").status_code == 204
+    assert not Attachment.objects.exists() and not PendingFileDeletion.objects.exists()
+    assert sum(Usage.objects.values_list("pictures", flat=True)) == 2  # deleting a chat gives no drawings back
+
+
+def test_stop_prevents_the_next_drawing(api, grant, student_a, monkeypatch, photo):
+    client = api(student_a)
+    draws(monkeypatch, *[b64encode(photo).decode()] * 2)
+    frames = client.post(BASE + "send/", prompt(model="codex/test"), format="json").streaming_content
+    turn = json.loads(next(frames))["turn"]["id"]
+    assert json.loads(next(frames)) == {"drawing": True}
+    assert client.post(f"{BASE}turns/{turn}/stop/").data["stopped"]
+    rest = [json.loads(frame) for frame in frames]
+    assert [next(iter(frame)) for frame in rest] == ["picture", "state"] and rest[-1]["state"] == "interrupted"
+    assert Attachment.objects.count() == Usage.objects.get().pictures == 1
+
+
+def test_a_broken_drawing_is_reported_and_not_kept(api, grant, student_a, monkeypatch, photo):
+    draws(monkeypatch, b64encode(photo[:5000]).decode(), text="画好了")
+    frames = consume(api(student_a).post(BASE + "send/", prompt(model="codex/test"), format="json"))
+    assert frames[-1]["state"] == "interrupted" and frames[-1]["error"] == "图片没能保存"
+    assert not Attachment.objects.exists() and Usage.objects.get().pictures == 0
 
 
 def test_late_connection_never_sends_the_request(monkeypatch):
@@ -402,7 +487,8 @@ def test_inline_preview_and_explicit_original_download(api, grant, student_a, na
 
 def test_preview_and_original_must_fit_before_either_is_saved(api, grant, student_a, monkeypatch, settings):
     settings.MIN_FREE_DISK = 1024
-    monkeypatch.setattr("core.disk.free_bytes", lambda: settings.MIN_FREE_DISK + 4096)
+    # Not free_bytes itself: a module first imported during this test would keep the stand-in for good.
+    monkeypatch.setattr("core.disk.shutil.disk_usage", lambda _: SimpleNamespace(free=settings.MIN_FREE_DISK + 4096))
     monkeypatch.setattr(documents, "render", lambda *_: (b"x" * 4096, 1, "文档"))
     monkeypatch.setattr(documents, "ContentFile", lambda *_: pytest.fail("started writing"))
     result = api(student_a).post(BASE + "files/", {"file": SimpleUploadedFile("paper.pdf", b"original")})

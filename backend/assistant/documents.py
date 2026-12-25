@@ -1,23 +1,26 @@
 import re
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 
 from django.core.files.base import ContentFile
 from django.db import DatabaseError, transaction
+from django.db.models import F
 from django.http import FileResponse
+from django.utils import timezone
 from docx import Document
 from docx.oxml.ns import qn
-from docx.shared import Pt
+from docx.shared import Cm, Pt
 from PIL import Image
 from rest_framework.exceptions import NotFound, ValidationError
 
 from core import renderer
 from core.disk import check_write_space
-from core.files import checked_upload, delete_on_commit
+from core.files import checked_upload, delete_on_commit, open_stored
 
 from .gateway import clean_text
 from .ledger import draft_since, writable
-from .models import Attachment
+from .models import Attachment, Usage
 
 MB = 1024 * 1024
 TEXT_LIMIT = 48000
@@ -58,6 +61,34 @@ def check_image(data, ext):
         raise ValidationError({"file": "图片损坏或格式与扩展名不符，请重新导出为 PNG 或 JPEG"}) from None
 
 
+@contextmanager
+def removed_on_failure(file):
+    try:
+        yield
+    except Exception:
+        # Queue after rollback. A lost commit reply could still leave a live row with this pk.
+        if file.pk is None and file.original:
+            try:
+                file.queue_deletions()
+            except DatabaseError:
+                delete_on_commit([file.original, file.preview])
+        raise
+
+
+def keep_picture(turn, data):
+    """A picture the model drew. It lives and goes with its conversation, as an attachment does."""
+    ext = ".png" if data.startswith(b"\x89PNG") else ".jpg"
+    check_image(data, ext)
+    name = f"画图 {timezone.localtime():%Y-%m-%d %H%M%S}{ext}"
+    file = Attachment(access_id=turn.conversation.access_id, turn=turn, name=name, size=len(data), drawn=True)
+    with removed_on_failure(file), transaction.atomic():
+        check_write_space(len(data))
+        Usage.objects.filter(pk=turn.usage_id).update(pictures=F("pictures") + 1)
+        file.original.save(name, ContentFile(data), save=False)
+        file.save()
+    return file
+
+
 def upload(request, access):
     check_drafts(access)
     uploaded, name = checked_upload(request, max_size=8 * MB, types=PAPERS | TEXT | set(IMAGES))
@@ -82,27 +113,18 @@ def upload(request, access):
     file.text = text[:TEXT_LIMIT]
     file.truncated = len(text) > TEXT_LIMIT
     # Bound pending drafts even when the user closes the browser without sending.
-    try:
-        with transaction.atomic():
-            grant = writable(request.user)
-            if grant.pk != access.pk:
-                raise NotFound()
-            check_drafts(grant)
-            if bundle:
-                check_write_space(len(data) + len(bundle))
-            file.original.save(name, ContentFile(data), save=False)
-            if bundle:
-                file.preview.save("preview.zip", ContentFile(bundle), save=False)
-                file.preview_size = len(bundle)
-            file.save()
-    except Exception:
-        # Queue after rollback. A lost commit reply could still leave a live row with this pk.
-        if file.pk is None and file.original:
-            try:
-                file.queue_deletions()
-            except DatabaseError:
-                delete_on_commit([file.original, file.preview])
-        raise
+    with removed_on_failure(file), transaction.atomic():
+        grant = writable(request.user)
+        if grant.pk != access.pk:
+            raise NotFound()
+        check_drafts(grant)
+        if bundle:
+            check_write_space(len(data) + len(bundle))
+        file.original.save(name, ContentFile(data), save=False)
+        if bundle:
+            file.preview.save("preview.zip", ContentFile(bundle), save=False)
+            file.preview_size = len(bundle)
+        file.save()
     return file
 
 
@@ -126,7 +148,8 @@ def table_cells(line):
 
 def word_file(turn):
     """Export editable content. Never run code or fetch links from an answer."""
-    if not turn.answer:
+    pictures = turn.pictures
+    if not turn.answer and not pictures:
         raise NotFound()
     doc = Document()
     for key in ["Normal", "Title", "Heading 1", "Heading 2", "Heading 3"]:
@@ -177,6 +200,9 @@ def word_file(turn):
             doc.add_paragraph(line[2:], "List Bullet")
         else:
             doc.add_paragraph(line)
+    for picture in pictures:
+        with open_stored(picture.original) as source:
+            doc.add_picture(BytesIO(source.read()), width=Cm(14))
     if turn.sources:
         doc.add_heading("参考来源", 2)
         for ref in turn.sources:

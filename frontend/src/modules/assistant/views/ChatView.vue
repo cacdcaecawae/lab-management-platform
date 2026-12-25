@@ -14,7 +14,7 @@ import ModelPicker from '@/components/ModelPicker.vue'
 import PreviewPane from '../PreviewPane.vue'
 import { copyText as copy } from '@/utils/clipboard'
 import { showActionError } from '@/utils/errors'
-import { assistant } from '../api'
+import { assistant, fileUrl } from '../api'
 import { useChat } from '../useChat'
 
 const auth = useAuthStore()
@@ -30,7 +30,7 @@ onBeforeUnmount(() => query?.removeEventListener('change', resize))
 const {
   overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, holding, sendingFiles, failed, canSend,
   historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
-  upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
+  upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping, drawing,
 } = useChat(scroll, focus)
 const showRecent = computed(() => showing.value && !phone.value && !sidebarFolded.value && !!overview.value)
 // Wait for an idle chat on the first expansion. The clock may already have opened the same list.
@@ -141,9 +141,14 @@ function suggest(text: string) {
             <div class="question">{{ turn.question }}</div>
             <div class="who"><img :src="phase" alt="" />{{ overview?.models.find(m => m.id === turn.model)?.name ?? turn.model }}</div>
             <AnswerText v-if="turn.answer" :text="turn.answer" :live="turn.state === 'running' || turn.state === 'stopping'" />
+            <div v-if="turn.pictures.length" class="pictures">
+              <button v-for="picture in turn.pictures" :key="picture.id" type="button" :aria-label="'预览 ' + picture.name" @click="preview = picture">
+                <img :src="fileUrl(picture.id)" alt="" />
+              </button>
+            </div>
             <div v-if="turn.state === 'running' || turn.state === 'stopping'" class="muted" role="status">
               <span v-if="turn.state === 'stopping'">正在停止…</span>
-              <span v-else-if="generating">正在生成…</span>
+              <span v-else-if="generating">{{ drawing ? '正在画图…' : '正在生成…' }}</span>
               <template v-if="!generating">
                 <el-button v-if="turn.state === 'running'" :disabled="locked" @click="stop">停止</el-button>
                 <el-button :disabled="locked" @click="open(current?.id)">刷新回答</el-button>
@@ -160,8 +165,8 @@ function suggest(text: string) {
                 {{ i + 1 }}. {{ source.title }}
               </a>
             </div>
-            <div v-if="turn.state !== 'running' && turn.state !== 'stopping' && turn.answer" class="turn-tools">
-              <IconButton :icon="CopyDocument" label="复制回答" @click="copy(turn.answer)" />
+            <div v-if="turn.state !== 'running' && turn.state !== 'stopping' && (turn.answer || turn.pictures.length)" class="turn-tools">
+              <IconButton v-if="turn.answer" :icon="CopyDocument" label="复制回答" @click="copy(turn.answer)" />
               <IconButton :icon="Download" label="下载 Word" @click="assistant.word(turn.id).catch(showActionError)" />
             </div>
           </article>
@@ -322,6 +327,10 @@ function suggest(text: string) {
 .who { margin: 24px 0 12px; font-weight: 600; font-size: var(--lab-caption); }
 .who img { width: 24px; height: 24px; }
 .turn-tools { margin-left: -8px; gap: 0; }
+.pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.pictures button { max-width: 100%; padding: 0; background: none; border: 0; border-radius: 12px; cursor: zoom-in; }
+/* The height is fixed so that a picture still loading does not move the text. */
+.pictures img { display: block; height: min(320px, 50vw); max-width: 100%; object-fit: contain; border-radius: 12px; }
 .editor-wrap { padding-bottom: 16px; }
 .chat:not(.empty) .editor-wrap { max-height: 68%; overflow-y: auto; }
 .editor .attachments { max-height: min(26dvh, 200px); overflow-y: auto; align-items: flex-start; }

@@ -39,6 +39,7 @@ class Usage(models.Model):
     input_tokens = models.PositiveBigIntegerField(null=True)
     cached_tokens = models.PositiveBigIntegerField(null=True)
     output_tokens = models.PositiveBigIntegerField(null=True)
+    pictures = models.PositiveSmallIntegerField(default=0, db_default=0)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["access", "request_id"], name="ai_once_per_request")]
@@ -67,9 +68,13 @@ class Turn(models.Model):
 
     @property
     def input_files(self):
-        ordered = [(item.position, item) for item in self.files.all()]
+        ordered = [(item.position, item) for item in self.files.all() if not item.drawn]
         ordered.extend((link.position, link.file) for link in self.reused.all())
         return [file for _, file in sorted(ordered, key=lambda pair: pair[0])]
+
+    @property
+    def pictures(self):
+        return [item for item in self.files.all() if item.drawn]
 
     class Meta:
         ordering = ["id"]
@@ -92,6 +97,7 @@ class Attachment(models.Model):
     pages = models.PositiveSmallIntegerField(default=0)
     text = models.TextField(blank=True)
     truncated = models.BooleanField(default=False)
+    drawn = models.BooleanField(default=False, db_default=False)  # by the model, as part of the answer
 
     class Meta:
         ordering = ["position", "id"]

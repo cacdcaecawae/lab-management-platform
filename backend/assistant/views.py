@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import datetime
 
 from django.conf import settings
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Count, Q
 from django.db.models.functions import ExtractDay
 from django.http import StreamingHttpResponse
@@ -136,7 +136,7 @@ def line(**event):
 
 
 def stream(turn, data, service):
-    state, usage, error = Usage.State.INTERRUPTED, {}, "生成已中断"
+    state, usage, error, drawn = Usage.State.INTERRUPTED, {}, "生成已中断", False
     try:
         yield line(conversation=ConversationInfo(turn.conversation).data, turn=TurnInfo(turn).data)
         running = Usage.objects.filter(pk=turn.usage_id, state=Usage.State.RUNNING)
@@ -155,9 +155,23 @@ def stream(turn, data, service):
                 turn.answer += event["delta"]
                 yield line(delta=event["delta"])
                 continue
+            if "drawing" in event:
+                if not running.exists():
+                    break
+                yield line(drawing=True)
+                continue
+            if "picture" in event:
+                try:
+                    picture = documents.keep_picture(turn, event["picture"])
+                except (APIException, DatabaseError, OSError):
+                    error = "图片没能保存"
+                    break
+                drawn = True
+                yield line(picture=FileInfo(picture).data)
+                continue
             usage = event.get("usage", {})
-            if event.get("error") or not turn.answer:
-                state = Usage.State.INTERRUPTED if turn.answer else Usage.State.FAILED
+            if event.get("error") or not (turn.answer or drawn):
+                state = Usage.State.INTERRUPTED if turn.answer or drawn else Usage.State.FAILED
                 error = event.get("error", "模型没有返回文字")
             else:
                 state, error, turn.sources = Usage.State.DONE, "", event["sources"]

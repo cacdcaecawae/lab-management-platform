@@ -21,6 +21,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
   const holding = ref(false)
   const runningId = ref<number>()
   const stopping = ref(false)
+  const drawing = ref(false)
   const sendingFiles = ref('')
   const failed = ref<string[]>([])
   const historyOpen = ref(false)
@@ -343,6 +344,12 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
         } else if (received && 'delta' in event) {
           received.answer += event.delta
           scroll()
+        } else if (received && 'drawing' in event) {
+          drawing.value = true
+        } else if (received && 'picture' in event) {
+          drawing.value = false
+          received.pictures.push(event.picture)
+          scroll()
         } else if (received && 'state' in event) {
           runningId.value = undefined
           received.state = event.state
@@ -362,7 +369,7 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
     } finally {
       holding.value = false
       runningId.value = undefined
-      stopping.value = false
+      stopping.value = drawing.value = false
       controller = undefined
       if (active && showing.value) await refresh(false)
       generating.value = false
@@ -399,6 +406,6 @@ export function useChat(scroll: (force?: boolean) => void, focus = () => {}) {
   return {
     overview, loadError, reloadModels, showing, select, ready, busy, locked, generating, holding, sendingFiles, failed, canSend,
     historyOpen, history, find, listing, chats, current, more, go, open, remove, turns, prompt, model, effort,
-    upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping,
+    upload, files, detach, discard, restore, recover, preview, send, stop, runningId, stopping, drawing,
   }
 }

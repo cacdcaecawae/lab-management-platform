@@ -36,6 +36,7 @@ export type Turn = {
   effort: string
   answer: string
   files: Attachment[]
+  pictures: Attachment[]
   state: State
   sources: Source[]
 }
@@ -48,7 +49,7 @@ export type Question = {
   files: number[]
   question: string
 }
-type Frame = { conversation: Chat; turn: Turn } | { delta: string } | {
+type Frame = { conversation: Chat; turn: Turn } | { delta: string } | { drawing: true } | { picture: Attachment } | {
   state: State; error: string; sources: Source[]
 }
 

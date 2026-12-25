@@ -128,14 +128,14 @@ def exchange(url, data, content_type, key=None, managed=False, seconds=None, *, 
         client.close()
 
 
-def events(response):
+def events(response, line_limit=2**20):
     """Join SSE data lines within a frame, tolerate keepalives and CRLF, bound malformed streams."""
     deadline = time.monotonic() + RESPONSE_DEADLINE
     lines, total = [], 0
     while True:
-        line = response.readline(2**20 + 1)
+        line = response.readline(line_limit + 1)
         total += len(line)
-        if total > 8 * 2**20 or len(line) > 2**20 or time.monotonic() > deadline:
+        if total > 8 * line_limit or len(line) > line_limit or time.monotonic() > deadline:
             raise Unavailable
         if not line.strip() and lines:
             raw = b"\n".join(lines)
