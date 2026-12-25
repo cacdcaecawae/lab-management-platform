@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import ElementPlus from 'element-plus'
-import { Printer } from '@element-plus/icons-vue'
+import { Printer, Refresh } from '@element-plus/icons-vue'
 import StatusTag from './StatusTag.vue'
 import IconButton from './IconButton.vue'
 import PinnedDatasets from './PinnedDatasets.vue'
@@ -50,6 +50,35 @@ describe('IconButton', () => {
       expect(key.defaultPrevented).toBe(false) // the tooltip around it would cancel the press
     }
     wrapper.unmount()
+  })
+
+  it('shows its name to a mouse, not to a finger, which never leaves again', async () => {
+    const wrapper = mount(IconButton, { props: { icon: Printer, label: '打印标签' }, global })
+    const off = () => wrapper.findComponent({ name: 'ElTooltip' }).props('disabled')
+    await wrapper.find('.icon-button').trigger('pointerenter', { pointerType: 'touch' })
+    expect(off()).toBe(true)
+    await wrapper.find('.icon-button').trigger('pointerenter', { pointerType: 'mouse' })
+    expect(off()).toBe(false)
+  })
+
+  it('turns 刷新 for whole turns until the answer is in, and holds back a second press', async () => {
+    const onClick = vi.fn()
+    const wrapper = mount(IconButton, { props: { icon: Refresh, label: '刷新' }, attrs: { onClick }, global })
+    const turning = () => wrapper.find('.icon-button').classes('turning')
+    expect(turning()).toBe(false)
+    await wrapper.find('button').trigger('click')
+    await wrapper.setProps({ loading: true })
+    await wrapper.find('button').trigger('click')
+    expect(onClick).toHaveBeenCalledOnce()
+    await wrapper.find('.el-icon').trigger('animationiteration')
+    expect(turning()).toBe(true) // still loading
+    await wrapper.setProps({ loading: false })
+    expect(turning()).toBe(true) // the turn is finished first
+    await wrapper.find('.el-icon').trigger('animationiteration')
+    expect(turning()).toBe(false)
+    const other = mount(IconButton, { props: { icon: Printer, label: '打印标签' }, global })
+    await other.find('button').trigger('click')
+    expect(other.find('.icon-button').classes('turning')).toBe(false)
   })
 })
 
