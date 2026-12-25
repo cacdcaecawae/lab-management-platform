@@ -1,6 +1,9 @@
-"""Connect codes, keys and file tokens. Whatever a request brings, find() decides whether it still acts for a member."""
+"""Authorizations and their tokens. Whatever a request brings, find() decides whether it still acts for a member.
+
+No token is stored: each is signed and names its AgentKey by a random id. A copy of the database alone, or the site's
+secret alone, makes none."""
+import base64
 import hashlib
-import re
 import secrets
 from datetime import timedelta
 
@@ -18,11 +21,14 @@ from core import modules
 
 from .models import AgentKey
 
-CODE_SECONDS = 600
-UNUSED = timedelta(minutes=10)  # a key whose client never got through ends by itself
-LIFE = timedelta(days=90)
+CODE_SECONDS = 60
+ACCESS_SECONDS = 3600
 FILE_SECONDS = 2 * 3600  # Nginx passes an upload on only when it is complete, so a slow line needs the time
-SALT = "phase.agent.file"
+IDLE = timedelta(days=90)
+# Two terminals renew the same token at the same moment. Counted from the renewal, not from the first use of the new
+# token: a thief with a copy could renew ahead of the member, leave the new tokens unused and never be noticed.
+OVERLAP = timedelta(minutes=1)
+SALT = "phase.agent.token"
 
 
 def digest(value):
@@ -30,8 +36,8 @@ def digest(value):
 
 
 def stamp(user):
-    """What a key is bound to. Unlike two_factor.stamp it stays the same when the member verifies the address already
-    given or a manager corrects the login name: neither signs out the member's browsers."""
+    """What an authorization is bound to. Unlike two_factor.stamp it stays the same when the member verifies the address
+    already given or a manager corrects the login name: neither signs out the member's browsers."""
     return salted_hmac(SALT, f"{user.pk}\n{user.password}\n{user.email}\n{user.totp_enabled_at}").hexdigest()
 
 
@@ -41,38 +47,80 @@ def allowed(user):
             and "agent" in modules.for_user(user))
 
 
-def new_code(user):
+def new_code(user, *, client_id, redirect_uri, challenge, client, system):
     """Holds the account as it is now: a password changed before the code is used ends the code as well."""
-    while (code := secrets.token_urlsafe(32)).startswith("-"):  # PowerShell would take it for the name of a parameter
-        pass
-    cache.set(f"agent_code_{digest(code)}", [user.pk, user.group_id, stamp(user)], CODE_SECONDS)
+    code = secrets.token_urlsafe(32)
+    cache.set(f"agent_code_{digest(code)}", {
+        "member": user.pk, "group": user.group_id, "stamp": stamp(user), "client": client, "system": system,
+        "asked": [client_id, redirect_uri, challenge],
+    }, CODE_SECONDS)
     return code
 
 
 @transaction.atomic
-def redeem(code, client, computer):
-    """(member, key), or None. Of two requests with the same code only one deletes the row and goes on."""
-    entry = cache.get(f"agent_code_{digest(code)}")
-    if not entry or not cache.delete(f"agent_code_{digest(code)}"):
+def redeem(code, client_id, redirect_uri, verifier):
+    """The new AgentKey, or None. Of two requests with the same code only one deletes the entry and goes on."""
+    name = f"agent_code_{digest(code)}"
+    entry = cache.get(name)
+    if not entry or not cache.delete(name):
         return None
-    pk, group, seal = entry
-    user = User.objects.select_for_update().filter(pk=pk, group_id=group).first()
-    if not user or not allowed(user) or stamp(user) != seal:
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    if entry["asked"] != [client_id, redirect_uri, challenge]:
         return None
-    # Deleted, not updated: file tokens carry the row's id and must end with the old key.
-    AgentKey.objects.filter(member=user, client=client, computer=computer).delete()
-    token = secrets.token_urlsafe(32)
-    row = AgentKey.objects.create(member=user, group_id=group, client=client, computer=computer, digest=digest(token),
-                                  stamp=seal, expires_at=timezone.now() + UNUSED)
-    notify(user, "AI 工具已接入", f"{row.get_client_display()}（{computer}）已接入您的 Phase 账号，可在「账号与安全」断开。")
-    return user, token
+    user = User.objects.select_for_update().filter(pk=entry["member"], group_id=entry["group"]).first()
+    if not user or not allowed(user) or stamp(user) != entry["stamp"]:
+        return None
+    AgentKey.objects.filter(expires_at__lte=timezone.now()).delete()
+    return AgentKey.objects.create(member=user, group_id=user.group_id, client=entry["client"], system=entry["system"],
+                                   registration=digest(client_id), stamp=entry["stamp"], expires_at=timezone.now() + IDLE)
 
 
-def find(**where):
-    key = AgentKey.objects.select_related("member").filter(expires_at__gt=timezone.now(), **where).first()
+def announce(key):
+    where = f"（{key.system}）" if key.system else ""
+    notify(key.member, "MCP 客户端已接入", f"{key.client}{where}已接入您的 Phase 账号，可在「账号与安全」断开。")
+
+
+@transaction.atomic
+def renew(token, client_id):
+    """The AgentKey of a refresh token, one turn further, or None."""
+    target = opened(token, "refresh")
+    row = target and find(AgentKey.objects.select_for_update(of=("self",)), pk=target["key"], registration=digest(client_id))
+    if not row:
+        return None
+    now = timezone.now()
+    if target["turn"] == row.turn:
+        row.turn, row.old_until = row.turn + 1, now + OVERLAP
+    elif target["turn"] != row.turn - 1 or row.old_until < now:
+        row.delete()  # used up long ago: somebody has a copy, and nobody can say who
+        return None
+    row.seen_at, row.expires_at = now, now + IDLE
+    row.save()
+    return row
+
+
+def find(rows=AgentKey.objects, **where):
+    key = rows.select_related("member").filter(expires_at__gt=timezone.now(), **where).first()
     if not key or key.group_id != key.member.group_id or key.stamp != stamp(key.member) or not allowed(key.member):
         return None
     return key
+
+
+def sign(key, kind, **target):
+    return signing.dumps({"key": str(key.pk), "kind": kind, **target}, salt=SALT, compress=True)
+
+
+def tokens(key):
+    return {"access_token": sign(key, "access", turn=key.turn), "token_type": "Bearer", "expires_in": ACCESS_SECONDS,
+            "refresh_token": sign(key, "refresh", turn=key.turn)}
+
+
+def opened(token, kind, max_age=None):
+    """What a token of this kind says, or None. It says nothing about the AgentKey still being there."""
+    try:
+        target = signing.loads(token, salt=SALT, max_age=max_age)
+    except signing.BadSignature:
+        return None
+    return target if target.pop("kind") == kind else None
 
 
 def bearer(request):
@@ -80,37 +128,34 @@ def bearer(request):
 
 
 def from_header(request):
-    token = bearer(request)
-    return find(digest=digest(token)) if re.fullmatch(r"[A-Za-z0-9_-]{43}", token) else None
-
-
-def used(key):
+    """The AgentKey of an access token, marked as used."""
+    target = opened(bearer(request), "access", ACCESS_SECONDS)
+    key = target and find(pk=target["key"])
+    if not key:
+        return None
     now = timezone.now()
-    if not key.seen_at:
-        AgentKey.objects.filter(pk=key.pk).update(seen_at=now, expires_at=now + LIFE)
-    elif key.seen_at < now - timedelta(minutes=1):
-        AgentKey.objects.filter(pk=key.pk).update(seen_at=now)
-
-
-def sign(key, kind, **target):
-    return signing.dumps({"key": key.pk, "kind": kind, **target}, salt=SALT, compress=True)
+    if key.seen_at < now - timedelta(minutes=1):
+        AgentKey.objects.filter(pk=key.pk).update(seen_at=now, expires_at=now + IDLE)
+    return key
 
 
 def signed(request, kind):
     """(key, target) of a file token in the header, or None."""
-    try:
-        target = signing.loads(bearer(request), salt=SALT, max_age=FILE_SECONDS)
-    except signing.BadSignature:
-        return None
-    if target.pop("kind") != kind:
-        return None
-    key = find(pk=target.pop("key"))
+    target = opened(bearer(request), kind, FILE_SECONDS)
+    key = target and find(pk=target.pop("key"))
     return (key, target) if key else None
+
+
+def revoke(token):
+    """Either token of an authorization ends all of it."""
+    for kind in ("refresh", "access"):
+        if target := opened(token, kind):
+            AgentKey.objects.filter(pk=target["key"]).delete()
 
 
 @receiver(post_save, sender=User)
 def end_keys(sender, instance, created, raw, **kwargs):
-    """Deleted, so that an account switched off and on again does not bring old keys back."""
+    """Deleted, so that an account switched off and on again does not bring old authorizations back."""
     if created or raw:
         return
     rows = AgentKey.objects.filter(member_id=instance.pk)

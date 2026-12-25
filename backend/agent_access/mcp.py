@@ -3,13 +3,12 @@ Claude Code tries 2026-07-28 first and falls back when that is refused."""
 import json
 import logging
 
-from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 from rest_framework.throttling import UserRateThrottle
 
-from . import keys, tools  # noqa: F401  importing tools fills the table
+from . import keys, oauth, tools  # noqa: F401  importing tools fills the table
 from .registry import Refused, Site, available, without_login_names
 
 logger = logging.getLogger(__name__)
@@ -44,19 +43,20 @@ def failure(ident, status, code, message):
 @csrf_exempt
 @require_POST
 def endpoint(request):
-    if not (request.is_secure() or settings.DEBUG):
+    if not oauth.secure(request):
         return failure(None, 403, -32600, "请使用 HTTPS 地址")
     # Browsers send it, the command-line clients do not; the protocol asks for this check.
     if "Origin" in request.headers:
         return failure(None, 403, -32600, "不接受网页发来的请求")
     key = keys.from_header(request)
     if not key:
-        response = failure(None, 401, -32001, "接入已失效，或「AI 接入」功能已关闭。请在 Phase 的「账号与安全」查看，需要时重新复制接入提示词")
-        response["WWW-Authenticate"] = "Bearer"
+        response = failure(None, 401, -32001, "还没有授权，授权已失效，或「MCP 服务」功能已关闭。请重新登录")
+        response["WWW-Authenticate"] = f'Bearer resource_metadata="{oauth.origin(request)}/.well-known/oauth-protected-resource/api/mcp"'
         return response
     try:
         message = json.loads(request.body)
-    except ValueError:
+        json.dumps(message, ensure_ascii=False).encode()  # half a character ("\ud800") could not be sent back
+    except (ValueError, RecursionError):
         return failure(None, 400, -32700, "不是有效的 JSON")
     if not isinstance(message, dict):
         return failure(None, 400, -32600, "每次只收一条消息")
@@ -68,7 +68,6 @@ def endpoint(request):
     version = request.headers.get("MCP-Protocol-Version")
     if method != "initialize" and version and version not in VERSIONS:
         return failure(ident, 400, -32602, f"支持的协议版本：{'、'.join(VERSIONS)}")
-    keys.used(key)
     if method == "initialize":
         asked = params.get("protocolVersion")
         return answer(ident, result={

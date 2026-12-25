@@ -1,27 +1,27 @@
+import uuid
+
 from django.db import models
+from django.utils import timezone
 
 from accounts.models import ResearchGroup, User
 
 
 class AgentKey(models.Model):
-    """One AI client on one computer that acts as the member. Only the digest of the key is kept."""
+    """One AI client that a member let act as them. It holds no token: keys.py signs them with this random id inside."""
 
-    class Client(models.TextChoices):
-        CODEX = "codex", "Codex"
-        CLAUDE = "claude", "Claude Code"
-
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     member = models.ForeignKey(User, on_delete=models.CASCADE, related_name="agent_keys")
     group = models.ForeignKey(ResearchGroup, on_delete=models.CASCADE, related_name="+")
-    client = models.CharField(max_length=16, choices=Client.choices)
-    computer = models.CharField(max_length=64)
-    digest = models.CharField(max_length=64, unique=True)
-    stamp = models.CharField(max_length=64)  # keys.stamp when the member confirmed the connection
+    client = models.CharField(max_length=64)  # as it named itself: Codex, Claude Code
+    system = models.CharField(max_length=16, blank=True)  # of the browser that agreed: Windows
+    registration = models.CharField(max_length=64)  # digest of its client_id
+    stamp = models.CharField(max_length=64)  # keys.stamp when the member agreed
+    # Every renewal is one turn. The refresh token of the turn before still works until old_until.
+    turn = models.PositiveIntegerField(default=0)
+    old_until = models.DateTimeField(null=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    seen_at = models.DateTimeField(default=timezone.now)
     expires_at = models.DateTimeField()
-    seen_at = models.DateTimeField(null=True)
 
     class Meta:
-        verbose_name = verbose_name_plural = "AI 接入"
-        constraints = [
-            models.UniqueConstraint(fields=["member", "client", "computer"], name="one_agent_key_per_client"),
-        ]
+        verbose_name = verbose_name_plural = "MCP 服务"

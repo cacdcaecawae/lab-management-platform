@@ -82,7 +82,7 @@
 | 耗材与试样 | 出入库、安全库存提醒；试样和标准件的借用与归还 |
 | 知识库 | 规程、手册和模板，每次上传都保留旧版本 |
 | 成果归档 | 论文、专利、软件著作权和获奖，按年统计 |
-| AI 接入 | 让自己电脑上的 Codex 或 Claude Code 查待办、约设备、交周报 |
+| MCP 服务 | 让自己电脑上的 Codex 或 Claude Code 查待办、约设备、交周报 |
 | 成员与账号 | 自助注册加审核、二次验证、按角色区分权限 |
 | 系统管理 | 功能开关、存储与备份、邮件、网页一键更新、操作日志 |
 
@@ -112,7 +112,7 @@ curl -fsSL https://raw.githubusercontent.com/cacdcaecawae/lab-management-platfor
 | 域名和证书，同机放其他网站 | [正式域名 HTTPS](docs/deployment.md#正式域名-https可选)、[同一台服务器上的其他站点](docs/deployment.md#同一台服务器上的其他站点可选) |
 | 附件存到 NAS | [NAS 作为附件主存储](docs/deployment.md#nas-作为附件主存储可选) |
 | 发通知邮件 | [学校邮箱怎么配](docs/mail-setup.md) |
-| 接入模型服务和 Codex | [AI 服务](docs/ai-service.md)、[本地 Codex](docs/deployment.md#本地-codex)、[Phase AI](docs/deployment.md#phase-ai)、[AI 接入](docs/deployment.md#ai-接入可选) |
+| 接入模型服务和 Codex | [AI 服务](docs/ai-service.md)、[本地 Codex](docs/deployment.md#本地-codex)、[Phase AI](docs/deployment.md#phase-ai)、[MCP 服务](docs/deployment.md#mcp-服务可选) |
 | 二次验证、登录记录和操作日志 | [账号与安全](docs/deployment.md#账号与安全) |
 
 ## 本地开发

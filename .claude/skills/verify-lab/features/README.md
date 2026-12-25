@@ -60,7 +60,7 @@
 
 | 功能 | 已走过的场景 | 最近验证 |
 |---|---|---|
-| [AI 接入](./agent-access.md) | 确认密码、复制提示词、脚本接入、断开、工具按开关和角色变化、下载和交周报 | 2026-12-24，`feat/agent-access-1224`。真实后端和数据库，真实的 Codex 和 Claude Code 用一次性配置接入，Git Bash 和 PowerShell，320、390、768、1000、1440、1920 宽。没有让模型自己照提示词接入，没有用 Mac |
+| [MCP 服务](./agent-access.md) | 三种命令、授权、取消、没登录和首次改密后回到授权页、参数被改、续期、断开、退出、交周报和下载 | 2026-12-24，`feat/agent-oauth-1224`。真实的 Codex 和 Claude Code 用一次性配置，Linux 经生产 Compose 和 HTTPS，Windows 用桌面端自带的 Codex，320 到 1920 宽。工具按开关和角色变化由后端测试覆盖。没有点过 ChatGPT 桌面端的按钮，没有用 Mac |
 
 ### 本地 AI
 

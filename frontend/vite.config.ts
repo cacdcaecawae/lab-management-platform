@@ -17,6 +17,7 @@ export default defineConfig({
     proxy: {
       '/ws/codex/': { target: 'ws://127.0.0.1:8091', ws: true },
       '/api': backend,
+      '/.well-known/oauth-': backend,
       '/admin': backend,
       '/static': backend,
     },

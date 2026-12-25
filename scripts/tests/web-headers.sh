@@ -22,6 +22,8 @@ done
 # The application policy must not replace or supplement a proxied file's own CSP.
 policy=$(curl -fsSI http://127.0.0.1/api/files/1/preview/ | tr -d '\r' | grep -i '^Content-Security-Policy:')
 test "$policy" = 'Content-Security-Policy: sandbox'
+# An AI client looks for this file: the page of the site instead would end its sign-in.
+test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1/.well-known/oauth-authorization-server)" = 204
 PHASE_TURNSTILE=1 /docker-entrypoint.d/20-envsubst-on-templates.sh
 nginx -t
 grep -F 'map "1" $phase_challenge' /etc/nginx/conf.d/00-phase-security.conf
