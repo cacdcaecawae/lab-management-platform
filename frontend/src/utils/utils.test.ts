@@ -11,6 +11,7 @@ import {
   purchaseFileDeletable,
   toDateStr,
 } from './format'
+import { changed } from './changed'
 import { normalizeErrors } from './errors'
 import { paramsProblem, toObject, toRows } from './params'
 
@@ -112,4 +113,11 @@ describe('purchaseFileDeletable', () => {
     expect(purchaseFileDeletable({ status: 'arrived', approvals: reviewed }, before)).toBe(false)
     expect(purchaseFileDeletable({ status: 'arrived', approvals: reviewed }, after)).toBe(true)
   })
+})
+
+it('sends only the fields that differ from the opened record, and a cleared one as null', () => {
+  const opened = { id: 7, name: '甲', owner_id: 2 as number | null | undefined, tags: ['a'], notes: '', extra: 1 }
+  expect(changed({ name: '甲', owner_id: 2, tags: ['a'], notes: '' }, opened)).toEqual({})
+  expect(changed({ name: '甲', owner_id: undefined, tags: ['a', 'b'], notes: '补充' }, opened)).toEqual({ owner_id: null, tags: ['a', 'b'], notes: '补充' })
+  expect(changed({ owner_id: undefined }, { owner_id: null })).toEqual({})
 })

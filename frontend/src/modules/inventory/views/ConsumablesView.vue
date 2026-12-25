@@ -14,6 +14,7 @@ import { useLiveSearch } from '@/composables/useLiveSearch'
 import { useRemoteOptions } from '@/composables/useRemoteOptions'
 import { suggest, useSuggestions } from '@/api/suggestions'
 import { useAuthStore } from '@/stores/auth'
+import { changed } from '@/utils/changed'
 import { TXN_KIND_LABELS, formatTime, labDate } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
 import { confirmSkippedLinks } from '@/utils/confirmLinks'
@@ -88,7 +89,7 @@ function openItem(c: Consumable | null) {
 async function saveItem() {
   saving.value = true
   try {
-    if (editing.value) await consumablesApi.update(editing.value.id, itemForm)
+    if (editing.value) await consumablesApi.update(editing.value.id, changed(itemForm, editing.value))
     else await consumablesApi.create(itemForm)
     itemOpen.value = false
     load()

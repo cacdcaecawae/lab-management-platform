@@ -204,8 +204,7 @@ function submit() {
   <el-empty v-if="!rows.length" description="没有匹配的成员" />
   <FormDialog v-model="open" :title="batch ? batch.action + ' · ' + batch.rows.length + ' 人' : '成员额度 · ' + member?.name" :loading="busy" size="sm"
     :confirm-text="batch ? batch.action.slice(2) : member?.missing ? '重建' : member?.enabled ? '保存' : '开通'"
-    :disabled="batch?.action !== '批量停用' && (!amount || !!invalid)"
-    :before-close="(done: () => void) => { if (!busy) done() }" :close-on-click-modal="false" @submit="submit">
+    :disabled="batch?.action !== '批量停用' && (!amount || !!invalid)" @submit="submit">
     <p v-if="batch" class="names">{{ batch.rows.map(r => r.name).join('、') }}</p>
     <el-progress v-if="batch && busy" :percentage="Math.floor(completed * 100 / batch.rows.length)" aria-label="完成进度" />
     <el-alert v-if="batch?.action === '批量停用'" type="warning" :closable="false"
