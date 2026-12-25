@@ -61,6 +61,27 @@ it('asks first, sends one request, then follows it to the result', async () => {
   page.unmount()
 })
 
+it('lists every earlier check with its percentage, and a click shows its details', async () => {
+  const { page } = await open([
+    row({ id: 3, verdict: 'same', top: [['gpt-6.3-astra', 96]] }), row({ id: 2, model: 'codex/gpt-6-luna' }),
+    row({ id: 1, status: 'failed', verdict: '', error: 'flagged', top: [] }),
+  ])
+  await page.findAll('.account').find(c => c.text().includes('3146'))!.get('.trail').trigger('click')
+  await flushPromises()
+  const rows = [...document.querySelectorAll<HTMLButtonElement>('.log > button')]
+  const pressed = () => rows.map(r => r.getAttribute('aria-pressed'))
+  expect(rows.map(r => r.textContent!.match(/\d+%/)?.[0])).toEqual(['96%', '99%', undefined])
+  expect(rows[2]!.disabled).toBe(true)
+  expect(pressed()).toEqual(['true', 'false', 'false'])
+  rows[1]!.click()
+  await flushPromises()
+  expect(document.querySelector('.hero')!.textContent).toContain('不一致')
+  expect(document.querySelector('.hero')!.textContent).toContain('gpt-6-luna')
+  expect(document.querySelector('.candidate')!.textContent).toContain('gpt-5.6-luna')
+  expect(pressed()).toEqual(['false', 'true', 'false'])
+  page.unmount()
+})
+
 it('says why a check did not finish and hides the section where it is not set up', async () => {
   const { page } = await open([row({ status: 'failed', verdict: '', error: 'flagged', top: [] })])
   expect(page.text()).toContain('提问被 OpenAI 拒绝')
