@@ -42,6 +42,7 @@ def sample(limit, seed):
     import django
     django.setup()
     from django.apps import apps
+    from django.core.files.storage import default_storage
     from django.core.management import call_command
     from django.db import connection
     from django.db.models import FileField
@@ -68,7 +69,8 @@ def sample(limit, seed):
         if "history_id" in columns:  # a history copy names files replaced since
             continue
         for field in upload_model._meta.concrete_fields:
-            if not isinstance(field, FileField):
+            # The packages of the weekly reports are in a storage of their own, which no backup has.
+            if not isinstance(field, FileField) or field.storage is not default_storage:
                 continue
             kind = f"{upload_model._meta.label}.{field.name}"
             size = next((c for c in (f"{field.name}_size", "size") if c in columns), None)

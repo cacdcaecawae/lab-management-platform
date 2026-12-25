@@ -11,7 +11,7 @@ from equipment.models import Booking, Equipment
 from inventory.models import Batch, Consumable, StockTxn
 from procurement.models import Fund, PurchaseRequest, Reimbursement
 from projects.models import Task
-from reports.models import WeeklyReport
+from reports.tests.packages import zipped
 from workbench.reminders import build_digests
 
 pytestmark = pytest.mark.django_db
@@ -40,10 +40,10 @@ def test_task_assignment_and_presenter(api, project, student_a, student_b, manag
 
 
 def test_report_submitted_reaches_the_advisors(api, group, student_a, manager, advisor):
-    report = WeeklyReport.objects.create(owner=student_a, week_start=datetime.date(2026, 11, 16), goals="x", done="x")
-    assert api(student_a).post(f"/api/reports/{report.pk}/submit/").status_code == 200
-    assert titles(advisor) == ["有新的周报待反馈"] and titles(manager) == []
-    assert Notification.objects.get(recipient=advisor).body == "s_a · 2026-11-16 这一周"
+    r = api(student_a).post("/api/reports/package/", {"week_start": "2026-11-16", "file": zipped()})
+    assert r.status_code == 201, r.data
+    assert titles(advisor) == ["有新的周报"] and titles(manager) == []
+    assert Notification.objects.get(recipient=advisor).body == "s_a · 11月21日"
 
 
 def test_reimbursement_paid_or_returned_tells_the_owner(api, group, student_a, manager):

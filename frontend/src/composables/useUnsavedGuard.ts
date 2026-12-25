@@ -78,5 +78,5 @@ export function useUnsavedGuard(form: object, editable: () => boolean, unsaved?:
     window.removeEventListener('beforeunload', onUnload)
     onScreen.delete(page)
   })
-  return { markSaved }
+  return { markSaved, ask }
 }

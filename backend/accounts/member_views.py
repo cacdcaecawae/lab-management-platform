@@ -25,7 +25,7 @@ from core.permissions import IsApprover, IsManager, is_supervisor, scope_group
 
 from .member_serializers import STATUSES, IdsSerializer, MemberCreateSerializer, MemberSerializer, PendingMemberSerializer
 from .mixins import ManagedAccountMixin
-from .models import ResearchGroup, User
+from .models import ResearchGroup, User, this_monday
 
 SIGNUP_ACTIONS = ("pending", "approve", "reject", "signup")
 STATUS_LOOKUPS = {
@@ -171,7 +171,7 @@ class MemberViewSet(
                          before={"状态": "待审核"}, after={"状态": "在籍" if approve else "已拒绝"})
         selected = User.objects.filter(pk__in=[m.pk for m in members])
         if approve:
-            selected.update(is_active=True, pending=False)
+            selected.update(is_active=True, pending=False, reports_since=this_monday())
         else:
             selected.delete()
         return Response({"count": len(members)})

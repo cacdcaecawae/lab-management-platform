@@ -9,6 +9,7 @@ from assistant.models import Access, Attachment
 from datasets.models import DataFile, Dataset
 from equipment.models import Booking, Equipment, UsageReport
 from projects.models import Project
+from reports.models import ReportPackage, ReportTemplate, WeeklyReport
 from workbench import storage
 
 pytestmark = pytest.mark.django_db
@@ -29,6 +30,17 @@ def test_ai_storage_includes_previews_only_in_their_original_group(api, advisor,
         assert row["modules"]["assistant"] == {"known_bytes": total, "unknown_files": 1}
         assert row["known_bytes"] == total and sum(row["months"].values()) == total
     assert "private" not in str(data)
+
+
+def test_weekly_packages_count_until_they_are_deleted(api, group, student_a, student_b):
+    ops = User.objects.create(username="storage-check", is_superuser=True, must_change_password=False)
+    ReportTemplate.objects.create(group=group, name="模板.pptx", file="t", size=1)
+    for owner, kept in ((student_a, {"file": "a", "deck": "b"}), (student_b, {})):  # the second one is past its 15 days
+        report = WeeklyReport.objects.create(owner=owner, week_start="2026-12-14", status="submitted")
+        ReportPackage.objects.create(report=report, name="x.zip", size=1000, ppt_size=100, slides="c", slides_size=10,
+                                     preview="ready", **kept)
+    row = next(r for r in api(ops).get(OPS).data["groups"] if r["id"] == group.pk)
+    assert row["modules"]["reports"] == {"known_bytes": 1121, "unknown_files": 0}
 
 
 def test_storage_metrics_and_scope(api, group, manager, advisor, student_a, other_manager, monkeypatch):

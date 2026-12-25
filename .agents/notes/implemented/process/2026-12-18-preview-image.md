@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+同一个容器后来还负责[周报](../feature/2026-12-24-weekly-report-package.md)的 PPT 预览和 7z、rar 的读取，为此多了一个只有它自己挂载的 `scratch` 卷，任务一结束就清空，启动时再清一次。
+
 文档转换继续由无外网、无共享存储、无密钥的非特权容器执行。将其并入生产 Compose，后端通过独立内部网络访问。网页、数据库和普通聊天不等待文档转换服务。保留原转换期限、并发、内存和临时目录限制。
 
 [正式发布](../../implemented/process/2026-11-18-release-update-backup.md)在站点镜像之前以同一提交构建独立预览镜像，复用现有 backend 包的公开权限，使用 `preview-vX.Y.Z` 标签。本地构建使用 `preview-local`。安装和[一键更新](../../implemented/process/2026-11-21-one-click-update.md)在停站前拉齐镜像，启动时核对运行版本，失败回退时同样核对。

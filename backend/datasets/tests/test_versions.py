@@ -74,7 +74,7 @@ def test_return_clears_the_pin_and_resubmit_pins_the_new_version(api, project, s
     assert len(a.get(url, {"version": second}).json()) == 2
 
 
-def test_runs_and_reports_pin_every_cited_dataset(api, project, student_a):
+def test_runs_pin_every_cited_dataset(api, project, student_a):
     a = api(student_a)
     raw, script, result = new_dataset(a, project, "raw"), new_dataset(a, project, "s", "script"), new_dataset(a, project, "r", "result")
     for dataset, name in ((raw, "01.mat"), (script, "run.m"), (result, "out.csv")):
@@ -85,10 +85,6 @@ def test_runs_and_reports_pin_every_cited_dataset(api, project, student_a):
     run = a.post(f"/api/runs/{run['id']}/submit/").json()
     for cited in (run["inputs"][0], run["script_dataset"], run["output_dataset"]):
         assert cited["version"] == version_of(a, cited["id"])
-
-    report = a.post("/api/reports/", {"week_start": "2026-11-16", "dataset_ids": [raw["id"]]}, format="json").json()
-    report = a.post(f"/api/reports/{report['id']}/submit/").json()
-    assert report["datasets"][0]["version"] == run["inputs"][0]["version"]
 
 
 def test_versions_follow_the_dataset_permissions(api, project, student_a, student_b, manager, advisor, other_manager):

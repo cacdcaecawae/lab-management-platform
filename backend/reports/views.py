@@ -1,249 +1,147 @@
-from datetime import timedelta
-
-from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q
-from django.http import HttpResponse
+from django.db import transaction
+from django.db.models import Count, Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import mixins, status, viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.parsers import MultiPartParser
 from rest_framework.response import Response
 
+from accounts.models import User, this_monday
 from accounts.serializers import UserBriefSerializer
-from core import mail
+from core import mail, renderer
 from core.exceptions import Conflict
 from core.files import checked_upload, delete_on_commit, download
 from core.filters import Ordering, Search
-from core.history import serialize_history
 from core.models import Notification
 from core.notifications import notify
-from core.permissions import IsActiveMember, IsAdvisor, IsOwnerOrReadOnly, scope_private
-from datasets.versions import pin_versions
-from research.models import Experiment, ProcessingRun
-from research.serializers import ExperimentBriefSerializer, RunBriefSerializer
+from core.permissions import IsActiveMember, IsAdvisor, IsSupervisor, is_advisor, scope_group, scope_private
 
-from .models import ReportFile, WeeklyReport
-from .queries import current_week_start, missing_students
-from .serializers import FeedbackSerializer, ReportFileSerializer, ReportQuerySerializer, WeeklyReportSerializer
+from . import packages
+from .models import ReportFile, ReportPackage, ReportTemplate, WeeklyReport
+from .queries import day_label, due_week_start, missed_weeks, missing_students, saturday
+from .serializers import (FeedbackSerializer, HandInSerializer, OpenedReportSerializer, ReporterChangeSerializer,
+                          ReporterSerializer, ReportFileSerializer, ReportQuerySerializer, WeeklyReportSerializer)
 
 Status = WeeklyReport.Status
-EDITABLE = (Status.DRAFT, Status.NEEDS_REVISION)
 
 
-def _render_digest_markdown(week_start, reports, missing):
-    lines = [
-        f"# 周报汇总（{week_start.isoformat()} 这一周）",
-        "",
-        f"- 已交：{len(reports)} 份",
-        f"- 未交：{'、'.join(u.name for u in missing) if missing else '无'}",
-        "",
-    ]
-    if not reports:
-        lines.append("本周暂无已提交周报。")
-        lines.append("")
-        return "\n".join(lines)
+class WeeklyReportViewSet(viewsets.ReadOnlyModelViewSet):
+    """Read by the owner and the group's advisors. The owner writes by handing in a package, an advisor by reading and
+    commenting."""
 
-    for report in reports:
-        lines.extend([
-            "---",
-            "",
-            f"## {report.owner.name}（{report.get_status_display()}）",
-            "",
-        ])
-        for heading, value in (
-            ("本周目标", report.goals),
-            ("完成工作", report.done),
-            ("主要发现与证据", report.findings),
-            ("下周计划", report.next_plan),
-        ):
-            lines.extend([f"### {heading}", "", value.strip() or "（未填写）", ""])
-
-        exps = list(report.experiments.all())
-        ds_list = list(report.datasets.all())
-        runs = list(report.runs.all())
-        if exps or ds_list or runs:
-            lines.extend(["### 关联记录", ""])
-            for e in exps:
-                lines.append(f"- 实验：{e.code} {e.title}")
-            for d in ds_list:
-                lines.append(f"- 数据集：{d.code} {d.name}")
-            for r in runs:
-                lines.append(f"- 处理记录：{r.code} {r.title}")
-            lines.append("")
-
-        fb_list = list(report.feedback.all())
-        if fb_list:
-            lines.extend(["### 导师反馈", ""])
-            for fb in fb_list:
-                verdict = fb.get_verdict_display()
-                detail = f"：{fb.content.strip()}" if fb.content.strip() else ""
-                lines.append(f"- {fb.author.name}（{verdict}）{detail}")
-            lines.append("")
-
-    return "\n".join(lines)
-
-
-class WeeklyReportViewSet(viewsets.ModelViewSet):
-    serializer_class = WeeklyReportSerializer
-    permission_classes = [IsActiveMember, IsOwnerOrReadOnly]
-    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     filter_backends = [Search, Ordering]
-    search_fields = ["owner__name", "goals", "done", "findings", "next_plan"]
+    search_fields = ["owner__name", "package__name", "goals", "done", "findings", "next_plan"]
     ordering_fields = ["week_start", "submitted_at"]
+
+    def get_serializer_class(self):
+        return WeeklyReportSerializer if self.action in ("list", "digest") else OpenedReportSerializer
 
     def get_queryset(self):
         qs = scope_private(WeeklyReport.objects.all(), self.request.user)
         if self.action == "list":
-            query = ReportQuerySerializer(data=self.request.query_params)
-            query.is_valid(raise_exception=True)
-            qs = qs.filter(**query.validated_data)
-        return qs.select_related("owner").prefetch_related(
+            qs = qs.filter(**self._query(self.request.query_params))
+        if self.action in ("list", "digest"):
+            qs = qs.defer("package__files")
+        return qs.select_related("owner", "package").prefetch_related(
             "experiments", "datasets", "runs", "feedback__author",
             Prefetch("files", ReportFile.objects.select_related("uploaded_by")),
         )
 
-    def _lock(self):
-        """Scope and owner checks as for any detail request (404 / 403), then re-read the row FOR UPDATE
-        so concurrent state changes wait for each other. Call inside transaction.atomic()."""
-        return get_object_or_404(WeeklyReport.objects.select_for_update(), pk=self.get_object().pk)
-
-    def _detail(self, report):
-        # Re-read with prefetches: the locked row has none, and feedback may have just been added.
-        return Response(self.get_serializer(self.get_queryset().get(pk=report.pk)).data)
-
-    def perform_create(self, serializer):
-        try:
-            with transaction.atomic():
-                serializer.save(owner=self.request.user)
-        except IntegrityError:  # unique (owner, week_start); also covers two concurrent creates
-            raise Conflict("这一周的周报已经存在。", code="conflict")
-
-    def update(self, request, *args, **kwargs):
-        with transaction.atomic():
-            report = self._lock()
-            if report.status not in EDITABLE:
-                raise Conflict("周报已提交，不能修改。", code="invalid_state")
-            serializer = self.get_serializer(report, data=request.data, partial=True)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-        return self._detail(report)
-
-    def destroy(self, request, *args, **kwargs):
-        with transaction.atomic():
-            report = self._lock()
-            if report.status != Status.DRAFT:
-                raise Conflict("只能删除草稿。", code="invalid_state")
-            # read after the lock: an upload that finished just before is included
-            delete_on_commit([f.file for f in ReportFile.objects.filter(report=report)])
-            report.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-    @action(detail=True, methods=["post"])
-    def submit(self, request, pk=None):
-        with transaction.atomic():
-            report = self._lock()
-            if report.status not in EDITABLE:
-                raise Conflict("周报已提交，不能重复提交。", code="invalid_state")
-            report.status = Status.SUBMITTED
-            report.submitted_at = timezone.now()
-            report.data_versions = pin_versions(report.cited_datasets(), report.owner)
-            report.save()
-            notify(report.owner.group_id, "有新的周报待反馈", f"/reports/{report.pk}", role="advisor",
-                   exclude_ids=[report.owner_id], body=f"{report.owner.display_name} · {report.week_start} 这一周")
-        return self._detail(report)
-
-    @action(detail=True, methods=["post"])
-    def withdraw(self, request, pk=None):
-        """The owner takes a report back before an advisor has looked at it, to change it: it returns to where it was
-        before that submit, 需补充 when it had been sent back (still handed in, its feedback kept), else 草稿."""
-        with transaction.atomic():
-            report = self._lock()
-            if report.status != Status.SUBMITTED:
-                raise Conflict("只有导师尚未批阅的周报可以撤回。", code="invalid_state")
-            revised = report.feedback.exists()
-            report.status = Status.NEEDS_REVISION if revised else Status.DRAFT
-            if not revised:
-                report.submitted_at = None
-            report.data_versions = {}  # the next submit pins again
-            report._change_reason = "本人撤回修改"
-            report.save()
-        return self._detail(report)
-
-    @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
-    def files(self, request, pk=None):
-        """An image or file of the week's work: the owner, while the report can be edited."""
-        report = self.get_object()
-        uploaded, name = checked_upload(request)
-        report_file = ReportFile(report=report, name=name, size=uploaded.size, uploaded_by=request.user)
-        report_file.file.save(name, uploaded, save=False)  # written before the lock: a big file must not hold it
-        try:
-            with transaction.atomic():
-                if self._lock().status not in EDITABLE:  # a report deleted meanwhile is a 404
-                    raise Conflict("周报已提交，不能再添加附件。", code="invalid_state")
-                report_file.save()
-        except Exception:
-            report_file.file.delete(save=False)
-            raise
-        return Response(ReportFileSerializer(report_file).data, status=status.HTTP_201_CREATED)
-
-    @action(detail=False, url_path="week-records")
-    def week_records(self, request):
-        """The requester's own experiments and processing runs created or submitted in that week (Monday to Sunday,
-        local dates): what 一键带入本周记录 ticks."""
-        if "research" not in request.modules:
-            raise PermissionDenied("科研记录已关闭", code="module_disabled")
-        query = ReportQuerySerializer(data=request.query_params)
+    def _query(self, values):
+        query = ReportQuerySerializer(data=values)
         query.is_valid(raise_exception=True)
-        start = query.validated_data.get("week_start", current_week_start())
-        week = (start, start + timedelta(days=6))
+        return query.validated_data
 
-        def records(model):
-            in_week = Q(created_at__date__range=week) | Q(submitted_at__date__range=week)
-            return model.objects.filter(in_week, owner=request.user).order_by("created_at", "id")
+    def _opened(self, report, code=status.HTTP_200_OK):
+        # Read again with everything it shows: feedback may have just been added.
+        return Response(self.get_serializer(self.get_queryset().get(pk=report.pk)).data, code)
 
-        return Response({
-            "experiments": ExperimentBriefSerializer(records(Experiment), many=True).data,
-            "runs": RunBriefSerializer(records(ProcessingRun), many=True).data,
-        })
+    @action(detail=False, methods=["post"], parser_classes=[MultiPartParser], url_path="package")
+    def hand_in(self, request):
+        """The package of a week, handed in once it has arrived. The same week again replaces it: it is unread again
+        and keeps the time of the first one."""
+        if is_advisor(request.user):
+            raise PermissionDenied("导师不用交周报。")
+        query = HandInSerializer(data=request.data)
+        query.is_valid(raise_exception=True)
+        week_start = query.validated_data["week_start"]
+        uploaded, name = checked_upload(request, max_size=packages.LIMIT)
+        name = name[-255:]
+        found = packages.describe(uploaded, name, request.user, week_start)
+        package = ReportPackage(name=name, size=uploaded.size, **found)
+        package.file.save(name, uploaded, save=False)  # written before the lock: a big file must not hold it
+        now = timezone.now()
+        try:
+            with transaction.atomic():
+                report, new = WeeklyReport.objects.select_for_update().get_or_create(
+                    owner=request.user, week_start=week_start, defaults={"status": Status.SUBMITTED, "submitted_at": now})
+                unread = not new and report.status == Status.SUBMITTED
+                if not new:
+                    report.status, report.submitted_at = Status.SUBMITTED, report.submitted_at or now
+                    report.save()
+                # Locked: a preview being finished right now is stored before this or finds its row gone.
+                for old in ReportPackage.objects.select_for_update().filter(report=report):
+                    delete_on_commit([old.file, old.deck, old.slides])
+                    old.delete()
+                package.report = report
+                package.save()
+                if not unread:
+                    notify(request.user.group_id, "有新的周报", f"/reports/{report.pk}", role="advisor",
+                           body=f"{request.user.display_name} · {day_label(saturday(week_start))}")
+        except Exception:
+            package.file.delete(save=False)
+            raise
+        return self._opened(report, status.HTTP_201_CREATED)
+
+    def _reviewed(self, request, comment=None):
+        """An advisor has been through a student's report, or comments on it: comment(report) with its row locked."""
+        with transaction.atomic():
+            report = get_object_or_404(WeeklyReport.objects.select_for_update(), pk=self.get_object().pk)
+            if report.owner_id == request.user.id:
+                raise PermissionDenied("不能批阅自己的周报。")
+            if report.status == Status.DRAFT:
+                raise Conflict("这份周报还没有提交。", code="invalid_state")
+            seen = request.data.get("package") == ReportPackage.objects.filter(report=report).values_list("pk", flat=True).first()
+            if comment:
+                comment(report)
+            elif not seen:
+                raise Conflict("压缩包刚被替换，请重新打开。", code="replaced")
+            # Replaced while the page was open: nobody has seen the new one.
+            if seen and report.status == Status.SUBMITTED:
+                report.status = Status.REVIEWED
+                report.save()
+        return report
+
+    @action(detail=True, methods=["post"], permission_classes=[IsActiveMember, IsAdvisor])
+    def read(self, request, pk=None):
+        """The advisor saw the last slide, downloaded it or went on to the next one."""
+        return self._opened(self._reviewed(request))
 
     @action(detail=True, methods=["post"], permission_classes=[IsActiveMember, IsAdvisor])
     def feedback(self, request, pk=None):
-        with transaction.atomic():
-            report = self._lock()
-            if report.owner_id == request.user.id:
-                raise PermissionDenied("不能反馈自己的周报。")
-            if report.status != Status.SUBMITTED:
-                raise Conflict("只有已提交的周报可以反馈。", code="invalid_state")
-            serializer = FeedbackSerializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-            feedback = serializer.save(report=report, author=request.user)
-            report.status = feedback.verdict
-            report.save()
-            title = "周报需补充" if report.status == Status.NEEDS_REVISION else "周报已阅"
-            notify(report.owner.group_id, title, f"/reports/{report.pk}", recipient_ids=[report.owner_id])
-        return self._detail(report)
+        serializer = FeedbackSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
 
-    @action(detail=True)
-    def history(self, request, pk=None):
-        return Response(serialize_history(self.get_object()))
+        def comment(report):
+            serializer.save(report=report, author=request.user)
+            notify(report.owner.group_id, "周报有新评语", f"/reports/{report.pk}", recipient_ids=[report.owner_id],
+                   body=f"{request.user.display_name} · {day_label(saturday(report.week_start))}")
 
-    @action(detail=False, permission_classes=[IsActiveMember, IsAdvisor])
-    def missing(self, request):
-        query = ReportQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
-        week_start = query.validated_data.get("week_start", current_week_start())
-        return Response(UserBriefSerializer(missing_students(request.user, week_start), many=True).data)
+        report = self._reviewed(request, comment)
+        if report.owner.is_active and report.owner.email:
+            mail.send_quietly(
+                "[周报] 有新评语", f"{request.user.display_name} 给你 {day_label(saturday(report.week_start))}的周报写了评语。",
+                [report.owner.email], "周报评语", link=f"/reports/{report.pk}")
+        return self._opened(report)
 
     @action(detail=False, methods=["post"], url_path="remind-missing", permission_classes=[IsActiveMember, IsAdvisor])
     def remind_missing(self, request):
-        """Remind the students who have not handed in that week's report: a notification each, and one mail (Bcc) when
-        mail is on. At most once a day per student and week, so a second click does not nag."""
-        query = ReportQuerySerializer(data=request.data)
-        query.is_valid(raise_exception=True)
-        week_start = query.validated_data.get("week_start", current_week_start())
-        title = f"请提交 {week_start} 这一周的周报"
+        """Remind the members who have not handed in that week's report: a notification each, and one mail (Bcc) when
+        mail is on. At most once a day per member and week, so a second click does not nag."""
+        week_start = self._query(request.data).get("week_start", due_week_start())
+        title = f"请提交 {day_label(saturday(week_start))}的周报"
         missing = list(missing_students(request.user, week_start))
         # shortcut: two advisors clicking in the same instant may both remind; keep a per-week record if that matters.
         reminded = set(
@@ -254,45 +152,107 @@ class WeeklyReportViewSet(viewsets.ModelViewSet):
         with transaction.atomic():
             notify(request.user.group_id, title, "/reports", recipient_ids=[user.pk for user in fresh])
         emails = [user.email for user in fresh if user.email]
-        body = f"{request.user.display_name} 提醒你提交 {week_start} 这一周的周报。请登录 Phase，在“周报”里填写并提交。"
+        body = f"{request.user.display_name} 提醒你提交 {day_label(saturday(week_start))}的周报。请登录 Phase，在“周报”里上传压缩包。"
         mail.send_quietly(f"[周报] {title}", body, emails, "周报催交", bcc=True, link="/reports")
         return Response({"reminded": len(fresh), "already": len(reminded)})
 
-    def _digest_data(self, request):
-        query = ReportQuerySerializer(data=request.query_params)
-        query.is_valid(raise_exception=True)
-        week_start = query.validated_data.get("week_start", current_week_start())
-        reports = list(
-            self.get_queryset()
-            .filter(week_start=week_start)
-            .exclude(status=Status.DRAFT)
-            .order_by("owner__name", "owner_id")
-        )
-        missing = list(missing_students(request.user, week_start))
-        return week_start, reports, missing
-
     @action(detail=False, permission_classes=[IsActiveMember, IsAdvisor])
     def digest(self, request):
-        week_start, reports, missing = self._digest_data(request)
+        """One week of the group, and how many reports nobody has read yet in every week: a late one lands in an old one."""
+        week_start = self._query(request.query_params).get("week_start", due_week_start())
+        others = self.get_queryset().exclude(owner=request.user)
+        reports = others.filter(week_start=week_start).exclude(status=Status.DRAFT).order_by("owner__name", "owner_id")
+        unread = (scope_private(WeeklyReport.objects.filter(status=Status.SUBMITTED), request.user).exclude(owner=request.user)
+                  .order_by("-week_start").values("week_start").annotate(count=Count("pk")))
         return Response({
-            "week_start": week_start.isoformat(),
+            "week_start": week_start,
             "reports": self.get_serializer(reports, many=True).data,
-            "missing": UserBriefSerializer(missing, many=True).data,
+            "missing": UserBriefSerializer(missing_students(request.user, week_start), many=True).data,
+            "unread": list(unread),
         })
 
-    @action(detail=False, url_path="digest/export", permission_classes=[IsActiveMember, IsAdvisor])
-    def digest_export(self, request):
-        week_start, reports, missing = self._digest_data(request)
-        md = _render_digest_markdown(week_start, reports, missing)
-        resp = HttpResponse(md, content_type="text/markdown; charset=utf-8")
-        resp["Content-Disposition"] = f'attachment; filename="weekly-digest-{week_start.isoformat()}.md"'
-        resp["Cache-Control"] = "private, no-store"
-        return resp
+    @action(detail=False)
+    def owed(self, request):
+        """Whether the reader owes weekly reports, the past weeks without one, and the group's template. An advisor asks
+        for a member with ?owner=."""
+        member = request.user
+        owner = self._query(request.query_params).get("owner")
+        if owner not in (None, member.pk):
+            if not is_advisor(member):
+                raise NotFound()
+            member = get_object_or_404(scope_group(User.objects.all(), member), pk=owner)
+        template = ReportTemplate.objects.filter(group=request.user.group_id).first()
+        return Response({"required": member.reports_since is not None, "weeks": missed_weeks(member),
+                         "template": template.name if template else ""})
+
+    @action(detail=False, methods=["get", "patch"], permission_classes=[IsActiveMember, IsAdvisor])
+    def reporters(self, request):
+        """Who owes a weekly report. A PATCH names only those who change."""
+        members = scope_group(User.objects.filter(is_active=True).exclude(role=User.Role.ADVISOR), request.user)
+        if request.method == "PATCH":
+            changes = ReporterChangeSerializer(data=request.data, many=True, context={"members": members})
+            changes.is_valid(raise_exception=True)
+            for required in (True, False):
+                chosen = members.filter(pk__in=[c["member"].pk for c in changes.validated_data if c["required"] == required])
+                # Someone who owes them already keeps the week they started with.
+                chosen.filter(reports_since__isnull=required).update(reports_since=this_monday() if required else None)
+        return Response(ReporterSerializer(members.order_by("username"), many=True).data)
+
+    @action(detail=False)
+    def template(self, request):
+        """The group's own form of a report, as the advisor hands it out."""
+        found = get_object_or_404(ReportTemplate, group=request.user.group_id)
+        return download(found.file, found.name, as_attachment=True)
+
+    @template.mapping.post
+    def set_template(self, request):
+        if not IsSupervisor().has_permission(request, self):
+            raise PermissionDenied(IsSupervisor.message)
+        uploaded, name = checked_upload(request, max_size=packages.DECK_LIMIT)
+        with transaction.atomic():
+            old = ReportTemplate.objects.select_for_update().filter(group=request.user.group_id).first()
+            found = old or ReportTemplate(group=request.user.group)
+            if old:
+                delete_on_commit([old.file])
+            found.name, found.size = name[-255:], uploaded.size
+            found.file.save(name, uploaded, save=False)
+            found.save()
+        return Response({"template": found.name})
 
 
-class ReportFileViewSet(mixins.DestroyModelMixin, viewsets.GenericViewSet):
-    """Download and delete only; uploads go through the report. Read as the report is; deleted by its owner while the
-    report can be edited."""
+class ReportPackageViewSet(viewsets.GenericViewSet):
+    """The slides as pictures, and the files themselves while they are kept."""
+
+    def get_queryset(self):
+        return scope_private(ReportPackage.objects.defer("files"), self.request.user, owner_field="report__owner")
+
+    @action(detail=True, url_path=r"pages/(?P<page>[0-9]{1,3})")
+    def pages(self, request, pk=None, page=None):
+        package = self.get_object()
+        if int(page) > package.pages or not package.slides:
+            raise NotFound()
+        response = renderer.page_image(package.slides, int(page))
+        response["Cache-Control"] = "private, max-age=600"  # another package is another address
+        return response
+
+    @action(detail=True)
+    def package(self, request, pk=None):
+        package = self.get_object()
+        return self._file(package.file, package.name)
+
+    @action(detail=True)
+    def ppt(self, request, pk=None):
+        package = self.get_object()
+        return self._file(package.deck, package.ppt.rsplit("/", 1)[-1])
+
+    def _file(self, stored, name):
+        if not stored:
+            raise NotFound("压缩包已删除")
+        return download(stored, name)
+
+
+class ReportFileViewSet(viewsets.GenericViewSet):
+    """Files of the reports from before packages: download only."""
 
     def get_queryset(self):
         return scope_private(ReportFile.objects.all(), self.request.user, owner_field="report__owner")
@@ -301,15 +261,3 @@ class ReportFileViewSet(mixins.DestroyModelMixin, viewsets.GenericViewSet):
     def file(self, request, pk=None):
         report_file = self.get_object()
         return download(report_file.file, report_file.name)
-
-    def destroy(self, request, *args, **kwargs):
-        report_file = self.get_object()
-        if report_file.uploaded_by_id != request.user.id:  # the owner: only they upload to their report
-            raise PermissionDenied("只能删除自己周报的附件。")
-        with transaction.atomic():
-            report = get_object_or_404(WeeklyReport.objects.select_for_update(), pk=report_file.report_id)
-            if report.status not in EDITABLE:
-                raise Conflict("周报已提交，附件不能删除。", code="invalid_state")
-            delete_on_commit([report_file.file])
-            report_file.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)

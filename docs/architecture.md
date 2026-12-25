@@ -47,7 +47,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 | 业务 | `inventory` | 耗材品类、出入库流水（库存由流水汇总） | procurement、projects 及以下 |
 | 业务 | `research` | 实验与原始数据（自带原始数据文件和现场照片，可关联台账设备和试件）、数据处理（引用实验，自带脚本和结果文件）、提交/退回、修改历史 | datasets、equipment、specimens、projects 及以下 |
 | 业务 | `knowledge` | 知识库文档与版本 | equipment、projects 及以下 |
-| 业务 | `reports` | 周报、反馈、状态流转、未交统计 | research、datasets、projects 及以下 |
+| 业务 | `reports` | 每周的压缩包、PPT 预览、评语、谁要交和未交名单、模板 | research、datasets、projects 及以下 |
 | 汇总 | `workbench` | 工作台与存储汇总接口、每日提醒发送去重账本 | 所有业务模块 |
 | 汇总 | `system` | 系统管理 `/api/system/`，含功能管理、AI 服务与检测、运维记录、邮件配置、课题组和所有组的账号 | accounts、core |
 | 可选 | `assistant` | `/api/ai/` 网页对话、附件、管理员和导师按组授权及查看用量。会话只按本人及当前组过滤 | accounts、core、codex_access.shared |
@@ -73,13 +73,13 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 
 | 数据类别 | 内容 | 读 | 写 |
 |---|---|---|---|
-| 个人数据 | 实验与原始数据、数据处理（含它们的文件和照片）、周报 | 本人 + 本组导师 | 本人；提交后锁定，导师可退回、批阅 |
+| 个人数据 | 实验与原始数据、数据处理（含它们的文件和照片） | 本人 + 本组导师 | 本人；提交后锁定，导师可退回、批阅 |
 | 项目内共享 | 关联了项目并已提交的实验与原始数据、数据处理，连同文件和照片（[笔记](../.agents/notes/implemented/feature/2026-11-25-research-records-merge-and-project-sharing.md)） | 另加该项目的当前成员和负责人 | 只读；可以在自己的数据处理里引用 |
 | 个人数据（经费） | 采购申请、报销 | 本人 + 本组管理员和终审人 | 本人；初审：管理员；终审：终审人；报销退回、到账：管理员 |
 | 组内公开 | 项目与进展、成员公开信息 | 本组全员 | 项目：supervisor 或项目负责人；成员：管理员 |
 | 组内公开 | 项目文件（阶段资料）、进展的修改 | 本组全员 | 文件：项目成员、项目负责人、supervisor 上传，上传人、项目负责人、supervisor 删；进展：记录人、项目负责人、supervisor 改删 |
 | 组内公开 | 组会、议程、纪要、行动项、附件 | 本组全员 | 建改：supervisor；本场记录人只改纪要和行动项；删：管理员；附件：议程里的汇报人和 supervisor 上传，上传人和 supervisor 删；行动项完成：负责人或 supervisor |
-| 个人数据（周报附件） | 周报的附图、附件 | 同周报 | 本人，周报为草稿或需补充时增删；周报已提交、导师还没批阅时本人可以撤回 |
+| 个人数据（周报） | 压缩包、PPT 和页面图片，旧周报的附图、附件 | 本人 + 本组导师 | 压缩包：本人随时可以替换；已阅和评语：导师；旧附件只读。谁要交：导师；模板：supervisor |
 | 组内公开 | 项目任务与里程碑 | 本组全员 | 任务建改：项目成员、项目负责人、supervisor；删：任务创建者、项目负责人、supervisor；里程碑增删改：项目负责人或 supervisor |
 | 组内公开（第二期） | 设备、预约与使用登记、耗材与流水 | 本组全员 | 台账、入库、盘点：管理员（不含导师）；预约、领用、退回：本人；取消：本人（未开始）或管理员 |
 | 组内公开（试样） | 试样与标准件、借用记录；缺陷参数在盲测时（`defects_public=false`）只给管理员和导师 | 本组全员 | 台账：管理员（不含导师）；借用：本人；归还：本人或管理员 |
@@ -88,7 +88,7 @@ AI 网关（Magpie）独立部署。第一期[暂缓 AI](../.agents/notes/implem
 实现规则（必须遵守）：
 1. 所有业务视图的 `get_queryset()` 必须用 `core.permissions.scope_private()` 或 `scope_group()` 构造。越权对象因此返回 **404**（不泄露是否存在），而不是 403。
 2. 写权限在对象级检查（`IsOwnerOrReadOnly` 等），状态流转在视图里显式检查角色和状态。
-3. 引用其他对象（如实验关联数据集、周报关联实验）时，被引用对象也必须在同一范围内校验，不能只信任前端传来的 id。
+3. 引用其他对象（如实验关联数据集、数据处理引用实验）时，被引用对象也必须在同一范围内校验，不能只信任前端传来的 id。
 4. 文件下载只能通过带权限检查的视图；`MEDIA_URL` 不对外路由。
 5. 默认权限 `IsActiveMember`：未登录 403；初始密码未修改时业务接口 403（`code=password_change_required`）。
 
@@ -119,6 +119,8 @@ Django Session（HttpOnly Cookie）+ CSRF。SPA 先 `GET /api/auth/csrf/` 取得
 浏览器使用原有 Session 和 CSRF，Django 通过配置的 Responses 服务发送问题及有限的上下文，用 NDJSON 流式返回文字和来源。密钥只在服务端。
 
 生产 Compose 为 Word 和 PDF [内置文档转换](../.agents/notes/implemented/process/2026-12-18-preview-image.md)。`ai-preview` 和后端通过独立内部网络通信。转换容器无模型凭证、共享文件卷、外网或公开端口。后端一次只提交一份转换任务，保存原件、提取文字和预览，其他请求无需等待转换服务。
+
+同一个容器还为[周报](../.agents/notes/implemented/feature/2026-12-24-weekly-report-package.md)读 7z 和 rar 的目录、取出 PPT 并转成图片。`process_packages` 是后端容器里第三个受监管的后台命令，一次转一份，并在每天第一次运行时删除满 15 天的压缩包。压缩包存在 `/data/packages`，不在备份的 `/data/files` 里。
 
 [模型核验](../.agents/notes/implemented/feature/2026-12-23-model-check.md)用 `modeltrace` 运行从 GitHub 自动更新的 ModelTrace。它和后端通过独立内部网络通信，没有外网、凭证和数据。`modeltrace-fetch` 只负责下载，不执行下载内容。
 

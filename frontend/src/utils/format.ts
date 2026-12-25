@@ -35,7 +35,6 @@ export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
 export const STATUS: Record<string, { label: string; type: TagType }> = {
   draft: { label: '草稿', type: 'info' },
   submitted: { label: '已提交', type: 'primary' },
-  needs_revision: { label: '需补充', type: 'danger' },
   reviewed: { label: '已阅', type: 'success' },
   active: { label: '进行中', type: 'success' },
   closed: { label: '已结束', type: 'info' },
@@ -159,9 +158,6 @@ export function labDate(d: Date = new Date()): string {
 export function mondayOf(d: Date = new Date()): string {
   return toDateStr(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)))
 }
-
-// For <el-date-picker :disabled-date>: weekly reports start on a Monday.
-export const notMonday = (d: Date) => d.getDay() !== 1
 
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return ''

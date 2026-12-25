@@ -5,6 +5,8 @@ import hashlib
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
+from reports.tests.packages import zipped
+
 pytestmark = pytest.mark.django_db
 
 RAW = b"\x00\x01guided-wave raw signal" * 1000
@@ -59,22 +61,17 @@ def test_research_record_chain_review_flow_and_isolation(
     assert run["params"] == {"band_khz": [150, 250]} and run["environment"] == "MATLAB R2024b"
     assert run["output_dataset"]["id"] == result["id"]
 
-    # Weekly report: submit -> needs revision -> edit -> resubmit -> reviewed.
-    report = a.post(
-        "/api/reports/",
-        {"week_start": "2026-11-16", "goals": "识别敏感频带", "experiment_ids": [exp["id"]], "dataset_ids": [raw["id"]], "run_ids": [run["id"]]},
-        format="json",
-    ).json()
+    # Weekly report: hand in -> comment -> replace -> read.
+    hand_in = {"week_start": "2026-11-16"}
+    report = a.post("/api/reports/package/", {**hand_in, "file": zipped()}).json()
     rid = report["id"]
-    assert a.post(f"/api/reports/{rid}/submit/").status_code == 200
-    r = api(advisor).post(f"/api/reports/{rid}/feedback/", {"verdict": "needs_revision", "content": "补充重复性分析"}, format="json")
-    assert r.json()["status"] == "needs_revision"
-    assert a.patch(f"/api/reports/{rid}/", {"findings": "三组重复实验结果一致"}, format="json").status_code == 200
-    assert a.post(f"/api/reports/{rid}/submit/").status_code == 200
-    r = api(advisor).post(f"/api/reports/{rid}/feedback/", {"verdict": "reviewed", "content": ""}, format="json")
-    assert r.json()["status"] == "reviewed" and len(r.json()["feedback"]) == 2
-    history = a.get(f"/api/reports/{rid}/history/").json()
-    assert any(c["field"] == "findings" for entry in history for c in entry["changes"])
+    r = api(advisor).post(f"/api/reports/{rid}/feedback/", {"content": "补充重复性分析", "package": report["package"]["id"]}, format="json")
+    assert r.json()["status"] == "reviewed"
+    report = a.post("/api/reports/package/", {**hand_in, "file": zipped()}).json()
+    assert report["id"] == rid and report["status"] == "submitted" and len(report["feedback"]) == 1
+    package = report["package"]["id"]
+    r = api(advisor).post(f"/api/reports/{rid}/read/", {"package": package}, format="json")
+    assert r.json()["status"] == "reviewed"
 
     # Isolation: a classmate with the 管理员 tag and the other group's manager get 404 on every private URL, including
     # downloads; the group's advisor reads them. A classmate in the project reads the submitted experiment and run and
@@ -84,7 +81,7 @@ def test_research_record_chain_review_flow_and_isolation(
         raw_file["download_url"], f"/api/experiments/{exp['id']}/", f"/api/experiments/{exp['id']}/history/",
         f"/api/runs/{run['id']}/",
     ]
-    report_urls = [f"/api/reports/{rid}/", f"/api/reports/{rid}/history/"]
+    report_urls = [f"/api/reports/{rid}/", f"/api/report-packages/{package}/package/"]
     for outsider in (manager, other_manager):
         client = api(outsider)
         for url in shared_urls + report_urls:

@@ -55,6 +55,13 @@ function counted(rows: readonly unknown[] | undefined, total?: number) {
 }
 const total = (k: Kind) => k.lowerBound ? `至少 ${k.count}` : String(k.count)
 
+// A week's report goes by its Saturday, as on the reports pages.
+function reportDay(week: string) {
+  const d = new Date(`${week}T12:00:00`)
+  d.setDate(d.getDate() + 5)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
 // The workbench answers "what needs me now" (DESIGN.md).
 const kinds = computed<Kind[]>(() => {
   const d = data.value
@@ -71,14 +78,14 @@ const kinds = computed<Kind[]>(() => {
         })),
       },
       {
-        type: '待反馈周报', ...counted(sv.pending_reviews, sv.pending_reviews_count), to: { name: 'reports', query: { tab: 'pending' } }, alert: true,
+        type: '未看周报', ...counted(sv.pending_reviews, sv.pending_reviews_count), to: { name: 'reports' }, alert: true,
         rows: sv.pending_reviews.map((r) => ({
-          key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.owner.name} · ${r.week_start} 这一周`,
+          key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.owner.name} · ${reportDay(r.week_start)}`,
         })),
       },
       {
-        type: '未交周报', ...counted(sv.missing_reports, sv.missing_reports_count), to: { name: 'reports', query: { tab: 'missing', week: sv.week_start } },
-        names: sv.missing_reports.map((u) => u.name), hint: `${sv.week_start} 这一周`,
+        type: '未交周报', ...counted(sv.missing_reports, sv.missing_reports_count), to: { name: 'reports', query: { week: sv.week_start } },
+        names: sv.missing_reports.map((u) => u.name), hint: reportDay(sv.week_start),
       },
     )
   }
@@ -87,15 +94,8 @@ const kinds = computed<Kind[]>(() => {
     type: '采购被退回', ...counted(my.returned_purchases, my.returned_purchases_count), to: { name: 'purchases', query: { mine: '1', returned: '1' } }, alert: true,
     rows: my.returned_purchases.map((p) => ({ key: p.id, to: { name: 'purchase-detail', params: { id: p.id } }, code: p.code, text: p.purpose, hint: '去修改' })),
   })
-  // students write weekly reports, also those with the 管理员 tag (who get the supervisor block for purchases)
-  if (auth.showModule('reports') && auth.user?.role === 'student' && !my.current_week_report) {
-    s.push({ type: '本周周报', count: 1, to: { name: 'reports' }, alert: true, action: { label: '写本周周报', to: { name: 'report-new' } } })
-  }
+  if (my.report_owed) s.push({ type: '本周周报', count: 1, to: { name: 'reports' }, alert: true, action: { label: '交本周周报', to: { name: 'reports' } } })
   s.push(
-    {
-      type: '周报需补充', ...counted(my.reports_needing_revision, my.reports_needing_revision_count), to: { name: 'reports', query: { status: 'needs_revision' } }, alert: true,
-      rows: my.reports_needing_revision.map((r) => ({ key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.week_start} 这一周` })),
-    },
     {
       type: '待登记使用', ...counted(my.unreported_bookings, my.unreported_bookings_count), to: { name: 'bookings', query: { view: 'list', pending: '1' } },
       rows: my.unreported_bookings.map((b) => ({
@@ -238,7 +238,7 @@ const others = computed(() => {
   const groups: { title: string; rows: Row[] }[] = []
   if (my.current_week_report) {
     const r = my.current_week_report
-    groups.push({ title: '本周周报', rows: [{ key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: `${r.week_start} 这一周`, status: r.status }] })
+    groups.push({ title: '本周周报', rows: [{ key: r.id, to: { name: 'report-edit', params: { id: r.id } }, text: reportDay(r.week_start), status: r.status }] })
   }
   const late = data.value?.overdue_tasks ?? 0
   if (late) {

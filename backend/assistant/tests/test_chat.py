@@ -25,6 +25,7 @@ from assistant.models import Access, Attachment, Conversation, PendingFileDeleti
 from codex_access import magpie
 from codex_access.models import CodexGrant
 from codex_access.tests.site import setup_ai, update_ai
+from core import renderer
 from core.nas_storage import StorageUnavailable
 
 BASE = "/api/ai/"
@@ -417,7 +418,7 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
     assert client.post(BASE + "files/", {"file": SimpleUploadedFile("doc.txt", b"x" * (8 * 1024**2 + 1))}).status_code == 413
 
     @contextmanager
-    def convert(url, data, mime):
+    def convert(url, data, mime, **_):
         assert url.endswith("/docx")
         stream = BytesIO()
         with zipfile.ZipFile(stream, "w") as z:
@@ -428,7 +429,7 @@ def test_drafts_document_preview_and_prune(api, grant, student_a, monkeypatch, s
         stream.status = 200
         yield stream
 
-    monkeypatch.setattr(documents, "post", convert)
+    monkeypatch.setattr(renderer, "exchange", convert)
     file = client.post(BASE + "files/", {"file": SimpleUploadedFile("test.docx", b"example")}).data
     url = f"{BASE}files/{file['id']}/"
     assert not provider and file["pages"] == 2
@@ -642,13 +643,13 @@ def test_preview_error_and_draft_ownership(api, grant, student_a, settings, monk
     assert upload().status_code == 503
 
     @contextmanager
-    def bad(*_):
+    def bad(*_, **__):
         stream = BytesIO()
         stream.status = 422
         yield stream
 
     settings.PHASE_AI_PREVIEW_URL = "http://converter.invalid"
-    monkeypatch.setattr(documents, "post", bad)
+    monkeypatch.setattr(renderer, "exchange", bad)
     assert upload().status_code == 400
     assert not Attachment.objects.exists()
     draft = text_upload(client)
@@ -722,7 +723,7 @@ def test_preview_slot_returns_busy_without_calling_converter(api, grant, student
             connections.close_all()
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        with documents.preview_slot():
+        with renderer.preview_slot():
             assert pool.submit(upload).result(timeout=10) == 429
         for _ in range(12):
             text_upload(api(student_a))

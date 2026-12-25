@@ -1,24 +1,21 @@
 import re
-import zipfile
-from contextlib import contextmanager
-from http.client import HTTPException
 from io import BytesIO
 from pathlib import Path
 
-from django.conf import settings
 from django.core.files.base import ContentFile
-from django.db import DatabaseError, connection, transaction
-from django.http import FileResponse, HttpResponse
+from django.db import DatabaseError, transaction
+from django.http import FileResponse
 from docx import Document
 from docx.oxml.ns import qn
 from docx.shared import Pt
 from PIL import Image
-from rest_framework.exceptions import APIException, NotFound, Throttled, ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
+from core import renderer
 from core.disk import check_write_space
-from core.files import checked_upload, delete_on_commit, open_stored
+from core.files import checked_upload, delete_on_commit
 
-from .gateway import Unavailable, clean_text, post
+from .gateway import clean_text
 from .ledger import draft_since, writable
 from .models import Attachment
 
@@ -29,48 +26,16 @@ IMAGES = {".jpg": "JPEG", ".jpeg": "JPEG", ".png": "PNG"}
 TEXT = {".md", ".txt", ".csv"}
 
 
-class PreviewUnavailable(APIException):
-    status_code = 503
-    default_code = "preview_unavailable"
-    default_detail = "文档预览暂时不可用，请稍后再试或上传纯文本"
-
-
-@contextmanager
-def preview_slot():
-    # One renderer for all Gunicorn workers. Never queue their request threads for conversion.
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_try_advisory_lock(718503, 2)")
-        if not cursor.fetchone()[0]:
-            raise Throttled(detail="正在处理另一份文档，请稍后再上传")
-        try:
-            yield
-        finally:
-            cursor.execute("SELECT pg_advisory_unlock(718503, 2)")
-
-
 def render(data, ext):
-    if not settings.PHASE_AI_PREVIEW_URL:
-        raise PreviewUnavailable()
     try:
-        with post(settings.PHASE_AI_PREVIEW_URL + "/" + ext[1:], data, "application/octet-stream") as result:
-            if result.status == 422:
-                raise ValidationError({"file": "无法打开文档，请检查格式、大小和密码保护"})
-            if result.status != 200:
-                raise PreviewUnavailable()
-            bundle = result.read(13 * MB + 1)
-        if len(bundle) > 13 * MB:
-            raise PreviewUnavailable()
-        with zipfile.ZipFile(BytesIO(bundle)) as z:
-            pages = len(z.infolist()) - 1
-            if (not 1 <= pages <= 12 or z.namelist() != ["text", *[f"{n}.jpg" for n in range(1, pages + 1)]]
-                    or any(f.compress_type != zipfile.ZIP_STORED or f.file_size > 10 * MB for f in z.infolist())):
-                raise PreviewUnavailable()
-            text = z.read("text").decode("utf-8").replace("\x00", "").strip()
-            if not text:
-                raise ValidationError({"file": "文档没有可提取的文字，请上传带文字的文档或将页面转为图片"})
-            return bundle, pages, text
-    except (OSError, HTTPException, ValueError, zipfile.BadZipFile, Unavailable):
-        raise PreviewUnavailable() from None
+        bundle = renderer.call(ext[1:], data, limit=13 * MB)
+    except renderer.Refused:
+        raise ValidationError({"file": "无法打开文档，请检查格式、大小和密码保护"}) from None
+    text, pages = renderer.unpack(bundle, "text", first=1, most=12)
+    text = text.decode("utf-8", "replace").replace("\x00", "").strip()
+    if not text:
+        raise ValidationError({"file": "文档没有可提取的文字，请上传带文字的文档或将页面转为图片"})
+    return bundle, pages, text
 
 
 def check_drafts(access):
@@ -103,7 +68,7 @@ def upload(request, access):
     file = Attachment(access=access, name=name, size=len(data))
     text, bundle = "", None
     if ext in PAPERS:
-        with preview_slot():
+        with renderer.preview_slot():
             bundle, file.pages, text = render(data, ext)
     elif ext in TEXT:
         try:
@@ -144,14 +109,7 @@ def upload(request, access):
 def page_image(file, page):
     if not 1 <= page <= file.pages:
         raise NotFound()
-    try:
-        with open_stored(file.preview) as stream, zipfile.ZipFile(stream) as z:
-            image = z.read(f"{page}.jpg")
-    except (OSError, KeyError, zipfile.BadZipFile):
-        raise NotFound("预览文件缺失") from None
-    response = HttpResponse(image, content_type="image/jpeg")
-    response["Content-Security-Policy"] = "default-src 'none'; sandbox"
-    return response
+    return renderer.page_image(file.preview, page)
 
 
 def table_cells(line):

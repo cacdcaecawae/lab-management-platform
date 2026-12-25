@@ -34,7 +34,7 @@ export function uploadFile(
 }
 
 // XMLHttpRequest instead of fetch: fetch cannot report upload progress.
-export function uploadForm<T>(path: string, form: FormData, onProgress?: (percent: number) => void): Promise<T> {
+export function uploadForm<T>(path: string, form: FormData, onProgress?: (percent: number) => void, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open('POST', path)
@@ -58,6 +58,7 @@ export function uploadForm<T>(path: string, form: FormData, onProgress?: (percen
     }
     xhr.onerror = () => reject(new ApiError(0, { code: 'network_error', message: '网络错误，上传失败' }))
     xhr.onabort = () => reject(new ApiError(0, { code: 'aborted', message: '上传已取消' }))
+    signal?.addEventListener('abort', () => xhr.abort())
     xhr.send(form)
   })
 }

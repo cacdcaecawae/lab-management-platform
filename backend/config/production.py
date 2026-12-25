@@ -7,7 +7,8 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 HEARTBEAT = Path("var/monitor_ai.heartbeat")
-COMMANDS = {"monitor_ai": ["--heartbeat", str(HEARTBEAT)], "relay_devices": []}
+COMMANDS = {"monitor_ai": ["--heartbeat", str(HEARTBEAT)], "relay_devices": [],
+            "process_packages": []}
 
 
 def check():

@@ -1,12 +1,15 @@
+"""Who sees which reports, who owes one, and the advisor's week."""
 from datetime import date, timedelta
 
 import pytest
 from django.utils import timezone
 
-from accounts.models import User
+from accounts.models import User, this_monday
 from conftest import make_user
 from datasets.models import Dataset
-from reports.models import ReportFeedback, WeeklyReport
+from reports.models import ReportFeedback, ReportFile, WeeklyReport
+from reports.queries import due_week_start
+from reports.tests.packages import owe_since
 from research.models import Experiment, ProcessingRun
 
 pytestmark = pytest.mark.django_db
@@ -17,202 +20,19 @@ S = WeeklyReport.Status
 
 
 def report(owner, week_start=MONDAY, **fields):
-    return WeeklyReport.objects.create(owner=owner, week_start=week_start, **fields)
+    return WeeklyReport.objects.create(owner=owner, week_start=week_start, **{"status": S.SUBMITTED, **fields})
 
 
 def url(r, suffix=""):
-    return f"{URL}{r.id if hasattr(r, 'id') else r}/{suffix}"
+    return f"{URL}{r.id}/{suffix}"
 
 
-# --- end-to-end ---------------------------------------------------------------------------------
-
-
-def test_full_review_flow(api, project, group, student_a, advisor):
-    second = make_user("adv2", group, User.Role.ADVISOR)
-    exp = Experiment.objects.create(owner=student_a, project=project, title="重复性实验", date=MONDAY)
-    ds = Dataset.objects.create(owner=student_a, project=project, name="原始波形")
-    run = ProcessingRun.objects.create(owner=student_a, project=project, title="包络提取")
-    student = api(student_a)
-
-    r = student.post(URL, {
-        "week_start": "2026-11-16", "goals": "完成重复性实验", "done": "做了 3 组",
-        "experiment_ids": [exp.id], "dataset_ids": [ds.id], "run_ids": [run.id],
-    }, format="json")
-    assert r.status_code == 201, r.data
-    rid = r.data["id"]
-    assert r.data["status"] == "draft" and r.data["owner"] == {"id": student_a.id, "name": "s_a"}
-    assert r.data["experiments"] == [{"id": exp.id, "code": exp.code, "title": "重复性实验", "status": "draft"}]
-    assert [d["id"] for d in r.data["datasets"]] == [ds.id] and [x["id"] for x in r.data["runs"]] == [run.id]
-    assert "experiment_ids" not in r.data
-
-    r = student.post(url(rid, "submit/"))
-    assert r.status_code == 200 and r.data["status"] == "submitted" and r.data["submitted_at"]
-    first_submitted_at = r.data["submitted_at"]
-
-    r = api(second).post(url(rid, "feedback/"), {"verdict": "needs_revision", "content": "补充第 2 组数据"}, format="json")
-    assert r.status_code == 200, r.data
-    assert r.data["status"] == "needs_revision" and len(r.data["feedback"]) == 1
-    assert r.data["feedback"][0]["author"] == {"id": second.id, "name": "adv2"}
-
-    r = student.patch(url(rid), {"done": "做了 3 组，补充第 2 组"}, format="json")
-    assert r.status_code == 200 and r.data["done"] == "做了 3 组，补充第 2 组"
-    assert [e["id"] for e in r.data["experiments"]] == [exp.id]  # untouched links stay
-
-    r = student.post(url(rid, "submit/"))
-    assert r.status_code == 200 and r.data["status"] == "submitted"
-    assert r.data["submitted_at"] != first_submitted_at
-
-    r = api(advisor).post(url(rid, "feedback/"), {"verdict": "reviewed"}, format="json")
-    assert r.status_code == 200, r.data
-    assert r.data["status"] == "reviewed"
-    assert [(f["author"]["id"], f["verdict"]) for f in r.data["feedback"]] == [
-        (second.id, "needs_revision"), (advisor.id, "reviewed"),
-    ]
-
-    history = student.get(url(rid, "history/")).data
-    oldest_first = list(reversed(history))
-    assert [h["type"] for h in oldest_first] == ["created"] + ["changed"] * 5
-    changed = [{c["field"]: c["new"] for c in h["changes"]} for h in oldest_first[1:]]
-    assert [c.get("status") for c in changed] == ["submitted", "needs_revision", None, "submitted", "reviewed"]
-    assert changed[2]["done"] == "做了 3 组，补充第 2 组"
-    assert [h["user"]["id"] for h in oldest_first] == [student_a.id] * 2 + [second.id] + [student_a.id] * 2 + [advisor.id]
-
-
-# --- create / update / delete -------------------------------------------------------------------
-
-
-def test_week_start_must_be_monday(api, student_a):
-    r = api(student_a).post(URL, {"week_start": "2026-11-17"}, format="json")
-    assert r.status_code == 400 and "week_start" in r.data["errors"]
-
-
-def test_duplicate_week_is_conflict(api, student_a):
-    report(student_a)
-    r = api(student_a).post(URL, {"week_start": "2026-11-16"}, format="json")
-    assert r.status_code == 409 and r.data["code"] == "conflict"
-
-
-@pytest.mark.parametrize("field", ["experiment_ids", "dataset_ids", "run_ids"])
-def test_cannot_link_other_peoples_records(api, project, student_a, student_b, field):
-    others = {
-        "experiment_ids": lambda: Experiment.objects.create(owner=student_b, project=project, title="b", date=MONDAY),
-        "dataset_ids": lambda: Dataset.objects.create(owner=student_b, project=project, name="b"),
-        "run_ids": lambda: ProcessingRun.objects.create(owner=student_b, project=project, title="b"),
-    }[field]()
-    student = api(student_a)
-    r = student.post(URL, {"week_start": "2026-11-16", field: [others.id]}, format="json")
-    assert r.status_code == 400 and field in r.data["errors"]
-
-    mine = report(student_a, week_start=MONDAY - timedelta(days=7))
-    r = student.patch(url(mine), {field: [others.id]}, format="json")
-    assert r.status_code == 400 and field in r.data["errors"]
-
-
-@pytest.mark.parametrize("state", [S.SUBMITTED, S.REVIEWED])
-def test_patch_after_submit_is_invalid_state(api, student_a, state):
-    r = api(student_a).patch(url(report(student_a, status=state)), {"done": "x"}, format="json")
-    assert r.status_code == 409 and r.data["code"] == "invalid_state"
-
-
-def test_week_start_cannot_change(api, student_a):
-    r = api(student_a).patch(url(report(student_a)), {"week_start": "2026-11-23"}, format="json")
-    assert r.status_code == 400 and "week_start" in r.data["errors"]
-
-
-def test_supervisor_cannot_edit_or_submit_students_report(api, student_a, advisor):
-    mine = report(student_a)
-    assert api(advisor).patch(url(mine), {"done": "x"}, format="json").status_code == 403
-    assert api(advisor).post(url(mine, "submit/")).status_code == 403
-    assert api(advisor).delete(url(mine)).status_code == 403
-
-
-def test_delete_only_draft(api, student_a):
-    student = api(student_a)
-    assert student.delete(url(report(student_a, week_start=MONDAY, status=S.SUBMITTED))).status_code == 409
-    draft = report(student_a, week_start=MONDAY - timedelta(days=7))
-    assert student.delete(url(draft)).status_code == 204
-    assert not WeeklyReport.objects.filter(pk=draft.pk).exists()
-
-
-def test_submit_twice_is_invalid_state(api, student_a):
-    r = api(student_a).post(url(report(student_a, status=S.SUBMITTED), "submit/"))
-    assert r.status_code == 409 and r.data["code"] == "invalid_state"
-
-
-# --- feedback -----------------------------------------------------------------------------------
-
-
-def test_student_cannot_give_feedback(api, student_a, student_b):
-    r = api(student_b).post(url(report(student_a, status=S.SUBMITTED), "feedback/"), {"verdict": "reviewed"}, format="json")
-    assert r.status_code == 403
-
-
-def test_supervisor_cannot_review_own_report(api, advisor):
-    r = api(advisor).post(url(report(advisor, status=S.SUBMITTED), "feedback/"), {"verdict": "reviewed"}, format="json")
-    assert r.status_code == 403
-
-
-def test_feedback_only_on_submitted(api, student_a, advisor):
-    r = api(advisor).post(url(report(student_a), "feedback/"), {"verdict": "reviewed"}, format="json")
-    assert r.status_code == 409 and r.data["code"] == "invalid_state"
-    assert not ReportFeedback.objects.exists()
-
-
-def test_needs_revision_requires_content(api, student_a, advisor):
-    target = report(student_a, status=S.SUBMITTED)
-    r = api(advisor).post(url(target, "feedback/"), {"verdict": "needs_revision", "content": "  "}, format="json")
-    assert r.status_code == 400 and "content" in r.data["errors"]
-    target.refresh_from_db()
-    assert target.status == S.SUBMITTED and not target.feedback.exists()
-
-
-def test_long_feedback_content(api, student_a, advisor):
-    r = api(advisor).post(url(report(student_a, status=S.SUBMITTED), "feedback/"), {"verdict": "needs_revision", "content": "补" * 300}, format="json")
-    assert r.status_code == 200 and r.data["feedback"][0]["content"] == "补" * 300
-
-
-def test_unknown_verdict_rejected(api, student_a, advisor):
-    r = api(advisor).post(url(report(student_a, status=S.SUBMITTED), "feedback/"), {"verdict": "submitted"}, format="json")
-    assert r.status_code == 400 and "verdict" in r.data["errors"]
-
-
-# --- missing ------------------------------------------------------------------------------------
-
-
-def test_missing_lists_students_without_handed_in_report(api, group, other_group, student_a, student_b, advisor):
-    student_c = make_user("s_c", group)
-    gone = make_user("s_gone", group, is_active=False)
-    outsider = make_user("s_out", other_group)
-    report(student_a, status=S.SUBMITTED)
-    report(student_b)  # a draft does not count
-    report(student_b, week_start=MONDAY - timedelta(days=7), status=S.SUBMITTED)  # last week does not count
-    report(student_c, status=S.NEEDS_REVISION)
-
-    r = api(advisor).get(f"{URL}missing/", {"week_start": "2026-11-16"})
-    assert r.status_code == 200
-    assert r.data == [{"id": student_b.id, "name": "s_b"}]
-    ids = {u["id"] for u in r.data}
-    assert gone.id not in ids and outsider.id not in ids and advisor.id not in ids
-
-
-def test_missing_defaults_to_this_week(api, student_a, student_b, advisor):
-    today = timezone.localdate()
-    report(student_a, week_start=today - timedelta(days=today.weekday()), status=S.REVIEWED)
-    r = api(advisor).get(f"{URL}missing/")
-    assert r.status_code == 200 and r.data == [{"id": student_b.id, "name": "s_b"}]
-
-
-def test_missing_rejects_non_monday_and_students(api, student_a, advisor):
-    assert api(advisor).get(f"{URL}missing/", {"week_start": "2026-11-18"}).status_code == 400
-    assert api(student_a).get(f"{URL}missing/").status_code == 403
-
-
-# --- list / isolation ---------------------------------------------------------------------------
+# --- reading ------------------------------------------------------------------------------------
 
 
 def test_list_scope_and_filters(api, student_a, student_b, advisor, other_advisor):
-    a = report(student_a, status=S.SUBMITTED)
-    b = report(student_b)
+    a = report(student_a)
+    b = report(student_b, status=S.REVIEWED)
     assert [x["id"] for x in api(student_a).get(URL).data["results"]] == [a.id]
     assert {x["id"] for x in api(advisor).get(URL).data["results"]} == {a.id, b.id}
     assert [x["id"] for x in api(advisor).get(URL, {"status": "submitted"}).data["results"]] == [a.id]
@@ -226,109 +46,147 @@ def test_list_scope_and_filters(api, student_a, student_b, advisor, other_adviso
 def test_list_query_count_does_not_grow(api, project, group, advisor, django_assert_max_num_queries):
     for i in range(5):
         owner = make_user(f"s_{i}", group)
-        r = report(owner, status=S.SUBMITTED)
+        r = report(owner)
         r.experiments.add(Experiment.objects.create(owner=owner, project=project, title="e", date=MONDAY))
         r.datasets.add(Dataset.objects.create(owner=owner, project=project, name="d"))
         r.runs.add(ProcessingRun.objects.create(owner=owner, project=project, title="r"))
-        ReportFeedback.objects.create(report=r, author=advisor, verdict="reviewed")
+        ReportFeedback.objects.create(report=r, author=advisor)
     client = api(advisor)
     with django_assert_max_num_queries(10 + 1) as queries:
         assert client.get(URL).data["count"] == 5
     assert sum("core_modulesettings" in q["sql"] for q in queries) == 1
 
 
-def test_student_cannot_touch_other_students_report(api, student_a, student_b):
-    theirs = report(student_b)
-    student = api(student_a)
-    assert student.get(url(theirs)).status_code == 404
-    assert student.patch(url(theirs), {"done": "x"}, format="json").status_code == 404
-    assert student.delete(url(theirs)).status_code == 404
-    assert student.post(url(theirs, "submit/")).status_code == 404
-    assert student.get(url(theirs, "history/")).status_code == 404
-    theirs.refresh_from_db()
-    assert theirs.status == S.DRAFT and theirs.done == ""
+def test_only_the_owner_and_the_groups_advisors_read(api, student_a, student_b, manager, advisor, other_advisor):
+    target = report(student_a)
+    for reader in (student_a, advisor):
+        assert api(reader).get(url(target)).data["package"] is None
+    # a student with the 管理员 tag too: not other students' weekly reports, no feedback, no digest, no settings
+    for outsider in (student_b, manager, other_advisor):
+        assert api(outsider).get(url(target)).status_code == 404
+    for page in ("digest/", "reporters/"):
+        assert api(manager).get(URL + page).status_code == 403
 
 
-def test_other_group_supervisor_gets_404(api, student_a, other_advisor):
-    target = report(student_a, status=S.SUBMITTED)
-    client = api(other_advisor)
-    assert client.get(url(target)).status_code == 404
-    assert client.get(url(target, "history/")).status_code == 404
-    assert client.post(url(target, "feedback/"), {"verdict": "reviewed"}, format="json").status_code == 404
+def test_written_reports_stay_readable_and_nothing_else(api, student_a, student_b, advisor):
+    old = report(student_a, goals="超声兰姆波标定", status=S.REVIEWED)
+    kept = ReportFile(report=old, name="图.txt", size=3, uploaded_by=student_a)
+    from django.core.files.base import ContentFile
+    kept.file.save("图.txt", ContentFile(b"abc"))
+    client = api(student_a)
+    shown = client.get(url(old)).data
+    assert shown["goals"] == "超声兰姆波标定" and shown["files"][0]["name"] == "图.txt"
+    assert b"".join(client.get(shown["files"][0]["url"]).streaming_content) == b"abc"
+    assert api(student_b).get(shown["files"][0]["url"]).status_code == 404
+    assert client.post(URL, {"week_start": "2026-11-23"}, format="json").status_code == 405
+    for method in (client.patch, client.put, client.delete):
+        assert method(url(old)).status_code == 405
+    assert client.delete(shown["files"][0]["url"]).status_code == 405
+    assert [x["id"] for x in api(advisor).get(URL, {"search": "兰姆波"}).data["results"]] == [old.id]
 
 
-def test_the_groups_advisors_read_and_its_managers_do_not(api, student_a, manager, advisor):
-    target = report(student_a, status=S.SUBMITTED)
-    client = api(advisor)
-    assert client.get(url(target)).data["id"] == target.id
-    assert client.get(url(target, "history/")).status_code == 200
-    # a student with the 管理员 tag: not other students' weekly reports, no feedback, no missing list or digest
-    client = api(manager)
-    assert client.get(url(target)).status_code == 404 and client.get(URL).data["count"] == 0
-    assert client.post(url(target, "feedback/"), {"verdict": "reviewed"}, format="json").status_code == 403
-    assert client.get(f"{URL}missing/").status_code == 403 and client.get(f"{URL}digest/").status_code == 403
+# --- who owes one -------------------------------------------------------------------------------
 
 
-# --- search / digest / export -------------------------------------------------------------------
+def test_from_which_week_someone_owes(group, ops, api):
+    monday = this_monday()
+    student = make_user("new", group)
+    other = make_user("other", group, User.Role.OTHER)
+    away = make_user("away", group, is_active=False)
+    teacher = make_user("teacher", group, User.Role.ADVISOR)
+    assert [u.reports_since for u in (student, other, away, teacher)] == [monday, None, None, None]
+    earlier = monday - timedelta(days=70)
+    User.objects.update(reports_since=earlier)
+
+    def saved(user, **values):
+        user = User.objects.get(pk=user.pk)
+        for name, value in values.items():
+            setattr(user, name, value)
+        user.save(update_fields=list(values) if values else None)
+        return User.objects.get(pk=user.pk).reports_since
+
+    assert saved(student) == saved(student, last_login=timezone.now()) == saved(student, name="改名") == earlier
+    assert saved(away, is_active=True) == monday  # joins, or comes back: not the weeks before
+    assert saved(student, role="other") is None and saved(student, role="student") == monday
+    assert saved(other, name="改名") == earlier  # an advisor asked them for one
+    assert saved(other, role="advisor") is None
 
 
-def test_list_search_filters_content_and_owner(api, student_a, student_b, advisor):
-    a = report(student_a, goals="超声兰姆波标定", done="采集 5 MHz 数据", status=S.SUBMITTED)
-    b = report(student_b, findings="铝板衰减明显", next_plan="准备焊缝试件", status=S.SUBMITTED)
-    assert [x["id"] for x in api(advisor).get(URL, {"search": "兰姆波"}).data["results"]] == [a.id]
-    assert [x["id"] for x in api(advisor).get(URL, {"search": "焊缝"}).data["results"]] == [b.id]
-    assert [x["id"] for x in api(advisor).get(URL, {"search": student_b.name}).data["results"]] == [b.id]
-    # Student search still respects private scope.
-    assert api(student_a).get(URL, {"search": "焊缝"}).data["results"] == []
+def test_an_approved_application_owes_from_that_week(api, group, manager):
+    applicant = make_user("applicant", group, is_active=False, pending=True)
+    assert applicant.reports_since is None
+    assert api(manager).post("/api/members/approve/", {"ids": [applicant.pk]}, format="json").status_code == 200
+    applicant.refresh_from_db()
+    assert applicant.reports_since == this_monday()
 
 
-def test_digest_returns_handed_in_reports_and_missing(api, group, other_group, student_a, student_b, advisor, other_advisor):
-    student_c = make_user("s_c", group)
+def test_missed_weeks(api, group, student_a, student_b, advisor, other_advisor):
+    monday = this_monday()
+    weeks = [monday - timedelta(days=7 * n) for n in range(5)]
+    owe_since(weeks[3])
+    report(student_a, weeks[2])
+    report(student_a, weeks[1], status=S.DRAFT)
+    mine = api(student_a).get(f"{URL}owed/").data
+    assert mine == {"required": True, "weeks": [weeks[1], weeks[3]], "template": ""}  # neither this week nor before
+    assert api(advisor).get(f"{URL}owed/", {"owner": student_a.pk}).data["weeks"] == mine["weeks"]
+    assert api(advisor).get(f"{URL}owed/").data["required"] is False
+    assert api(student_b).get(f"{URL}owed/", {"owner": student_a.pk}).status_code == 404
+    assert api(other_advisor).get(f"{URL}owed/", {"owner": student_a.pk}).status_code == 404
+
+
+def test_the_advisor_says_who_owes_one(api, group, other_group, student_a, student_b, manager, advisor, other_advisor):
+    other = make_user("guest", group, User.Role.OTHER)
+    gone = make_user("gone", group, is_active=False)
     outsider = make_user("s_out", other_group)
-    r_a = report(student_a, goals="目标A", done="完成A", status=S.SUBMITTED)
-    report(student_b, goals="草稿不进汇总", status=S.DRAFT)
-    r_c = report(student_c, goals="目标C", status=S.REVIEWED)
-    report(outsider, goals="外组周报", status=S.SUBMITTED)
+    owe_since(MONDAY)
+    client = api(advisor)
+    listed = {m["id"]: m["required"] for m in client.get(f"{URL}reporters/").data}
+    assert listed == {student_a.pk: True, student_b.pk: True, manager.pk: True, other.pk: False}
+    changes = [{"id": student_a.pk, "required": False}, {"id": student_b.pk, "required": True}, {"id": other.pk, "required": True}]
+    r = client.patch(f"{URL}reporters/", changes, format="json")
+    assert {m["id"]: m["required"] for m in r.data} == {student_a.pk: False, student_b.pk: True, manager.pk: True, other.pk: True}
+    since = dict(User.objects.values_list("pk", "reports_since"))
+    assert (since[student_a.pk], since[student_b.pk], since[other.pk]) == (None, MONDAY, this_monday())
+    for stranger in (outsider, gone, advisor):
+        assert client.patch(f"{URL}reporters/", [{"id": stranger.pk, "required": True}], format="json").status_code == 400
+    assert api(student_a).patch(f"{URL}reporters/", changes, format="json").status_code == 403
+    assert api(student_a).get(f"{URL}owed/").data == {"required": False, "weeks": [], "template": ""}
 
-    resp = api(advisor).get(f"{URL}digest/", {"week_start": "2026-11-16"})
-    assert resp.status_code == 200
-    body = resp.json()
+
+# --- the advisor's week -------------------------------------------------------------------------
+
+
+def test_the_week_turns_over_on_saturday(monkeypatch):
+    for day, monday in ((18, 7), (19, 14), (20, 14), (21, 14), (25, 14), (26, 21)):
+        noon = timezone.make_aware(timezone.datetime(2026, 12, day, 12))
+        monkeypatch.setattr(timezone, "now", lambda noon=noon: noon)
+        assert due_week_start() == date(2026, 12, monday), day
+
+
+def test_digest(api, group, other_group, student_a, student_b, manager, advisor, other_advisor):
+    student_c = make_user("s_c", group)
+    newcomer = make_user("s_new", group)
+    free = make_user("s_free", group)
+    outsider = make_user("s_out", other_group)
+    owe_since(MONDAY)
+    User.objects.filter(pk=newcomer.pk).update(reports_since=MONDAY + timedelta(days=7))
+    User.objects.filter(pk=free.pk).update(reports_since=None)
+    r_a = report(student_a)
+    report(student_b, status=S.DRAFT)
+    r_c = report(student_c, status=S.REVIEWED)
+    r_free = report(free)  # not asked, still read
+    report(student_a, MONDAY - timedelta(days=70))  # a late one in a week nobody opens
+    report(outsider)
+
+    body = api(advisor).get(f"{URL}digest/", {"week_start": "2026-11-16"}).json()
     assert body["week_start"] == "2026-11-16"
-    assert [r["id"] for r in body["reports"]] == [r_a.id, r_c.id]
-    assert body["missing"] == [{"id": student_b.id, "name": "s_b"}]
+    assert [r["id"] for r in body["reports"]] == [r_a.id, r_c.id, r_free.id]
+    assert [m["name"] for m in body["missing"]] == ["mgr", "s_b"]
+    assert body["unread"] == [{"week_start": "2026-11-16", "count": 2}, {"week_start": "2026-09-07", "count": 1}]
+    assert api(advisor).get(f"{URL}digest/").json()["week_start"] == due_week_start().isoformat()
 
-    # Cross-group isolation
     other = api(other_advisor).get(f"{URL}digest/", {"week_start": "2026-11-16"}).json()
     assert [r["owner"]["id"] for r in other["reports"]] == [outsider.id]
-    assert other["missing"] == []
-
-    # Validation and role checks
+    assert other["missing"] == [] and other["unread"] == [{"week_start": "2026-11-16", "count": 1}]
     assert api(advisor).get(f"{URL}digest/", {"week_start": "2026-11-18"}).status_code == 400
     assert api(student_a).get(f"{URL}digest/", {"week_start": "2026-11-16"}).status_code == 403
-
-
-def test_digest_export_markdown(api, project, student_a, student_b, advisor, other_advisor):
-    exp = Experiment.objects.create(owner=student_a, project=project, title="重复性实验", date=MONDAY)
-    r_a = report(student_a, goals="目标A", done="完成3组采集", findings="信噪比提升", next_plan="写初稿", status=S.REVIEWED)
-    r_a.experiments.add(exp)
-    ReportFeedback.objects.create(report=r_a, author=advisor, verdict=ReportFeedback.Verdict.REVIEWED, content="进展不错")
-    report(student_b, goals="草稿内容不应导出", status=S.DRAFT)
-
-    resp = api(advisor).get(f"{URL}digest/export/", {"week_start": "2026-11-16"})
-    assert resp.status_code == 200
-    assert resp["Content-Type"].startswith("text/markdown")
-    assert "weekly-digest-2026-11-16.md" in resp["Content-Disposition"]
-    assert resp["Cache-Control"] == "private, no-store"
-    text = resp.content.decode("utf-8")
-    assert "2026-11-16" in text
-    assert "s_a" in text and "完成3组采集" in text and exp.code in text and "进展不错" in text
-    assert "未交：s_b" in text
-    assert "草稿内容不应导出" not in text
-
-    # Other group does not see group's reports
-    other_text = api(other_advisor).get(f"{URL}digest/export/", {"week_start": "2026-11-16"}).content.decode("utf-8")
-    assert "完成3组采集" not in other_text
-
-    # Student 403, invalid date 400
-    assert api(student_a).get(f"{URL}digest/export/", {"week_start": "2026-11-16"}).status_code == 403
-    assert api(advisor).get(f"{URL}digest/export/", {"week_start": "2026-11-18"}).status_code == 400

@@ -134,7 +134,7 @@ it('folds the dropdown filters behind 筛选 on a phone, except single chips and
   expect(chip.classes()).not.toContain('filters-foldable')
   chip.unmount()
 
-  // foldable=false (e.g. 未交名单 week picker) keeps the control visible
+  // foldable=false keeps the control visible
   const noFold = mount(PageToolbar, {
     props: { foldable: false },
     slots: { default: () => [h('span', '周一日期'), h('div', { class: 'el-date-editor' })] },
