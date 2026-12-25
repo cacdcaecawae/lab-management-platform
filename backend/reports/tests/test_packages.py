@@ -101,6 +101,16 @@ def test_from_hand_in_to_the_slides(api, student_a, student_b, advisor, other_ad
             assert api(outsider).get(base + part).status_code == 404
 
 
+def test_a_deck_longer_than_the_preview_says_so(api, student_a, container):
+    """Without it the last picture looks like the last slide, and reaching it marks the report as read."""
+    container.answers["pptx"] = lambda data, **_: pictures(pages=60, slides=75)
+    student = api(student_a)
+    report = hand_in(student, zipped({"周报.pptx": b"slides"})).data
+    assert packages.convert_next() == 0
+    package = student.get(f"/api/reports/{report['id']}/").data["package"]
+    assert package["pages"] == 60 and package["notes"] == ["没有 01_周报 文件夹", "PPT 有 75 页，只能预览前 60 页"]
+
+
 def test_replacing_makes_it_unread_and_keeps_the_first_time(api, student_a, advisor, container, settings, monkeypatch,
                                                             django_capture_on_commit_callbacks):
     student, reader = api(student_a), api(advisor)

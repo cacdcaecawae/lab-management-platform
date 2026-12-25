@@ -161,8 +161,10 @@ def convert_next():
                 return 0
             bundle = renderer.call(PurePosixPath(package.ppt).suffix.lower()[1:], data, limit=45 * MB, seconds=250)
         head, pages = renderer.unpack(bundle, "info", first=0, most=MAX_SLIDES)
-        topics = [plain(topic) for topic in json.loads(head)["topics"]]
-        keep(package, "slides", bundle, slides_size=len(bundle), pages=pages, topics=topics, preview=Preview.READY)
+        info = json.loads(head)
+        notes = [*package.notes, f"PPT 有 {info['slides']} 页，只能预览前 {pages} 页"] if info["slides"] > pages else package.notes
+        keep(package, "slides", bundle, slides_size=len(bundle), pages=pages, topics=[plain(topic) for topic in info["topics"]],
+             notes=notes, preview=Preview.READY)
     except Throttled:  # a chat attachment is being converted
         return 3
     except renderer.PreviewUnavailable:

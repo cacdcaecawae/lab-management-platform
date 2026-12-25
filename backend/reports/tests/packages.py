@@ -34,11 +34,11 @@ def zipped(files=None, name="张三_20261219_超声成像.zip", gbk=False):
     return SimpleUploadedFile(name, out.getvalue())
 
 
-def pictures(pages=2, topics=("标定",)):
+def pictures(pages=2, topics=("标定",), slides=None):
     """What the container answers to a PPT."""
     out = BytesIO()
     with zipfile.ZipFile(out, "w") as z:
-        z.writestr("info", json.dumps({"slides": pages, "topics": list(topics)}))
+        z.writestr("info", json.dumps({"slides": slides or pages, "topics": list(topics)}))
         for n in range(pages + 1):
             z.writestr(f"{n}.jpg", JPEG + bytes([n]))
     return out.getvalue()
