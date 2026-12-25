@@ -1,4 +1,3 @@
-import logging
 import os
 import shutil
 import tempfile
@@ -25,8 +24,6 @@ from .models import DataFile, Dataset, DatasetSnapshot
 from .queries import readable_files, scope_datasets, shared_versions
 from .serializers import DataFileSerializer, DatasetSerializer
 from .versions import lock_datasets, locked_file_ids
-
-logger = logging.getLogger(__name__)
 
 DEFAULT_DATASET_ZIP_MAX_BYTES = 200 * 1024 * 1024  # 200 MB
 
@@ -85,10 +82,7 @@ def save_uploads(dataset, user, uploads, client_sha256, path=""):
     except Exception as exc:
         # The rolled-back rows must not leave their files behind in storage.
         for file in written:
-            try:
-                file.delete(save=False)
-            except Exception:
-                logger.exception("Failed to clean up rolled-back dataset file %s", file.name)
+            file.delete(save=False)
         if isinstance(exc, IntegrityError):
             if not Dataset.objects.filter(pk=dataset.pk).exists():
                 raise NotFound("数据集已删除") from exc

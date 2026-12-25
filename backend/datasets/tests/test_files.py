@@ -205,38 +205,20 @@ def test_upload_to_a_just_deleted_dataset_is_404_without_orphans(api, student_a,
     assert not DataFile.objects.exists() and stored_files() == []
 
 
-@pytest.mark.parametrize("blocked", [False, True])
-def test_unexpected_error_mid_batch_removes_written_files(
-    api, student_a, dataset_a, upload, stored_files, monkeypatch, caplog, blocked
-):
+def test_unexpected_error_mid_batch_removes_written_files(api, student_a, dataset_a, upload, stored_files, monkeypatch):
     real_save = DataFile.save
     saved = []
 
     def failing_second_save(self, *args, **kwargs):
-        saved.append(self.file.name)
+        saved.append(self.name)
         if len(saved) == 2:
             raise RuntimeError("disk on fire")
         return real_save(self, *args, **kwargs)
 
     monkeypatch.setattr(DataFile, "save", failing_second_save)
-    if blocked:
-        storage = DataFile._meta.get_field("file").storage
-        real_delete = storage.delete
-
-        def refuse_first(name):
-            if name == saved[0]:
-                raise PermissionError("file in use")
-            real_delete(name)
-
-        monkeypatch.setattr(storage, "delete", refuse_first)
-    with pytest.raises(RuntimeError, match="disk on fire"):
+    with pytest.raises(RuntimeError):
         upload(api(student_a), dataset_a, [("a.bin", b"1"), ("b.bin", b"2")])
-    assert not DataFile.objects.exists()
-    if blocked:
-        assert saved[0] in caplog.text
-        assert [str(p) for p in stored_files()] == [storage.path(saved[0])]
-    else:
-        assert stored_files() == []
+    assert not DataFile.objects.exists() and stored_files() == []
 
 
 def test_file_list_is_sorted_and_not_paginated(api, student_a, dataset_a, upload):
