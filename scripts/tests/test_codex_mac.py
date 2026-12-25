@@ -89,8 +89,8 @@ class CodexMac(unittest.TestCase):
 
     def test_recognises_every_spelling_of_the_table(self):
         self.config.parent.mkdir()
-        for header in ("[model_providers.'phase']", '["model_providers"."phase"]', "[ model_providers . phase ]"):
-            self.config.write_text(header + '\nname = "Phase"\nenv_key = "PHASE_CODEX_KEY"\n')
+        for header in ("[model_providers.'phase']", '["model_providers"."phase"]', "[ model_providers . phase ]\r"):
+            self.config.write_text(header + '\nname = "Phase"\nenv_key = "PHASE_CODEX_KEY"\n', newline="")
             self.assertEqual(self.run_script()[0], 0)
             self.provider()
 

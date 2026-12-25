@@ -38,7 +38,7 @@ main() {
     BEGIN { print "model_provider = \"phase\"" }
     /^[ \t]*\[/ {
       table = $0
-      gsub(/[ \t"\047]|#.*/, "", table)
+      gsub(/[ \t\r"\047]|#.*/, "", table)
       if (table == "[model_providers.phase]") { found = 1; print; phase(); next }
     }
     table == "" && /^[ \t]*"?model_provider"?[ \t]*=/ { next }
