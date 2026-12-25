@@ -11,7 +11,7 @@ urlpatterns = [
     path("assistant/", views.WindowsAssistant.as_view()),
     path("dashboard/", views.Dashboard.as_view()),
     path("check/", views.check),
-    path("relay/", views.relay),
+    path("relay/<path:endpoint>/", views.relay),
     path("handoffs/", handoff.Devices.as_view()),
     path("handoffs/claim/", handoff.Claim.as_view()),
     path("handoffs/<uuid:pk>/", handoff.Device.as_view()),

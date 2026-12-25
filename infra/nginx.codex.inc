@@ -8,12 +8,14 @@ location = /api/codex/check/ {
     proxy_set_header Content-Length "";
     proxy_set_header Host $host;
     proxy_set_header X-Phase-Routing 1;
+    proxy_set_header X-Phase-Endpoint $codex_endpoint;
     proxy_set_header Authorization $http_authorization;
 }
 
-location = /api/codex/relay/ { internal; }
+location ^~ /api/codex/relay/ { internal; }
 
-location = /codex/v1/responses {
+# Codex draws and edits pictures at two addresses of their own.
+location ~ ^/codex/v1/(?<codex_endpoint>responses|images/generations|images/edits)$ {
     if ($scheme != https) { return 403; }
     error_page 418 = @codex_socket;
     if ($request_method = GET) { return 418; }
@@ -61,4 +63,4 @@ location @codex_socket {
     proxy_read_timeout 600s;
     proxy_next_upstream off;
 }
-location ^~ /codex/v1/ { return 404; }
+location /codex/v1/ { return 404; }

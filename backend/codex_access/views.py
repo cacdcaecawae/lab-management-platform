@@ -30,6 +30,7 @@ from .models import CodexGrant
 from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
+ENDPOINTS = ("responses", "images/generations", "images/edits")  # Same as nginx.codex.inc.
 RELAY_SLOTS = BoundedSemaphore(4)  # Keep half of each Gunicorn worker's eight threads for the site.
 
 
@@ -72,12 +73,15 @@ def check(request, *, exchange=False):
     grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
         return HttpResponse(status=401)
+    endpoint = request.headers.get("X-Phase-Endpoint", "responses")  # Older web images only forward this one.
+    if endpoint not in ENDPOINTS:
+        return HttpResponse(status=403)
     response = HttpResponse(status=204)
     auth = request.headers["Authorization"]
     if remote():
         if request.headers.get("X-Phase-Routing") != "1":
             return HttpResponse(status=403)  # Older web images always forward to the local gateway.
-        response["X-Phase-Route"] = "http://backend:8000/api/codex/relay/"
+        response["X-Phase-Route"] = f"http://backend:8000/api/codex/relay/{endpoint}/"
     elif magpie.pool_allows(grant):
         if not exchange:
             return HttpResponse(status=403)
@@ -85,7 +89,7 @@ def check(request, *, exchange=False):
             auth = "Bearer " + magpie.internal_key(grant)
         except magpie.Unavailable:
             return HttpResponse(status=503)
-        response["X-Phase-Route"] = "http://magpie:3425/v1/responses"
+        response["X-Phase-Route"] = f"http://magpie:3425/v1/{endpoint}"
     else:
         return HttpResponse(status=403)
     if exchange:
@@ -117,9 +121,9 @@ class RelayResponse(StreamingHttpResponse):
 
 @csrf_exempt
 @require_POST
-def relay(request):
+def relay(request, endpoint):
     """Only remote Magpie traffic uses Django, so IP certificates and DNS are checked as for web chat."""
-    if not request.is_secure() or not remote():
+    if endpoint not in ENDPOINTS or not request.is_secure() or not remote():
         return HttpResponse(status=404)
     grant = authorized(request.headers.get("Authorization", ""))
     if not grant:
@@ -136,7 +140,7 @@ def relay(request):
         try:
             key = magpie.internal_key(grant)
             upstream = stack.enter_context(ai_gateway.exchange(
-                ai_service.current().url + "/responses", request, "application/json",
+                ai_service.current().url + "/" + endpoint, request, "application/json",
                 key, True, 600,
             ))
         except (OSError, HTTPException, ValueError, ai_gateway.Unavailable, magpie.Unavailable):

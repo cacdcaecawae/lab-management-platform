@@ -36,6 +36,8 @@ networks:
 
 两端都用该成员在网关的同一个调用方。设备只持有随机的 Phase 密钥。本站使用加密保存的内部凭证向网关请求。本地 Codex 始终连 Phase 的 `/codex/v1`。同机的普通请求由 Nginx 向 Django 校验个人密钥，正文只发往私网 Magpie。异机时 Django 再校验当前授权、核对账号组，并把正文流式转发给 Magpie，应用不存储正文。
 
+本地 Codex 的画图和改图走 `/codex/v1/images/`，与对话共用密钥和预算，用量里记为 `gpt-image-2`。Codex 只在已登录非免费的 ChatGPT 账号，且提供商配置含 `requires_openai_auth = true` 时提供画图工具。Windows 助手的「显示桌面版 Fast 按钮」会写入这一项。
+
 同机还可使用 [Responses WebSocket](https://developers.openai.com/api/docs/guides/websocket-mode/)。Phase 每次收到新消息都核对设备密钥、成员和当前授权，转发到同一条网关连接。换钥或停用会拦住后续消息，已经发出的请求仍可能完成。能否减少上传取决于客户端和网关能否续接上下文。这个连接与「我的设备」和 Fast 档位互相独立。
 
 每条异机转发占用一个后端线程。每个进程最多同时转发 4 条，给登录和其他页面留出线程。若请求分到已满的进程，Phase 返回 429，建议至少等 2 秒再试。该请求没有发给网关。长任务较多时优先用「同一服务器」，同机直转不受此限制。

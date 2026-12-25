@@ -22,6 +22,12 @@ done
 # The application policy must not replace or supplement a proxied file's own CSP.
 policy=$(curl -fsSI http://127.0.0.1/api/files/1/preview/ | tr -d '\r' | grep -i '^Content-Security-Policy:')
 test "$policy" = 'Content-Security-Policy: sandbox'
+# Codex may only reach these addresses. Without HTTPS an open one answers 403 before any key check.
+code() { curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1$1"; }
+for path in responses images/generations images/edits; do test "$(code "/codex/v1/$path")" = 403; done
+for path in codex/v1/models codex/v1/images/other codex/v1/responses/x api/codex/relay/images/edits/ api/codex/check/; do
+    test "$(code "/$path")" = 404
+done
 PHASE_TURNSTILE=1 /docker-entrypoint.d/20-envsubst-on-templates.sh
 nginx -t
 grep -F 'map "1" $phase_challenge' /etc/nginx/conf.d/00-phase-security.conf

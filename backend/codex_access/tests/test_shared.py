@@ -78,9 +78,9 @@ def send(client, model=MODEL, files=()):
     return response.status_code
 
 
-def route(api, key, *, internal=False):
+def route(api, key, *, internal=False, **headers):
     url = "/_internal/codex/check/" if internal else BASE + "check/"
-    return api().get(url, HTTP_AUTHORIZATION="Bearer " + key, HTTP_X_PHASE_ROUTING="1", HTTP_X_PHASE_EXCHANGE="1")
+    return api().get(url, HTTP_AUTHORIZATION="Bearer " + key, HTTP_X_PHASE_ROUTING="1", HTTP_X_PHASE_EXCHANGE="1", **headers)
 
 
 @pytest.mark.parametrize("first", ["web", "device", "file", "catalog"])
@@ -106,6 +106,13 @@ def test_initial_monthly_budget_is_shared_on_first_use(first, site, api, manager
     assert student.post("/api/ai/catalog/", lookup, format="json").data == [{"id": MODEL}]
     assert send(student) == 200
     assert route(api, key, internal=True)["X-Phase-Authorization"] == "Bearer " + requests[-1]
+    for endpoint in ("responses", "images/generations", "images/edits"):
+        allowed = route(api, key, internal=True, HTTP_X_PHASE_ENDPOINT=endpoint)
+        assert allowed["X-Phase-Route"] == "http://magpie:3425/v1/" + endpoint
+        assert allowed["X-Phase-Authorization"] == "Bearer " + requests[-1]
+    assert route(api, key, internal=True)["X-Phase-Route"].endswith("/v1/responses")
+    for endpoint in ("magpie/keys", "models", "responses/../magpie/keys", ""):
+        assert route(api, key, internal=True, HTTP_X_PHASE_ENDPOINT=endpoint).status_code == 403
     assert len(gateway) == 1 and gateway[0]["limit"] == {"period": "month", "cost": 10}
     assert CodexGrant.objects.get().quota_amount == 1000
     assert admin.patch(BASE + f"members/{student_a.pk}/", {"revision": None, "quota": BUDGET},
@@ -220,7 +227,7 @@ def test_shared_remote_stream_uses_member_only(site, api, student_a, manager, re
     assert send(student) == 200
     auth = route(api, key, internal=True)
     assert auth["X-Phase-Authorization"] == "Bearer " + key
-    result = api().post(BASE + "relay/", {"model": MODEL}, format="json", secure=True,
+    result = api().post(BASE + "relay/responses/", {"model": MODEL}, format="json", secure=True,
                         HTTP_AUTHORIZATION="Bearer " + key)
     assert result.status_code == 200 and b"completed" in b"".join(result.streaming_content)
     assert len(requests) == 2 and requests[0] == requests[1] and key != requests[0]
