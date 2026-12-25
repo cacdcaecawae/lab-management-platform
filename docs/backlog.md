@@ -40,7 +40,7 @@
    - 退出码 2 时，按 SKILL.md 核对改动是否影响模型；不影响的，在单独一条提交里更新 `SYNC`；
    - 退出码 1 时，按 SKILL.md 判断是代码缺陷还是模型错误，不要为了通过去改模型。
 7. **浏览器验证**：改了页面、接口行为或权限，按 `.claude/skills/verify-lab/SKILL.md` 在隔离实例里走一遍，证据放在 `backend/var/verify-evidence/`（不提交），同时更新或新增 `features/` 下的功能文件和 README 表格。没在浏览器里看过的，不要写成"已验证"。
-8. **文档**：接口变了改 `docs/api-contract.md`；权限或分层变了改 `docs/architecture.md`；部署和运维变了改 README；完成一项在 `docs/development-plan.md` 加一节（内容、验证范围、未验证）。
+8. **文档**：接口变了改 `docs/api-contract.md`；权限或分层变了改 `docs/architecture.md`；部署和运维变了改 `docs/deployment.md`；完成一项在 `docs/development-plan.md` 加一节（内容、验证范围、未验证）。
 9. **不要写进仓库的东西**：`.env`、密码、授权码、真实人名（开发手册和会议纪要里的人名，在代码、笔记、测试数据里一律用角色或"学生甲"这类称呼）、学校和个人的邮箱、实验数据。提交作者使用仓库配置的 GitHub 匿名邮箱。
 10. **依赖**：能用标准库、Django、Element Plus 或已有依赖解决的，不新增依赖（见[依赖最少](../.agents/notes/implemented/process/2026-11-16-minimal-dependencies.md)）。确实要加时，在方案笔记里写明理由；前端的 `package-lock.json` 要在 Linux 容器里重新生成，Windows 上的 npm 会漏掉可选依赖。
 
