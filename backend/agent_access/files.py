@@ -13,16 +13,12 @@ from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
 from core.exceptions import Conflict
-from core.mail import site_origin
 
 from . import keys
+from .oauth import origin
 from .registry import Refused, Site
 
 GONE = "链接已失效，请重新向 Phase 工具要一次"
-
-
-def origin(request):
-    return site_origin() or request.build_absolute_uri("/").rstrip("/")
 
 
 def safe_name(name):

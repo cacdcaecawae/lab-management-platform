@@ -210,7 +210,7 @@ def test_nobody_reads_or_changes_what_is_not_theirs(client, lab, chat, student_b
         }.items():
             if name in names(client, token):
                 assert use(client, token, name, **arguments)[1], (user, name)
-    outside = connect(client, other_advisor, computer="Laptop")
+    outside = connect(client, other_advisor)
     assert use(client, outside, "get_project", project=lab["project"]) == ("没有找到，或本人无权查看", True)
     assert use(client, outside, "save_task", task=lab["task"], title="x")[1]
 

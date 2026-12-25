@@ -1,6 +1,7 @@
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 
+from agent_access import oauth
 from agent_access.mcp import endpoint as mcp
 from codex_access.first_use import ConfirmFirstUse, FirstUseHolds
 from codex_access.views import check as codex_check
@@ -43,6 +44,8 @@ urlpatterns = [
     path("api/", include("specimens.urls")),
     path("_internal/codex/check/", codex_check, {"exchange": True}),
     path("api/codex/", include("codex_access.urls")),
-    path("api/mcp/", mcp),
+    re_path(r"^api/mcp/?$", mcp),
+    re_path(r"^\.well-known/oauth-protected-resource(?:/api/mcp/?)?$", oauth.protected_resource),
+    path(".well-known/oauth-authorization-server", oauth.server),
     path("api/agent/", include("agent_access.urls")),
 ]

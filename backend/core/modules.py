@@ -7,7 +7,7 @@ MODULES = {
     "ai": "网页 AI",
     "codex": "本地 Codex",
     "handoff": "远程连接",
-    "agent": "AI 接入",
+    "agent": "MCP 服务",
     "reports": "周报",
     "meetings": "组会",
     "projects": "项目与任务",

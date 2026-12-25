@@ -72,7 +72,7 @@ async function revoke(device?: WebDevice) {
 }
 
 async function disconnect(row: AgentConnection) {
-  if (!await ElMessageBox.confirm(`${row.client}（${row.computer}）将不能再以您的身份使用 Phase。`, '断开', {
+  if (!await ElMessageBox.confirm(`${row.client} 将不能再以您的身份使用 Phase。`, '断开', {
     type: 'warning', confirmButtonText: '断开', cancelButtonText: '取消',
   }).then(() => true, () => false)) return
   busy.value = true
@@ -148,18 +148,18 @@ onMounted(load)
 
         <section v-if="agents">
           <div class="heading">
-            <h2>AI 接入</h2>
-            <el-button @click="connecting = true">接入 AI 工具</el-button>
+            <h2>MCP 服务</h2>
+            <el-button @click="connecting = true">接入</el-button>
           </div>
           <div v-for="row in agents" :key="row.id" class="item">
             <el-icon class="symbol agent"><Connection /></el-icon>
             <div class="copy">
               <strong>{{ row.client }}</strong>
-              <small>{{ row.computer }} · <span class="whole">最近使用 {{ formatTime(row.seen_at) }}</span> · <span class="whole">{{ formatTime(row.expires_at).slice(0, 10) }} 到期</span></small>
+              <small><template v-if="row.system">{{ row.system }} · </template><span class="whole">最近使用 {{ formatTime(row.seen_at) }}</span></small>
             </div>
             <el-button @click="disconnect(row)">断开</el-button>
           </div>
-          <el-empty v-if="!agents.length" description="暂无已接入的 AI 工具" :image-size="64" />
+          <el-empty v-if="!agents.length" description="暂无已接入的客户端" :image-size="64" />
         </section>
 
         <section>
@@ -197,8 +197,7 @@ onMounted(load)
   </el-card>
   <SecurityEmailDialog v-if="edit && data" :mode="edit" :current="data.email" :two-factor="data.two_factor_enabled"
     @close="edit = undefined" @saved="load" />
-  <AgentConnectDialog v-if="connecting && data && agents" :two-factor="data.two_factor_enabled"
-    @close="connecting = false" @saved="load" />
+  <AgentConnectDialog v-if="connecting && agents" :connected="agents" @close="connecting = false" @saved="load" />
   <TwoFactorDialog v-if="factor" :mode="factor" @close="factor = undefined" @saved="load" />
 </template>
 

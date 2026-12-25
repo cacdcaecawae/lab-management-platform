@@ -57,6 +57,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/register', name: 'register', component: () => import('@/views/RegisterView.vue'), meta: { public: true } },
   { path: '/forgot-password', name: 'forgot-password', component: () => import('@/views/ForgotPasswordView.vue'), meta: { public: true } },
   { path: '/password', name: 'password', component: () => import('@/views/ChangePasswordView.vue') },
+  { path: '/authorize', name: 'authorize', component: () => import('@/views/AuthorizeView.vue') }, // backend agent_access/oauth.py sends clients here
   ...labels.routes,
   { path: '/', component: AppLayout, children: appRoutes },
   { path: '/:pathMatch(.*)*', name: 'not-found', component: () => import('@/views/NotFoundView.vue') },
@@ -109,7 +110,7 @@ router.beforeEach(async (to) => {
     const next = postAuthTarget(router, to.fullPath)
     return { name: 'password', query: next ? { next } : {} }
   }
-  if (to.name === 'security') return true
+  if (to.name === 'security' || to.name === 'authorize') return true
   if (to.meta.supervisor && !auth.isSupervisor) return { name: auth.home }
   if (to.meta.manager && !auth.isManager) return { name: auth.home }
   if (to.meta.finance && !auth.isFinance) return { name: auth.home }

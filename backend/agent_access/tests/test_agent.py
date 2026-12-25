@@ -1,22 +1,22 @@
+import base64
+import hashlib
 import json
-import os
 import re
-import shutil
-import subprocess
 import time
-import tomllib
 from datetime import timedelta
-from pathlib import Path
+from urllib.parse import parse_qsl, urlencode
 
 import pytest
+from django.core import mail as django_mail
 from django.core import signing
 from django.core.cache import cache
 from django.utils import timezone
+from rest_framework.test import APIClient
 
-from accounts import two_factor
 from accounts.models import this_monday
 from agent_access import keys, mcp, registry
 from agent_access.models import AgentKey
+from conftest import enable_mail
 from core import modules
 from core.models import ModuleSettings
 from reports.models import ReportPackage, WeeklyReport
@@ -36,10 +36,53 @@ def opened(db):
     cache.clear()
 
 
-def connect(client, user, computer="PC", tool="claude"):
-    response = client.post("/api/agent/connect/", {"code": keys.new_code(user), "client": tool, "computer": computer}, secure=True)
+def registered(client, uri="http://127.0.0.1:7000/callback", name="Claude Code (phase)"):
+    response = client.post("/api/agent/register/", {"client_name": name, "redirect_uris": [uri]}, content_type="application/json", secure=True)
+    assert response.status_code == 201, response.content
+    return response.json()["client_id"]
+
+
+VERIFIER = "v" * 50
+CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).decode().rstrip("=")
+
+
+def question(client, **changed):
+    """What a client sends the browser with."""
+    asked = {"response_type": "code", "client_id": "", "redirect_uri": "http://127.0.0.1:7000/callback", "state": "s&1",
+             "code_challenge": CHALLENGE, "code_challenge_method": "S256", "resource": "https://testserver/api/mcp", **changed}
+    asked["client_id"] = asked["client_id"] or registered(client)
+    return {name: value for name, value in asked.items() if value is not None}
+
+
+def agree(browser, asked, allow=True):
+    """What the browser brings back to the client."""
+    response = browser.post(f"/api/agent/authorize/?{urlencode(asked)}", {"allow": allow}, format="json", secure=True,
+                            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/159.0"})
     assert response.status_code == 200, response.content
-    return response.content.decode().split("\n")[0]
+    address, _, query = response.data["redirect"].partition("?")
+    assert address == asked["redirect_uri"]
+    return dict(parse_qsl(query))
+
+
+def trade(client, **form):
+    response = client.post("/api/agent/token/", urlencode(form), content_type="application/x-www-form-urlencoded", secure=True)
+    return response.json() if response.status_code == 200 else response.json()["error"]
+
+
+def spend(client, asked, code, **changed):
+    return trade(client, **{"grant_type": "authorization_code", "code": code, "code_verifier": VERIFIER,
+                            "client_id": asked["client_id"], "redirect_uri": asked["redirect_uri"], **changed})
+
+
+def login(client, user):
+    """(the tokens, the client_id) of the whole way through the browser."""
+    browser, asked = APIClient(), question(client)
+    browser.force_authenticate(user)
+    return spend(client, asked, agree(browser, asked)["code"]), asked["client_id"]
+
+
+def connect(client, user):
+    return login(client, user)[0]["access_token"]
 
 
 def send(client, token, body, **headers):
@@ -97,7 +140,7 @@ def test_handshake_and_the_rules_around_it(client, student_a):
     assert client.get("/api/mcp/", secure=True, headers={"Accept": "text/event-stream"}).status_code == 405
     assert client.delete("/api/mcp/", secure=True).status_code == 405
     refused = send(client, "x" * 43, probe)
-    assert refused.status_code == 401 and "重新复制" in refused.json()["error"]["message"]
+    assert refused.status_code == 401 and "重新登录" in refused.json()["error"]["message"]
     assert client.post("/api/mcp/", "{}", content_type="application/json").status_code == 403  # plain HTTP
 
 
@@ -141,106 +184,237 @@ def test_a_new_field_is_not_passed_on():
             registry.pick(row, field)
 
 
-# ---- codes and keys
+# ---- the way through the browser
 
-def test_code_asks_for_the_password_and_works_once(api, client, student_a):
+def test_from_the_401_to_the_list_of_clients(api, client, student_a, student_b):
+    refused = client.post("/api/mcp", "{}", content_type="application/json", secure=True)  # also without the last slash
+    where = re.search(r'resource_metadata="https://testserver([^"]+)"', refused["WWW-Authenticate"])[1]
+    about = client.get(where, secure=True).json()
+    assert about == client.get(where + "/", secure=True).json() == client.get("/.well-known/oauth-protected-resource", secure=True).json()
+    assert about["resource"] == "https://testserver/api/mcp" and about["authorization_servers"] == ["https://testserver"]
+    server = client.get("/.well-known/oauth-authorization-server", secure=True).json()
+    assert (server["issuer"], server["code_challenge_methods_supported"]) == ("https://testserver", ["S256"])
+    assert server["authorization_endpoint"] == "https://testserver/authorize"
+
+    browser, asked = api(student_a), question(client)
+    assert browser.get("/api/agent/authorize/", asked, secure=True).data == {"client": "Claude Code"}
+    back = agree(browser, asked)
+    assert back["state"] == "s&1" and back["iss"] == server["issuer"]
+    given = spend(client, asked, back["code"])
+    assert (given["token_type"], given["expires_in"]) == ("Bearer", 3600)
+    listed = browser.get("/api/agent/connections/", secure=True).data
+    assert [(row["client"], row["system"]) for row in listed] == [("Claude Code", "Windows")]
+    assert "result" in rpc(client, given["access_token"], "ping")
+    assert spend(client, asked, back["code"]) == "invalid_grant"  # once
+
+    pk = listed[0]["id"]
+    assert api(student_b).get("/api/agent/connections/", secure=True).data == []
+    assert api(student_b).delete(f"/api/agent/connections/{pk}/", secure=True).status_code == 404
+    assert browser.delete(f"/api/agent/connections/{pk}/", secure=True).status_code == 204
+    assert not alive(client, given["access_token"])
+    assert trade(client, grant_type="refresh_token", refresh_token=given["refresh_token"], client_id=asked["client_id"]) == "invalid_grant"
+
+
+def alive(client, token):
+    return send(client, token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+
+
+def test_no_answer_leaves_this_computer(api, client, student_a):
+    for uri in ("https://127.0.0.1/callback", "http://127.0.0.1.evil.example/", "http://evil.example/callback", "http://localhost@evil.example/",
+                "http://127.0.0.1:7000\\@evil.example/", "http://localhost:7000/callback?next=1", "http://localhost:7000/#x",
+                "http://localhost:7000/callback\n", "javascript:alert(1)", "", None, 7):
+        response = client.post("/api/agent/register/", {"client_name": "x", "redirect_uris": [uri]}, content_type="application/json", secure=True)
+        assert (response.status_code, response.json()["error"]) == (400, "invalid_redirect_uri"), uri
+    for body in ("{", "[]", "{}", '{"redirect_uris": "http://localhost/"}'):
+        assert client.post("/api/agent/register/", body, content_type="application/json", secure=True).status_code == 400
+    browser, known = api(student_a), registered(client)
+    for changed in ({"redirect_uri": "http://evil.example/callback"}, {"redirect_uri": "http://127.0.0.1:7000/elsewhere"},
+                    {"redirect_uri": "http://localhost:7000/callback"}, {"client_id": known + "x"}, {"client_id": "unknown"},
+                    {"code_challenge": None}, {"code_challenge_method": "plain"}, {"code_challenge_method": None},
+                    {"response_type": "token"}, {"resource": "https://elsewhere.example/api/mcp"}):
+        asked = question(client, **{"client_id": known, **changed})
+        assert browser.get("/api/agent/authorize/", asked, secure=True).status_code == 400, changed
+        assert browser.post(f"/api/agent/authorize/?{urlencode(asked)}", {"allow": True}, format="json", secure=True).status_code == 400
+    # The next login of the same client listens on another port.
+    assert "code" in agree(browser, question(client, client_id=known, redirect_uri="http://127.0.0.1:7999/callback"))
+
+
+def test_the_address_is_the_one_members_know(client, monkeypatch):
+    """Codex refuses a server whose address is not the one it was given."""
+    for setting, wanted in (("https://lab.example.edu", "https://lab.example.edu"), ("http://lab.example.edu", "https://testserver")):
+        monkeypatch.setenv("SITE_URL", setting)
+        assert client.get("/.well-known/oauth-authorization-server", secure=True).json()["issuer"] == wanted
+        assert f'"{wanted}/.well-known/' in client.post("/api/mcp", "{}", content_type="application/json", secure=True)["WWW-Authenticate"]
+
+
+def test_only_a_clear_yes_is_one(api, client, student_a):
+    for allow in (False, None, "true", 1):
+        back = agree(api(student_a), question(client), allow)
+        assert back["error"] == "access_denied" and "code" not in back
+    assert client.post(f"/api/agent/authorize/?{urlencode(question(client))}", {"allow": True}, secure=True).status_code == 403
+
+
+@pytest.mark.parametrize("changed", [{"code_verifier": "w" * 50}, {"code_verifier": ""}, {"client_id": "another"},
+                                     {"redirect_uri": "http://127.0.0.1:7001/callback"}])
+def test_a_code_belongs_to_the_client_that_asked(api, client, student_a, changed):
+    asked = question(client)
+    code = agree(api(student_a), asked)["code"]
+    if "client_id" in changed:
+        changed = {"client_id": registered(client, "http://127.0.0.1:7001/callback")}
+    assert spend(client, asked, code, **changed) == "invalid_grant"
+    assert spend(client, asked, code) == "invalid_grant"  # a failed try ends it too
+    assert not AgentKey.objects.exists()
+
+
+def test_a_code_ends_after_a_minute_and_with_the_account_it_was_made_for(api, client, student_a, monkeypatch):
+    asked = question(client)
+    codes = [agree(api(student_a), asked)["code"] for _ in range(2)]
+    later = timezone.now() + timedelta(seconds=keys.CODE_SECONDS + 5)
+    with monkeypatch.context() as clock:
+        clock.setattr("django.core.cache.backends.db.tz_now", lambda: later)
+        assert spend(client, asked, codes[0]) == "invalid_grant"
     student_a.set_password(PASSWORD)
     student_a.save()
-    browser = api(student_a)
-    assert browser.post("/api/agent/code/", {"password": "wrong"}, format="json", secure=True).status_code == 400
-    code = browser.post("/api/agent/code/", {"password": PASSWORD}, format="json", secure=True).data["code"]
-    form = {"code": code, "client": "codex", "computer": "实验室电脑"}
-    first = client.post("/api/agent/connect/", form, secure=True)
-    token, name = first.content.decode().split("\n")[:2]
-    assert (first.status_code, name) == (200, student_a.display_name)
-    assert client.post("/api/agent/connect/", form, secure=True).status_code == 400
-    assert not AgentKey.objects.filter(digest=token).exists()  # only its digest is kept
-    assert browser.get("/api/agent/connections/", secure=True).data == []  # nothing has got through with it yet
-    row = AgentKey.objects.get()
-    assert row.expires_at < timezone.now() + timedelta(minutes=11)
-    rpc(client, token, "ping")
-    listed = browser.get("/api/agent/connections/", secure=True).data
-    assert [(r["client"], r["computer"]) for r in listed] == [("Codex", "实验室电脑")]
-    assert listed[0]["expires_at"] > timezone.now() + timedelta(days=89)
+    assert spend(client, asked, codes[1]) == "invalid_grant"
 
 
-def test_who_gets_no_code(api, student_a):
+def test_who_may_not_agree(api, client, student_a):
     assert "agent" not in modules.defaults()  # ops turns it on
-    code = keys.new_code(student_a)
+    asked = question(client)
+    code = agree(api(student_a), asked)["code"]
     student_a.is_superuser = True
     student_a.save()
-    assert api(student_a).get("/api/agent/connections/", secure=True).status_code == 404
-    assert keys.redeem(code, "codex", "PC") is None
+    for path in ("connections/", f"authorize/?{urlencode(asked)}"):
+        assert api(student_a).get(f"/api/agent/{path}", secure=True).status_code == 404
+    assert spend(client, asked, code) == "invalid_grant"
 
 
-def test_code_asks_for_the_second_factor(api, student_a):
-    secret = b"x" * 20
-    student_a.set_password(PASSWORD)
-    student_a.totp_secret = two_factor.cipher().encrypt(secret).decode()
-    student_a.totp_enabled_at = timezone.now()
-    student_a.recovery_hashes = [two_factor.recovery_hash(student_a, "RECOVERY")]
+def test_plain_http_gives_nothing(api, client, student_a):
+    asked = question(client)
+    assert api(student_a).get("/api/agent/authorize/", asked).status_code == 403
+    assert client.post("/api/agent/register/", {"redirect_uris": ["http://localhost/"]}, content_type="application/json").status_code == 400
+    assert client.post("/api/agent/token/", {"grant_type": "refresh_token"}).status_code == 400
+
+
+def test_odd_input_is_refused_not_an_error(api, client, student_a):
+    deep, token = "[" * 200_000, connect(client, student_a)
+    for body in (deep, "[1]", "5"):
+        assert client.post("/api/agent/register/", body, content_type="application/json", secure=True).status_code == 400
+    assert client.post("/api/agent/token/", {"grant_type": "refresh_token"}, secure=True).status_code == 400  # multipart
+    for body in (deep, '{"jsonrpc": "2.0", "id": "\\ud800", "method": "ping"}'):
+        assert send(client, token, body).status_code == 400
+    for body in ([], "x", None, 3):
+        response = api(student_a).post(f"/api/agent/authorize/?{urlencode(question(client))}", body, format="json", secure=True)
+        assert "access_denied" in response.data["redirect"]
+
+
+def test_the_member_is_told_by_mail(api, client, student_a, django_capture_on_commit_callbacks):
+    enable_mail()
+    student_a.email, student_a.email_verified_at = "a@example.edu", timezone.now()
     student_a.save()
-
-    def ask(**code):
-        return api(student_a).post("/api/agent/code/", {"password": PASSWORD, **code}, format="json", secure=True).status_code
-
-    assert [ask(), ask(code="000000"), ask(code="RECOVERY")] == [400, 400, 400]
-    assert ask(code=two_factor.totp(secret, int(time.time()) // 30)) == 200
+    with django_capture_on_commit_callbacks(execute=True):
+        login(client, student_a)
+    [message] = django_mail.outbox
+    assert message.to == ["a@example.edu"] and "Claude Code（Windows）已接入" in message.body
 
 
-def test_no_code_looks_like_a_powershell_parameter(student_a, monkeypatch):
-    drawn = iter(["-" + "a" * 42, "b" * 43])
-    monkeypatch.setattr(keys.secrets, "token_urlsafe", lambda size: next(drawn))
-    assert keys.new_code(student_a) == "b" * 43
+# ---- tokens
+
+def test_nothing_in_the_database_or_the_log_is_a_token(client, student_a, caplog):
+    caplog.set_level("INFO")
+    given, _ = login(client, student_a)
+    use(client, given["access_token"], "my_profile")
+    row = json.dumps(list(AgentKey.objects.values()), default=str)
+    for token in (given["access_token"], given["refresh_token"]):
+        assert token not in row and token not in caplog.text
 
 
-@pytest.mark.skipif(not (shutil.which("sh") and shutil.which("curl")), reason="needs sh and curl")
-def test_setup_script_changes_only_its_own_part_of_the_codex_file(live_server, settings, student_a, tmp_path):
-    settings.DEBUG = True  # plain HTTP
-    config = tmp_path / "config.toml"
-    config.write_text('model = "我的"\n\n[mcp_servers.phase]\nurl = "https://old/"\n\n[mcp_servers.phase.http_headers]\n'
-                      'Authorization = "Bearer OLD"\n\n[mcp_servers.other]\nargs = ["[a]"]', "utf-8")
-    script = Path(keys.__file__).with_name("setup") / "connect.sh"
-
-    def run(code):
-        done = subprocess.run(["sh", "-s", "--", live_server.url, code, "codex"], input=script.read_bytes(), capture_output=True,
-                              env={**os.environ, "CODEX_HOME": tmp_path.as_posix(), "COMPUTERNAME": "实验室电脑", "NO_PROXY": "*"})
-        return done.returncode, (done.stdout + done.stderr).decode()
-
-    code = keys.new_code(student_a)
-    first, again = run(keys.new_code(student_a)), run(code)
-    written = tomllib.loads(config.read_text("utf-8"))  # the same table twice would fail here, and in Codex
-    phase = written["mcp_servers"].pop("phase")
-    assert first == again == (0, f"已接入：{student_a.display_name}\n")
-    assert written == {"model": "我的", "mcp_servers": {"other": {"args": ["[a]"]}}}
-    assert phase["url"] == f"{live_server.url}/api/mcp/"
-    row = AgentKey.objects.get()
-    assert row.computer == "实验室电脑" and row.seen_at and row.digest == keys.digest(phase["http_headers"]["Authorization"][7:])
-    before = config.read_bytes()
-    assert run(code)[0] == 1 and config.read_bytes() == before  # a used code changes nothing
+def test_each_token_is_good_for_one_thing(client, week, advisor):
+    given, client_id = login(client, advisor)
+    text, _ = use(client, given["access_token"], "download_weekly_reports", week_start=str(this_monday()))
+    file = re.search(r"Bearer (\S+?)\"", text["commands"]["bash"])[1]
+    assert [alive(client, t) for t in (given["access_token"], given["refresh_token"], file, "", "x" * 43)] == [True] + [False] * 4
+    for token in (given["access_token"], file, "", "x"):
+        assert trade(client, grant_type="refresh_token", refresh_token=token, client_id=client_id) == "invalid_grant"
+    for token in (given["access_token"], given["refresh_token"]):
+        assert client.get("/api/agent/files/week/", secure=True, headers={"Authorization": f"Bearer {token}"}).status_code == 404
+    assert trade(client, grant_type="password") == "unsupported_grant_type"
+    assert trade(client, grant_type="refresh_token", refresh_token=given["refresh_token"], client_id=client_id,
+                 resource="https://elsewhere.example/api/mcp") == "invalid_target"
 
 
-def test_a_code_ends_with_the_password_it_was_made_with(client, student_a):
-    code = keys.new_code(student_a)
-    student_a.set_password(PASSWORD)
-    student_a.save()
-    assert client.post("/api/agent/connect/", {"code": code, "client": "codex", "computer": "PC"}, secure=True).status_code == 400
+def at(monkeypatch, moment):
+    monkeypatch.setattr(timezone, "now", lambda: moment)
+    monkeypatch.setattr(signing.time, "time", moment.timestamp)
 
 
-def test_connecting_again_replaces_and_others_cannot_end_it(api, client, student_a, student_b):
-    old, other = connect(client, student_a), connect(client, student_a, computer="Laptop")
-    new = connect(client, student_a)
-    ping = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
-    assert [send(client, t, ping).status_code for t in (old, other, new)] == [401, 200, 200]
-    row = AgentKey.objects.get(computer="Laptop")
-    assert api(student_b).delete(f"/api/agent/connections/{row.pk}/", secure=True).status_code == 404
-    assert api(student_a).delete(f"/api/agent/connections/{row.pk}/", secure=True).status_code == 204
-    assert send(client, other, ping).status_code == 401
+def test_an_access_token_lasts_an_hour_and_ninety_idle_days_end_everything(client, student_a, monkeypatch):
+    given, client_id = login(client, student_a)
+    start = timezone.now()
+
+    def renewed(token):
+        return trade(client, grant_type="refresh_token", refresh_token=token, client_id=client_id)
+
+    at(monkeypatch, start + timedelta(minutes=59))
+    assert alive(client, given["access_token"])
+    at(monkeypatch, start + timedelta(minutes=61))
+    assert not alive(client, given["access_token"])
+    for days in (80, 160):  # in use all along: no second login
+        at(monkeypatch, start + timedelta(days=days))
+        given = renewed(given["refresh_token"])
+        assert alive(client, given["access_token"])
+    at(monkeypatch, start + timedelta(days=160 + 91))
+    assert renewed(given["refresh_token"]) == "invalid_grant"
+
+
+def test_two_terminals_may_renew_at_once(client, student_a, monkeypatch):
+    first, client_id = login(client, student_a)
+    start = timezone.now()
+
+    def renewed(tokens):
+        return trade(client, grant_type="refresh_token", refresh_token=tokens["refresh_token"], client_id=client_id)
+
+    one, two = renewed(first), renewed(first)
+    at(monkeypatch, start + timedelta(seconds=50))
+    three = renewed(first)  # its answer was lost the first time
+    assert [alive(client, t["access_token"]) for t in (one, two, three)] == [True] * 3
+    assert alive(client, renewed(one)["access_token"]) and alive(client, renewed(two)["access_token"])
+
+
+def test_an_old_copy_ends_the_login_even_when_the_new_tokens_were_never_used(client, student_a, monkeypatch):
+    member, client_id = login(client, student_a)
+    start = timezone.now()
+
+    def renewed(tokens):
+        return trade(client, grant_type="refresh_token", refresh_token=tokens["refresh_token"], client_id=client_id)
+
+    at(monkeypatch, start + timedelta(minutes=50))
+    thief = renewed(member)
+    assert alive(client, member["access_token"])  # what the thief goes on using, to stay unnoticed
+    at(monkeypatch, start + timedelta(minutes=61))
+    assert renewed(member) == "invalid_grant"
+    assert not alive(client, thief["access_token"]) and renewed(thief) == "invalid_grant"
+    assert not AgentKey.objects.exists()
+
+
+def test_a_refresh_token_belongs_to_its_client(client, student_a):
+    given, client_id = login(client, student_a)
+    form = {"grant_type": "refresh_token", "refresh_token": given["refresh_token"]}
+    assert trade(client, **form, client_id=registered(client, name="Codex")) == "invalid_grant"
+    assert "access_token" in trade(client, **form, client_id=client_id)
+
+
+def test_signing_out_in_the_client_ends_only_that_one(client, student_a):
+    (one, _), (two, _), (three, _) = (login(client, student_a) for _ in range(3))
+    for token in (one["refresh_token"], two["access_token"], "nothing", ""):
+        assert client.post("/api/agent/revoke/", {"token": token}, secure=True).status_code == 200
+    assert [alive(client, t["access_token"]) for t in (one, two, three)] == [False, False, True]
 
 
 @pytest.mark.parametrize("change", ["password", "email", "two_factor", "off_and_on", "initial_password", "group", "expiry", "module"])
-def test_what_ends_a_key_and_its_file_tokens(client, week, advisor, other_group, change):
-    token = connect(client, advisor)
+def test_what_ends_a_login_and_its_file_tokens(client, week, advisor, other_group, change):
+    given, client_id = login(client, advisor)
+    token = given["access_token"]
     text, _ = use(client, token, "download_weekly_reports", week_start=str(this_monday()))
     signed = re.search(r"Bearer (\S+?)\"", text["commands"]["bash"])[1]
 
@@ -271,16 +445,17 @@ def test_what_ends_a_key_and_its_file_tokens(client, week, advisor, other_group,
         switch("agent")
     advisor.save()
     assert not works()
+    assert trade(client, grant_type="refresh_token", refresh_token=given["refresh_token"], client_id=client_id) == "invalid_grant"
 
 
-def test_what_does_not_end_a_key(client, student_a):
+def test_what_does_not_end_a_login(client, student_a):
     student_a.email = "a@example.edu"
     student_a.save()
     token = connect(client, student_a)
     student_a.email_verified_at = timezone.now()  # the same address, as the red dot asks
     student_a.username = "corrected"
     student_a.save()
-    assert send(client, token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+    assert alive(client, token)
 
 
 def test_a_file_token_ends_by_itself(client, week, advisor, monkeypatch):
@@ -369,7 +544,7 @@ def test_advisor_downloads_the_week(client, week, advisor, student_a, student_b)
     assert sorted(got) == sorted(week.values())
     assert set(WeeklyReport.objects.values_list("status", flat=True)) == {"submitted"}  # downloading is not reading
     other = ReportPackage.objects.first()
-    narrow = keys.sign(AgentKey.objects.get(), "packages", week=str(this_monday()), ids=[other.pk + 1000])
+    narrow = keys.sign(AgentKey.objects.first(), "packages", week=str(this_monday()), ids=[other.pk + 1000])
     assert client.get(f"/api/agent/files/packages/{other.pk}/", secure=True, headers={"Authorization": f"Bearer {narrow}"}).status_code == 404
     assert client.get("/api/agent/files/template/", secure=True, headers=signed).status_code == 404  # another kind
 

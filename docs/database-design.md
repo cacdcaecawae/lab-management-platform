@@ -34,7 +34,7 @@ ResearchGroup 1─* Consumable ─* StockTxn *─1 User (handler)   StockTxn *�
 | `CodexGrant` AI 授权 | codex_access | group, member, quota_amount, quota_period, pending_amount, first_use, changed_by, changed_at, identity, caller, sealed_key, digest, policy, suffix, issued_at, sync_pending, reset_at | 每人每组一条。按周或月存美分，未设周期的旧数值不作金额使用。额度和待确认额度沿用 monthly_tokens、unconfirmed_tokens 两个物理列。0 或待同步时暂停。first_use 只记录首次自动开通的阶段，开通成功、人工设置和恢复备份时清空。网关身份沿用，记录丢失后由管理员或导师确认重建并记录时间。设备密钥只存摘要，另存密钥末四位。sealed_key 为空值时尚未开通或等待确认，空串表示尚未启用网关，非空为绑定身份和网关的密文 |
 | `Handoff` 本人设备 | codex_access | id, member, group, label, requested_at, challenge, credential, sealed_key, seen_at, online | 申请与设备凭证只存唯一摘要。设备消息密钥按成员、组和设备加密。首次上线才出现在本人列表。无任务正文或操作队列。撤销与恢复备份时删除 |
 | `DeviceTicket` 网页连接票据 | codex_access | device, digest, expires_at | 摘要绑定登录会话，30 秒有效，兑换后删除，设备撤销时级联删除 |
-| `AgentKey` AI 接入 | agent_access | member, group, client, computer, digest, stamp, created_at, expires_at, seen_at | (member, client, computer) 唯一，再次接入时换成新的一行。密钥只存 SHA-256。stamp 是签发时账号状态的摘要，对不上就失效。seen_at 为空表示客户端还没连上，10 分钟后失效。断开、账号状态变化和恢复备份时删除 |
+| `AgentKey` MCP 服务 | agent_access | id（随机 UUID）, member, group, client, system, registration, stamp, turn, old_until, created_at, seen_at, expires_at | 一次授权一行，不存令牌。registration 是客户端编号的摘要，stamp 是授权时账号状态的摘要，对不上就失效。turn 是续期的次数，上一次的续期令牌用到 old_until 为止。90 天没用过期。断开、账号状态变化和恢复备份时删除 |
 | `User` 成员 | accounts | username（学号/工号）, name, group, role, phone, research_direction, must_change_password | 继承 `AbstractUser`；`AUTH_USER_MODEL = accounts.User` |
 | `Project` 项目 | projects | group, name, leader, members, stage, status, description | (group, name) 唯一 |
 | `ProjectLog` 项目进展 | projects | project, date, content, author | 只增 |

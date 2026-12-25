@@ -42,6 +42,17 @@
         }
     }
 
+    # Where an AI client finds out how to sign in (backend agent_access/oauth.py).
+    location ^~ /.well-known/oauth- {
+        proxy_pass http://backend:8000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_hide_header X-Content-Type-Options;
+        proxy_hide_header X-Frame-Options;
+        proxy_hide_header Referrer-Policy;
+    }
+
     location = /api/auth/login/ {
         limit_req zone=login burst=20 nodelay;
         limit_req_status 429;
