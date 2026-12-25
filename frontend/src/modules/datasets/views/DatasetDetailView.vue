@@ -77,13 +77,11 @@ const editOpen = ref(false)
 const editForm = reactive({ name: '', description: '' })
 const editErrors = useFieldErrors(['name', 'description'])
 const savingEdit = ref(false)
-let opened: Dataset
 
 function openEdit() {
   if (!dataset.value) return
-  opened = dataset.value
-  editForm.name = opened.name
-  editForm.description = opened.description
+  editForm.name = dataset.value.name
+  editForm.description = dataset.value.description
   editErrors.clear()
   editOpen.value = true
 }
@@ -91,10 +89,7 @@ function openEdit() {
 async function saveEdit() {
   savingEdit.value = true
   try {
-    const changes: Partial<typeof editForm> = {}
-    if (editForm.name !== opened.name) changes.name = editForm.name
-    if (editForm.description !== opened.description) changes.description = editForm.description
-    dataset.value = await datasetsApi.update(id, changes)
+    dataset.value = await datasetsApi.update(id, { name: editForm.name, description: editForm.description })
     editOpen.value = false
     ElMessage.success('已保存')
   } catch (e) {
