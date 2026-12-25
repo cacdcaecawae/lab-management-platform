@@ -124,6 +124,7 @@ class RecordViewSet(viewsets.ModelViewSet):
             obj = self.lock_draft()
             if obj.weekly_reports.exists():
                 raise Conflict("该记录已被周报引用，不能删除", code="invalid_state")
+            # FOR UPDATE before checking references and listing files: an upload's FK check waits for deletion.
             removable = self.removable_files(obj)
             obj.delete()
             for dataset in removable:
@@ -207,7 +208,7 @@ class ExperimentViewSet(RecordViewSet):
         """An unused draft goes with its raw data and photos."""
         if experiment.runs.exists():
             raise Conflict("该记录已被数据处理引用，不能删除", code="invalid_state")
-        dataset = experiment.dataset
+        dataset = Dataset.objects.select_for_update().filter(pk=experiment.dataset_id).first()
         if dataset is not None and not used_by_this_record_only(dataset):
             raise Conflict("这条记录的原始数据还被其他记录引用，不能删除", code="invalid_state")
         if dataset is not None and locked_file_ids(dataset.pk):
@@ -316,7 +317,8 @@ class ProcessingRunViewSet(RecordViewSet):
     def removable_files(self, run):
         """The run's script and result files go with it, unless another record uses them too (a copied run shares
         its source's scripts)."""
-        removable = [d for d in (run.script_dataset, run.output_dataset) if d is not None and used_by_this_record_only(d)]
+        datasets = Dataset.objects.select_for_update().filter(pk__in=[run.script_dataset_id, run.output_dataset_id]).order_by("pk")
+        removable = [d for d in datasets if used_by_this_record_only(d)]
         if any(locked_file_ids(d.pk) for d in removable):  # cannot happen while nothing else uses them; never break a pin
             raise Conflict("文件在已提交记录引用的版本里，不能删除", code="invalid_state")
         return removable
