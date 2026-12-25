@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, ProtectedError, Q, Sum
 from django.http import FileResponse, Http404
+from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied, ValidationError
@@ -82,7 +83,9 @@ def save_uploads(dataset, user, uploads, client_sha256, path=""):
         # The rolled-back rows must not leave their files behind in storage.
         for file in written:
             file.delete(save=False)
-        if isinstance(exc, IntegrityError):  # a concurrent upload took the same name
+        if isinstance(exc, IntegrityError):
+            if not Dataset.objects.filter(pk=dataset.pk).exists():
+                raise NotFound("数据集已删除") from exc
             raise Conflict("已存在同名文件", code="file_exists") from exc
         raise
     return created
@@ -133,11 +136,16 @@ class DatasetViewSet(viewsets.ModelViewSet):
         serializer.save(owner=self.request.user)
         serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
 
+    @transaction.atomic
     def perform_update(self, serializer):
+        # The initial read checks ownership but has a GROUP BY, so lock the row separately.
+        serializer.instance = get_object_or_404(Dataset.objects.select_for_update(no_key=True), pk=serializer.instance.pk)
         serializer.save()
         serializer.instance = self.get_queryset().get(pk=serializer.instance.pk)
 
+    @transaction.atomic
     def perform_destroy(self, instance):
+        instance = get_object_or_404(Dataset.objects.select_for_update(), pk=instance.pk)
         # raw_of: the experiment whose own raw data this is; such a dataset goes with its record (research views).
         relations = ["files", "raw_of", "experiments", "used_by_runs", "script_of_runs", "produced_by_runs", "weekly_reports"]
         used = Q()
@@ -146,8 +154,7 @@ class DatasetViewSet(viewsets.ModelViewSet):
         if Dataset.objects.filter(used, pk=instance.pk).exists():
             raise Conflict("数据集已有文件或已被实验、处理记录、周报引用，不能删除", code="invalid_state")
         try:
-            with transaction.atomic():
-                instance.delete()
+            instance.delete()
         except ProtectedError:
             raise Conflict("数据集刚被引用，不能删除", code="invalid_state") from None
 

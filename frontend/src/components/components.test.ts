@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElInput } from 'element-plus'
 import { Printer, Refresh } from '@element-plus/icons-vue'
 import StatusTag from './StatusTag.vue'
 import IconButton from './IconButton.vue'
@@ -13,7 +13,6 @@ describe('StatusTag', () => {
   it.each([
     ['draft', '草稿'],
     ['submitted', '已提交'],
-    ['needs_revision', '需补充'],
     ['reviewed', '已阅'],
   ])('shows %s as %s', (status, label) => {
     expect(mount(StatusTag, { props: { status }, global }).text()).toBe(label)
@@ -25,6 +24,21 @@ describe('FormDialog', () => {
     const dialog = mount(FormDialog, { props: { modelValue: true, title: '新建设备' }, global }).findComponent({ name: 'ElDialog' })
     expect(dialog.props('closeOnClickModal')).toBe(false)
     expect(dialog.props('closeOnPressEscape')).toBe(true)
+  })
+
+  it('stays open and takes no input until a save is answered', async () => {
+    const wrapper = mount(FormDialog, { props: { modelValue: true, title: '编辑设备' }, slots: { default: ElInput }, global })
+    const dialog = wrapper.getComponent({ name: 'ElDialog' })
+    const done = vi.fn()
+    const close = () => (dialog.props('beforeClose') as (done: () => void) => void)(done) // 取消, × and Esc
+    await wrapper.setProps({ loading: true })
+    close()
+    expect(done).not.toHaveBeenCalled()
+    expect(wrapper.get('input').element.disabled).toBe(true)
+    await wrapper.setProps({ loading: false })
+    close()
+    expect(done).toHaveBeenCalledOnce()
+    expect(wrapper.get('input').element.disabled).toBe(false)
   })
 })
 

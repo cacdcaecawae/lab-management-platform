@@ -6,6 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 
 from datasets.models import Dataset
+from datasets.views import DatasetViewSet
 from projects.models import Project
 from reports.models import WeeklyReport
 from research.models import Experiment, ProcessingRun
@@ -107,6 +108,29 @@ def test_patch_only_changes_name_and_description(api, student_a, dataset_a, proj
     assert (body["file_count"], body["total_size"]) == (1, 4)
     dataset_a.refresh_from_db()
     assert (dataset_a.project_id, dataset_a.kind, dataset_a.name) == (project.pk, "raw", "新名字")
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_patch_respects_a_change_after_the_initial_read(api, student_a, dataset_a, monkeypatch, deleted):
+    pk = dataset_a.pk
+    get_object = DatasetViewSet.get_object
+
+    def read_then_change(view):
+        stale = get_object(view)
+        if deleted:
+            dataset_a.delete()
+        else:
+            Dataset.objects.filter(pk=pk).update(description="另一窗口的说明")
+        return stale
+
+    monkeypatch.setattr(DatasetViewSet, "get_object", read_then_change)
+    response = api(student_a).patch(f"/api/datasets/{pk}/", {"name": "新名称"}, format="json")
+    if deleted:
+        assert response.status_code == 404 and not Dataset.objects.filter(pk=pk).exists()
+    else:
+        assert response.status_code == 200 and response.data["description"] == "另一窗口的说明"
+        dataset_a.refresh_from_db()
+        assert dataset_a.name == "新名称" and dataset_a.history.latest().description == dataset_a.description == "另一窗口的说明"
 
 
 def test_put_is_not_allowed(api, student_a, dataset_a):

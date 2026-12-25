@@ -177,6 +177,19 @@ def test_export_a_years_accepted_papers_with_full_texts(api, student_a, manager,
     assert load_workbook(io.BytesIO(archive.read("成果清单.xlsx")))["成果清单"].max_row == 1
 
 
+def test_export_keeps_the_full_text_link_for_titles_with_non_xml_characters(api, student_a):
+    client = api(student_a)
+    title = "论文\f甲\ufffe"
+    aid = register(client, title=title).data["id"]
+    assert client.post(f"/api/achievements/{aid}/fulltext/", {"file": pdf()}).status_code == 200
+    response = client.get("/api/achievements/export/", {"files": "1"})
+    with zipfile.ZipFile(io.BytesIO(b"".join(response.streaming_content))) as archive:
+        sheet = load_workbook(io.BytesIO(archive.read("成果清单.xlsx"))).active
+        assert sheet["C2"].value == "论文甲"
+        assert archive.read(sheet["J2"].value) == b"%PDF-1.4 paper"
+    assert Achievement.objects.get().title == title
+
+
 def test_zip_limit_sums_only_matching_full_texts_before_packing(api, student_a, settings):
     client = api(student_a)
     payload = b"%PDF-1.4 example"

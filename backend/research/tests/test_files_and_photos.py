@@ -2,10 +2,13 @@
 and an unused draft goes away with its files; photos are added and removed while the record is a draft."""
 
 import datetime
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection, transaction
 
 from datasets.models import DataFile, Dataset, DatasetSnapshot
 from equipment.models import Equipment
@@ -159,6 +162,47 @@ def test_an_unused_draft_goes_with_its_files_and_photos(api, student_a, project,
     assert not Dataset.objects.filter(pk=experiment.dataset_id).exists()
     assert not ExperimentPhoto.objects.exists() and not DataFile.objects.exists()
     assert stored_paths() == []
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("resource", ["experiments", "runs", "datasets"])
+def test_delete_accounts_for_an_upload_committing_at_the_same_time(api, student_a, project, resource, stored_paths):
+    if resource == "experiments":
+        record = make_experiment(student_a, project)
+        dataset = record.dataset
+    elif resource == "runs":
+        record = make_run(student_a, project)
+        dataset = record.script_dataset
+    else:
+        record = dataset = Dataset.objects.create(owner=student_a, name="原始数据")
+    deleting = Event()
+
+    def remove():
+        def observe(execute, sql, params, many, context):
+            if '"datasets_dataset"' in sql and ("FOR UPDATE" in sql or sql.startswith("DELETE ")):
+                deleting.set()
+            return execute(sql, params, many, context)
+
+        try:
+            with connection.execute_wrapper(observe):
+                return api(student_a).delete(f"/api/{resource}/{record.pk}/")
+        finally:
+            connection.close()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            uploaded = add_file(dataset)
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")  # hold the upload's FK lock until commit
+            pending = pool.submit(remove)
+            assert deleting.wait(10)
+        response = pending.result(timeout=10)
+    # A standalone dataset must be empty. An unused draft takes its files with it.
+    keep = resource == "datasets"
+    assert response.status_code == (409 if keep else 204)
+    assert Dataset.objects.filter(pk=dataset.pk).exists() == keep
+    assert DataFile.objects.filter(pk=uploaded.pk).exists() == keep
+    assert stored_paths() == ([Path(uploaded.file.path)] if keep else [])
 
 
 @pytest.mark.parametrize("cited_by", ["run", "report", "another experiment"])

@@ -144,6 +144,17 @@ def test_supervisor_changes_leader_and_members(api, project, advisor, student_a,
     assert ids(r.data["members"]) == {student_b.id, manager.id}
 
 
+def test_a_former_member_stays_while_others_join(api, group, project, manager, student_a, student_b):
+    student_b.is_active = False
+    student_b.save()
+    gone, new = make_user("gone", group, is_active=False), make_user("new", group)
+    url, kept = f"/api/projects/{project.id}/", [student_a.id, student_b.id, new.id]
+    r = api(manager).patch(url, {"member_ids": kept}, format="json")
+    assert r.status_code == 200 and ids(r.data["members"]) == set(kept)
+    r = api(manager).patch(url, {"member_ids": [*kept, gone.id]}, format="json")
+    assert r.status_code == 400 and "member_ids" in r.data["errors"]
+
+
 def test_rename_to_existing_name_is_409(api, group, project, manager):
     Project.objects.create(group=group, name="电磁超声", leader=manager)
     url = f"/api/projects/{project.id}/"

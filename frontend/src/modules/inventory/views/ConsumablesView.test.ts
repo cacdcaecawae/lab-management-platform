@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElMessageBox } from 'element-plus'
 import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
+import { consumablesApi } from '../api'
 import type { Consumable, Me } from '@/api/types'
 import { reactive } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
@@ -83,7 +84,7 @@ it('opens 领用 of a scanned label once the item is on the page, and a manager 
 function purchaseLink(manager: boolean, detail: (url: string) => Promise<Response>) {
   vi.stubGlobal('fetch', vi.fn((url: string) => {
     if (/^\/api\/purchases\/\d+\/$/.test(url)) return detail(url)
-    const results = url.startsWith('/api/consumables/?') ? [{ id: 1, name: '耦合剂', stock: 0, unit: '瓶' }] : []
+    const results = url.startsWith('/api/consumables/?') ? [{ id: 1, name: '耦合剂', spec: '', stock: 0, unit: '瓶', category: '', location: '', safety_stock: 0, notes: '' }] : []
     return Promise.resolve(Response.json(url.startsWith('/api/suggestions/') ? [] : { count: results.length, results, next: null }))
   }))
   const pinia = createPinia()
@@ -97,6 +98,23 @@ function purchaseLink(manager: boolean, detail: (url: string) => Promise<Respons
   const button = (name: string) => wrapper.findAll('button').find(b => b.text() === name)
   return { wrapper, router, button, auth: useAuthStore(pinia) }
 }
+
+it('does not offer the previous page cursor while reopening the transaction history', async () => {
+  const { wrapper, button } = purchaseLink(false, vi.fn())
+  await flushPromises()
+  vi.spyOn(consumablesApi, 'txns')
+    .mockResolvedValueOnce({ count: 21, results: [], next: 'page-2', previous: null })
+    .mockImplementationOnce(() => new Promise(() => {}))
+  await button('流水')!.trigger('click')
+  await flushPromises()
+  expect(button('加载更多')).toBeDefined()
+  await wrapper.get('.el-drawer__close-btn').trigger('click')
+  await flushPromises()
+  await button('流水')!.trigger('click')
+  await flushPromises()
+  expect(button('加载更多')).toBeUndefined()
+  wrapper.unmount()
+})
 
 it('pins the verified order even when it is missing from the recent arrivals', async () => {
   const detail = vi.fn(async () => Response.json({ id: 3, code: 'PR-03', purpose: '补货', status: 'arrived' }))
@@ -158,5 +176,22 @@ it('does not request the linked purchase for a student', async () => {
   expect(detail).not.toHaveBeenCalled()
   expect(button('入库')).toBeUndefined()
   expect(button('退回')).toBeDefined()
+  wrapper.unmount()
+})
+
+it('does not send the old stock threshold when only the note was edited', async () => {
+  const { wrapper, button } = purchaseLink(true, async () => Response.json({ id: 3, code: 'PR-03', status: 'arrived' }))
+  await flushPromises()
+  await button('更多')!.trigger('click')
+  await flushPromises()
+  const option = Array.from(document.querySelectorAll<HTMLElement>('.el-dropdown-menu__item')).find(el => el.textContent?.trim() === '编辑')
+  option!.click()
+  await flushPromises()
+  await wrapper.get('.el-dialog textarea').setValue('补充备注')
+  await button('保存')!.trigger('click')
+  await flushPromises()
+  const writes = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0][1]!.body as string)).toEqual({ notes: '补充备注' })
   wrapper.unmount()
 })

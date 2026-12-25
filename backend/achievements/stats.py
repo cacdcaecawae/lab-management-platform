@@ -5,7 +5,7 @@ from django.utils.http import content_disposition_header
 from openpyxl import Workbook
 from rest_framework import serializers
 
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 
 from .models import Achievement
 from .queries import filter_status
@@ -79,7 +79,7 @@ def export_stats(result):
         sheet.title = title
         sheet.append([*columns, *header])
         for entry in result[key]:
-            sheet.append([*labels(entry), *(entry[kind] for kind in KINDS), entry["total"]])
+            append_row(sheet, [*labels(entry), *(entry[kind] for kind in KINDS), entry["total"]])
         total = result["total"]
         sheet.append(["全组去重总计", *([None] * (len(columns) - 1)), *(total[kind] for kind in KINDS), total["total"]])
     response = HttpResponse(xlsx_bytes(book), content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")

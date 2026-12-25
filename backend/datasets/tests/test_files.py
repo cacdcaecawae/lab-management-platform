@@ -191,6 +191,20 @@ def test_concurrent_same_name_is_409_without_orphan(api, student_a, dataset_a, u
     assert stored_files() == []
 
 
+@pytest.mark.django_db(transaction=True)
+def test_upload_to_a_just_deleted_dataset_is_404_without_orphans(api, student_a, dataset_a, upload, stored_files, monkeypatch):
+    real_sha256_of = views.sha256_of
+
+    def delete_during_hash(uploaded):
+        dataset_a.delete()
+        return real_sha256_of(uploaded)
+
+    monkeypatch.setattr(views, "sha256_of", delete_during_hash)
+    response = upload(api(student_a), dataset_a, [("race.bin", b"mine")])
+    assert response.status_code == 404
+    assert not DataFile.objects.exists() and stored_files() == []
+
+
 def test_unexpected_error_mid_batch_removes_written_files(api, student_a, dataset_a, upload, stored_files, monkeypatch):
     real_save = DataFile.save
     saved = []

@@ -13,7 +13,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from core.exceptions import Conflict
-from core.export import xlsx_bytes
+from core.export import append_row, xlsx_bytes
 from core.filters import Ordering, Search, equal
 from core.notifications import notify
 from core.params import day_param, plain_int
@@ -226,7 +226,7 @@ class StockTxnViewSet(mixins.ListModelMixin, viewsets.GenericViewSet):
         sheet.title = "耗材流水"
         sheet.append(["时间", "耗材", "规格", "类型", "批号", "数量", "单位", "经手人", "项目", "采购申请", "备注"])
         for txn in self.get_queryset():
-            sheet.append([
+            append_row(sheet, [
                 timezone.localtime(txn.created_at).strftime("%Y-%m-%d %H:%M"), txn.consumable.name, txn.consumable.spec,
                 txn.get_kind_display(), txn.batch.batch_no if txn.batch else "", txn.quantity, txn.consumable.unit,
                 txn.handler.display_name, txn.project.name if txn.project else "", txn.purchase.code if txn.purchase else "",

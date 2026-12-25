@@ -63,7 +63,7 @@ class ProjectSerializer(serializers.ModelSerializer):
     leader = UserBriefSerializer(read_only=True)
     members = UserBriefSerializer(many=True, read_only=True)
     leader_id = GroupMemberField(source="leader", write_only=True)
-    member_ids = GroupMemberField(source="members", many=True, write_only=True, required=False)
+    member_ids = AnyGroupMemberField(source="members", many=True, write_only=True, required=False)
     latest_log = serializers.SerializerMethodField()
     # Annotated by ProjectViewSet.get_queryset(); left out of the response to a create.
     overdue_tasks = serializers.IntegerField(read_only=True)
@@ -87,6 +87,13 @@ class ProjectSerializer(serializers.ModelSerializer):
         if same_name.exists():
             raise Conflict("本组已有同名项目")
         return value
+
+    def validate_member_ids(self, members):
+        """A member who left stays on the project until removed, but nobody inactive joins one."""
+        kept = self.instance.members.all() if self.instance else []
+        if any(not m.is_active and m not in kept for m in members):
+            raise serializers.ValidationError("不能添加已停用的成员")
+        return members
 
     def save(self, **kwargs):
         try:

@@ -86,6 +86,13 @@ class ProjectViewSet(
     def perform_create(self, serializer):
         serializer.save(group=self.request.user.group)
 
+    @transaction.atomic
+    def partial_update(self, request, *args, **kwargs):
+        # Lock before reading the current leader and status. The detail query groups tasks and cannot take a row lock.
+        projects = scope_group(Project.objects.select_for_update(no_key=True), request.user)
+        get_object_or_404(projects.only("pk"), pk=kwargs["pk"])
+        return super().partial_update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         new_leader = serializer.validated_data.get("leader")
         if new_leader and new_leader != serializer.instance.leader and not is_supervisor(self.request.user):
