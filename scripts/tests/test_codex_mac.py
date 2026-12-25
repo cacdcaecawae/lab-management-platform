@@ -87,6 +87,13 @@ class CodexMac(unittest.TestCase):
         self.assertIn("# mine", self.config.read_text())
         self.assertEqual((self.config.parent / "config.toml.phase.bak").read_text(), before)
 
+    def test_recognises_every_spelling_of_the_table(self):
+        self.config.parent.mkdir()
+        for header in ("[model_providers.'phase']", '["model_providers"."phase"]', "[ model_providers . phase ]"):
+            self.config.write_text(header + '\nname = "Phase"\nenv_key = "PHASE_CODEX_KEY"\n')
+            self.assertEqual(self.run_script()[0], 0)
+            self.provider()
+
     def test_refuses_without_touching_anything(self):
         self.config.parent.mkdir()
         self.config.write_text('model = "x"\n')
@@ -98,7 +105,8 @@ class CodexMac(unittest.TestCase):
         self.assertIn("⌘ Q", self.run_script()[1])
         (self.home / "running").unlink()
         self.assertEqual(self.config.read_text(), 'model = "x"\n')
-        for text in ('model_providers = { phase = { name = "Phase" } }\n', '[model_providers]\nphase.name = "Phase"\n'):
+        for text in ('model_providers = { phase = { name = "Phase" } }\n', '[model_providers]\nphase.name = "Phase"\n',
+                     "[model_providers]\n'phase' = { name = 'Phase' }\n"):
             self.config.write_text(text)
             self.assertEqual(self.run_script()[0], 1)
             self.assertEqual(self.config.read_text(), text)

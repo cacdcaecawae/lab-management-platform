@@ -12,7 +12,7 @@ main() {
   if pgrep -f '(ChatGPT|Codex)\.app/Contents/MacOS/' >/dev/null; then fail 'ChatGPT 还开着，按 ⌘ Q 退出后重新运行。'; fi
   pkill -f '(ChatGPT|Codex)\.app/Contents/Resources/codex' || true
   # Only spellings the edit below understands. A second Phase table would stop Codex from starting.
-  if [ -f "$file" ] && grep -Eq '^[[:space:]]*(model_providers[[:space:]]*=|(model_providers\.)?"?phase"?[[:space:]]*[.=])' "$file"; then
+  if [ -f "$file" ] && grep -Eq '^[[:space:]]*(model_providers[[:space:]]*=|(model_providers\.)?["'"'"']?phase["'"'"']?[[:space:]]*[.=])' "$file"; then
     fail "请先手动移除 $file 里原有的 phase 提供商。"
   fi
   printf 'Phase 密钥：'
@@ -38,7 +38,7 @@ main() {
     BEGIN { print "model_provider = \"phase\"" }
     /^[ \t]*\[/ {
       table = $0
-      gsub(/[ \t"]|#.*/, "", table)
+      gsub(/[ \t"\047]|#.*/, "", table)
       if (table == "[model_providers.phase]") { found = 1; print; phase(); next }
     }
     table == "" && /^[ \t]*"?model_provider"?[ \t]*=/ { next }
