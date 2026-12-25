@@ -10,11 +10,16 @@ import { copyText } from '@/utils/clipboard'
 const props = defineProps<{ connected: AgentConnection[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const ADDRESS = `${location.origin}/api/mcp`
+// What to do, what to copy. One command at a time: the Windows command prompt drops the lines pasted behind the first.
 const TOOLS = {
-  codex: { name: 'Codex', copy: `codex mcp add phase --url ${ADDRESS}` },
-  claude: { name: 'Claude Code', copy: `claude mcp add --scope user --transport http phase ${ADDRESS}\nclaude mcp login phase` },
-  desktop: { name: 'ChatGPT 桌面端', copy: ADDRESS },
-}
+  codex: { name: 'Codex', steps: [['在终端运行，浏览器打开后点「授权」', `codex mcp add phase --url ${ADDRESS}`]] },
+  claude: { name: 'Claude Code', steps: [
+    ['在终端运行', `claude mcp add --scope user --transport http phase ${ADDRESS}`],
+    ['再运行这条，浏览器打开后点「授权」', 'claude mcp login phase'],
+    ['提示 phase 已存在时，先运行这条，再从头来', 'claude mcp remove --scope user phase'],
+  ] },
+  desktop: { name: 'ChatGPT 桌面端', steps: [['', ADDRESS]] },
+} as const
 const picked = ref<keyof typeof TOOLS>('codex')
 const tool = computed(() => TOOLS[picked.value])
 
@@ -48,16 +53,18 @@ onBeforeUnmount(() => {
       <el-radio-group v-model="picked" aria-label="哪个工具">
         <el-radio-button v-for="(t, key) in TOOLS" :key="key" :value="key">{{ t.name }}</el-radio-button>
       </el-radio-group>
-      <p v-if="picked !== 'desktop'">在终端运行，浏览器打开后点「授权」</p>
-      <ol v-else>
+      <ol v-if="picked === 'desktop'">
         <li>设置 → MCP 服务器 → 添加服务器</li>
         <li>名称填 phase，选「流式 HTTP」，URL 填下面的地址</li>
         <li>保存并重启，点「进行身份验证」，再在浏览器点「授权」</li>
       </ol>
-      <div class="command">
-        <pre tabindex="0" :aria-label="picked === 'desktop' ? '地址' : '命令'">{{ tool.copy }}</pre>
-        <IconButton :icon="CopyDocument" label="复制" @click="copyText(tool.copy)" />
-      </div>
+      <template v-for="[text, copy] in tool.steps" :key="copy">
+        <p v-if="text">{{ text }}</p>
+        <div class="command">
+          <pre tabindex="0" :aria-label="picked === 'desktop' ? '地址' : '命令'">{{ copy }}</pre>
+          <IconButton :icon="CopyDocument" label="复制" @click="copyText(copy)" />
+        </div>
+      </template>
     </template>
   </FormDialog>
 </template>

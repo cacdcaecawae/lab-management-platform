@@ -47,15 +47,19 @@ it('shows a command for each tool, without a password or a secret, and notices t
   const { wrapper, click } = await show({ modules: ['agent'] })
   await click('接入')
   const address = `${location.origin}/api/mcp`
-  const shown = () => wrapper.get('pre').text()
-  expect(shown()).toBe(`codex mcp add phase --url ${address}`)
+  const shown = () => wrapper.findAll('pre').map(c => c.text())
+  expect(shown()).toEqual([`codex mcp add phase --url ${address}`])
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
   await wrapper.get('input[value=claude]').setValue(true)
-  expect(shown()).toContain(`phase ${address}\nclaude mcp login phase`)
+  expect(shown()).toEqual([
+    `claude mcp add --scope user --transport http phase ${address}`, 'claude mcp login phase', 'claude mcp remove --scope user phase',
+  ])
+  await wrapper.findAll('button[aria-label=复制]')[1]!.trigger('click')
+  expect(copy).toHaveBeenLastCalledWith('claude mcp login phase')
   await wrapper.get('input[value=desktop]').setValue(true)
-  expect(shown()).toBe(address)
+  expect(shown()).toEqual([address])
   await wrapper.get('button[aria-label=复制]').trigger('click')
-  expect(copy).toHaveBeenCalledWith(address)
+  expect(copy).toHaveBeenLastCalledWith(address)
 
   const back = async () => { window.dispatchEvent(new Event('focus')); await flushPromises() }
   await back()

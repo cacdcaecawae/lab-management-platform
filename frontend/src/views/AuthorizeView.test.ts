@@ -34,8 +34,8 @@ it.each([['授权', true], ['取消', false]])('%s goes back to the client once,
   const asked = vi.spyOn(agentApi, 'asked').mockResolvedValue({ client: 'Codex' })
   const decide = vi.spyOn(agentApi, 'decide').mockResolvedValue({ redirect: 'http://127.0.0.1:7000/callback?x=1' })
   const { wrapper, button } = await show()
-  for (const word of ['Codex 想使用你的 Phase', '学生甲 · 验证组', '交周报、约设备', '不能']) expect(wrapper.text()).toContain(word)
-  expect(wrapper.text()).not.toContain('改任务') // projects are not open here
+  for (const word of ['Codex 想使用你的 Phase', '学生甲 · 验证组', '交周报、约设备、取消预约', '不能']) expect(wrapper.text()).toContain(word)
+  expect(wrapper.text()).not.toContain('指派任务') // projects are not open here
   expect(assign).not.toHaveBeenCalled()
   await button(text)!.trigger('click')
   await flushPromises()

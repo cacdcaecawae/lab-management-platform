@@ -19,7 +19,7 @@ const busy = ref<'load' | 'allow' | 'cancel'>()
 const done = ref(false)
 // What its tools write, in the features that are open (backend agent_access/tools).
 const does = computed(() => Object.entries({
-  reports: auth.isAdvisor ? '写周报评语、催交' : '交周报', equipment: '约设备', projects: '改任务', meetings: '完成组会行动项', research: '存实验草稿',
+  reports: auth.isAdvisor ? '写周报评语、催交' : '交周报', equipment: '约设备、取消预约', projects: '建任务、改任务、指派任务', meetings: '完成组会行动项', research: '存实验草稿',
 }).filter(([key]) => auth.user?.modules?.includes(key)).map(([, text]) => text).join('、'))
 
 async function run<T>(what: NonNullable<typeof busy.value>, call: Promise<T>): Promise<T | undefined> {
