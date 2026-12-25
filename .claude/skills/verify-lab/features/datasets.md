@@ -4,6 +4,8 @@
 
 ## Sub-features
 
+- `datasets-deleted` 打开数据集的编辑框，在另一个标签页删除它所属的实验草稿，再保存。提示记录不存在，重新打开仍然查不到。
+
 - `datasets-redirect`：打开 `/datasets?project=1`，地址变成 `/experiments?project=1`，侧栏"实验与原始数据"高亮。
 - `datasets-version`：从已提交记录的"提交时的数据版本"（或地址 `/datasets/<id>?version=<版本码>`）进入，文件表上方写"提交时的版本 xxxxxxxxxxxx"，之后上传的标"提交后新增"；卡片头的"打包下载这一版本 ZIP"只含那个版本的文件。
 - `datasets-empty-version` 先提交没有原始数据的实验，再上传文件。打开提交时的版本，能看到“提交后新增”，页头没有“打包下载这一版本 ZIP”。打开不带版本号的同一数据集，仍能打包下载当前文件。
