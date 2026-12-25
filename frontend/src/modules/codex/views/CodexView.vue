@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { ArrowRight, CopyDocument, DataAnalysis, Delete, Download, Key, Monitor, MoreFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import macDemo from '@/assets/codex-mac.mp4'
+import { ArrowRight, CopyDocument, DataAnalysis, Delete, Download, Key, Monitor, MoreFilled, Refresh } from '@element-plus/icons-vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { formatTime, formatUSD } from '@/utils/format'
 import FormDialog from '@/components/FormDialog.vue'
@@ -23,7 +22,6 @@ const secret = ref('')
 const reveal = ref(false)
 const copied = ref(false)
 const replaced = ref(false)
-const showMacDemo = ref(false)
 const platform = ref(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
 const isWindows = computed(() => platform.value === 'windows' || !own.value?.enabled)
 const hasAssistant = computed(() => isWindows.value && overview.value?.windows)
@@ -39,8 +37,8 @@ const base = window.location.origin + '/codex/v1'
 const downloading = ref(false)
 const downloaded = ref(false)
 const variable = 'PHASE_CODEX_KEY'
-// Scope the key to this launch. Never include its value in a copied command.
-const macStart = `(printf 'Phase 密钥：' && read -rs ${variable} && export ${variable} && echo && test -n "$${variable}" && open -a ChatGPT)`
+// The script asks for the key itself. Never include its value in a copied command.
+const macSetup = `curl -fsSL ${window.location.origin}/codex-mac.sh | bash -s ${window.location.origin}`
 const canIssue = computed(() => overview.value?.available && !own.value?.missing &&
   (own.value?.first_use === 'retry' || (!own.value?.sync_pending && !own.value?.operator_required)))
 let active = true
@@ -211,9 +209,9 @@ async function changeKey(action: 'issue' | 'revoke') {
             <template v-else>
               <div class="grow">
                 <h3>在 Mac 上配置 Codex</h3>
-                <p>跟着演示，在 ChatGPT 中添加 Phase。</p>
+                <p>退出 ChatGPT，在「终端」粘贴命令，再粘贴个人密钥。</p>
               </div>
-              <el-button type="primary" :icon="VideoPlay" @click="showMacDemo = true">观看演示</el-button>
+              <el-button type="primary" :icon="CopyDocument" @click="copy(macSetup)">复制命令</el-button>
             </template>
           </div>
           <div class="fields">
@@ -250,34 +248,19 @@ async function changeKey(action: 'issue' | 'revoke') {
                 </el-button>
               </template>
             </div>
-            <div v-if="!isWindows" class="field row stacked">
-              <strong>环境变量名</strong>
-              <div class="value row">
-                <code>{{ variable }}</code>
-                <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
-              </div>
-            </div>
           </div>
           <details v-if="own.enabled" :key="platform">
             <summary class="link row">
               {{ isWindows ? '手动配置 Windows' : '查看 Mac 配置步骤' }}
               <el-icon><ArrowRight /></el-icon>
             </summary>
-            <ol>
-              <li v-if="isWindows">
+            <ol v-if="isWindows">
+              <li>
                 在开始菜单搜索「编辑帐户的环境变量」。用下方名称添加或更新用户变量，值填个人密钥。保存工作后完全退出并重启 ChatGPT。
                 <div class="variable row">
                   <code>{{ variable }}</code>
                   <IconButton label="复制变量名" :icon="CopyDocument" @click="copy(variable)" />
                 </div>
-              </li>
-              <li v-else>
-                首次设置或更新密钥时，保存工作，按 ⌘ Q 完全退出 ChatGPT。在「终端」运行下方命令。已能读取密钥可直接到下一步。
-                <div class="snippet row">
-                  <pre>{{ macStart }}</pre>
-                  <IconButton :icon="CopyDocument" label="复制 Mac 启动命令" @click="copy(macStart)" />
-                </div>
-                看到「Phase 密钥」提示后，粘贴密钥并回车。输入时不显示字符，仅本次启动有效。
               </li>
               <li>在 ChatGPT 桌面版打开 Codex，进入「设置 → 模型提供商 → 添加 → 网关或自定义提供商」。已有 Phase 可直接切换。</li>
               <li>
@@ -288,6 +271,19 @@ async function changeKey(action: 'issue' | 'revoke') {
                 </div>
               </li>
               <li>保存后在「模型提供商」里切换到 Phase，新建对话。之前的对话仍用原来的账号。使用个人订阅时切回 OpenAI，再新建对话。</li>
+              <li v-if="hasAssistant">画图和联网搜索需要打开上方的助手，按提示更新配置。</li>
+            </ol>
+            <ol v-else>
+              <li>
+                保存工作，按 ⌘ Q 完全退出 ChatGPT。打开「终端」，粘贴下方命令并回车。
+                <div class="snippet row">
+                  <pre>{{ macSetup }}</pre>
+                  <IconButton :icon="CopyDocument" label="复制 Mac 配置命令" @click="copy(macSetup)" />
+                </div>
+              </li>
+              <li>看到「Phase 密钥」后，粘贴个人密钥并回车。输入时不显示字符。</li>
+              <li>ChatGPT 会自动打开，新建对话即可使用。换新密钥后重新运行一次。</li>
+              <li>使用个人订阅时，在「设置 → 模型提供商」切回 OpenAI，再新建对话。</li>
             </ol>
           </details>
         </el-card>
@@ -322,9 +318,6 @@ async function changeKey(action: 'issue' | 'revoke') {
       </div>
     </template>
   </div>
-  <el-dialog v-model="showMacDemo" title="在 Mac 上连接 Phase" width="min(1080px, 95vw)" align-center destroy-on-close>
-    <video :src="macDemo" aria-label="在 ChatGPT 的 Codex 中添加 Phase 并切回个人提供商" controls playsinline muted autoplay />
-  </el-dialog>
   <FormDialog v-model="reveal" title="个人密钥" size="sm" readonly :before-close="leaveKey" @update:model-value="forget">
     <template #after>
       <p>{{ hint }}</p>
@@ -381,7 +374,6 @@ ol { margin: 12px 0 0; display: grid; grid-template-columns: minmax(0, 1fr); gap
 .usage .quota { margin: 16px 0; gap: 12px; color: var(--lab-text-2); }
 .usage .quota :deep(b) { color: var(--lab-text); font-size: var(--lab-display); font-weight: 600; }
 .stats { flex-wrap: wrap; gap: 4px 12px; font-variant-numeric: tabular-nums; }
-video { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 132px); border-radius: var(--lab-radius); }
 .copy { margin-top: 16px; }
 @container (max-width: 480px) {
   .system { flex-wrap: wrap; gap: 12px; margin: 0 0 16px; }

@@ -343,7 +343,7 @@ def test_late_results_cannot_turn_a_new_credential_green(api, ops, config, gatew
     assert not AIProbe.objects.exists() and not ai_service.current().interval
 
 
-@pytest.mark.parametrize("endpoint", ["responses", "images/generations", "images/edits"])
+@pytest.mark.parametrize("endpoint", ["responses", "images/generations", "images/edits", "alpha/search"])
 def test_codex_uses_selected_gateway_and_invalidates_keys(endpoint, api, ops, config, student_a, advisor, group, gateway):
     site = api(ops)
     save(site, config, url=REMOTE)

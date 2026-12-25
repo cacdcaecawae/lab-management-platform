@@ -106,7 +106,7 @@ def test_initial_monthly_budget_is_shared_on_first_use(first, site, api, manager
     assert student.post("/api/ai/catalog/", lookup, format="json").data == [{"id": MODEL}]
     assert send(student) == 200
     assert route(api, key, internal=True)["X-Phase-Authorization"] == "Bearer " + requests[-1]
-    for endpoint in ("responses", "images/generations", "images/edits"):
+    for endpoint in ("responses", "images/generations", "images/edits", "alpha/search"):
         allowed = route(api, key, internal=True, HTTP_X_PHASE_ENDPOINT=endpoint)
         assert allowed["X-Phase-Route"] == "http://magpie:3425/v1/" + endpoint
         assert allowed["X-Phase-Authorization"] == "Bearer " + requests[-1]

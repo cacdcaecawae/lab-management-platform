@@ -106,8 +106,9 @@ namespace PhaseCodex
             }
             Check(value == null, "stored key before validation");
             File.WriteAllBytes(config, original);
-            bool loginRequired, missing;
-            Check(Install.ConfiguredUrl(home, out loginRequired, out missing) == "" && !loginRequired && !missing, "unconfigured site");
+            bool loginRequired;
+            Extra missing;
+            Check(Install.ConfiguredUrl(home, out loginRequired, out missing) == "" && !loginRequired && missing == Extra.None, "unconfigured site");
             install();
             var after = File.ReadAllText(config);
             Check(File.ReadAllBytes(config).Take(3).SequenceEqual(original.Take(3)) &&
@@ -118,7 +119,7 @@ namespace PhaseCodex
                 after.Contains("env_key = \"PHASE_CODEX_KEY\"") && after.Contains("wire_api = \"responses\"") &&
                 !after.Contains("auth]") && !after.Contains(key) && value == key, "wrong provider");
             Check(!File.Exists(Path.Combine(home, "phase.config.toml")) &&
-                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired, out missing) == site && !loginRequired && missing, "extra settings");
+                File.ReadAllText(personal) == "untouched" && Install.ConfiguredUrl(home, out loginRequired, out missing) == site && !loginRequired && missing == (Extra.Socket | Extra.Tools), "extra settings");
             after += "\r\n[mcp_servers.example]\r\ncommand = \"example\"\r\n";
             File.WriteAllText(config, after);
             var previous = value;
@@ -142,18 +143,42 @@ namespace PhaseCodex
             Check(File.ReadAllText(config) == optedIn && Install.ConfiguredUrl(home, out loginRequired, out missing) == Site + "/codex/v1" &&
                 loginRequired && File.ReadAllText(personal) == "untouched", "wrong desktop login scope");
             Action upgrade = () => Install.Apply(home, site, "", () => value,
-                next => { throw new Exception("replaced key during upgrade"); }, null, true);
-            Check(missing, "update not detected");
+                next => { throw new Exception("replaced key during upgrade"); }, null, Extra.Socket);
+            Check(missing == (Extra.Socket | Extra.Tools), "update not detected");
             upgrade();
             var upgraded = optedIn.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\nsupports_websockets = true\r\n");
             upgrade();
             Check(File.ReadAllText(config) == upgraded && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
-                !missing && loginRequired && File.ReadAllText(personal) == "untouched", "upgrade changed existing settings");
+                missing == Extra.Tools && loginRequired && File.ReadAllText(personal) == "untouched", "upgrade changed existing settings");
+            Action tools = () => Install.Apply(home, site, "", () => value,
+                next => { throw new Exception("replaced key for the tools"); }, null, Extra.Tools);
+            tools();
+            var equipped = upgraded.Replace("[model_providers.phase]\r\n", "[model_providers.phase]\r\n" +
+                "http_headers = { \"x-openai-actor-authorization\" = \"local-image-extension\" }\r\nsupports_standalone_web_search = true\r\n");
+            tools();
+            Check(File.ReadAllText(config) == equipped && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                missing == Extra.None && loginRequired, "tools changed existing settings");
+            toggle(false);
+            toggle(true);
+            Check(File.ReadAllText(config) == equipped, "Fast option broke the tools");
+            var own = equipped.Replace("local-image-extension", "their own");
+            File.WriteAllText(config, own);
+            Refused(tools);
+            Refused(install);
+            Check(File.ReadAllText(config) == own && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
+                missing == Extra.None, "overwrote the member's own headers");
+            File.WriteAllText(config, equipped.Replace("web_search = true", "web_search = false"));
+            Check(Install.ConfiguredUrl(home, out loginRequired, out missing) != "" && missing == Extra.None, "ignored a search opt-out");
+            File.WriteAllText(config, equipped);
+            key = SampleKey();
+            install();
+            Check(value == key && File.ReadAllText(config) == equipped.Replace("model_provider = \"personal\"", "model_provider = \"phase\""),
+                "rotation forgot the tools");
             var disabled = upgraded.Replace("supports_websockets = true", "supports_websockets = false");
             File.WriteAllText(config, disabled);
             upgrade();
             Check(File.ReadAllText(config) == disabled && Install.ConfiguredUrl(home, out loginRequired, out missing) != "" &&
-                !missing, "overwrote explicit opt-out");
+                missing == Extra.Tools, "overwrote explicit opt-out");
             File.WriteAllText(config, optedIn);
             key = SampleKey();
             install();
@@ -190,9 +215,10 @@ namespace PhaseCodex
             Check(File.ReadAllText(newConfig).StartsWith("model_provider = \"phase\"\n# concurrent edit\n[model_providers.phase]\n"),
                 "Phase is not the default provider");
             var first = Path.Combine(root, "first");
-            Install.Apply(first, site, key, () => value, next => value = next);
+            Install.Apply(first, site, key, () => value, next => value = next, null, Extra.Socket | Extra.Tools);
             Check(File.ReadAllText(Path.Combine(first, "config.toml")).StartsWith("model_provider = \"phase\"\n[model_providers.phase]"),
                 "new configuration has no default provider");
+            Check(Install.ConfiguredUrl(first, out loginRequired, out missing) != "" && missing == Extra.None, "first setup is incomplete");
             var acl = File.GetAccessControl(Path.Combine(first, "config.toml"));
             var rules = acl.GetAccessRules(true, true, typeof(SecurityIdentifier));
             using (var user = WindowsIdentity.GetCurrent())
@@ -285,11 +311,12 @@ namespace PhaseCodex
                             Check(local.IsVisible != existing && other.IsVisible == existing, "wrong first screen");
                             if (upgrade)
                             {
-                                Program.OfferUpdate(dialog);
+                                Program.OfferUpdate(dialog, Extra.Tools);
+                                Check(((TextBlock)dialog.FindName("UpdateText")).Text.Contains("画图"), "update does not say what it adds");
                                 Check(local.IsVisible && !masked.IsVisible && !address.IsVisible && save.IsVisible, "upgrade asks for credentials");
                                 Click((Button)dialog.FindName("Skip"));
                                 Check(other.IsVisible && saved == 0 && done.IsVisible && !restart.IsVisible, "skip wrote config");
-                                Program.OfferUpdate(dialog);
+                                Program.OfferUpdate(dialog, Extra.Socket | Extra.Tools);
                                 Click(save);
                                 await WaitFor(() => save.IsEnabled);
                                 Check(saved == 1 && other.IsVisible && restart.IsVisible && restarted == 0, "upgrade did not request restart");

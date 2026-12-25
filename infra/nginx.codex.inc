@@ -14,8 +14,8 @@ location = /api/codex/check/ {
 
 location ^~ /api/codex/relay/ { internal; }
 
-# Codex draws and edits pictures at two addresses of their own.
-location ~ ^/codex/v1/(?<codex_endpoint>responses|images/generations|images/edits)$ {
+# Codex draws, edits pictures and searches the web at addresses of their own.
+location ~ ^/codex/v1/(?<codex_endpoint>responses|images/generations|images/edits|alpha/search)$ {
     if ($scheme != https) { return 403; }
     error_page 418 = @codex_socket;
     if ($request_method = GET) { return 418; }

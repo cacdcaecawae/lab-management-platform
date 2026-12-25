@@ -10,9 +10,9 @@
 本人浏览器 ──WSS──> Nginx ──> 设备中继 <── Nginx <──WSS── 电脑助手 <──> 本机 Codex App Server
 
 本地 Codex（可选）──HTTPS──> Nginx ──┬── 内部鉴权 /api/codex/check/ ──> Django（仅密钥）
-                                      ├── 同机 POST /codex/v1/responses、images/* ──> 私网 Magpie ──> 获准的模型服务
+                                      ├── 同机 POST /codex/v1/responses、images/*、alpha/search ──> 私网 Magpie ──> 获准的模型服务
                                       ├── 同机 WebSocket ──> 后台中继（逐轮鉴权）──> 私网 Magpie
-                                      └── 异机 /codex/v1/responses、images/* ──> Django 流式转发 ──HTTPS──> Magpie
+                                      └── 异机 /codex/v1/responses、images/*、alpha/search ──> Django 流式转发 ──HTTPS──> Magpie
 
 浏览器 ──HTTPS──> Nginx ──┬── /            Vue 打包后的静态文件
                           ├── /api/  ──> Gunicorn ──> Django ──> PostgreSQL

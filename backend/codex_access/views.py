@@ -30,7 +30,7 @@ from .models import CodexGrant
 from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
-ENDPOINTS = ("responses", "images/generations", "images/edits")  # Same as nginx.codex.inc.
+ENDPOINTS = ("responses", "images/generations", "images/edits", "alpha/search")  # Same as nginx.codex.inc.
 RELAY_SLOTS = BoundedSemaphore(4)  # Keep half of each Gunicorn worker's eight threads for the site.
 
 
