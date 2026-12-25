@@ -28,6 +28,7 @@ const guide = ref(false)
 const panel = ref<InstanceType<typeof DeviceTask>>()
 let requested = false
 const saving = ref(false)
+const asked = ref(false) // refreshed by hand; the timer stays silent
 const error = ref(false)
 const open = ref(false)
 const name = ref('')
@@ -133,6 +134,7 @@ async function refresh() {
     error.value = true
   } finally {
     clearTimeout(timeout)
+    if (controller === req) asked.value = false
     if (controller === req && active && retry && !document.hidden) {
       if (waiting && waiting.until <= Date.now()) {
         waiting = undefined
@@ -237,7 +239,7 @@ onBeforeUnmount(() => {
       <div class="bar">
         <h2>我的设备</h2>
         <IconButton v-if="rows.length" :icon="Setting" label="管理设备" :aria-expanded="manage" @click="manage = !manage" />
-        <IconButton :icon="Refresh" label="刷新设备" @click="refresh" />
+        <IconButton :icon="Refresh" label="刷新设备" :loading="asked" @click="asked = true; refresh()" />
       </div>
     </template>
     <el-alert v-if="error" type="warning" :closable="false" title="无法更新设备列表，请刷新重试" />

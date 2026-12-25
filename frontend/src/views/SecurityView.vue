@@ -64,7 +64,7 @@ onMounted(load)
   <el-card class="form-page security" shadow="never">
     <template #header>
       <PageHeader :back="{ name: auth.home }" title="账号与安全">
-        <IconButton :icon="Refresh" label="刷新安全信息" :disabled="busy" @click="load" />
+        <IconButton :icon="Refresh" label="刷新安全信息" :loading="busy" @click="load" />
       </PageHeader>
     </template>
     <el-result v-if="failure" icon="error" :title="failure">
