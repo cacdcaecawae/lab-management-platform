@@ -38,7 +38,9 @@ async function open(item: SiteNotification) {
   try {
     if (!item.read_at) await notificationsApi.read(item.id)
     void store.refresh()
-    await router.push(item.link)
+    // Stored notifications contain only the project path, including those sent before this fix.
+    const assigned = item.title === '有任务分配给你' && /^\/projects\/\d+$/.test(item.link)
+    await router.push(assigned ? { path: item.link, query: { tab: 'tasks' } } : item.link)
   } catch (err) {
     showError(err)
   } finally {
