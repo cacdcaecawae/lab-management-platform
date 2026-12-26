@@ -21,6 +21,8 @@ class CodexGrant(models.Model):
     # Only the first automatic grant can resume. Other pending writes require the original offline check.
     first_use = models.CharField(max_length=12, blank=True)
     reset_at = models.DateTimeField(null=True)
+    # A lost reset response must not authorize a second write against the same window.
+    pending_reset_start = models.DateTimeField(null=True)
     identity = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     caller = models.CharField(max_length=128, blank=True)
     # Null keeps legacy grants on hold. A blank grant needs provisioning.

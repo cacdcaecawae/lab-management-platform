@@ -290,7 +290,7 @@ async function changeKey(action: 'issue' | 'revoke') {
         <div class="side">
           <el-card class="usage">
             <div class="row">
-              <h2>{{ own.quota ? (own.quota.period === 'week' ? '本周用量' : '本月用量') : '我的用量' }}</h2>
+              <h2>{{ own.quota?.since ? '重置后已用' : own.quota ? (own.quota.period === 'week' ? '本周用量' : '本月用量') : '我的用量' }}</h2>
               <IconButton label="刷新用量" :icon="Refresh" :loading="pending" :disabled="busy" @click="load" />
             </div>
             <template v-if="own.enabled">

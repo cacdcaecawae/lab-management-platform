@@ -9,7 +9,9 @@ export type Grant = {
   name: string
   active: boolean
   enabled: boolean
-  quota: (Budget & { used: number | null; reset: string | null }) | null
+  quota: (Budget & { used: number | null; reset: string | null; since?: string }) | null
+  reset_window?: { start: string; end: string; used: number }
+  reset_pending?: boolean
   revision: string | null
   issued: boolean
   needs_refresh: boolean
@@ -47,6 +49,10 @@ export const codex = {
     api.get<MyUsage>(base + 'usage/', { day, model, page }, signal),
   activity: (signal: AbortSignal) => api.get<MyActivity>(base + 'activity/', {}, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
+  resetBudget: (member: Grant) =>
+    api.post<{ synced: boolean }>(base + 'members/' + member.id + '/reset/', {
+      revision: member.revision, window: member.reset_window,
+    }),
   change: (member: Grant, budget: Budget | null, recover: boolean, batch?: string) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
       revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),

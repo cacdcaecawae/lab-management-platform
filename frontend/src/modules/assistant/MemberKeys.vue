@@ -8,7 +8,7 @@ import IconButton from '@/components/IconButton.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import { codex, type Budget, type Grant } from '@/modules/codex/api'
 import { errorMessage, showActionError, useFieldErrors } from '@/utils/errors'
-import { formatTime } from '@/utils/format'
+import { formatTime, formatUSD } from '@/utils/format'
 import { requestId } from '@/utils/requestId'
 
 const props = defineProps<{ rows: Grant[] }>()
@@ -18,6 +18,7 @@ const busy = ref(false)
 const member = ref<Grant>()
 const period = ref<Budget['period']>('month')
 const amount = ref('')
+const edited = computed(() => period.value !== member.value?.quota?.period || Number(amount.value) !== member.value?.quota?.amount)
 const invalid = computed(() => amount.value &&
   (!/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount.value) || !Number(amount.value))
   ? '请输入 0.01 到 99999999.99 之间的金额，最多两位小数' : '')
@@ -80,6 +81,7 @@ function status(row: Grant) {
   if (row.operator_required) return '待运维核对'
   if (row.missing) return '记录缺失'
   if (row.sync_pending) return '额度待同步'
+  if (row.reset_pending) return '重置待核对'
   if (!row.quota?.amount) return row.quota ? '已停用' : '未开通'
   if (row.needs_refresh) return '待刷新'
   if (row.quota.used != null && row.quota.used >= row.quota.amount) return '已用完'
@@ -126,6 +128,29 @@ async function save(row: Grant, budget: Budget | null) {
     busy.value = false
   }
 }
+async function resetBudget(row: Grant) {
+  if (busy.value || edited.value || !row.reset_window || !row.quota) return
+  const periodName = row.quota.since ? '上次重置后' : row.quota.period === 'week' ? '本周' : '本月'
+  const message = `${row.name}${periodName}已用 ${formatUSD(row.reset_window.used)}。重置后可用 ${formatUSD(row.quota.amount)}，` +
+    `之前的费用仍计入账单。下次自动重置时间为 ${formatTime(row.reset_window.end)}。`
+  if (!await ElMessageBox.confirm(message, '重置本期额度', {
+    type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消',
+  }).then(() => true, () => false) || closed || !open.value || busy.value) return
+  busy.value = true
+  try {
+    const result = await codex.resetBudget(row)
+    if (result.synced) ElMessage.success('已重置本期额度')
+    else ElMessage.warning('重置结果待核对，请联系运维，勿重复操作。')
+  } catch (e) {
+    if (e instanceof ApiError) showActionError(e)
+    else ElMessage.warning('未收到重置结果，请刷新核对，勿重复操作。')
+  } finally {
+    busy.value = false
+  }
+  open.value = false
+  emit('saved')
+}
+
 function toggle(row: Grant) {
   if (row.enabled) void save(row, null)
   else edit(row)
@@ -222,6 +247,12 @@ function submit() {
         <el-radio-button value="month">每月</el-radio-button>
       </el-radio-group>
     </el-form-item>
+    <el-alert v-if="member?.reset_pending" type="warning" :closable="false" title="上次重置结果待核对，请联系运维。" />
+    <el-text v-else-if="member?.reset_window && edited" type="info">保存或撤销修改后，可重置本期额度。</el-text>
+    <el-text v-else-if="member?.quota?.since" type="info">本期上次重置于 {{ formatTime(member.quota.since) }}</el-text>
+    <template v-if="member?.reset_window" #extra>
+      <el-button type="danger" link :disabled="busy || edited || !!invalid" @click="resetBudget(member)">重置本期额度</el-button>
+    </template>
   </FormDialog>
 </template>
 

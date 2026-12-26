@@ -3,6 +3,7 @@ import re
 import secrets
 import uuid
 from contextlib import ExitStack
+from datetime import timedelta
 from http.client import HTTPException
 from io import BytesIO
 from threading import BoundedSemaphore
@@ -202,11 +203,12 @@ class Overview(BudgetView):
             grants = grants.filter(member=user)
         by_member = {g.member_id: g for g in grants}
         keys = {}
+        accounts = []
         available = magpie.configured()
         if available and (ai_service.current().pool or any(g.caller for g in by_member.values())):
             try:
                 snapshot = magpie.request()
-                magpie.pool(snapshot)  # a group missing a provider stops forwarding: say so instead of "ready"
+                accounts = magpie.pool(snapshot)  # missing providers stop forwarding
                 keys = {k["id"]: k for k in snapshot["keys"]}
             except magpie.Unavailable:
                 available = False
@@ -237,6 +239,11 @@ class Overview(BudgetView):
             if member.pk == user.pk and "codex" in request.modules:
                 row["suffix"] = grant.suffix if issued else ""
                 row["issued_at"] = grant.issued_at if grant else None
+            if user.is_supervisor and approved and member.is_active and not member.must_change_password and not restored:
+                if magpie.reset_pending(grant, entry):
+                    row["reset_pending"] = True
+                elif window := magpie.reset_window(grant, entry, row["quota"], accounts):
+                    row["reset_window"] = window
             rows.append(row)
         return Response({"available": available, "members": rows,
                          "windows": windows_available(),
@@ -383,6 +390,7 @@ class SetLimit(BudgetView):
             if not magpie.missing(grant, magpie.request()["keys"]):
                 raise Conflict("网关记录已变化，请刷新后核对")
             grant.identity = uuid.uuid4()
+            grant.pending_reset_start = None
             grant.pending_amount = None
             grant.caller = grant.policy = grant.suffix = ""
             grant.digest = grant.issued_at = None
@@ -390,6 +398,69 @@ class SetLimit(BudgetView):
         magpie.stage_limit(grant, amount, period)
         grant.save()
         return grant, before
+
+
+class ResetBudget(BudgetView):
+    permission_classes = [IsActiveMember, IsSupervisor]
+
+    def post(self, request, pk):
+        try:
+            with transaction.atomic(durable=True):
+                member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+                grant, end = self.stage(request.data, member)
+                event = audit.record(request.user, "reset_budget", target=member, outcome="pending",
+                                     before={"本期已用": request.data["window"]["used"]},
+                                     after={"本期已用": 0, **budget(grant), "下次重置": end.isoformat()})
+        except (Conflict, ValidationError, magpie.Unavailable) as exc:
+            audit.record(request.user, "reset_budget", target=member,
+                         outcome="conflict" if isinstance(exc, Conflict) else "failed")
+            raise
+
+        # The hold and audit entry survive a crash after the gateway accepts the reset.
+        failure = None
+        with transaction.atomic():
+            current = CodexGrant.objects.select_for_update().get(pk=grant.pk)
+            try:
+                if (current.changed_at != grant.changed_at or current.pending_reset_start != grant.pending_reset_start
+                        or shared.restore_pending()):
+                    raise Conflict("成员授权已变化，请刷新后核对", code="grant_changed")
+                # Leave room for the gateway's four-second timeout before the next period.
+                if timezone.now() + timedelta(seconds=5) >= end:
+                    raise Conflict("即将自动重置，请刷新后核对")
+                if magpie.reset_confirmed(current, end):
+                    event.outcome = "applied"
+            except (magpie.NotSent, magpie.ResetUnsupported, Conflict) as exc:
+                event.outcome = "conflict" if isinstance(exc, Conflict) else "failed"
+                failure = exc
+            except magpie.Unavailable:
+                pass
+            if event.outcome != "pending":
+                if current.pending_reset_start == grant.pending_reset_start:
+                    current.pending_reset_start = None
+                    current.save(update_fields=["pending_reset_start", "changed_at"])
+                event.save(update_fields=["outcome"])
+        if failure:
+            raise failure
+        return Response({"synced": event.outcome == "applied"})
+
+    def stage(self, data, member):
+        if not isinstance(data, dict) or set(data) != {"revision", "window"}:
+            raise ValidationError("请确认一名成员的当前额度")
+        grant = shared.active(member).select_for_update(of=("self",)).first()
+        if (not grant or not grant.caller or shared.restore_pending()
+                or data["revision"] != grant.changed_at.isoformat()):
+            raise Conflict("成员授权已变化，请刷新后核对", code="grant_changed")
+        snapshot = magpie.request()
+        entry = magpie.confirmed_caller(grant, snapshot)
+        if not entry or sum(k["id"] == grant.caller for k in snapshot["keys"]) != 1:
+            raise Conflict("网关授权已变化，请刷新后核对", code="grant_changed")
+        current = magpie.quota(grant, entry, None)
+        window = magpie.reset_window(grant, entry, current, magpie.pool(snapshot))
+        if not window or data["window"] != window or type(data["window"]["used"]) is bool:
+            raise Conflict("本期用量已变化，请刷新后重新确认", code="grant_changed")
+        grant.pending_reset_start = magpie.instant(window["start"])
+        grant.save(update_fields=["pending_reset_start", "changed_at"])
+        return grant, current["reset"]
 
 
 def personal_grant(request):

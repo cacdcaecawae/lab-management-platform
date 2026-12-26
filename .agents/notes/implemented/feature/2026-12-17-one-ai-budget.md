@@ -16,6 +16,8 @@ Status: implemented
 
 参考 Sub2API [批量编辑](https://github.com/Wei-Shaw/sub2api/blob/main/frontend/src/components/keys/BulkEditKeysModal.vue)的勾选、成功后移出选择和逐项失败反馈。全选只针对筛选后的成员。批量启用只处理未启用者，已有额度通过单独的调整动作修改。停用前核对成员和人数，逐人沿用同一条带版本检查的接口。缺失网关记录的重建需要人手核对剩余量，不能批量重建。
 
+当期需要额外预算时，可以[单独重置一名成员的本期额度](2026-12-26-member-budget-reset.md)。网页和本地仍共用同一份预算，历史账单保留。
+
 ## Alternatives considered
 
 - 先从网页扣款再定期同步到电脑会暂时多出一份可用预算。网关已有同一调用方的并发计量机制。

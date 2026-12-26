@@ -113,7 +113,7 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
       <div v-if="quota" class="budget">
         <div>
           <el-icon class="usage-icon" aria-hidden="true"><Histogram /></el-icon>
-          <span>{{ quota.period === 'week' ? '本周' : '本月' }}已用</span>
+          <span>{{ quota.since ? '重置后已用' : quota.period === 'week' ? '本周已用' : '本月已用' }}</span>
           <QuotaMeter :quota="quota" />
         </div>
         <div>
