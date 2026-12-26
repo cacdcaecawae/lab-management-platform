@@ -92,9 +92,15 @@ it('lets the recorder write only the minutes and action items', async () => {
   expect(wrapper.get<HTMLTextAreaElement>('textarea').element.disabled).toBe(true)
   saved(Response.json({ ...meeting, minutes: '讨论了重复性' }))
   await flushPromises()
-  expect(patches).toHaveLength(1)
-  expect(Object.keys(patches[0] as object).sort()).toEqual(['actions', 'minutes'])
-  expect((patches[0] as { minutes: string }).minutes).toBe('讨论了重复性')
+  expect(patches).toEqual([{ minutes: '讨论了重复性' }])
+
+  await wrapper.findAll('button').find((b) => b.text() === '记录纪要')!.trigger('click')
+  await wrapper.get('[aria-label="删除这一项"]').trigger('click')
+  await wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
+  await flushPromises()
+  expect(patches[1]).toEqual({ actions: [{ id: 71, owner_id: 2, content: '做完了', due_date: null }] })
+  saved(Response.json({ ...meeting, actions: meeting.actions.slice(1) }))
+  await flushPromises()
   wrapper.unmount()
 })
 
@@ -127,7 +133,6 @@ it('really removes the recorder when a supervisor clears the select', async () =
   await wrapper.findAll('button').find((b) => b.text() === '保存')!.trigger('click')
   await flushPromises()
   // undefined would be dropped from the JSON body and the recorder would stay
-  expect(patches).toHaveLength(1)
-  expect(patches[0]).toHaveProperty('recorder_id', null)
+  expect(patches).toEqual([{ recorder_id: null }])
   wrapper.unmount()
 })
