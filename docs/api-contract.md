@@ -653,7 +653,7 @@
 
 ### MCP 服务
 
-成员让自己电脑上的 Codex 或 Claude Code 以本人身份使用 Phase（笔记：[工具](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)、[授权](../.agents/notes/implemented/feature/2026-12-24-agent-oauth.md)）。功能键 `agent`。网页会话的接口在功能未开放时和对运维账号返回 404 `module_disabled`，没改初始密码时返回 403 `password_change_required`。功能关闭后 `/api/mcp` 返回 401。只接受 HTTPS，开发环境除外。
+成员让自己电脑上的 Codex、Claude Code、Cursor 等 AI 客户端以本人身份使用 Phase（笔记：[工具](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)、[授权](../.agents/notes/implemented/feature/2026-12-24-agent-oauth.md)）。功能键 `agent`。网页会话的接口在功能未开放时和对运维账号返回 404 `module_disabled`，没改初始密码时返回 403 `password_change_required`。功能关闭后 `/api/mcp` 返回 401。只接受 HTTPS，开发环境除外。
 
 网页会话访问，相对路径在 `/api/agent/` 下：
 
@@ -662,7 +662,7 @@
 | GET | `connections/` | 本人授权过的客户端 `[{id, client, system, created_at, seen_at}]` |
 | DELETE | `connections/{id}/` | 断开，204。它的访问令牌、续期令牌和文件令牌同时失效。别人的 404 |
 | GET | `authorize/?<客户端给浏览器的参数>` | 授权页用。返回 `{client}`，即客户端的名字。参数不对 400 |
-| POST | `authorize/?<同上>` | `{allow}`，只有 `true` 算同意。返回 `{redirect}`，浏览器要去的本机地址，带 `code` 或 `error=access_denied`，以及 `state` 和 `iss` |
+| POST | `authorize/?<同上>` | `{allow}`，只有 `true` 算同意。返回 `{redirect}`，浏览器要去的地址（`register/` 收下的那种），带 `code` 或 `error=access_denied`，以及 `state` 和 `iss` |
 
 客户端访问，不带 Cookie。授权按 MCP 规范 2025-11-25，错误是 OAuth 的格式 `{error, error_description?}`：
 
@@ -670,7 +670,7 @@
 |---|---|---|
 | GET | `/.well-known/oauth-protected-resource`，后面可带 `/api/mcp` | 资源地址和授权服务器 |
 | GET | `/.well-known/oauth-authorization-server` | 各接口的地址。只支持授权码、PKCE `S256` 和不带密钥的客户端。授权页是 `/authorize` |
-| POST | `/api/agent/register/` | JSON `{client_name, redirect_uris}`，返回地址只能是 `http://` 加 `127.0.0.1`、`localhost` 或 `[::1]`，端口不限。201 返回 `client_id`。不写数据库 |
+| POST | `/api/agent/register/` | JSON `{client_name, redirect_uris}`。返回地址只收 `http://` 加 `127.0.0.1`、`localhost` 或 `[::1]`，端口不限，以及 `cursor://anysphere.cursor-mcp/oauth/callback`。其他地址去掉，剩下的要有 1 至 5 个，否则 400 `invalid_redirect_uri`。201 返回 `client_id` 和收下的 `redirect_uris`。不写数据库 |
 | POST | `/api/agent/token/` | 表单。`grant_type=authorization_code` 带 `code, client_id, redirect_uri, code_verifier`，授权码 60 秒内用一次。`grant_type=refresh_token` 带 `refresh_token, client_id`。返回 `{access_token, token_type, expires_in, refresh_token}`，访问令牌 1 小时，续期令牌每次换新。失败 400 `invalid_grant` |
 | POST | `/api/agent/revoke/` | 表单 `token`，两种令牌都行，整次授权随之失效。总是 200 |
 | POST | `/api/mcp`，末尾可带 `/` | MCP，`Authorization: Bearer <访问令牌>`。每次一条 JSON-RPC 消息，回一个 JSON，无会话。支持 `2025-11-25` 和 `2025-06-18` 的 `initialize`、`ping`、`tools/list`、`tools/call`。令牌失效 401，`WWW-Authenticate` 指出说明文件，带 `Origin` 头 403，GET 和 DELETE 405 |

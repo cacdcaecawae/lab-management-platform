@@ -51,6 +51,8 @@ it('shows a command for each tool, without a password or a secret, and notices t
   await wrapper.get('button[aria-label=复制]').trigger('click') // the prompt comes first: any client can follow it
   const prompt = copy.mock.lastCall![0]
   for (const word of [address, 'Streamable HTTP', 'OAuth', '不需要 API Key', 'my_profile']) expect(prompt).toContain(word)
+  // Another site may be called phase as well, and adding this one twice leaves two rows in the list.
+  for (const word of ['不要重复添加', '保留它，这次改用 phase-lab']) expect(prompt).toContain(word)
   await wrapper.get('input[value=codex]').setValue(true)
   expect(shown()).toEqual([`codex mcp add phase --url ${address}`])
   expect(wrapper.find('input[type=password]').exists()).toBe(false)
