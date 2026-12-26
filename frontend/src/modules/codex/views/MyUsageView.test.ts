@@ -36,6 +36,18 @@ async function mountPage() {
   return mount(MyUsageView, { global: { plugins: [ElementPlus, createPinia(), router] } })
 }
 
+it('labels the reset meter while keeping the earlier records', async () => {
+  vi.spyOn(codex, 'usage').mockResolvedValue({ ...usage, quota: { ...usage.quota, since: '2026-12-17T12:00:00Z', used: 0 } })
+  const wrapper = await mountPage()
+  try {
+    await flushPromises()
+    expect(wrapper.get('.budget').text()).toContain('重置后已用')
+    expect(wrapper.get('.quota').text()).toContain('$0.00 / $25.00')
+    expect(wrapper.get('summary .model .usage-chip').text()).toBe('model')
+    expect(wrapper.get('summary .cost').text()).toContain('$0.01')
+  } finally { wrapper.unmount() }
+})
+
 it('draws the year from one answer and a picked day by the hour with its records', async () => {
   const read = vi.spyOn(codex, 'usage').mockResolvedValue(usage)
   const wrapper = await mountPage()

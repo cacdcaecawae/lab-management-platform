@@ -632,6 +632,7 @@
 | GET | `/api/codex/activity/` | 本人近一年的用量，条件同上，不接受参数。返回 `{to, days, hours, models, unpriced}`。to 是网关时区的今天。days 是从 52 周前的周一到 to 有用量的日子 `[{date, tokens, cost}]`。hours 是今天 0 点到当前小时，每小时一项。models 是近 30 天各模型的 `[{model, tokens, cost}]`，读不到或对不上时为 null。unpriced 是这段时间里网关没有价格、费用计为零的调用数。首次使用前为空记录。每日或今天的用量与网关总量对不上时返回 503 |
 | GET | `/api/codex/overview/` | `{available, windows, handoff, members}`。管理员或导师可看本组在册成员，其余人仅看本人。行含 id、name、active、revision、quota、enabled、issued、needs_refresh、usage、sync_pending、operator_required、missing、reset_at。仅本人另有 suffix、issued_at。usage 为空或 today / month / total 三项，各含 calls 和 cost（估算美元，缺失为 null）。重建后仅统计 reset_at 之后的用量 |
 | PATCH | `/api/codex/members/{id}/` | 管理员或导师设本组成员 `{revision, quota: {period, amount}, recover?}`，或 `{revision, enabled:false}` 暂停并撤销密钥。revision 原样回传，新授权为 null。两种请求可附 `batch`（批量操作共用 UUID，仅关联同一操作人、本组、同类操作的日志）。冲突返回 409 `grant_changed`。批量操作逐项提交，各自独立生效。响应 `{synced}`，false 表示本站已暂停。首次保存正额度先创建只读调用方。恢复后若有用量归属待核对，全站返回 operator_required，正额度保存返回 409。单人 operator_required 表示恢复备份或创建、停用、更新授权的结果不明，须由运维先离线核对网关。网关必须先读回上一笔未确认的额度，期间可暂停，保存正额度会返回 409。只有网关确认原记录缺失时才能显式传 recover 为 true 并指定正额度，重建将断开旧用量关联 |
+| POST | `/api/codex/members/{id}/reset/` | 本组管理员或导师单独重置一人当前周或月的已用金额。提交 `{revision, window}`，分别原样回传 overview 中的 revision 和 reset_window。授权、本期起止或已用金额有变化时返回 409，网关不支持时返回 503。返回 `{synced:true}` 表示已确认，`{synced:false}` 表示结果待核对，保留原访问权限，禁止自动重试。不接受 batch、密钥或新上限 |
 | POST | `/api/codex/key/` | 本人领取。已有密钥时须提交 `{replace:true}`，未确认返回 409。201 返回 `{key}`，后续 GET 不再显示完整密钥。换钥保留网关用量，失败时需先核对额度和账号组。签发前在事务内重新核对模块和授权 |
 | DELETE | `/api/codex/key/` | 本人立即撤销本地密钥，返回 `{synced:true}`。网页和成员预算保留 |
 | GET | `/api/codex/assistant/` | 本地入口已开放的成员下载后端镜像自带的通用 PhaseCodex.exe，不含站点信息和凭据，不发放密钥。程序缺失、为空或超过 4 MiB 时返回 404 |
@@ -639,7 +640,9 @@
 | POST | `/codex/v1/images/generations`、`/codex/v1/images/edits`、`/codex/v1/alpha/search` | Codex 画图、改图和联网搜索。不带密钥返回 401，助手据此判断站点是否支持。鉴权、额度、账号组、32 MiB 上限和异机并发与上一行相同，返回网关的 JSON。`/codex/v1/` 下的其他地址一律 404 |
 | GET | `/codex/v1/responses` | 同机 HTTPS 入口。带 `X-Phase-Probe: responses-v1` 的无凭据检查在站点支持时返回 204 和 `X-Phase-Transport: responses-v1`，不调用网关。WebSocket 升级使用 Bearer 个人密钥，接受单条不超过 32 MiB 的文本消息。站点不支持时升级返回 426，Codex 在本次会话改用 POST |
 
-`quota` 为空或 `{period, amount, used, reset}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。
+`quota` 为空或 `{period, amount, used, reset, since?}`。`period` 为 `week` 或 `month`。`amount` 是 0.01 到 99999999.99 美元，最多两位小数。`used` 为本期估算金额，`reset` 是下次刷新时间，不可用时为 null。手动重置当期另有 `since`，表示这次开始重新计量的时间。重置只改变进度，保留历史账单、原上限、下次重置时间和重建日期 `reset_at`。
+
+仅管理员或导师的 overview 可能返回 `reset_window: {start, end, used}`。起止时间含时区，金额为美元。单个周或月费用窗口已确认且有消费时才提供。若重置请求可能已生效，原计量窗口显示 `reset_pending: true`，不提供重置入口。刷新后以网关当前计量起点为准。
 
 本组已开放 AI 且成员在籍、审核通过，无本组授权记录时默认启用每月 10 美元。概览显示 `enabled: true`、`revision: null`，个人用量为零。查询不创建调用方。已存在的授权记录始终优先，停用或恢复待核对时不会重新开通。管理员可在首次使用前提交空版本号调整或停用。首次使用后再修改需带最新版本号。
 
