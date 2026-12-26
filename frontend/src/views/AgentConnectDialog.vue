@@ -11,19 +11,15 @@ const props = defineProps<{ connected: AgentConnection[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const ADDRESS = `${location.origin}/api/mcp`
 // For any client, so that nobody has to know where its settings are. Holds no secret.
-const PROMPT = `请把 Phase（课题组科研平台）接入你自己。它是一个远程 MCP 服务器：
+const PROMPT = `请把 Phase 接入你自己。它是一个远程 MCP 服务器：
 - 名称：phase
 - 地址：${ADDRESS}
-- 传输方式：Streamable HTTP，不是 SSE，也不是本地命令
-- 认证：OAuth，自动发现、动态注册，不需要 API Key、Client ID 或请求头
-- VS Code 的远程窗口（SSH、WSL）登录不了，要在本机窗口操作
+- 传输方式：Streamable HTTP
+- 认证：OAuth，不需要 API Key 或 Client ID
 
-步骤：
-1. 先看你现有的 MCP 配置，不要输出里面的密钥，也不要改动其他服务器：
-   - 已有上面的地址（末尾多一个 / 也算）：直接用，不要重复添加。只有带 Authorization 请求头的要移除后重新添加，那是已失效的旧版。
-   - 没有这个地址：按你这个客户端的官方方式，添加到用户级（全局）配置。名称 phase 已被别的地址占用时，保留它，这次改用 phase-lab。
-2. 已经能调用它的 my_profile 工具，就跳过这步。否则发起 OAuth 登录，我会在浏览器里点「授权」。只能由我操作时，直接告诉我点哪里或输入什么。Claude Code 就是这样，要我另开一个终端窗口运行 claude mcp login phase（名称换了就跟着换）。
-3. 登录好后调用 my_profile，告诉我连上的是谁。要重启或新开对话才能用时，给我一句到时候可以直接发的话。`
+1. 添加到用户级（全局）配置，不要改动其他 MCP 服务器。已有这个地址就直接用，名称被别的地址占用就改用 phase-lab。
+2. 还没登录就发起登录，我会在浏览器里点「授权」。要我操作时，直接告诉我点哪里或输入什么，例如 Claude Code 要我另开终端运行 claude mcp login <名称>。
+3. 调用 my_profile，告诉我连上的是谁。看不到这个工具，就让我重启你再试。`
 // What to do, what to copy. One command at a time: the Windows command prompt drops the lines pasted behind the first.
 const TOOLS = {
   prompt: { name: '让 AI 配置', steps: [['粘贴给 Cursor、VS Code、Codex 等 AI 工具，浏览器打开后点「授权」', PROMPT]] },
