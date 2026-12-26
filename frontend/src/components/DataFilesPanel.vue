@@ -45,6 +45,8 @@ const props = withDefaults(
 const emit = defineEmits<{ changed: [count: number] }>()
 
 const files = ref<DataFile[]>([])
+let gone = false
+onBeforeUnmount(() => (gone = true))
 const pinnedIds = ref<Set<number> | null>(null)
 const loading = ref(false)
 const total = computed(() => files.value.reduce((sum, f) => sum + f.size, 0))
@@ -119,16 +121,16 @@ async function batch(list: () => Promise<DroppedFile[]>) {
   try {
     await upload(await list())
   } catch (e) {
-    showError(e)
+    if (!gone) showError(e)
   } finally {
     busy.value = false
   }
 }
 
 async function upload(picked: DroppedFile[]) {
-  if (!picked.length) return
+  if (gone || !picked.length) return
   const id = props.datasetId ?? (await props.prepare?.()) ?? null
-  if (!id) return
+  if (gone || !id) return
   const names = picked.map(({ file, path }) => path || file.name)
   const earlier = failed.value.filter((q) => !names.includes(q.name)) // a file picked again is a retry
   // Each file holds its own entry, not a place in the list: dismissing an earlier failure meanwhile shortens the list,
@@ -149,6 +151,7 @@ async function upload(picked: DroppedFile[]) {
       item.status = 'error'
       item.error = errorMessage(err)
     }
+    if (gone) return // Only the file already sent can finish after the owner leaves.
   }
   uploading.value = false
   queue.value = failed.value // the uploaded ones are in the table now
@@ -157,8 +160,6 @@ async function upload(picked: DroppedFile[]) {
   emit('changed', files.value.length)
 }
 
-let gone = false
-onBeforeUnmount(() => (gone = true))
 async function remove(row: DataFile) {
   if (asking.value || props.hold) return // one question at a time, and none while the page submits the record
   let others: string | null = ''
