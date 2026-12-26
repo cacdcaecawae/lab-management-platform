@@ -34,8 +34,9 @@ it.each([['授权', true], ['取消', false]])('%s goes back to the client once,
   const asked = vi.spyOn(agentApi, 'asked').mockResolvedValue({ client: 'Codex' })
   const decide = vi.spyOn(agentApi, 'decide').mockResolvedValue({ redirect: 'http://127.0.0.1:7000/callback?x=1' })
   const { wrapper, button } = await show()
-  for (const word of ['Codex 想使用你的 Phase', '学生甲 · 验证组', '交周报、约设备、取消预约', '不能']) expect(wrapper.text()).toContain(word)
-  expect(wrapper.text()).not.toContain('指派任务') // projects are not open here
+  for (const word of ['Codex 想访问你的 Phase 账号', '学生甲', '验证组', '不能审批、删除或改权限', 'Codex 所用的模型公司']) expect(wrapper.text()).toContain(word)
+  // one line for each feature that is open here
+  expect(wrapper.findAll('li').map(l => l.text())).toEqual(['查看你在 Phase 里能看到的内容', '提交你的周报', '预约设备，取消你的预约'])
   expect(assign).not.toHaveBeenCalled()
   await button(text)!.trigger('click')
   await flushPromises()
@@ -43,7 +44,7 @@ it.each([['授权', true], ['取消', false]])('%s goes back to the client once,
   expect([sent.get('client_id'), sent.get('state'), decide.mock.calls[0]![1]]).toEqual(['c+1', 'a&b', allow])
   expect(asked.mock.calls[0]![0]).toBe(decide.mock.calls[0]![0])
   expect(assign).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:7000/callback?x=1')
-  expect(wrapper.get('[role=status]').text()).toBe(allow ? '已授权，请回到 Codex' : '已取消，请回到 Codex') // a program's address leaves this page open
+  expect(wrapper.get('[role=status]').text()).toBe(allow ? '已授权请回到 Codex' : '已取消请回到 Codex') // a program's address leaves this page open
   expect(wrapper.findAll('button')).toHaveLength(0)
 })
 
@@ -61,7 +62,10 @@ it('tries again after a lost connection, and not where the feature is closed', a
   expect(wrapper.text()).toContain('网络错误')
   await button('重试')!.trigger('click')
   await flushPromises()
-  expect(button('授权')).toBeDefined()
+  vi.spyOn(agentApi, 'decide').mockResolvedValue({ redirect: 'cursor://x' })
+  await button('授权')!.trigger('click')
+  await flushPromises()
+  expect(wrapper.findAll('button')).toHaveLength(0) // not 重试 again
   asked.mockRejectedValue(new ApiError(404, { code: 'module_disabled', message: '功能已停用' }))
   const closed = await show()
   expect(closed.wrapper.text()).toContain('没有开放')
