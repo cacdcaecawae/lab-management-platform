@@ -215,6 +215,23 @@ def test_from_the_401_to_the_list_of_clients(api, client, student_a, student_b):
     assert trade(client, grant_type="refresh_token", refresh_token=given["refresh_token"], client_id=asked["client_id"]) == "invalid_grant"
 
 
+@pytest.mark.parametrize("uris, used", [
+    (["cursor://anysphere.cursor-mcp/oauth/callback", "https://www.cursor.com/agents/mcp/oauth/callback", "http://localhost:8787/callback"],
+     "cursor://anysphere.cursor-mcp/oauth/callback"),
+    (["https://insiders.vscode.dev/redirect", "https://vscode.dev/redirect", "http://127.0.0.1/", "http://127.0.0.1:33418/"], "http://127.0.0.1:51234/"),
+])
+def test_clients_that_also_name_a_website(api, client, student_a, uris, used):
+    """What Cursor 3.15 and VS Code register. Their websites get no answer, the program on this computer does."""
+    given = client.post("/api/agent/register/", {"client_name": "x", "redirect_uris": uris}, content_type="application/json", secure=True).json()
+    assert given["redirect_uris"] == [uri for uri in uris if not uri.startswith("https:")]
+    browser = api(student_a)
+    for site in [uri for uri in uris if uri.startswith("https:")] + ["cursor://evil/oauth/callback", used + "/x"]:
+        asked = question(client, client_id=given["client_id"], redirect_uri=site)
+        assert browser.post(f"/api/agent/authorize/?{urlencode(asked)}", {"allow": True}, format="json", secure=True).status_code == 400, site
+    asked = question(client, client_id=given["client_id"], redirect_uri=used)
+    assert alive(client, spend(client, asked, agree(browser, asked)["code"])["access_token"])
+
+
 def alive(client, token):
     return send(client, token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
 
@@ -222,12 +239,14 @@ def alive(client, token):
 def test_no_answer_leaves_this_computer(api, client, student_a):
     for uri in ("https://127.0.0.1/callback", "http://127.0.0.1.evil.example/", "http://evil.example/callback", "http://localhost@evil.example/",
                 "http://127.0.0.1:7000\\@evil.example/", "http://localhost:7000/callback?next=1", "http://localhost:7000/#x",
-                "http://localhost:7000/callback\n", "javascript:alert(1)", "", None, 7):
+                "http://localhost:7000/callback\n", "javascript:alert(1)", "", None, 7,
+                "cursor://evil.example/oauth/callback", "cursor://anysphere.cursor-mcp/oauth/callback?next=1"):
         response = client.post("/api/agent/register/", {"client_name": "x", "redirect_uris": [uri]}, content_type="application/json", secure=True)
         assert (response.status_code, response.json()["error"]) == (400, "invalid_redirect_uri"), uri
-    for body in ("{", "[]", "{}", '{"redirect_uris": "http://localhost/"}'):
+    for body in ("{", "[]", "{}", '{"redirect_uris": "http://localhost/"}', '{"redirect_uris": []}'):
         assert client.post("/api/agent/register/", body, content_type="application/json", secure=True).status_code == 400
     browser, known = api(student_a), registered(client)
+    assert client.post("/api/agent/register/", {"redirect_uris": ["http://localhost/"] * 6}, content_type="application/json", secure=True).status_code == 400
     for changed in ({"redirect_uri": "http://evil.example/callback"}, {"redirect_uri": "http://127.0.0.1:7000/elsewhere"},
                     {"redirect_uri": "http://localhost:7000/callback"}, {"client_id": known + "x"}, {"client_id": "unknown"},
                     {"code_challenge": None}, {"code_challenge_method": "plain"}, {"code_challenge_method": None},

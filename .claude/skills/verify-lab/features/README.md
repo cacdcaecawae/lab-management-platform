@@ -60,7 +60,7 @@
 
 | 功能 | 已走过的场景 | 最近验证 |
 |---|---|---|
-| [MCP 服务](./agent-access.md) | 三种命令、授权、取消、没登录和首次改密后回到授权页、参数被改、续期、断开、退出、交周报和下载 | 2026-12-24，`feat/agent-oauth-1224`。真实的 Codex 和 Claude Code 用一次性配置，Linux 经生产 Compose 和 HTTPS，Windows 用桌面端自带的 Codex，320 到 1920 宽。工具按开关和角色变化由后端测试覆盖。没有点过 ChatGPT 桌面端的按钮，没有用 Mac |
+| [MCP 服务](./agent-access.md) | 提示词、三种命令、授权、取消、没登录和首次改密后回到授权页、参数被改、续期、断开、退出、交周报和下载 | 2026-12-24，`feat/agent-oauth-1224`。真实的 Codex 和 Claude Code 用一次性配置，Linux 经生产 Compose 和 HTTPS，Windows 用桌面端自带的 Codex，320 到 1920 宽。工具按开关和角色变化由后端测试覆盖。没有点过 ChatGPT 桌面端的按钮，没有用 Mac。12-25，`feat/agent-any-client-1225`：真实的 VS Code、Cursor、OpenCode、Pi 和 Gemini CLI 用一次性配置登录并列出工具，提示词、三张卡片在 320 到 1440 宽检查 |
 
 ### 本地 AI
 

@@ -10,17 +10,28 @@ import { copyText } from '@/utils/clipboard'
 const props = defineProps<{ connected: AgentConnection[] }>()
 const emit = defineEmits<{ close: []; saved: [] }>()
 const ADDRESS = `${location.origin}/api/mcp`
+// For any client, so that nobody has to know where its settings are. Holds no secret.
+const PROMPT = `请把 Phase 接入你自己。它是一个远程 MCP 服务器：
+- 名称：phase
+- 地址：${ADDRESS}
+- 传输方式：Streamable HTTP
+- 认证：OAuth，不需要 API Key 或 Client ID
+
+1. 添加到用户级（全局）配置，不要改动其他 MCP 服务器。已有这个地址就直接用，名称被别的地址占用就改用 phase-lab。
+2. 还没登录就发起登录，我会在浏览器里点「授权」。要我操作时，直接告诉我点哪里或输入什么，例如 Claude Code 要我另开终端运行 claude mcp login <名称>。
+3. 调用 my_profile，告诉我连上的是谁。看不到这个工具，就让我重启你再试。`
 // What to do, what to copy. One command at a time: the Windows command prompt drops the lines pasted behind the first.
 const TOOLS = {
+  prompt: { name: '让 AI 配置', steps: [['粘贴给 Cursor、VS Code、Codex 等 AI 工具，浏览器打开后点「授权」', PROMPT]] },
   codex: { name: 'Codex', steps: [['在终端运行，浏览器打开后点「授权」', `codex mcp add phase --url ${ADDRESS}`]] },
   claude: { name: 'Claude Code', steps: [
     ['在终端运行', `claude mcp add --scope user --transport http phase ${ADDRESS}`],
     ['再运行这条，浏览器打开后点「授权」', 'claude mcp login phase'],
-    ['提示 phase 已存在时，先运行这条，再从头来', 'claude mcp remove --scope user phase'],
+    ['提示 phase 已存在时，原来的不要了就运行这条，再从头来。还要用，就把上面的 phase 换个名字', 'claude mcp remove --scope user phase'],
   ] },
   desktop: { name: 'ChatGPT 桌面端', steps: [['', ADDRESS]] },
 } as const
-const picked = ref<keyof typeof TOOLS>('codex')
+const picked = ref<keyof typeof TOOLS>('prompt')
 const tool = computed(() => TOOLS[picked.value])
 
 // The member agrees in another tab or window and comes back here.
@@ -61,7 +72,7 @@ onBeforeUnmount(() => {
       <template v-for="[text, copy] in tool.steps" :key="copy">
         <p v-if="text">{{ text }}</p>
         <div class="command">
-          <pre tabindex="0" :aria-label="picked === 'desktop' ? '地址' : '命令'">{{ copy }}</pre>
+          <pre tabindex="0" :aria-label="{ prompt: '提示词', desktop: '地址' }[picked as string] ?? '命令'">{{ copy }}</pre>
           <IconButton :icon="CopyDocument" label="复制" @click="copyText(copy)" />
         </div>
       </template>

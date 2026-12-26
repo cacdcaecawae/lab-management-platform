@@ -90,18 +90,18 @@ onMounted(load)
 </script>
 
 <template>
-  <el-card class="form-page security" shadow="never">
-    <template #header>
-      <PageHeader :back="{ name: auth.home }" title="账号与安全">
-        <IconButton :icon="Refresh" label="刷新安全信息" :loading="busy" @click="load" />
-      </PageHeader>
-    </template>
-    <el-result v-if="failure" icon="error" :title="failure">
-      <template #extra><el-button @click="load">重试</el-button></template>
-    </el-result>
-    <div v-else v-loading="busy" class="content">
-      <template v-if="data">
-        <section>
+  <div class="form-page security">
+    <el-card class="card" shadow="never">
+      <template #header>
+        <PageHeader :back="{ name: auth.home }" title="账号与安全">
+          <IconButton :icon="Refresh" label="刷新安全信息" :loading="busy" @click="load" />
+        </PageHeader>
+      </template>
+      <el-result v-if="failure" icon="error" :title="failure">
+        <template #extra><el-button @click="load">重试</el-button></template>
+      </el-result>
+      <div v-else v-loading="busy" class="account">
+        <template v-if="data">
           <div class="item">
             <el-icon class="symbol"><Lock /></el-icon>
             <div class="copy">
@@ -144,13 +144,18 @@ onMounted(load)
               <el-button v-else @click="factor = 'setup'">开启二次验证</el-button>
             </div>
           </div>
-        </section>
-
-        <section v-if="agents">
+        </template>
+      </div>
+    </el-card>
+    <template v-if="data && !failure">
+      <el-card v-if="agents" class="card" shadow="never">
+        <template #header>
           <div class="heading">
             <h2>MCP 服务</h2>
             <el-button @click="connecting = true">接入</el-button>
           </div>
+        </template>
+        <div v-loading="busy">
           <div v-for="row in agents" :key="row.id" class="item">
             <el-icon class="symbol agent"><Connection /></el-icon>
             <div class="copy">
@@ -160,13 +165,16 @@ onMounted(load)
             <el-button @click="disconnect(row)">断开</el-button>
           </div>
           <el-empty v-if="!agents.length" description="暂无已接入的客户端" :image-size="64" />
-        </section>
-
-        <section>
+        </div>
+      </el-card>
+      <el-card class="card" shadow="never">
+        <template #header>
           <div class="heading">
             <h2>登录设备</h2>
             <el-button v-if="devices.some(d => !d.current)" @click="revoke()">退出其他所有设备</el-button>
           </div>
+        </template>
+        <div v-loading="busy">
           <div v-for="device in devices" :key="device.id" class="item">
             <el-icon class="symbol browser"><Monitor /></el-icon>
             <div class="copy">
@@ -177,24 +185,23 @@ onMounted(load)
             <el-button v-if="!device.current" @click="revoke(device)">退出登录</el-button>
           </div>
           <el-empty v-if="!devices.length" description="暂无登录设备" :image-size="64" />
-        </section>
-
-        <section>
-          <div class="heading"><h2>登录记录</h2><small v-if="data.audit_enabled">近 180 天，最近 20 条</small></div>
-          <p v-if="!data.audit_enabled" class="muted">本站未开启登录记录</p>
-          <el-empty v-else-if="!data.history.length" description="暂无登录记录" :image-size="64" />
-          <template v-else>
-            <div v-for="(row, i) in data.history" :key="i" class="item event">
-              <span>{{ formatTime(row.at) }}</span><span>{{ row.ip || '—' }}</span>
-              <el-tag class="status-tag" :type="row.outcome === 'success' ? 'success' : 'danger'">
-                {{ row.outcome === 'success' ? '登录成功' : '登录失败' }}
-              </el-tag>
-            </div>
-          </template>
-        </section>
-      </template>
-    </div>
-  </el-card>
+          <section>
+            <div class="heading"><h2>登录记录</h2><small v-if="data.audit_enabled">近 180 天，最近 20 条</small></div>
+            <p v-if="!data.audit_enabled" class="muted">本站未开启登录记录</p>
+            <el-empty v-else-if="!data.history.length" description="暂无登录记录" :image-size="64" />
+            <template v-else>
+              <div v-for="(row, i) in data.history" :key="i" class="item event">
+                <span>{{ formatTime(row.at) }}</span><span>{{ row.ip || '—' }}</span>
+                <el-tag class="status-tag" :type="row.outcome === 'success' ? 'success' : 'danger'">
+                  {{ row.outcome === 'success' ? '登录成功' : '登录失败' }}
+                </el-tag>
+              </div>
+            </template>
+          </section>
+        </div>
+      </el-card>
+    </template>
+  </div>
   <SecurityEmailDialog v-if="edit && data" :mode="edit" :current="data.email" :two-factor="data.two_factor_enabled"
     @close="edit = undefined" @saved="load" />
   <AgentConnectDialog v-if="connecting && agents" :connected="agents" @close="connecting = false" @saved="load" />
@@ -202,12 +209,14 @@ onMounted(load)
 </template>
 
 <style scoped>
-.content { min-height: 220px; container-type: inline-size; }
-section + section { margin-top: 28px; }
+.account { min-height: 170px; }
+.security :deep(.el-card__body) { container-type: inline-size; }
+section { margin-top: 16px; padding-top: 20px; border-top: 1px solid var(--lab-border); }
 .item, .heading, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.item { padding: 16px 0; }
-.item + .item { border-top: 1px solid var(--lab-border); }
-.heading { justify-content: space-between; margin-bottom: 4px; }
+.item + .item { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--lab-border); }
+.heading { justify-content: space-between; }
+section > .heading { margin-bottom: 16px; }
+section > p { margin: 0; }
 h2 { margin: 0; font-size: var(--lab-heading); }
 .copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy strong { margin-right: 8px; }

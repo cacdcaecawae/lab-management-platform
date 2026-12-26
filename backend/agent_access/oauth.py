@@ -1,7 +1,7 @@
 """How an AI client on a member's own computer gets its tokens: the OAuth of the MCP specification (2025-11-25).
 
-As narrow as Codex and Claude Code need: public clients, an authorization code with PKCE (S256), and answers only to the
-computer the browser runs on. The page the member agrees on is views.Authorize."""
+As narrow as the clients need: public clients, an authorization code with PKCE (S256), and answers only to the computer
+the browser runs on. The page the member agrees on is views.Authorize."""
 import json
 import re
 
@@ -17,6 +17,7 @@ from core.mail import site_origin
 from . import keys
 
 CLIENT_SALT = "phase.agent.client"
+CURSOR = "cursor://anysphere.cursor-mcp/oauth/callback"  # the system hands it to the Cursor installed there
 # Written out instead of parsed: a browser and a parser may read an odd address differently.
 LOOPBACK = re.compile(r"http://(127\.0\.0\.1|localhost|\[::1\])(?::[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?")
 
@@ -63,7 +64,9 @@ def server(request):
 
 
 def on_this_computer(uri):
-    """(host, path) of an address on the member's own computer, or None. The port is another one each time (RFC 8252)."""
+    """What identifies an address on the member's own computer, or None. A port is another one each time (RFC 8252)."""
+    if uri == CURSOR:
+        return uri
     found = LOOPBACK.fullmatch(uri) if isinstance(uri, str) else None
     return found and found.groups()
 
@@ -79,7 +82,9 @@ def register(request):
         name, uris = str(body.get("client_name") or ""), body["redirect_uris"]
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return refuse("invalid_client_metadata")
-    if not isinstance(uris, list) or not 1 <= len(uris) <= 5 or not all(map(on_this_computer, uris)):
+    # Cursor and VS Code add pages of their own sites for other editions. Left out here, those get no answer (RFC 7591, 3.2.1).
+    uris = [uri for uri in uris if on_this_computer(uri)] if isinstance(uris, list) else []
+    if not 1 <= len(uris) <= 5:
         return refuse("invalid_redirect_uri", "只能接入本机上的客户端")
     # Claude Code adds the name the member gave the server: "Claude Code (phase)".
     name = re.sub(r" \([^()]*\)$", "", "".join(c for c in name if c.isprintable()).strip())[:64] or "MCP 客户端"
