@@ -103,7 +103,7 @@ async function save(row: Grant, budget: Budget | null) {
     const recover = row.missing && !!budget
     if (!budget || recover) {
       const message = recover
-        ? '将作废旧密钥，原用量不会计入新额度。请按本期剩余量设置，下期恢复正常上限。'
+        ? '旧密钥将失效，原用量不会计入新额度。请填写本期剩余额度，下期需手动调回原上限。'
         : row.name + ' 将无法继续使用网页和本地 AI，个人密钥会失效。'
       if (!await ElMessageBox.confirm(message, recover ? '重建网关记录' : '停用成员 AI', {
         type: 'warning', confirmButtonText: recover ? '重建' : '停用', cancelButtonText: '取消',
@@ -211,7 +211,8 @@ function submit() {
       title="网页和本地 AI 将同时停用，个人密钥会失效。" />
     <el-alert v-if="member?.sync_pending" title="上次同步未确认，请核对后重新保存。" type="warning" :closable="false" />
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
-    <el-form-item v-if="batch?.action !== '批量停用'" :label="batch ? '每人额度（美元）' : '额度（美元）'" :error="invalid" required>
+    <el-form-item v-if="batch?.action !== '批量停用'" :error="invalid" required
+      :label="(batch ? '每人' : '') + (period === 'week' ? '每周上限（美元）' : '每月上限（美元）')">
       <el-input v-model.trim="amount" :disabled="busy" inputmode="decimal" placeholder="输入金额">
         <template #prefix>$</template>
       </el-input>

@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus, { ElInput, ElSelect } from 'element-plus'
+import ElementPlus, { ElFormItem, ElInput, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -38,6 +38,9 @@ it('uses the same weekly amount and controls for a web-only group', async () => 
     expect(wrapper.get('.keys td.period .usage-chip').text()).toBe('每周')
     expect(wrapper.get('.quota').text()).toContain('$0.01 / $10.00')
     expect(wrapper.text()).not.toContain('网页权限')
+    await wrapper.get('[aria-label="调整额度"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.getComponent(FormDialog).getComponent(ElFormItem).props('label')).toBe('每周上限（美元）')
   } finally { wrapper.unmount() }
 })
 
@@ -208,6 +211,7 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     const modal = wrapper.getComponent(FormDialog)
     expect(modal.props('title')).toBe('批量启用 · 2 人')
     await flushPromises()
+    expect(modal.getComponent(ElFormItem).props('label')).toBe('每人每月上限（美元）')
     modal.getComponent(ElInput).vm.$emit('update:modelValue', '2.25')
     await flushPromises()
     modal.vm.$emit('submit')
