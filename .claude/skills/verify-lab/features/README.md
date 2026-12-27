@@ -118,7 +118,7 @@
 |---|---|---|
 | [navigation.md](./navigation.md) | 可收起的侧栏分组、模块颜色、共用的顶栏标签、离开前提醒 | 2026-11-21，PR #39 分支（mgr，1440 宽）。2026-12-14 在 `feat/tablet-sidebar` 用 12 页对照宽窄窗口，复验侧栏偏好、触摸、菜单权限和手机抽屉 |
 | [search.md](./search.md) | 分组搜索、角色范围、导航、窄屏 | 2026-11-23 issue #48 其余提案分支走过新增类别（成员、经费、报销、任务、行动项、文件）、编号搜索和 ↑ / ↓ / Enter；里程碑、角色范围、窄屏未走 |
-| [notifications.md](./notifications.md#sub-features) | 未读筛选与批量范围 | 2026-12-14，`feat/notification-read-scope` 在 1440、390、320 宽走通项目和组会混合通知、单条和按模块已读、角标、跳转、外组空列表、21 条未读末页回退和全量已读 |
+| [notifications.md](./notifications.md#sub-features) | 未读筛选与批量范围 | 2026-12-26，`fix/notifications-task-tab-1226` 电脑指派任务，390 宽手机点开新旧两条通知都直达任务，核对已读。从项目列表进入仍在进展。 2026-12-14，`feat/notification-read-scope` 在 1440、390、320 宽走通项目和组会混合通知、单条和按模块已读、角标、跳转、外组空列表、21 条未读末页回退和全量已读 |
 | [lists.md](./lists.md) | 即时搜索、按列排序、新筛选、编号搜索、远程下拉、填写提示、上传中离开先问 | 2026-11-23 issue #48 其余提案分支走过设备、采购、任务看板；上传中离开先问、知识库标签筛选未走 |
 | [datasets.md](./datasets.md) | 数据集页：旧地址跳转、提交时的版本与 ZIP、被引用处、下载与 SHA256、隔离、项目成员看到的文件数字 | 2026-12-24，`fix/dataset-update-1224`，实验草稿删除后旧页保存返回 404，数据集保持删除。2026-11-25 #58 P1 分支 `feat/p1-research-records` 走过（证据 `2026-11-25-p1-research/README.md`，文件夹拖入用合成 drop 事件；手机宽度未走）；改版前：2026-11-17 `d01c121`，2026-11-23 `e10bbb5` 实测预览与整包下载；2026-12-15 `fix/shared-file-stats-and-scripts` 上用脚本（Playwright 连本实例的 Chrome）走过 `datasets-member-numbers`，证据 `2026-12-15-followup-stats-scripts/` |
 | [notifications.md](./notifications.md) | 通知角标、跳转、已读和账号隔离 | 2026-11-23 issue #48 其余提案分支走过按模块筛选、单条标为已读和新增的几类通知；账号隔离未走 |

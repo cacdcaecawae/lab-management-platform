@@ -10,7 +10,7 @@ import NotificationsView from './NotificationsView.vue'
 afterEach(() => vi.unstubAllGlobals())
 
 async function render(fetch: typeof globalThis.fetch) {
-  const routes = ['notifications', 'equipment', 'bookings', 'reports'].map(name => ({
+  const routes = ['notifications', 'equipment', 'bookings', 'reports', 'projects/:id'].map(name => ({
     path: name === 'notifications' ? '/' : '/' + name, name, component: { template: '<div />' },
   }))
   const router = createRouter({ history: createMemoryHistory(), routes })
@@ -24,6 +24,18 @@ async function render(fetch: typeof globalThis.fetch) {
 }
 
 const item = { id: 8, title: '设备登记使用异常', body: '', link: '/equipment/2', created_at: '2026-11-19T00:00:00Z', read_at: null }
+
+it.each([
+  ['有任务分配给你', '/projects/12?tab=tasks'],
+  ['项目更新', '/projects/12'],
+])('opens the matching project tab for %s', async (title, target) => {
+  const notice = { ...item, title, link: '/projects/12', read_at: item.created_at }
+  const wrapper = await render(async () => Response.json({ count: 1, results: [notice] }))
+  await wrapper.get('.title').trigger('click')
+  await flushPromises()
+  expect(wrapper.vm.$route.fullPath).toBe(target)
+  wrapper.unmount()
+})
 
 it('marks visible account notifications read and reloads the unread page', async () => {
   let cleared = false
