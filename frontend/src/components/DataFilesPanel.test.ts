@@ -143,6 +143,22 @@ it('drops a slower answer for a version no longer on screen', async () => {
   expect(w.findAll('.el-table__body tr').length).toBeGreaterThan(0)
 })
 
+it('starts no more files once the owner leaves during an upload', async () => {
+  const api = fakeApi([])
+  let finish!: () => void
+  api.upload.mockImplementationOnce(() => new Promise<never[]>((resolve) => { finish = () => resolve([]) }))
+  const w = await render({ datasetId: 5, api, editable: true })
+  const input = w.get('input[type="file"]')
+  Object.defineProperty(input.element, 'files', { value: [new File(['a'], '1.csv'), new File(['b'], '2.csv')] })
+  await input.trigger('change')
+  expect(api.upload).toHaveBeenCalledTimes(1)
+  w.unmount()
+  finish()
+  await flushPromises()
+  expect(api.upload).toHaveBeenCalledTimes(1)
+  expect(api.files).toHaveBeenCalledTimes(1)
+})
+
 it('sends every file of a batch although an earlier failure is dismissed meanwhile', async () => {
   const api = fakeApi([])
   let finishFirst!: () => void
