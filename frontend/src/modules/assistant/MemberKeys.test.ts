@@ -110,7 +110,6 @@ it('only resets the confirmed saved window and requests a refresh even for uncer
     amount.vm.$emit('update:modelValue', '100')
     await flushPromises()
     expect(button().element.disabled).toBe(true)
-    expect(modal.text()).toContain('保存或撤销修改后')
     amount.vm.$emit('update:modelValue', '10')
     await flushPromises()
     await button().trigger('click')

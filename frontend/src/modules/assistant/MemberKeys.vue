@@ -282,7 +282,6 @@ function submit() {
       </el-radio-group>
     </el-form-item>
     <el-alert v-if="member?.reset_pending" type="warning" :closable="false" title="上次重置结果待核对，请联系运维。" />
-    <el-text v-else-if="member?.reset_window && edited" type="info">保存或撤销修改后，可重置本期额度。</el-text>
     <el-text v-else-if="member?.quota?.since" type="info">本期上次重置于 {{ formatTime(member.quota.since) }}</el-text>
     <template v-if="member?.reset_window" #extra>
       <el-button type="danger" link :disabled="busy || edited || !!invalid" @click="resetBudget(member)">重置本期额度</el-button>
