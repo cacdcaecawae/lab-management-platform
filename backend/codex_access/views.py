@@ -31,16 +31,24 @@ from .models import CodexGrant
 from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
+MAX_MAC_HELPER = 16 * 1024 * 1024  # Universal .app (Apple Silicon and Intel), compressed.
 ENDPOINTS = ("responses", "images/generations", "images/edits", "alpha/search")  # Same as nginx.codex.inc.
 RELAY_SLOTS = BoundedSemaphore(4)  # Keep half of each Gunicorn worker's eight threads for the site.
 
 
-def windows_available():
-    path = settings.PHASE_CODEX_HELPER
+def helper_available(path, limit):
     try:
-        return path.is_file() and 0 < path.stat().st_size <= MAX_HELPER
+        return not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= limit
     except OSError:
         return False
+
+
+def windows_available():
+    return helper_available(settings.PHASE_CODEX_HELPER, MAX_HELPER)
+
+
+def mac_available():
+    return helper_available(settings.PHASE_CODEX_MAC_HELPER, MAX_MAC_HELPER)
 
 
 def digest(key):
@@ -246,7 +254,7 @@ class Overview(BudgetView):
                     row["reset_window"] = window
             rows.append(row)
         return Response({"available": available, "members": rows,
-                         "windows": windows_available(),
+                         "windows": windows_available(), "mac": mac_available(),
                          "handoff": "handoff" in request.modules})
 
 
@@ -532,15 +540,22 @@ class Key(PerGroup):
         return Response({"synced": True})
 
 
-class WindowsAssistant(PerGroup):
+class AssistantDownload(PerGroup):
+    # Set only by the two fixed routes. Never accept a filename from a request.
+    mac = False
+
     def get(self, request):
-        if not windows_available():
+        if self.mac:
+            path, limit, name = settings.PHASE_CODEX_MAC_HELPER, MAX_MAC_HELPER, "PhaseCodex.zip"
+        else:
+            path, limit, name = settings.PHASE_CODEX_HELPER, MAX_HELPER, "PhaseCodex.exe"
+        if not helper_available(path, limit):
             raise NotFound()
         try:
-            with settings.PHASE_CODEX_HELPER.open("rb") as exe:
-                binary = exe.read(MAX_HELPER + 1)
+            with path.open("rb") as package:
+                binary = package.read(limit + 1)
         except OSError:
             raise NotFound() from None
-        if not 0 < len(binary) <= MAX_HELPER:
+        if not 0 < len(binary) <= limit:
             raise NotFound()
-        return FileResponse(BytesIO(binary), as_attachment=True, filename="PhaseCodex.exe")
+        return FileResponse(BytesIO(binary), as_attachment=True, filename=name)

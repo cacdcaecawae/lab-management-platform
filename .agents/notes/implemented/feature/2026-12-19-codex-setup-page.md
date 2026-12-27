@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-电脑配置卡按系统切换，保留[本人密钥和通用助手](../../implemented/feature/2026-12-18-local-key-flow.md)。Windows 先展示可下载的助手，Mac 先展示[设置演示](../../implemented/feature/2026-12-17-codex-manual-guide.md)。两边共用同一接口地址和密钥，刷新与撤销收进密钥菜单并分别确认。用量和设备入口独立，窄屏有已授权设备时优先显示设备。
+电脑配置卡按系统切换，保留[本人密钥和通用助手](../../implemented/feature/2026-12-18-local-key-flow.md)。Windows 和 [Mac](2026-12-27-macos-codex-assistant.md) 优先展示可下载的助手，缺包时提供对应的手动配置。两边共用同一接口地址和密钥，刷新与撤销收进密钥菜单并分别确认。用量和设备入口独立，窄屏有已授权设备时优先显示设备。
 
 ## Alternatives considered
 

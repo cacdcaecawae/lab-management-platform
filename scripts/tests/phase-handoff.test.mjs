@@ -8,13 +8,13 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { channel, checkDevice, desktopFiles, difference, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { accessOptions, bundledCLI, channel, checkDevice, desktopFiles, difference, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { assemble, command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
 const secret = () => randomBytes(32).toString('base64url')
 
-test('the Windows bridge accepts one leading UTF-8 BOM without loosening startup validation', () => {
+test('the Windows bridge accepts one leading UTF-8 BOM without loosening startup validation', { skip: process.platform === 'darwin' }, () => {
   const script = join(import.meta.dirname, '../../clients/phase-codex/phase-handoff.mjs')
   function start(prefix, site = 'https://phase.invalid') {
     const input = prefix + JSON.stringify({ site, cwd, codex: join(cwd, 'codex.exe') }) + '\n'
@@ -26,6 +26,18 @@ test('the Windows bridge accepts one leading UTF-8 BOM without loosening startup
   assert.equal(start('\uFEFF'), 'authorize')
   assert.equal(start('\uFEFF\uFEFF'), 'status')
   assert.equal(start('\uFEFF', 'http://phase.invalid'), 'status')
+})
+
+test('a Mac must use the CLI next to its own bundled Node', { skip: process.platform === 'win32' }, () => {
+  const resources = '/Users/test/My Apps/ChatGPT.app/Contents/Resources/'
+  const node = resources + 'cua_node/bin/node'
+  const cli = resources + 'codex-cli/CodexCLI.app/Contents/MacOS/codex'
+  assert.equal(bundledCLI(cli, 'darwin', node), true)
+  for (const bad of ['/tmp/codex', '/tmp/codex.exe', cli.replace('My Apps', 'Other'), 'codex', cli + '.exe']) {
+    assert.equal(bundledCLI(bad, 'darwin', node), false)
+  }
+  assert.equal(bundledCLI(cli, 'darwin', '/usr/local/bin/node'), false)
+  assert.equal(bundledCLI(cli, 'win32', node), false)
 })
 
 test('saved device authorization binds one site and canonical work directory', () => {
@@ -188,6 +200,19 @@ test('the chosen thread stays pinned across concurrent tasks, new turns and acco
   await c.send('start', previous)
   assert.equal(c.calls.length, 1)
   assert.equal(c.view.latest, null)
+})
+
+test('a change of folder case never redirects a session on a case-sensitive volume', async () => {
+  const c = mock({ folder: join(cwd, 'Work') })
+  c.thread.cwd = join(cwd, 'work')
+  if (process.platform === 'win32') {
+    await c.refresh()
+    assert.equal(c.resumes(), 1)
+  } else {
+    await assert.rejects(c.refresh, /对话或目录已变化/)
+    assert.equal(c.resumes(), 0)
+    assert.equal(c.view.latest, null)
+  }
 })
 
 test('an unloaded thread is read without acquiring a writer, and only resumed on explicit send', async () => {
@@ -528,17 +553,19 @@ test('new chats show the default model and normalize the local fast alias before
 
 test('local catalog, budget tier and depth are bound to the provider and validated before the first turn', async () => {
   const calls = []
+  // The view legitimately includes cwd, which on macOS can start with /private/tmp.
+  const token = secret(), description = 'internal-tier-' + randomUUID()
   const thread = { id: 'main', cwd, status: { type: 'idle' } }
   const work = workspace(cwd, async (method, params) => {
     if (method === 'config/read') return { config: { model: 'sample', model_provider: 'pc', service_tier: 'priority',
-      model_reasoning_effort: 'high', experimental_bearer_token: 'private' } }
+      model_reasoning_effort: 'high', experimental_bearer_token: token } }
     if (method === 'model/list') {
       assert.equal(params.modelProvider, 'pc')
       assert.equal(params.includeHidden, false)
       return params.cursor ? { data: [{ model: 'standard' }] } : {
         data: [{ model: 'sample', displayName: 'Local', defaultReasoningEffort: 'low',
           supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }],
-          serviceTiers: [{ id: 'priority', description: 'private' }] }, { model: 'hidden', hidden: true }],
+          serviceTiers: [{ id: 'priority', description }] }, { model: 'hidden', hidden: true }],
         nextCursor: 'more',
       }
     }
@@ -551,7 +578,10 @@ test('local catalog, budget tier and depth are bound to the provider and validat
   let page = await web.call('new')
   assert.deepEqual(page.task.settings, { model: 'sample', effort: 'high', serviceTier: 'priority' })
   assert.deepEqual(page.models.map(m => [m.id, m.fast]), [['sample', true], ['standard', false]])
-  assert.ok(!JSON.stringify(page).includes('private'))
+  const serialized = JSON.stringify(page)
+  assert.ok(!serialized.includes(token))
+  assert.ok(!serialized.includes(description))
+  assert.ok(!serialized.includes('experimental_bearer_token'))
   const options = { model: 'sample', effort: 'low', serviceTier: null }
   const start = extra => web.call('start', { selection: page.selection, revision: page.task.revision,
     text: '使用普通速度', ...options, ...extra })
@@ -580,6 +610,19 @@ function accessCatalog(method, requirements = null, status = 'ready') {
   if (method === 'config/read') return { config: { sandbox_mode: 'workspace-write', approvals_reviewer: 'auto_review' } }
   if (method === 'model/list') return { data: [] }
 }
+
+test('Mac uses the returned local profiles and policy without asking for Windows sandbox status', async () => {
+  const calls = []
+  const rpc = method => {
+    calls.push(method)
+    return accessCatalog(method, { allowedApprovalPolicies: ['on-request'], allowedApprovalsReviewers: ['user'] }, 'notConfigured')
+  }
+  assert.deepEqual(await accessOptions(rpc, cwd, 'darwin'), { options: ['read', 'ask'], reason: '' })
+  assert.deepEqual(calls, ['permissionProfile/list', 'configRequirements/read'])
+  assert.deepEqual(await accessOptions(rpc, cwd, 'win32'), { options: ['read'], reason: 'sandbox' })
+  assert.deepEqual((await accessOptions(method => accessCatalog(method, { allowRemoteControl: false }), cwd, 'darwin')).options, [])
+  assert.deepEqual(await accessOptions(() => { throw Error() }, cwd, 'darwin'), { options: [], reason: 'unavailable' })
+})
 
 test('new permissions require local consent, current policy and an exact match before the first question', async () => {
   const calls = []
@@ -613,7 +656,9 @@ test('new permissions require local consent, current policy and an exact match b
     { method: 'thread/unsubscribe', params: { threadId: 'new' } },
   ])
   status = 'notConfigured'
-  assert.deepEqual((await web.call('new')).task.access, { current: 'read', options: ['read'], reason: 'sandbox' })
+  assert.deepEqual((await web.call('new')).task.access, process.platform === 'darwin'
+    ? { current: 'read', options: ['read', 'ask'], reason: '' }
+    : { current: 'read', options: ['read'], reason: 'sandbox' })
   const old = viewer(workspace(cwd, rpc, assert.fail))
   page = await old.call('new')
   assert.equal(page.task.access.reason, 'consent')

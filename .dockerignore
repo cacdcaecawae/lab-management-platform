@@ -4,6 +4,8 @@
 **/.pytest_cache
 backend/var
 backend/PhaseCodex.exe
+backend/PhaseCodex.zip
+clients
 run
 frontend/node_modules
 frontend/dist

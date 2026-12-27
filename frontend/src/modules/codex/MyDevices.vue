@@ -13,7 +13,7 @@ import DeviceTask from './DeviceTask.vue'
 import { devices, type Device } from './api'
 import { takeHandoff, takeHistoryRequest } from './handoff'
 
-defineProps<{ windows?: boolean }>()
+defineProps<{ assistant?: string | undefined }>()
 const emit = defineEmits<{ draft: [text: string] }>()
 const auth = useAuthStore()
 const owner = auth.user!
@@ -261,14 +261,14 @@ onBeforeUnmount(() => {
       </div>
     </template>
   </el-card>
-  <el-card v-else-if="windows" class="my-devices device-guide" shadow="never">
+  <el-card v-else-if="assistant" class="my-devices device-guide" shadow="never">
     <button type="button" class="pick bar" :aria-expanded="guide" @click="guide = !guide">
       <el-icon class="monitor"><Monitor /></el-icon>
       <span class="grow"><strong>远程连接</strong><small>在手机或另一台电脑上继续本机对话</small></span>
       <el-icon :class="{ expanded: guide }"><ArrowRight /></el-icon>
     </button>
     <ol v-if="guide">
-      <li>打开 Windows 配置助手。只用个人订阅时，首次选「只用远程」。</li>
+      <li>打开 {{ assistant }}。只用个人订阅时，首次选「只用远程」。</li>
       <li>核对站点，打开「远程连接」。在网页授权后，回到助手确认账号和设备。</li>
       <li>要继续桌面上的对话，先保存工作，再点「重启 ChatGPT」。</li>
       <li>在「我的设备」点开这台电脑。</li>

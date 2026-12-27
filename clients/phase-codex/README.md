@@ -1,5 +1,7 @@
 # Phase 的 Windows 配置助手
 
+Mac 用户请看 [Mac 配置助手](../phase-codex-mac/README.md)。两个版本共用本目录的 `phase-handoff.mjs` 和同一套设备授权流程。
+
 需要带 Codex、支持自定义模型提供商的 ChatGPT 桌面版。适用于 [Windows 原生代理](https://learn.chatgpt.com/docs/app/windows)。使用 WSL 或自定义 `CODEX_HOME` 时，请在对应环境按网页说明手动配置。
 
 ## 成员使用

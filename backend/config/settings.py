@@ -32,6 +32,7 @@ CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 # The host mounts the operational files over var/codex. Keep the release binary outside it.
 PHASE_CODEX_DIR = BASE_DIR / "var" / "codex"
 PHASE_CODEX_HELPER = BASE_DIR / "PhaseCodex.exe"
+PHASE_CODEX_MAC_HELPER = BASE_DIR / "PhaseCodex.zip"
 
 INSTALLED_APPS = [
     "django.contrib.admin",

@@ -22,9 +22,15 @@ const secret = ref('')
 const reveal = ref(false)
 const copied = ref(false)
 const replaced = ref(false)
-const platform = ref(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
-const isWindows = computed(() => platform.value === 'windows' || !own.value?.enabled)
-const hasAssistant = computed(() => isWindows.value && overview.value?.windows)
+type Platform = 'windows' | 'mac'
+const platform = ref<Platform>(/Macintosh/.test(navigator.userAgent) ? 'mac' : 'windows')
+// Remote-only members don't need a model key. Only offer platforms they can download.
+const choosePlatform = computed(() => own.value?.enabled || (overview.value?.windows && overview.value.mac))
+const selected = computed<Platform>(() => choosePlatform.value ? platform.value : overview.value?.mac ? 'mac' : 'windows')
+const isWindows = computed(() => selected.value === 'windows')
+const hasAssistant = computed(() => !!overview.value?.[selected.value])
+const showSetup = computed(() => own.value?.enabled || hasAssistant.value)
+const assistantName = computed(() => isWindows.value ? 'Windows 配置助手' : 'Mac 配置助手')
 // Handoff can be disabled without leaving this page. Never transfer a draft to a new pairing.
 const heldDraft = ref('')
 useUnsavedGuard({}, () => true, () => !!heldDraft.value)
@@ -35,7 +41,9 @@ async function discardDraft() {
 }
 const base = window.location.origin + '/codex/v1'
 const downloading = ref(false)
-const downloaded = ref(false)
+const downloaded = ref<Platform>()
+// ZIP extraction loses the download filename. Only offer the public HTTPS origin to the installed app.
+const openMac = location.protocol === 'https:' ? 'phasecodex://setup?site=' + encodeURIComponent(location.origin) : ''
 const variable = 'PHASE_CODEX_KEY'
 // The script asks for the key itself. Never include its value in a copied command.
 const macSetup = `curl -fsSL ${window.location.origin}/codex-mac.sh | bash -s ${window.location.origin}`
@@ -101,11 +109,12 @@ async function copyKey() {
 }
 
 async function downloadAssistant() {
-  if (downloading.value) return
+  if (downloading.value || !hasAssistant.value) return
+  const target = selected.value
   downloading.value = true
   try {
-    await codex.assistant()
-    downloaded.value = true
+    await codex.assistant(target)
+    downloaded.value = target
   } catch (err) {
     if (active) showActionError(err)
   } finally {
@@ -140,7 +149,7 @@ async function changeKey(action: 'issue' | 'revoke') {
         reveal.value = true
       }
     }
-    downloaded.value = false
+    downloaded.value = undefined
   } catch (e) {
     // The refreshed grant shows the next step inline.
     if (active && !(e instanceof ApiError && ['first_use_pending', 'first_use_review'].includes(e.body.code))) showActionError(e)
@@ -176,12 +185,12 @@ async function changeKey(action: 'issue' | 'revoke') {
       <el-alert v-else-if="own.missing" :closable="false" type="warning" title="网关记录缺失，请由管理员或导师核对用量后重建。" />
       <el-alert v-else-if="own.sync_pending" :closable="false" type="warning" title="额度待同步，暂停使用。请管理员或导师重新保存额度。" />
       <el-alert v-else-if="own.needs_refresh" :closable="false" type="warning" title="网关配置已变化，请换新密钥后重新配置。" />
-      <div class="cards" :class="{ single: !own.enabled && !overview.windows }">
-        <el-card v-if="own.enabled || overview.windows" class="setup">
+      <div class="cards" :class="{ single: !showSetup }">
+        <el-card v-if="showSetup" class="setup">
           <template #header>
             <div class="row">
               <h2>电脑配置</h2>
-              <el-radio-group v-if="own.enabled" v-model="platform" aria-label="电脑系统">
+              <el-radio-group v-if="choosePlatform" v-model="platform" aria-label="电脑系统">
                 <el-radio-button value="windows">Windows</el-radio-button>
                 <el-radio-button value="mac">Mac</el-radio-button>
               </el-radio-group>
@@ -197,12 +206,18 @@ async function changeKey(action: 'issue' | 'revoke') {
             </svg>
             <template v-if="hasAssistant">
               <div class="grow">
-                <h3>Windows 配置助手</h3>
-                <p v-if="downloaded && own.issued" role="status">若提示更新配置，点「下一步」保存，再重启 ChatGPT。原密钥会保留。</p>
-                <p v-else-if="downloaded" role="status">双击打开助手，核对站点后点「网页领取」。粘贴个人密钥，点「下一步」保存。</p>
+                <h3>{{ assistantName }}</h3>
+                <p v-if="!isWindows && downloaded === selected" role="status">
+                  解压后将 PhaseCodex 拖到「应用程序」，双击打开。
+                  <a v-if="openMac" :href="openMac">在助手中填入本站地址</a>
+                </p>
+                <p v-if="!own.enabled && overview.handoff">打开助手，选择「只用远程」，核对站点后开启远程连接。</p>
+                <p v-else-if="!own.enabled">开通额度后，在助手中配置本地 Codex。</p>
+                <p v-else-if="downloaded === selected && own.issued" role="status">若提示更新配置，点「下一步」保存，再重启 ChatGPT。原密钥会保留。</p>
+                <p v-else-if="downloaded === selected" role="status">核对站点后点「网页领取」。粘贴个人密钥，点「下一步」保存。</p>
                 <p v-else-if="own.enabled">{{ own.issued ? '更新前请退出旧助手。换密钥时，在原助手里点「本地 Codex」旁的铅笔。' : '打开助手，核对站点，点「网页领取」后粘贴个人密钥。' }}</p>
               </div>
-              <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
+              <el-button type="primary" :aria-label="'下载 ' + assistantName" :icon="Download"
                 :loading="downloading" @click="downloadAssistant">下载助手</el-button>
             </template>
             <h3 v-else-if="isWindows" class="grow">在 Windows 上配置 Codex</h3>
@@ -215,7 +230,7 @@ async function changeKey(action: 'issue' | 'revoke') {
             </template>
           </div>
           <div class="fields">
-            <div v-if="!hasAssistant || !own.enabled" class="field row stacked">
+            <div v-if="!isWindows || !hasAssistant || !own.enabled" class="field row stacked">
               <strong>接口地址</strong>
               <div class="value row">
                 <code>{{ base }}</code>
@@ -313,7 +328,7 @@ async function changeKey(action: 'issue' | 'revoke') {
             <p v-if="own.reset_at">网关记录已重建，仅统计 {{ new Date(own.reset_at).toLocaleDateString('zh-CN') }} 重建后的用量。</p>
           </el-card>
           <MyDevices :key="auth.user?.id" v-if="!heldDraft && auth.showModule('handoff') && overview.handoff"
-            :windows="isWindows && overview.windows" @draft="heldDraft = $event" />
+            :assistant="hasAssistant ? assistantName : undefined" @draft="heldDraft = $event" />
         </div>
       </div>
     </template>

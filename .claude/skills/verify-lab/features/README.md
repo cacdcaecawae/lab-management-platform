@@ -6,6 +6,7 @@
 
 | 文件 | 范围 | 实际走通 |
 |---|---|---|
+| [Mac 配置助手](./codex.md)和[设备接续](./codex-handoff.md) | 下载与回退、首次配置、授权、菜单栏、共享桌面 | 2026-12-27，原生界面离屏检查和模拟授权、接续通过。浏览器、菜单栏和真实桌面接续待验 |
 | [远程接续](./codex-handoff.md) | 对话被占用时的提示、保留草稿及核对本机调用 | 2026-12-21，`fix/desktop-busy-guidance`，390、1360 宽。隔离 HTTPS、WSS、真实中继和助手连接脚本，模拟桌面 App Server。未操作真实桌面 |
 | [远程项目](./codex-handoff.md) | 项目分组、同名切换和路径卡 | 2026-12-22，`fix/remote-desktop-projects-1222`，320、390、1440 宽。桌面包 App Server、隔离中继、模拟桌面项目设置和模型。核对新建和首次发送、鼠标、键盘和触摸。 |
 | [电脑原件](./codex-handoff.md) | 回答中的 Word 和 PDF | 2026-12-22，`fix/remote-codex-citations-1222`。Windows App Server、隔离中继与模拟模型，Chrome 1440、390 和 WebKit 320。另在离线回放中核对真实桌面输出、段落表格、页数、翻页与下载摘要。 |

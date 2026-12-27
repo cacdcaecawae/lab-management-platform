@@ -24,7 +24,7 @@ export type Grant = {
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
-export type Overview = { available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
+export type Overview = { available: boolean; windows: boolean; mac?: boolean; handoff: boolean; members: Grant[] }
 export type MyUsage = {
   models: string[]
   quota: NonNullable<Grant['quota']>
@@ -58,7 +58,8 @@ export const codex = {
       revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
     }),
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
-  assistant: () => {
+  assistant: (platform: 'mac' | 'windows') => {
+    if (platform === 'mac') return downloadAttachment(base + 'assistant/mac/', 'PhaseCodex.zip')
     // Windows filenames cannot contain a colon. Only the public host is a setup hint.
     const { protocol, host } = location
     const hint = protocol === 'https:' && /^[a-z0-9.:\[\]-]{1,190}$/.test(host) ? ` (${host.replaceAll(':', '_')})` : ''

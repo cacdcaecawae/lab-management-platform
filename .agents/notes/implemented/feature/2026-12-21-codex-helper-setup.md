@@ -21,6 +21,8 @@ Status: implemented
 
 ## Consequences
 
+[Mac 助手](2026-12-27-macos-codex-assistant.md)沿用本地设置、只用远程、重启与稍后重启的流程，常驻入口在菜单栏。
+
 原有密钥、提供商、设备授权和自启设置都留在本机。识别到设置不代表网关接受这把密钥。旧版助手仍在运行时需要用户自己退出。网站不检查本机的版本。
 
 ## Verification

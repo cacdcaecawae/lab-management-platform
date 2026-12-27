@@ -1,4 +1,4 @@
-// Embedded in the Windows helper. Only user-visible conversations resolved locally can be continued.
+// Embedded in the Windows and Mac helpers. Only user-visible conversations resolved locally can be continued.
 import { spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -291,8 +291,8 @@ function filePath(cwd, path) {
   return full
 }
 
-// Windows ignores case, and a link need not match the name on disk.
-const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+// Mac volumes can be case-sensitive. Never fold two different projects together there.
+const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 // Codex keeps the spelling a chat was started with: f:\work and \\?\F:\work are the same folder.
 const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' && samePath(displayPath(a), displayPath(b))
 // Four frames. The relay drops a browser that takes over 2 s for a frame, and a longer burst does that to a slow phone.
@@ -647,22 +647,24 @@ function effectiveAccess(session) {
   return ['auto_review', 'guardian_subagent'].includes(session.approvalsReviewer) ? 'review' : 'custom'
 }
 
-async function accessOptions(rpc, cwd) {
+export async function accessOptions(rpc, cwd, platform = process.platform) {
   try {
     const [profiles, { requirements }, windows] = await Promise.all([
-      rpc('permissionProfile/list', { cwd }), rpc('configRequirements/read', {}), rpc('windowsSandbox/readiness', {}),
+      rpc('permissionProfile/list', { cwd }), rpc('configRequirements/read', {}),
+      platform === 'darwin' ? null : rpc('windowsSandbox/readiness', {}),
     ])
+    const workspaceReady = platform === 'darwin' || windows.status === 'ready'
     const allowed = (values, value) => values == null || values.includes(value)
     const options = Object.keys(permissions).filter(key => {
       const preset = permissions[key]
       return requirements?.allowRemoteControl !== false &&
-        (preset.permissions !== ':workspace' || windows.status === 'ready') &&
+        (preset.permissions !== ':workspace' || workspaceReady) &&
         profiles.data.some(p => p.allowed === true && p.id === preset.permissions) &&
         allowed(requirements?.allowedSandboxModes, sandboxes[key]) &&
         allowed(requirements?.allowedApprovalPolicies, preset.approvalPolicy) &&
         allowed(requirements?.allowedApprovalsReviewers, preset.approvalsReviewer)
     })
-    return { options, reason: windows.status === 'ready' ? '' : 'sandbox' }
+    return { options, reason: workspaceReady ? '' : 'sandbox' }
   } catch { return { options: [], reason: 'unavailable' } }
 }
 
@@ -2045,6 +2047,14 @@ async function run(device, codex, stop) {
   }
 }
 
+// The Mac helper starts ChatGPT's own Resources/cua_node/bin/node. Keep the CLI in that same bundle.
+export function bundledCLI(codex, platform = process.platform, node = process.execPath) {
+  if (typeof codex !== 'string' || !isAbsolute(codex)) return false
+  if (platform !== 'darwin') return basename(codex).toLowerCase() === 'codex.exe'
+  return node.endsWith('/Contents/Resources/cua_node/bin/node') &&
+    codex === resolve(dirname(node), '../../codex-cli/CodexCLI.app/Contents/MacOS/codex')
+}
+
 async function main() {
   const input = createInterface({ input: process.stdin })
   const stop = new AbortController()
@@ -2058,8 +2068,8 @@ async function main() {
   }
   try {
     const { site, codex, cwd: folder, device: saved } = await read(true)
-    if (new URL(site).origin !== site || !site.startsWith('https://') || !isAbsolute(codex) ||
-        !isAbsolute(folder) || basename(codex).toLowerCase() !== 'codex.exe') throw Error('配置有误')
+    if (new URL(site).origin !== site || !site.startsWith('https://') || !bundledCLI(codex) ||
+        !isAbsolute(folder)) throw Error('配置有误')
     const cwd = realpathSync.native(folder)
     if (!statSync(cwd).isDirectory() || Buffer.byteLength(cwd) > 2048) throw Error('目录无效')
     const device = saved ? checkDevice(saved, site, cwd) : await bind(site, cwd, read, stop.signal)
