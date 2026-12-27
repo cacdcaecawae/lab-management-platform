@@ -51,7 +51,8 @@ const local = (n: number | null) => n == null ? '—' : n.toLocaleString('zh-CN'
 const duration = (n: number | null) => n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
 const names = ref(new Map<string, string>())
 if (auth.showModule('ai')) void modelNames().then(map => { names.value = map })
-const modelLabel = (model: string) => label(model, names.value, data.value?.models ?? [])
+const models = ref<string[]>([])
+const modelLabel = (model: string) => label(model, names.value, models.value)
 function inputTotal(row: MyUsage['results'][number], includeOutput = false) {
   return row.cache_read == null || row.cache_write == null ? null : row.input + row.cache_read + row.cache_write + (includeOutput ? row.output : 0)
 }
@@ -80,6 +81,8 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
     const next = await codex.usage(day.value, model.value, page.value, controller.signal)
     if (controller.signal.aborted) return
     if (page.value > 1 && !next.results.length) { page.value = 1; return }
+    // A filtered response only knows the selected model. Keep its peers for switching and disambiguation.
+    if (!model.value || day.value !== dataDay.value || !data.value) models.value = next.models
     data.value = next
     dataDay.value = day.value
     const sameFilter = previous[0] === day.value && previous[1] === model.value && previous[3] === refresh.value
@@ -155,7 +158,7 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
         <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-2)" aria-hidden="true"><List /></el-icon>使用记录 <el-tag v-if="day" class="picked" closable @close="day = ''">{{ dayLabel(day) }}</el-tag><small v-else>近 30 天</small></h2>
         <PageToolbar :foldable="false">
           <el-select v-model="model" aria-label="筛选模型" placeholder="全部模型" clearable @clear="model = ''">
-            <el-option v-for="name in data?.models" :key="name" :value="name" :label="modelLabel(name)" />
+            <el-option v-for="name in models" :key="name" :value="name" :label="modelLabel(name)" />
           </el-select>
         </PageToolbar>
       </div>

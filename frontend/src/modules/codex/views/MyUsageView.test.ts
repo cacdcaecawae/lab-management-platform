@@ -1,5 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import ElementPlus, { ElSelect } from 'element-plus'
+import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -179,6 +179,31 @@ it('marks a failed call separately from a successful unpriced call with the same
   } finally {
     wrapper.unmount()
     read.mockRestore()
+  }
+})
+
+it('keeps same-name models distinct and selectable after filtering within one date range', async () => {
+  const models = ['one/model', 'two/model']
+  const read = vi.spyOn(codex, 'usage').mockImplementation(async (day, model) => {
+    const found = day ? [] : model ? [model] : models
+    return { ...usage, count: found.length, models: found, results: found.map(id => ({ ...usage.results[0]!, model: id })) }
+  })
+  const wrapper = await mountPage()
+  try {
+    await flushPromises()
+    const options = () => wrapper.findAllComponents(ElOption).map(o => o.props('label'))
+    for (const id of models) {
+      wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', id)
+      await flushPromises()
+      expect(options()).toEqual(models)
+      expect(wrapper.get('.model .usage-chip').text()).toBe(id)
+    }
+    expect(read).toHaveBeenCalledTimes(3)
+    await wrapper.get('[aria-label="Token 活动"]').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(options()).toEqual([])
+  } finally {
+    wrapper.unmount()
   }
 })
 
