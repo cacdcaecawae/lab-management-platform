@@ -49,9 +49,9 @@ export const codex = {
     api.get<MyUsage>(base + 'usage/', { day, model, page }, signal),
   activity: (signal: AbortSignal) => api.get<MyActivity>(base + 'activity/', {}, signal),
   overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
-  resetBudget: (member: Grant) =>
+  resetBudget: (member: Grant, batch?: string) =>
     api.post<{ synced: boolean }>(base + 'members/' + member.id + '/reset/', {
-      revision: member.revision, window: member.reset_window,
+      revision: member.revision, window: member.reset_window, batch,
     }),
   change: (member: Grant, budget: Budget | null, recover: boolean, batch?: string) =>
     api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {

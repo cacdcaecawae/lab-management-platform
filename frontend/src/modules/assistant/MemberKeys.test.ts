@@ -14,9 +14,13 @@ const member: Grant = {
   reset_window: { start, end, used: .01 },
 }
 
-async function edit(row: Grant) {
+function mountRows(rows: Grant[]) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const wrapper = mount(MemberKeys, { props: { rows: [row], failures: {} }, global: { plugins: [ElementPlus] } })
+  return mount(MemberKeys, { props: { rows, failures: {} }, global: { plugins: [ElementPlus] } })
+}
+
+async function edit(row: Grant) {
+  const wrapper = mountRows([row])
   await wrapper.get('[aria-label="调整额度"]').trigger('click')
   await flushPromises()
   const modal = wrapper.getComponent(FormDialog)
@@ -24,6 +28,77 @@ async function edit(row: Grant) {
   return { wrapper, modal, button }
 }
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+const monthly: Grant = {
+  ...member, id: 4, name: '学生丙', revision: 'v2',
+  quota: { period: 'month', amount: 500, used: 300, reset: '2027-01-01T00:00:00+08:00' },
+  reset_window: { start, end: '2027-01-01T00:00:00+08:00', used: 300 },
+}
+const pending: Grant = { ...member, id: 5, name: '学生丁', reset_window: undefined, reset_pending: true }
+const batchButton = '[aria-label="批量重置本期额度"]'
+
+it('previews only eligible selected members with their own amounts and periods before one confirmation', async () => {
+  const change = vi.spyOn(codex, 'change')
+  let finish!: (response: { synced: boolean }) => void
+  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: false })
+    .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+  const wrapper = mountRows([member, monthly, pending])
+  try {
+    expect(wrapper.find(batchButton).exists()).toBe(false)
+    await wrapper.get('.batch input').setValue(true)
+    await wrapper.get(batchButton).trigger('click')
+    await flushPromises()
+    const modal = wrapper.getComponent(FormDialog)
+    expect(modal.props('title')).toBe('批量重置本期额度 · 2 人')
+    expect(modal.text()).toContain('学生乙')
+    expect(modal.text()).toContain('每周')
+    expect(modal.text()).toContain('$10.00')
+    expect(modal.text()).toContain('学生丙')
+    expect(modal.text()).toContain('每月')
+    expect(modal.text()).toContain('$300.00')
+    expect(modal.text()).toContain('$500.00')
+    expect(modal.text()).toContain('跳过')
+    expect(modal.text()).toContain('学生丁')
+    expect(modal.text()).toContain('账单')
+    expect(modal.find('input').exists()).toBe(false)
+    modal.vm.$emit('update:modelValue', false)
+    await flushPromises()
+    expect(send).not.toHaveBeenCalled()
+    await wrapper.get(batchButton).trigger('click')
+    const confirm = wrapper.getComponent(FormDialog)
+    confirm.vm.$emit('submit')
+    confirm.vm.$emit('submit')
+    await flushPromises()
+    expect(send).toHaveBeenCalledTimes(1)
+    const batch = send.mock.calls[0]![1]
+    expect(batch).toMatch(/^[a-f\d-]{36}$/)
+    finish({ synced: true })
+    await flushPromises()
+    expect(send.mock.calls).toEqual([[member, batch], [monthly, batch]])
+    expect(change).not.toHaveBeenCalled()
+    expect(wrapper.emitted('update:failures')).toEqual([[{
+      4: { message: expect.stringContaining('重置结果待核对'), reselect: false },
+    }]])
+    expect(wrapper.emitted('saved')).toHaveLength(1)
+  } finally { wrapper.unmount() }
+})
+
+it('never resets filtered-out members or sends the next request after leaving the page', async () => {
+  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: true })
+  const wrapper = mountRows([member, monthly, pending])
+  try {
+    await wrapper.get('.batch input').setValue(true)
+    await wrapper.setProps({ rows: [pending] })
+    expect(wrapper.get(batchButton).attributes('disabled')).toBeDefined()
+    await wrapper.setProps({ rows: [member, monthly, pending] })
+    expect(wrapper.get(batchButton).attributes('disabled')).toBeDefined()
+    await wrapper.get('.batch input').setValue(true)
+    await wrapper.get(batchButton).trigger('click')
+    wrapper.getComponent(FormDialog).vm.$emit('submit')
+  } finally { wrapper.unmount() }
+  await flushPromises()
+  expect(send).toHaveBeenCalledTimes(1)
+})
 
 it('only resets the confirmed saved window and requests a refresh even for uncertain results', async () => {
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)

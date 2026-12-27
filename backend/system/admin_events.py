@@ -76,6 +76,8 @@ class AdminEventsView(APIView):
                     if row["action"] == "budget":
                         choices = labels[row["batch"]]
                         row["batch_label"] = next(iter(choices)) if len(choices) == 1 else "批量设置额度"
+                    elif row["action"] == "reset_budget":
+                        row["batch_label"] = "批量重置本期额度"
         response = pager.get_paginated_response(page)
         response.data.update(actions=audit.ACTIONS, outcomes=audit.OUTCOMES,
                              groups=list(ResearchGroup.objects.order_by("id").values("id", "name")))

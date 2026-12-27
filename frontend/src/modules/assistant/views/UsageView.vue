@@ -11,7 +11,7 @@ import { errorMessage } from '@/utils/errors'
 import { codex, type Overview } from '@/modules/codex/api'
 import { assistant } from '../api'
 import GroupOverview from '../GroupOverview.vue'
-import MemberKeys from '../MemberKeys.vue'
+import MemberKeys, { type BatchFailures } from '../MemberKeys.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -25,7 +25,7 @@ const tab = computed({
 })
 const status = ref('all')
 const search = ref('')
-const failures = ref<Record<number, string>>({})
+const failures = ref<BatchFailures>({})
 const loading = ref(false)
 const failure = ref('')
 const reload = ref(0)

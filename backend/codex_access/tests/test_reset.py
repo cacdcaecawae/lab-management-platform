@@ -3,6 +3,7 @@ from contextlib import nullcontext
 from datetime import timedelta
 from threading import Event
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from django.db import connections
@@ -22,9 +23,9 @@ def member(client, user):
     return next(row for row in rows if row["id"] == user.pk)
 
 
-def reset(client, row):
+def reset(client, row, **extra):
     return client.post(f"{BASE}members/{row['id']}/reset/", {
-        "revision": row["revision"], "window": row.get("reset_window"),
+        "revision": row["revision"], "window": row.get("reset_window"), **extra,
     }, secure=True, format="json")
 
 
@@ -80,6 +81,46 @@ def partially_used(api, manager, student_a, gateway):
     assert issue(api(student_a)).status_code == 201
     gateway[0]["used"] = used(cost=300)
     return member(client, student_a)
+
+
+def test_batch_groups_independent_resets_and_conflicts(
+        api, manager, advisor, student_a, student_b, ops, gateway, partially_used, monkeypatch):
+    teacher, viewer = api(manager), api(ops)
+    assert save_quota(teacher, student_b, {"period": "week", "amount": 500}).data["synced"]
+    assert issue(api(student_b)).status_code == 201
+    gateway[1]["used"] = used("week")
+    weekly = member(teacher, student_b)
+    original, writes = magpie.request, []
+
+    def send(action="", **fields):
+        if action:
+            writes.append((action, fields))
+            entry = next(k for k in gateway if k["id"] == fields["key"])
+            stamp = timezone.now().isoformat()
+            entry["limit"]["since"] = stamp
+            entry["used"].update(start=stamp, cost=0)
+        return original()
+
+    monkeypatch.setattr(magpie, "request", send)
+    batch = str(uuid4())
+    assert reset(api(student_a), partially_used, batch=batch).status_code == 403
+    assert reset(teacher, partially_used, batch=str(uuid4()), members=[student_b.pk]).status_code == 400
+    assert reset(teacher, partially_used, batch=batch).data == {"synced": True}
+    gateway[1]["used"]["cost"] += 1
+    assert reset(teacher, weekly, batch=batch).status_code == 409
+    assert member(teacher, student_a)["quota"]["used"] == 0
+    assert member(teacher, student_b)["quota"]["used"] == 501
+    assert writes == [("reset-limit-key", {"key": gateway[0]["id"]})]
+    events = "/api/system/events/"
+    result = viewer.get(events, {"action": "reset_budget", "outcome": "conflict"}).data
+    group = result["results"][0]
+    assert group["batch_label"] == "批量重置本期额度"
+    assert group["totals"] == {"applied": 1, "conflict": 1}
+    details = viewer.get(events, {"batch": group["batch"]}).data["results"]
+    assert {r["target_id"] for r in details} == {student_a.pk, student_b.pk}
+    assert reset(api(advisor), member(teacher, student_b), batch=batch).data == {"synced": True}
+    assert AdminEvent.objects.filter(batch=group["batch"]).count() == 2
+    assert writes[-1] == ("reset-limit-key", {"key": gateway[1]["id"]})
 
 
 def test_reset_requires_a_single_current_window_and_group_supervisor(

@@ -404,15 +404,17 @@ class ResetBudget(BudgetView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
     def post(self, request, pk):
+        data = request.data if isinstance(request.data, dict) else {}
+        batch = serializers.UUIDField().run_validation(data["batch"]) if "batch" in data else None
         try:
             with transaction.atomic(durable=True):
                 member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
-                grant, end = self.stage(request.data, member)
-                event = audit.record(request.user, "reset_budget", target=member, outcome="pending",
-                                     before={"本期已用": request.data["window"]["used"]},
+                grant, end = self.stage(data, member)
+                event = audit.record(request.user, "reset_budget", target=member, batch=batch, outcome="pending",
+                                     before={"本期已用": data["window"]["used"]},
                                      after={"本期已用": 0, **budget(grant), "下次重置": end.isoformat()})
         except (Conflict, ValidationError, magpie.Unavailable) as exc:
-            audit.record(request.user, "reset_budget", target=member,
+            audit.record(request.user, "reset_budget", target=member, batch=batch,
                          outcome="conflict" if isinstance(exc, Conflict) else "failed")
             raise
 
@@ -444,7 +446,7 @@ class ResetBudget(BudgetView):
         return Response({"synced": event.outcome == "applied"})
 
     def stage(self, data, member):
-        if not isinstance(data, dict) or set(data) != {"revision", "window"}:
+        if set(data) - {"batch"} != {"revision", "window"}:
             raise ValidationError("请确认一名成员的当前额度")
         grant = shared.active(member).select_for_update(of=("self",)).first()
         if (not grant or not grant.caller or shared.restore_pending()
