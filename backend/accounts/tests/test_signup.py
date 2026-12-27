@@ -189,6 +189,7 @@ def test_pending_cap(api, manager):
 
 
 def test_registrations_share_a_campus_address_and_invalid_forms_count(api, manager):
+    cache.clear()  # With --reuse-db the transaction tests can leave registrations from this address.
     code = open_link(api, manager)
     for i in range(11):
         assert register(code, username=f"n{i}").status_code == 201
