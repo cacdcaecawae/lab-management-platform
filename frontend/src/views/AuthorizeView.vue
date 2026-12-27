@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { Check, CircleClose, Close, Collection, Finished, Memo, Monitor, Notebook, Upload, View } from '@element-plus/icons-vue'
+import { Check, CircleClose, Close, Collection, Connection, Finished, Memo, Monitor, Notebook, Upload, View } from '@element-plus/icons-vue'
 import { agentApi } from '@/api/agent'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -61,7 +61,7 @@ onMounted(load)
     <main v-loading="busy === 'load'">
       <div class="marks" aria-hidden="true">
         <template v-if="client">
-          <span class="mark">{{ client.slice(0, 1) }}</span>
+          <span class="mark"><el-icon><Connection /></el-icon></span>
           <span class="link"><el-icon :class="{ no: done === '已取消' }"><Close v-if="done === '已取消'" /><Check v-else /></el-icon></span>
         </template>
         <span class="mark"><img :src="icon" alt="" /></span>
