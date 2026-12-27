@@ -5,6 +5,7 @@ import re
 from http.client import HTTPException
 
 from cryptography.fernet import InvalidToken
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import APIException
 
@@ -21,6 +22,10 @@ class Unavailable(APIException):
 
 class NotSent(Unavailable):
     """A write did not leave Phase. A timeout after sending is always ambiguous."""
+
+
+class ResetUnsupported(Unavailable):
+    default_detail = "网关未提供额度重置接口，请联系运维核对版本。"
 
 
 def policy():
@@ -51,6 +56,8 @@ def request(action="", **body):
         url = service.url + ai_gateway.ADMIN_PATH + ("/" + action if action else "")
         data = json.dumps(body).encode() if body else None
         with ai_gateway.exchange(url, data, "application/json", service.admin_key, service.managed, 4) as response:
+            if action == "reset-limit-key" and response.status in (404, 405):
+                raise ResetUnsupported()
             if response.status != 200:
                 raise Unavailable()
             result = json.loads(response.read(4 * 1024**2))
@@ -277,6 +284,17 @@ def usage(row):
     return result
 
 
+def instant(value):
+    if isinstance(value, str):
+        try:
+            parsed = parse_datetime(value)
+            if parsed and parsed.tzinfo:
+                return parsed
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
 def quota(grant, entry, spend):
     if not grant or not grant.quota_period:
         return None
@@ -290,17 +308,51 @@ def quota(grant, entry, spend):
     # Spend has no week. Magpie's used window also respects any explicit reset of this key.
     values = entry.get("used")
     if isinstance(values, dict) and values.get("period") == period:
-        value = values.get("reset")
-        if isinstance(value, str):
-            try:
-                reset = parse_datetime(value)
-                if reset and reset.tzinfo:
-                    result["reset"] = reset
-            except ValueError:
-                pass
-    elif values is None and period == "month" and spend:
+        result["reset"] = instant(values.get("reset"))
+        since = instant(entry["limit"].get("since"))
+        if since and since == instant(values.get("start")):
+            result["since"] = since
+    elif values is None and period == "month" and spend and not entry["limit"].get("since"):
         values = spend["month"]
     else:
         return result
     result["used"] = cost(values)
     return result
+
+
+def reset_pending(grant, entry):
+    if not grant.pending_reset_start:
+        return False
+    used = entry.get("used") if entry else None
+    start = instant(used.get("start")) if isinstance(used, dict) else None
+    return not start or start <= grant.pending_reset_start
+
+
+def reset_window(grant, entry, budget, accounts):
+    """Only a live Magpie window can be reset. Never use a monthly ledger fallback."""
+    if (not grant.caller or grant.quota_period not in ("week", "month")
+            or grant.sync_pending or grant.pending_amount is not None or grant.first_use
+            or not budget or not budget["used"] or not budget["reset"] or not entry
+            or any(entry.get(k) for k in ("admin", "lan", "browser"))
+            or not matches_access(entry, accounts) or reset_pending(grant, entry)):
+        return None
+    used = entry["used"]
+    start, end = instant(used.get("start")), budget["reset"]
+    if (not start or not start <= timezone.now() < end
+            or type(used.get("costLimit")) not in (int, float) or used["costLimit"] != budget["amount"]):
+        return None
+    return {"start": start.isoformat(), "end": end.isoformat(), "used": budget["used"]}
+
+
+def reset_confirmed(grant, end):
+    """Send once. A lost reply permits a read, never a second reset."""
+    try:
+        entry = change(grant, "reset-limit-key")
+    except (NotSent, ResetUnsupported):
+        raise
+    except Unavailable:
+        entry = owned(grant, request())
+    budget = quota(grant, entry, None)
+    since = budget.get("since")
+    return bool(since and grant.pending_reset_start < since < end
+                and budget["reset"] == end and budget["used"] is not None)

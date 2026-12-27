@@ -4,6 +4,7 @@ import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import FormDialog from '@/components/FormDialog.vue'
+import { ApiError } from '@/api/client'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { codex, type Overview } from '@/modules/codex/api'
@@ -236,6 +237,33 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
     await flushPromises()
     expect(change.mock.calls[2]).toEqual([active, null, false, expect.any(String)])
     expect(change.mock.calls[2]![3]).not.toBe(batch)
+  } finally { wrapper.unmount() }
+})
+
+it('preselects only confirmed reset conflicts after refresh, even if another member has spent again', async () => {
+  const window = { start: '2026-12-21T00:00:00+08:00', end: '2026-12-28T00:00:00+08:00', used: .01 }
+  const members = ['甲', '乙', '丙'].map((name, id) => ({ ...local.members[0]!, name, id: id + 1, reset_window: window }))
+  const current = { ...members[0]!, revision: 'new', reset_window: { ...window, start: '2026-12-23T10:00:00+08:00' } }
+  vi.spyOn(codex, 'overview').mockResolvedValueOnce({ ...local, members })
+    .mockResolvedValue({ ...local, members: [current, members[1]!, members[2]!] })
+  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: true })
+    .mockRejectedValueOnce(new TypeError('lost reply'))
+    .mockRejectedValueOnce(new ApiError(409, { code: 'grant_changed', message: '用量已变化' }))
+  const { wrapper } = await page(['ai'], '/?tab=keys')
+  try {
+    await wrapper.get('.batch input').setValue(true)
+    await wrapper.get('[aria-label="批量重置本期额度"]').trigger('click')
+    wrapper.getComponent(FormDialog).vm.$emit('submit')
+    await flushPromises()
+    expect(send).toHaveBeenCalledTimes(3)
+    expect(wrapper.text()).toContain('勿重复操作')
+    expect(wrapper.text()).toContain('用量已变化')
+    expect(wrapper.findAll('.keys .el-checkbox.is-checked').map(c => c.text())).toEqual(['乙'])
+    await wrapper.get('[aria-label="批量重置本期额度"]').trigger('click')
+    wrapper.getComponent(FormDialog).vm.$emit('submit')
+    await flushPromises()
+    expect(send.mock.calls.map(([r]) => r.name)).toEqual(['甲', '乙', '丙', '乙'])
+    expect(send.mock.calls[3]![1]).not.toBe(send.mock.calls[1]![1])
   } finally { wrapper.unmount() }
 })
 
