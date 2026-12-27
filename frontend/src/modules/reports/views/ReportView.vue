@@ -33,17 +33,26 @@ const mine = computed(() => report.value?.owner.id === auth.user?.id)
 const slides = computed(() => pack.value?.preview === 'ready' ? Array.from({ length: pack.value.pages }, (_, i) => reportsApi.pageUrl(pack.value!.id, i + 1)) : [])
 
 let timer = 0
+let turn = 0
+function show(found: WeeklyReport) {
+  if (turn < 0 || Number(route.params.id) !== found.id) return
+  turn++ // A preview request sent before a replacement or a comment no longer describes this report.
+  clearTimeout(timer)
+  report.value = found
+  if (found.package?.preview === 'waiting') timer = window.setTimeout(() => load(found.id), 3000)
+}
 async function load(id: number) {
+  if (turn < 0) return
+  const request = ++turn
   clearTimeout(timer)
   loading.value = report.value?.id !== id
   try {
     const found = await reportsApi.get(id)
-    if (Number(route.params.id) !== id) return
-    report.value = found
+    if (request !== turn) return
+    show(found)
     loadError.value = ''
-    if (found.package?.preview === 'waiting') timer = window.setTimeout(() => load(id), 3000)
   } catch (e) {
-    if (Number(route.params.id) !== id) return
+    if (request !== turn || Number(route.params.id) !== id) return
     if (report.value?.id === id) timer = window.setTimeout(() => load(id), 3000) // the page and a comment being written stay
     else loadError.value = errorMessage(e)
   } finally {
@@ -51,7 +60,7 @@ async function load(id: number) {
   }
 }
 watch(() => route.params.id, (id) => { if (id) void load(Number(id)) }, { immediate: true })
-onBeforeUnmount(() => clearTimeout(timer))
+onBeforeUnmount(() => { turn = -1; clearTimeout(timer) })
 
 const comment = ref('')
 const { ask } = useUnsavedGuard({}, () => !!comment.value.trim(), () => !!comment.value.trim())
@@ -128,7 +137,7 @@ async function send() {
   sending.value = true
   try {
     const seen = pack.value?.id ?? null
-    report.value = await reportsApi.feedback(report.value.id, comment.value.trim(), seen)
+    show(await reportsApi.feedback(report.value.id, comment.value.trim(), seen))
     comment.value = ''
     ElMessage.success('评语已发送')
     if ((pack.value?.id ?? null) !== seen) replaced(report.value)
@@ -159,7 +168,7 @@ const TEXTS = [['goals', '本周目标'], ['done', '完成工作'], ['findings',
             <el-button v-if="pack.ppt" :icon="Download" tag="a" :href="reportsApi.packageUrl(pack.id, 'ppt')" @click="markRead">PPT</el-button>
             <el-button :icon="Download" tag="a" :href="reportsApi.packageUrl(pack.id, 'package')" @click="markRead">压缩包</el-button>
           </template>
-          <ReplaceButton v-if="mine && report" :week="report.week_start" @saved="load($event.id)" />
+          <ReplaceButton v-if="mine && report" :week="report.week_start" @saved="show" />
         </PageHeader>
       </template>
 

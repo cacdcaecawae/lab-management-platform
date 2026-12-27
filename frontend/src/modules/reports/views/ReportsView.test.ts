@@ -209,7 +209,7 @@ it('goes through the unread list in one tab and marks what was seen', async () =
   vi.spyOn(reportsApi, 'get').mockImplementation(async (id) => ({ ...list.find((r) => r.id === id)! }))
   const read = vi.spyOn(reportsApi, 'markRead').mockImplementation(async (id) => report(id, '2026-12-14'))
   const comment = vi.spyOn(reportsApi, 'feedback').mockResolvedValue(report(5, '2026-12-14', { status: 'reviewed' }))
-  vi.spyOn(reportsApi, 'digest').mockResolvedValue({ week_start: '2026-12-14', missing: [], unread: [], reports: [] })
+  vi.spyOn(reportsApi, 'all').mockResolvedValue([list[0]!])
   const { router } = await open(advisor, '/reports/5')
   expect(page!.get('.place').text()).toBe('1 / 2')
   expect(page!.findAll('figure')).toHaveLength(2)
@@ -235,6 +235,7 @@ it('goes through the unread list in one tab and marks what was seen', async () =
   await button('看完了，返回').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.fullPath).toBe('/reports?member=2')
+  expect(reportsApi.all).toHaveBeenCalledWith(2)
 })
 
 it('marks a report without slides by going on, by a download and at the end', async () => {
@@ -289,6 +290,27 @@ it('shows the new package when the student replaced it under the reader', async 
   await flushPromises()
   expect(reportsApi.feedback).toHaveBeenCalledWith(5, '加上误差条', 51)
   expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('keeps the new download when a preview poll arrives after a replacement', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const old = report(5, '2026-12-14', { package: pack(50, { preview: 'waiting' }) })
+  const fresh = report(5, old.week_start, { package: pack(51) })
+  let finish!: (value: WeeklyReport) => void
+  const poll = new Promise<WeeklyReport>((resolve) => { finish = resolve })
+  const get = vi.spyOn(reportsApi, 'get').mockResolvedValueOnce(old).mockReturnValueOnce(poll).mockResolvedValue(fresh)
+  vi.spyOn(reportsApi, 'handIn').mockResolvedValue(fresh)
+  await open(student, '/reports/5')
+  await vi.advanceTimersByTimeAsync(3000)
+  choose(page!.findComponent(ElUpload), '新的.zip')
+  await flushPromises()
+  const link = () => page!.get('a[href$="/package/"]').attributes('href')
+  expect(link()).toBe('/api/report-packages/51/package/')
+  finish(old)
+  await flushPromises()
+  expect(link()).toBe('/api/report-packages/51/package/')
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(get).toHaveBeenCalledTimes(2)
 })
 
 it('shows the picture on the week page once it is made', async () => {
