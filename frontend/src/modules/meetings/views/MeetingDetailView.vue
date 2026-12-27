@@ -10,6 +10,7 @@ import { ApiError } from '@/api/client'
 import type { ActionItem, Meeting, MeetingWrite } from '@/api/types'
 import { useOptions } from '@/composables/useOptions'
 import { useAuthStore } from '@/stores/auth'
+import { changed } from '@/utils/changed'
 import { formatTime, labDate, mergeById, toDateStr } from '@/utils/format'
 import { errorMessage, showActionError, showError, useFieldErrors } from '@/utils/errors'
 import AttachmentList from '@/components/AttachmentList.vue'
@@ -59,6 +60,7 @@ const form = reactive({
 const errors = useFieldErrors(['date', 'time', 'location', 'title', 'recorder_id', 'minutes', 'agenda', 'actions'])
 // Ask before leaving with unsaved changes while editing (startEdit() takes the snapshot).
 const { markSaved } = useUnsavedGuard(form, () => editing.value)
+let opened: Partial<MeetingWrite> = {}
 
 function startEdit() {
   const m = meeting.value
@@ -72,6 +74,7 @@ function startEdit() {
     agenda: m ? m.agenda.map((a) => ({ person: a.presenter.id, text: a.topic, due_date: null })) : [{ person: null, text: '', due_date: null }],
     actions: m ? m.actions.map((a) => ({ id: a.id, person: a.owner.id, text: a.content, due_date: a.due_date })) : [],
   })
+  opened = body()
   errors.clear()
   editing.value = true
   markSaved()
@@ -102,7 +105,10 @@ async function save() {
   saving.value = true
   try {
     const source = router.currentRoute?.value
-    const saved = meeting.value ? await meetingsApi.update(meeting.value.id, body()) : await meetingsApi.create(body() as MeetingWrite)
+    // Sending an unchanged list would replace items added by someone else.
+    const saved = meeting.value
+      ? await meetingsApi.update(meeting.value.id, changed(body(), opened))
+      : await meetingsApi.create(body() as MeetingWrite)
     ElMessage.success('已保存')
     editing.value = false
     if (!meeting.value && source) void replaceSavedEditor(router, source, { name: 'meeting-detail', params: { id: saved.id } })
