@@ -30,6 +30,15 @@ it('keeps the palette, typography and radii in DESIGN.md in sync with both theme
   }
 })
 
+it.each([
+  ['dark', false, 'dark'], ['light', true, 'light'], [null, true, 'dark'], [null, false, 'light'],
+])('paints the first frame in the saved look (%s, dark computer %s)', (saved, matches, look) => {
+  if (saved) localStorage.setItem('lab.theme', saved)
+  vi.stubGlobal('matchMedia', () => ({ matches }))
+  new Function(readFileSync(resolve(import.meta.dirname, '../../public/theme.js'), 'utf8'))()
+  expect(document.documentElement.dataset.theme).toBe(look)
+})
+
 it('follows the OS only in system mode and remembers the explicit choice', async () => {
   const os = new EventTarget()
   vi.stubGlobal('matchMedia', () => os)

@@ -200,7 +200,7 @@ async function changeKey(action: 'issue' | 'revoke') {
                 <h3>Windows 配置助手</h3>
                 <p v-if="downloaded && own.issued" role="status">如需更新，点「下一步」并重启 ChatGPT。原密钥会保留。</p>
                 <p v-else-if="downloaded" role="status">核对站点后点「网页领取」，粘贴密钥并点「下一步」。</p>
-                <p v-else-if="own.enabled">{{ own.issued ? '更新前退出旧助手。换密钥点原助手「本地 Codex」旁的铅笔。' : '核对助手站点，在「网页领取」粘贴个人密钥。' }}</p>
+                <p v-else-if="own.enabled">{{ own.issued ? '更新前退出旧助手。换密钥点原助手「本地 Codex」旁的铅笔。' : '打开助手，核对站点后点「网页领取」，再粘贴个人密钥。' }}</p>
               </div>
               <el-button type="primary" aria-label="下载 Windows 配置助手" :icon="Download"
                 :loading="downloading" @click="downloadAssistant">下载助手</el-button>

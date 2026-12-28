@@ -108,7 +108,8 @@ onMounted(load)
 </template>
 
 <style scoped>
-.auth-page { align-items: flex-start; padding: 40px 16px; }
+/* Laid out like GitHub's page (DESIGN.md): the title on a plain ground, one flat box, thin lines, 8px corners. */
+.auth-page { align-items: flex-start; padding: 40px 16px; background: var(--lab-bg); }
 main { width: 100%; max-width: 480px; overflow-wrap: anywhere; } /* the client names itself, up to 64 characters */
 p { margin: 0; line-height: 1.5; }
 b { font-weight: 600; }
@@ -119,9 +120,9 @@ b { font-weight: 600; }
 .link { position: relative; width: 72px; border-top: 2px dashed var(--el-border-color); }
 .link .el-icon { position: absolute; top: -13px; left: 24px; width: 24px; height: 24px; border-radius: 50%; background: var(--el-color-success); color: var(--lab-bg-card); }
 .link .no { background: var(--lab-text-3); }
-h2 { margin: 20px 0 24px; font-size: var(--lab-title); font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; }
+h2 { margin: 20px 0 24px; font-size: var(--lab-stat); font-weight: 400; line-height: 1.35; text-align: center; text-wrap: balance; }
 .next { margin-top: -12px; color: var(--lab-text-3); text-align: center; }
-.box { box-shadow: var(--lab-shadow-card); border-radius: var(--lab-radius-lg); background: var(--lab-bg-card); }
+.box { border: 1px solid var(--el-border-color-light); border-radius: var(--el-border-radius-small); background: var(--lab-bg-card); }
 .row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; align-items: center; }
 .row > .el-icon { justify-self: center; color: var(--lab-text-3); font-size: var(--lab-title); }
 .who { margin: 0 24px; padding: 20px 0; border-bottom: 1px solid var(--lab-border); }
@@ -130,7 +131,7 @@ ul { display: grid; gap: 16px; margin: 0; padding: 20px 24px; list-style: none; 
 .answer :is(p, .el-alert) { grid-column: 1 / -1; }
 .answer p { text-align: center; }
 .answer b { color: var(--lab-text); }
-.answer .el-button, .retry { min-width: 0; margin: 0; border-radius: var(--lab-radius); }
+.answer .el-button, .retry { min-width: 0; margin: 0; border-radius: var(--el-border-radius-small); }
 .answer .el-button :deep(> span) { display: block; overflow: hidden; text-overflow: ellipsis; }
 .retry { width: 100%; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; margin-top: 16px; padding: 16px 24px; background: none; color: var(--lab-text-3); font-size: var(--lab-caption); }

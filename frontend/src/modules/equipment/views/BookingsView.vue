@@ -577,9 +577,12 @@ async function submitReport() {
 }
 .calendar :deep(.fc-timegrid-event .fc-event-title) { word-break: keep-all; overflow-wrap: anywhere; }
 .calendar :deep(.fc-timegrid-event-harness) { container: reservation / inline-size; }
+/* No room for both: which device and who comes first, the hours are on the axis. */
+.calendar :deep(.fc-timegrid-event-short) { font-size: var(--el-font-size-extra-small); }
+.calendar :deep(.fc-timegrid-event-short .fc-event-time) { display: none; }
 @container reservation (max-width: 76px) {
-  .calendar :deep(.fc-timegrid-event) { padding: 2px 1px; border-left-width: 2px; }
-  .calendar :deep(.fc-timegrid-event .fc-event-time) { font-size: var(--el-font-size-extra-small); }
+  .calendar :deep(.fc-timegrid-event) { padding: 2px 1px; border-left-width: 2px; font-size: var(--el-font-size-extra-small); }
+  .calendar :deep(.fc-timegrid-event .fc-event-time) { display: none; }
 }
 .calendar :deep(.fc-event-time) {
   font-variant-numeric: tabular-nums;
