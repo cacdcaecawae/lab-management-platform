@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus, Search } from '@element-plus/icons-vue'
 import { computed, reactive } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { meetingsApi } from '@/modules/meetings/api'
@@ -34,9 +35,10 @@ const openActions = (m: Meeting) => m.actions.filter((a) => !a.done_at).length
     <ActionItemsList v-if="tab === 'actions'" />
     <template v-else>
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索标题、纪要、汇报内容、汇报人" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索标题、纪要、汇报内容、汇报人" clearable @change="filters.search = keyword" />
       <template #actions>
-        <el-button v-if="auth.isSupervisor" type="primary" @click="$router.push({ name: 'meeting-new' })">新建组会</el-button>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 次组会</span>
+        <el-button v-if="auth.isSupervisor" type="primary" :icon="Plus" @click="$router.push({ name: 'meeting-new' })">新建组会</el-button>
       </template>
     </PageToolbar>
     <el-table v-loading="loading" :data="items" empty-text="暂无组会记录">

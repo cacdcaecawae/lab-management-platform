@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus, Search } from '@element-plus/icons-vue'
 import { reactive, ref, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { systemApi } from '@/modules/system/api'
@@ -124,7 +125,7 @@ async function doReset() {
 
 <template>
   <PageToolbar>
-    <el-input v-model="keyword" placeholder="搜索姓名、学号、邮箱" clearable @change="filters.search = keyword" />
+    <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索姓名、学号、邮箱" clearable @change="filters.search = keyword" />
     <el-select v-model="filters.group" placeholder="全部课题组" aria-label="课题组" clearable filterable>
       <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
     </el-select>
@@ -136,7 +137,7 @@ async function doReset() {
       <el-option label="终审人" value="approver" />
     </el-select>
     <template #actions>
-      <el-button type="primary" @click="openForm(null)">新建账号</el-button>
+      <el-button type="primary" :icon="Plus" @click="openForm(null)">新建账号</el-button>
     </template>
   </PageToolbar>
   <el-table class="accounts" empty-text="暂无账号" v-loading="loading" :data="items">

@@ -217,7 +217,7 @@ it('repaints existing events when the directory arrives without changing the fil
   expect(color).not.toBe(fallback)
   for (const id of ['1', '2', '3']) expect(calendar.getEventById(id)?.borderColor).toBe(color)
   expect(calendar.getEventById('1')?.backgroundColor).toBe(color)
-  expect(calendar.getEventById('2')?.backgroundColor).toMatch(/^rgb\(/)
+  expect(calendar.getEventById('2')?.backgroundColor).toMatch(/^color-mix\(/)
   expect(calendar.getEventById('3')?.backgroundColor).toBe('')
   expect(bookingsMock.list).toHaveBeenCalledTimes(1)
   expect(replace).not.toHaveBeenCalled()

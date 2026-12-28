@@ -208,7 +208,7 @@ function present(turn: Turn) {
 .date { text-align: center; }
 p, pre, td { margin: 0; white-space: pre-wrap; }
 .answer-actions { display: flex; gap: 2px; margin: -4px 0 0 -6px; }
-.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: 18px; background: var(--el-color-primary-light-9); position: relative; }
+.question { scroll-margin-block-start: 12px; justify-self: end; max-width: 85%; padding: 8px 16px; border-radius: var(--lab-radius-message); background: var(--lab-selected-bg); position: relative; }
 .question[data-time]::after { content: attr(data-time); position: absolute; top: calc(100% + 3px); inset-inline-end: 6px;
   font-size: var(--lab-caption); line-height: 1.4; color: var(--lab-text-3); }
 @media (hover: hover) { .turn:not(:hover) .question::after { opacity: 0; } }
@@ -222,7 +222,7 @@ details[open] > summary > svg { transform: rotate(90deg); }
 .report summary { gap: 12px; padding: 12px; }
 .file-icon {
   display: grid; place-items: center; width: 40px; height: 40px; flex: none;
-  background: var(--lab-selected-bg); color: var(--lab-selected-fg); border-radius: 12px;
+  background: var(--lab-selected-bg); color: var(--lab-selected-fg); border-radius: var(--lab-radius);
 }
 .file-icon svg { width: 20px; }
 .file-link { flex: 1; display: grid; min-width: 0; }

@@ -13,7 +13,7 @@ import { EQUIPMENT_STATUSES, STATUS } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 import EquipmentFormDialog from '../components/EquipmentFormDialog.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
-import { Histogram, Printer } from '@element-plus/icons-vue'
+import { Histogram, Plus, Printer, Search } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
@@ -55,7 +55,7 @@ const onCreated = (e: Equipment) => router.push({ name: 'equipment-detail', para
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索编号、名称、型号、位置" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" aria-label="搜索编号、名称、型号、位置" placeholder="编号、名称、型号、位置" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.status" aria-label="状态" placeholder="全部状态" clearable>
         <el-option v-for="s in EQUIPMENT_STATUSES" :key="s" :label="STATUS[s].label" :value="s" />
       </el-select>
@@ -68,12 +68,16 @@ const onCreated = (e: Equipment) => router.push({ name: 'equipment-detail', para
       <el-select v-model="filters.custodian" aria-label="保管人" placeholder="全部保管人" clearable filterable>
         <el-option v-for="m in members" :key="m.id" :label="m.name" :value="m.id" />
       </el-select>
-      <el-checkbox v-model="filters.calibration_within" :true-value="30" false-value="">校准到期（含已过期）</el-checkbox>
-      <el-checkbox v-model="filters.idle" :true-value="1" false-value="">现在空闲</el-checkbox>
+      <div class="filter-flags">
+        <el-checkbox v-model="filters.calibration_within" :true-value="30" false-value="">校准到期（含已过期）</el-checkbox>
+        <el-checkbox v-model="filters.idle" :true-value="1" false-value="">现在空闲</el-checkbox>
+      </div>
       <template #actions>
+        <span v-if="selected.length" class="list-total selected">已选 {{ selected.length }} 项</span>
+        <span v-else-if="!loading && count" class="list-total">共 {{ count }} 台设备</span>
         <IconButton v-if="auth.isSupervisor" :icon="Histogram" label="使用统计" @click="router.push({ name: 'equipment-stats' })" />
         <IconButton v-if="auth.isManager" :icon="Printer" label="打印标签" :disabled="loading || !selected.length" @click="printSelected" />
-        <el-button v-if="auth.isManager" type="primary" @click="creating = true">新建设备</el-button>
+        <el-button v-if="auth.isManager" type="primary" :icon="Plus" @click="creating = true">新建设备</el-button>
       </template>
     </PageToolbar>
     <el-table empty-text="暂无设备" v-loading="loading" :data="items" @selection-change="selectLabels" @sort-change="sort">

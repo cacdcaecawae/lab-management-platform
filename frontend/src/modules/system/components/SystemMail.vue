@@ -124,7 +124,7 @@ async function sendTest() {
           type="password"
           show-password
           autocomplete="new-password"
-          :placeholder="saved?.password_set ? '已设置，留空不修改' : '邮箱网页版设置里生成的客户端授权码'"
+          :placeholder="saved?.password_set ? '已设置，留空不修改' : '邮箱客户端授权码'"
         />
       </el-form-item>
     </div>

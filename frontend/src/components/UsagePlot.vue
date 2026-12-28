@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, useId, useTemplateRef, watch } from 'vue'
 import { formatTokens, formatUSD } from '@/utils/format'
 import type { UsageMetric } from '@/api/types'
 
@@ -8,10 +8,11 @@ const props = withDefaults(defineProps<{
   lines: { name: string; color: string; values: number[] }[]
 }>(), { height: 194 })
 const root = useTemplateRef('root')
+const fade = useId()
 const width = ref(440)
 const top = 12
 const tall = ref(0)
-const height = computed(() => props.fill ? Math.max(280, tall.value) : props.height)
+const height = computed(() => props.fill && tall.value ? tall.value : props.height)
 const bottom = computed(() => height.value - 28)
 const last = computed(() => props.labels.length - 1)
 const left = computed(() => props.metric === 'cost' ? 74 : 52)
@@ -64,6 +65,12 @@ watch(() => props.labels, () => { selected.value = undefined })
     @focus="selected ??= last" @pointerdown="show" @pointermove="show"
     @pointerleave="($event.pointerType === 'mouse') && (selected = undefined)">
     <svg :width="width" :height="height" aria-hidden="true">
+      <defs v-if="lines.length === 1">
+        <linearGradient :id="fade" x2="0" y2="1">
+          <stop :stop-color="lines[0]!.color" stop-opacity=".24" />
+          <stop offset="1" :stop-color="lines[0]!.color" stop-opacity=".02" />
+        </linearGradient>
+      </defs>
       <g v-for="n in [0,1,2,3,4]" :key="n">
         <line :x1="left" :x2="left + span" :y1="y(step*n)" :y2="y(step*n)" />
         <text :x="left - 8" :y="y(step*n) + 4" text-anchor="end">
@@ -73,9 +80,9 @@ watch(() => props.labels, () => { selected.value = undefined })
       <text v-for="i in ticks" :key="i" :x="x(i)" :y="height - 5" text-anchor="middle">{{ labels[i] }}</text>
       <g v-for="(line, k) in lines" :key="k" :style="{color:line.color}">
         <path v-if="lines.length === 1" :d="path(line.values) + ' L' + x(last) + ' ' + bottom + ' H' + x(0) + ' Z'"
-          fill="currentColor" opacity=".08" />
-        <path :d="path(line.values)" fill="none" stroke="currentColor" stroke-width="2.5" />
-        <circle v-for="(v, i) in line.values" :key="i" :cx="x(i)" :cy="y(v)" :r="selected === i ? 5 : last > 14 ? 2 : 3.5"
+          :fill="'url(#' + fade + ')'" />
+        <path :d="path(line.values)" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linejoin="round" />
+        <circle v-for="(v, i) in line.values" :key="i" :cx="x(i)" :cy="y(v)" :r="selected === i ? 5 : last > 14 ? 0 : 3.5"
           fill="currentColor" stroke="var(--lab-bg-card)" />
       </g>
       <line v-if="selected != null" class="cursor" :x1="x(index)" :x2="x(index)" :y1="top" :y2="bottom" />
@@ -91,7 +98,7 @@ watch(() => props.labels, () => { selected.value = undefined })
 
 <style scoped>
 .plot { position: relative; touch-action: pan-y; margin-top: 8px; min-width: 0; cursor: crosshair; }
-.fill { flex: 1; min-height: 280px; }
+.fill { flex: 1; min-height: clamp(196px, 25vh, 268px); }
 .fill svg { position: absolute; }
 svg { display: block; max-width: 100%; }
 text { fill: var(--lab-text-3); font-size: var(--lab-caption); }
@@ -99,7 +106,7 @@ line { stroke: var(--lab-border); stroke-dasharray: 3 4; }
 .cursor { stroke: var(--lab-text-3); }
 .tooltip {
   position: absolute; top: 4px; left: 4px; max-width: 90%; padding: 8px 12px; background: var(--lab-bg-card);
-  box-shadow: var(--lab-composer-shadow); border: 1px solid var(--lab-border); border-radius: 12px;
+  box-shadow: var(--lab-composer-shadow); border: 1px solid var(--lab-border); border-radius: var(--lab-radius-inner);
   font-size: var(--lab-caption); pointer-events: none; overflow-wrap: anywhere;
 }
 .tooltip.right { left: auto; right: 4px; }

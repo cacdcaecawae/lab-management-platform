@@ -1,7 +1,6 @@
 <script setup lang="ts">
 // A year of usage as squares: a day each, or a column a week filled by its share of the busiest one.
 import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { Grid } from '@element-plus/icons-vue'
 import { formatTokens, formatUSD } from '@/utils/format'
 import { DAY, dayName, dayTime, levels, mondayOfDay, type UsageDay } from './usageActivity'
 
@@ -14,7 +13,7 @@ const width = ref(720)
 const hover = ref<number>()
 
 // Too narrow for a year of readable squares: the latest weeks stay.
-const weeks = computed(() => Math.max(8, Math.min(53, Math.floor(width.value / 13))))
+const weeks = computed(() => Math.max(8, Math.min(53, Math.floor(width.value / (width.value >= 583 ? 11 : 13)))))
 const pitch = computed(() => Math.min(22, width.value / weeks.value))
 const size = computed(() => pitch.value - Math.max(2, pitch.value * .18))
 const end = computed(() => dayTime(props.to))
@@ -131,7 +130,7 @@ watch([mode, weeks, () => props.days], () => { hover.value = undefined })
 <template>
   <section class="activity">
     <header>
-      <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-1)" aria-hidden="true"><Grid /></el-icon>{{ title }}<slot name="title" /></h2>
+      <h2>{{ title }}<slot name="title" /></h2>
       <div class="modes" role="group" aria-label="显示方式">
         <button v-for="[value, name] in modes" :key="value" type="button" :aria-pressed="mode === value" @click="mode = value">{{ name }}</button>
       </div>
@@ -157,26 +156,24 @@ watch([mode, weeks, () => props.days], () => { hover.value = undefined })
 <style scoped>
 .activity { min-width: 0; max-width: 1166px; font-variant-numeric: tabular-nums; }
 header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; margin-bottom: 12px; }
-h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--lab-heading); }
-.modes { display: flex; gap: 4px; margin-inline: -8px; }
-.modes button { border: 0; background: none; font: inherit; color: var(--lab-text-3); cursor: pointer; padding: 6px 8px; border-radius: var(--lab-radius); }
-.modes button:hover, .modes button[aria-pressed="true"] { color: var(--lab-text); }
-.modes button[aria-pressed="true"] { font-weight: 500; }
+h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--lab-subhead); font-weight: 600; }
+.modes { display: flex; padding: 3px; background: var(--lab-bg-hover); border-radius: var(--lab-radius); }
+.modes button { border: 0; background: none; font: inherit; font-size: var(--lab-caption); color: var(--lab-text-2); cursor: pointer; padding: 5px 12px; border-radius: var(--el-border-radius-small); }
+.modes button:hover { color: var(--lab-selected-fg); }
+.modes button[aria-pressed="true"] { color: var(--lab-text); background: var(--lab-bg-raised); box-shadow: var(--lab-shadow-thumb); font-weight: 500; }
 .squares { position: relative; touch-action: pan-y; border-radius: var(--lab-radius); }
 .squares:focus-visible { outline: 2px solid var(--lab-selected-fg); outline-offset: 6px; }
 .pickable { cursor: pointer; }
 svg { display: block; max-width: 100%; overflow: visible; }
 text { fill: var(--lab-text-3); font-size: var(--lab-caption); }
-rect { fill: var(--lab-bg); transition: fill .15s; }
+rect { fill: var(--lab-bg-hover); transition: fill .15s; }
 rect[data-level="1"] { fill: color-mix(in srgb, var(--lab-chart-1) 20%, var(--lab-bg-card)); }
 rect[data-level="2"] { fill: color-mix(in srgb, var(--lab-chart-1) 55%, var(--lab-bg-card)); }
 rect[data-level="3"] { fill: var(--lab-chart-1); }
-rect[data-level="4"] { fill: color-mix(in srgb, var(--lab-chart-1) 62%, black); }
-rect.on[data-level="0"] { fill: color-mix(in srgb, var(--lab-chart-1) 14%, var(--lab-bg)); }
-rect.on[data-level="3"] { fill: color-mix(in srgb, var(--lab-chart-1) 72%, black); }
-rect.picked { stroke: var(--lab-text); stroke-width: 2; }
+rect[data-level="4"] { fill: color-mix(in srgb, var(--lab-chart-1) 62%, var(--lab-text)); }
+rect.on, rect.picked { stroke: var(--lab-text); stroke-width: 1.5; }
 .tip {
-  position: absolute; transform: translate(-50%, -100%); display: grid; gap: 2px; padding: 8px 14px; border-radius: 14px; white-space: nowrap;
+  position: absolute; transform: translate(-50%, -100%); display: grid; gap: 2px; padding: 8px 14px; border-radius: var(--lab-radius-lg); white-space: nowrap;
   background: var(--lab-text); color: var(--lab-bg-card); font-size: var(--lab-caption); pointer-events: none; z-index: 5;
 }
 .tip b { font-weight: 600; }

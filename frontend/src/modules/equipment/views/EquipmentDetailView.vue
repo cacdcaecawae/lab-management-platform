@@ -125,7 +125,7 @@ load()
           <a v-if="d.latest" :href="d.latest.url" target="_blank" rel="noopener" class="file-link muted">{{ d.latest.name }}（第 {{ d.latest.number }} 版）</a>
         </li>
       </ul>
-      <p v-else class="muted">知识库里还没有这台设备的资料</p>
+      <p v-else class="muted">暂无设备资料</p>
     </el-card>
 
     <el-card class="card" header="最近使用记录">
@@ -173,9 +173,6 @@ load()
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-}
-.muted {
-  color: var(--el-text-color-secondary);
 }
 .grow {
   flex: 1;

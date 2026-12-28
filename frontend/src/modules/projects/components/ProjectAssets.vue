@@ -92,9 +92,6 @@ const blocks = [
   padding: 6px 0;
   border-bottom: 1px solid var(--lab-border);
 }
-.muted {
-  color: var(--lab-text-3);
-}
 .all {
   display: inline-block;
   margin-top: 8px;

@@ -58,7 +58,7 @@ const current = computed(() => tabs.value.find((t) => t.name === route.name)?.na
   padding-bottom: env(safe-area-inset-bottom);
   border-top: 1px solid var(--lab-border);
   /* frosted like the top bar; solid where blur is off or unwanted */
-  background: rgba(242, 243, 245, 0.85);
+  background: color-mix(in srgb, var(--lab-bg-card) 90%, transparent);
   backdrop-filter: saturate(180%) blur(12px);
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
@@ -77,12 +77,12 @@ const current = computed(() => tabs.value.find((t) => t.name === route.name)?.na
   background: none;
   color: var(--lab-text-3);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--lab-caption);
   text-decoration: none;
   cursor: pointer;
 }
 .item.on {
-  color: var(--el-color-primary);
+  color: var(--lab-selected-fg);
   font-weight: 600;
 }
 .item:focus-visible {
@@ -91,6 +91,13 @@ const current = computed(() => tabs.value.find((t) => t.name === route.name)?.na
   border-radius: var(--lab-radius);
 }
 .icon {
-  font-size: 22px;
+  font-size: var(--lab-title);
+  height: 26px;
+  width: 42px;
+  border-radius: 13px;
 }
+.item.on .icon {
+  background: var(--lab-selected-bg);
+}
+.icon :deep(svg) { stroke: currentColor; stroke-width: 20; }
 </style>

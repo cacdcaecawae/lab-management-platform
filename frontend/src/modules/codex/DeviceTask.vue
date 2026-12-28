@@ -1026,12 +1026,12 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
 .composer {
   container-type: inline-size;
   border: 1px solid var(--el-border-color-extra-light);
-  border-radius: 22px;
+  border-radius: var(--lab-radius-lg);
   background: var(--lab-bg-card);
   box-shadow: var(--lab-composer-shadow);
   padding: 14px 8px 8px;
 }
-.composer:focus-within { border-color: var(--lab-border); }
+.composer:focus-within { border-color: var(--el-color-primary-light-5); box-shadow: var(--lab-composer-shadow), var(--lab-focus-ring); }
 .quote { display: flex; align-items: center; gap: 8px; margin: 0 4px 10px; padding-left: 10px;
   color: var(--lab-text-2); line-height: 1.6; border-left: 2px solid var(--lab-selected-fg); }
 .quote span { flex: 1; max-height: 4.8em; overflow-y: auto; overflow-wrap: anywhere; }
@@ -1044,7 +1044,7 @@ pre { white-space: pre-wrap; margin: 0; padding: 12px; border-radius: var(--lab-
   --el-button-active-bg-color: var(--lab-text); --el-button-active-border-color: var(--lab-text);
   --el-button-disabled-bg-color: var(--lab-bg-hover); --el-button-disabled-border-color: var(--lab-bg-hover);
   --el-button-disabled-text-color: var(--lab-text-3);
-  width: 32px; height: 32px; flex-shrink: 0; font-size: 18px; }
+  width: 32px; height: 32px; flex-shrink: 0; font-size: var(--el-font-size-large); }
 .composer :deep(.el-button.stop-task:not(.is-disabled)), .composer :deep(.el-button.stop-task:not(.is-disabled):hover) { color: var(--lab-bg-card); background: var(--lab-text); }
 .composer :deep(.model-button) {
   max-width: min(320px, 60%);

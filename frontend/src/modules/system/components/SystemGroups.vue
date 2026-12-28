@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus } from '@element-plus/icons-vue'
 import { reactive, ref } from 'vue'
 import { systemApi } from '@/modules/system/api'
 import type { SystemGroup, SystemGroupWrite } from '@/api/types'
@@ -42,7 +43,7 @@ async function save() {
 <template>
   <PageToolbar>
     <template #actions>
-      <el-button type="primary" @click="openDialog(null)">新建课题组</el-button>
+      <el-button type="primary" :icon="Plus" @click="openDialog(null)">新建课题组</el-button>
     </template>
   </PageToolbar>
   <el-table v-loading="loading" :data="items" empty-text="暂无课题组">
@@ -68,7 +69,7 @@ async function save() {
   <FormDialog v-model="open" :title="editing ? '编辑课题组' : '新建课题组'" size="sm" :loading="saving" @submit="save">
     <el-form-item label="名称" :error="errors.fe('name')" required><el-input v-model="form.name" /></el-form-item>
     <el-form-item label="财务邮箱" :error="errors.fe('finance_email')">
-      <el-input v-model="form.finance_email" placeholder="每周一收到“已交财务、尚未到账”的报销提醒；可不填" />
+      <el-input v-model="form.finance_email" placeholder="每周一提醒未到账的报销（选填）" />
     </el-form-item>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>

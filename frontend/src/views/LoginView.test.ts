@@ -12,7 +12,14 @@ vi.mock('@/api/auth', () => ({ authApi: { forgotPassword } }))
 vi.mock('@/stores/auth', () => ({ useAuthStore: () => ({
   login, verifyLogin, home: 'workbench', showModule: () => true, get user() { return signedIn.user },
 }) }))
-vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+let visibleFraction: (ratio: number) => void
+vi.stubGlobal('IntersectionObserver', class {
+  constructor(update: (entries: { intersectionRatio: number }[]) => void) {
+    visibleFraction = (intersectionRatio) => update([{ intersectionRatio }])
+  }
+  observe() {}
+  disconnect() {}
+})
 // jsdom has no modal dialogs
 Object.assign(HTMLDialogElement.prototype, {
   showModal(this: HTMLDialogElement) { this.setAttribute('open', '') },
@@ -49,6 +56,16 @@ describe('LoginView (the home page)', () => {
     verifyLogin.mockReset()
     signedIn.user = null
     forgotPassword.mockResolvedValue({ available: false })
+  })
+
+  it('offers login in the sticky header while the primary button is mostly covered', async () => {
+    const { wrapper, open } = await show('/login')
+    expect(wrapper.get('.top button').attributes('inert')).toBeDefined()
+    visibleFraction(0.4)
+    await flushPromises()
+    expect(wrapper.get('.top button').attributes('inert')).toBeUndefined()
+    await wrapper.get('.top button').trigger('click')
+    expect(open()).toBe(true)
   })
 
   it('offers 忘记密码 only while the site can mail a code', async () => {

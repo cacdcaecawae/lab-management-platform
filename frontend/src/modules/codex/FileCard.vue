@@ -30,7 +30,7 @@ const icons = { Word: Document, PDF: Document, 图片: Picture, 表格: Grid, �
   color: var(--lab-text); background: var(--lab-bg-card); border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg);
 }
 .file-card:hover { background: var(--lab-bg-subtle); }
-.badge { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+.badge { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--lab-radius);
   color: var(--lab-selected-fg); background: color-mix(in srgb, currentColor 10%, transparent); }
 .badge[data-kind="表格"] { color: var(--lab-chart-2); }
 .badge[data-kind="图片"] { color: var(--lab-chart-3); }

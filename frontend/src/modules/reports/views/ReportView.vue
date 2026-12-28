@@ -265,7 +265,7 @@ figure {
   display: block;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--lab-radius-inner);
   background: var(--lab-bg-subtle);
   box-shadow: 0 0 0 1px var(--lab-border);
 }
@@ -283,7 +283,7 @@ figcaption {
   max-width: 1120px;
   aspect-ratio: 400 / 208;
   margin: 0 auto;
-  border-radius: 12px;
+  border-radius: var(--lab-radius-inner);
 }
 .text h3 {
   margin: 20px 0 8px;
@@ -302,7 +302,7 @@ figcaption {
 }
 .who strong {
   color: var(--lab-text);
-  font-size: 14px;
+  font-size: var(--el-font-size-base);
   font-weight: 600;
 }
 .send {
@@ -341,7 +341,7 @@ summary.loose {
 }
 summary .el-icon {
   color: var(--lab-mod-reporting);
-  font-size: 16px;
+  font-size: var(--lab-heading);
 }
 summary .muted {
   margin-left: auto;

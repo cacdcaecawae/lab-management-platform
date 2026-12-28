@@ -2,7 +2,7 @@
 import { computed, inject, reactive, ref, watch } from 'vue'
 import { routeLocationKey, routerKey } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
+import { ArrowDown, Plus, Search } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
 import { consumablesApi } from '@/modules/inventory/api'
 import { purchasesApi } from '@/modules/procurement/api'
@@ -297,7 +297,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     <template v-else>
     <el-alert v-if="purchase" class="notice" :type="purchaseError ? 'warning' : 'info'" :closable="false">
       <template #title>
-        <span v-if="stockFor">为 {{ stockFor.code }} 入库。点耗材旁的“入库”，可连续登记多种耗材。</span>
+        <span v-if="stockFor">为 {{ stockFor.code }} 入库 · 可连续登记</span>
         <span v-else>{{ purchaseError || '正在核对采购申请…' }}</span>
         <el-button v-if="purchaseError" link type="primary" @click="retry++">重试</el-button>
         <el-button link type="primary" @click="endStockIn">结束关联</el-button>
@@ -305,7 +305,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
     </el-alert>
     <PageToolbar>
       <el-button v-if="filters.item" @click="showAll">显示全部</el-button>
-      <el-input v-model="keyword" placeholder="搜索名称、规格、分类、位置" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索名称、规格、分类、位置" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.category" aria-label="分类" placeholder="全部分类" clearable filterable remote :remote-method="categories.search">
         <el-option v-for="v in categories.values.value" :key="v" :label="v" :value="v" />
       </el-select>
@@ -315,8 +315,10 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
       <el-checkbox v-model="filters.low" :true-value="1" false-value="">只看低于安全库存</el-checkbox>
       <el-checkbox v-model="filters.expiring_within" :true-value="30" false-value="">30 天内到期（含已过期）</el-checkbox>
       <template #actions>
+        <span v-if="selected.length" class="list-total selected">已选 {{ selected.length }} 项</span>
+        <span v-else-if="!loading && count" class="list-total">共 {{ count }} 种耗材</span>
         <IconButton v-if="auth.isManager" :icon="Printer" label="打印标签" :disabled="loading || !selected.length" @click="printSelected" />
-        <el-button v-if="auth.isManager" type="primary" @click="openItem(null)">新建耗材</el-button>
+        <el-button v-if="auth.isManager" type="primary" :icon="Plus" @click="openItem(null)">新建耗材</el-button>
       </template>
     </PageToolbar>
     <el-table
@@ -401,7 +403,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
 
   <FormDialog v-model="batchModeOpen" title="批次管理" size="sm" confirm-text="确认切换" :loading="saving" @submit="saveBatchMode">
     <p v-if="batchTarget">{{ batchTarget.name }}：{{ enablingBatchMode ? '开启批次管理' : '关闭批次管理' }}</p>
-    <p v-if="!enablingBatchMode">只有各批次库存均为 0 才可关闭，历史流水不会删除。</p>
+    <p v-if="!enablingBatchMode">各批次库存清零后可关闭，保留历史流水</p>
     <template v-else-if="batchTarget && batchTarget.stock > 0">
       <p>现有库存 {{ batchTarget.stock }} {{ batchTarget.unit }} 将全部分配到此批次，总数不变。</p>
       <el-form-item label="期初批号" required><el-input v-model="openingBatch.batch_no" maxlength="50" /></el-form-item>

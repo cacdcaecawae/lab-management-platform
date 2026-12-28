@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { TrendCharts, Trophy } from '@element-plus/icons-vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTokens, formatUSD } from '@/utils/format'
 import type { UsageMetric } from '@/api/types'
@@ -8,14 +7,13 @@ import ModelShares from '@/components/ModelShares.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
 import UsageActivity from '@/components/UsageActivity.vue'
 import UsagePlot from '@/components/UsagePlot.vue'
+import UsageSums from '@/components/UsageSums.vue'
 import { curve, curveLabels, DAY, dayTime, spans, sumSince, type ModelUse, type UsageDay, type UsageHour } from '@/components/usageActivity'
 import { useAuthStore } from '@/stores/auth'
 import { assistant, modelNames, type Dashboard } from './api'
 import AccountPool from './AccountPool.vue'
 
 const props = defineProps<{ reload: number }>()
-// Whose numbers the page's first card shows: the group's, or the one member picked here.
-const emit = defineEmits<{ shown: [use?: { days: UsageDay[]; to: string; unpriced: number; who?: string }] }>()
 const loading = ref(false)
 const failure = ref('')
 const data = ref<Dashboard>()
@@ -74,7 +72,6 @@ const people = computed(() => members.value
   .sort((a, b) => b.sum[metric.value] - a.sum[metric.value]))
 const person = computed(() => chosen.value.length === 1 ? people.value.find(m => m.id === chosen.value[0]) : undefined)
 const shown = computed(() => person.value ?? group.value)
-watch([shown, to], () => emit('shown', to.value ? { days: shown.value.days, to: to.value, unpriced: shown.value.unpriced, who: person.value?.name } : undefined))
 const labels = computed(() => curveLabels(group.value.hours.length, to.value, span.value))
 const lines = computed(() => {
   const line = (name: string, use: { days: UsageDay[]; hours: UsageHour[] }, i: number) =>
@@ -94,8 +91,9 @@ function select(id: number) {
       <el-alert v-if="!data.members" title="成员用量暂不可用，请稍后刷新" type="warning" :closable="false" />
       <el-alert v-else-if="data.incomplete" title="部分成员的用量无法核对，仅统计已核对的成员" type="warning" :closable="false" />
       <template v-if="data.members">
-        <div class="pair">
+        <div class="usage-summary">
           <el-card class="squares-card" shadow="never">
+            <UsageSums :days="shown.days" :to="to" :unpriced="shown.unpriced" :who="person?.name" headline />
             <UsageActivity :title="person ? person.name + '的 Token 活动' : '全组 Token 活动'" :days="shown.days" :to="to">
               <template v-if="person" #title><el-button size="small" @click="chosen = []">看全组</el-button></template>
             </UsageActivity>
@@ -105,7 +103,7 @@ function select(id: number) {
         <div class="pair">
           <el-card class="trend" shadow="never">
             <div class="controls">
-              <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-3)" aria-hidden="true"><TrendCharts /></el-icon>用量趋势</h2>
+              <h2>用量趋势</h2>
               <el-radio-group v-model="metric" aria-label="用量指标">
                 <el-radio-button value="tokens">Token</el-radio-button>
                 <el-radio-button value="cost">费用</el-radio-button>
@@ -122,8 +120,8 @@ function select(id: number) {
               <span v-if="!chosen.length"><i :style="{ background: color(0) }" />全组</span>
             </div>
           </el-card>
-          <el-card shadow="never">
-            <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-5)" aria-hidden="true"><Trophy /></el-icon>成员排名 <small>最多对比 5 人</small></h2>
+          <el-card class="rank-card" shadow="never">
+            <h2>成员排名 <small>最多对比 5 人</small></h2>
             <div class="rank">
               <button v-for="m in people" :key="m.id" type="button" :aria-pressed="chosen.includes(m.id)"
                 :aria-label="m.name + '，' + value(m.sum[metric])" @click="select(m.id)">
@@ -145,12 +143,8 @@ function select(id: number) {
 <style scoped>
 .overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; min-height: 200px; container-type: inline-size; font-variant-numeric: tabular-nums; }
 small { font-size: var(--lab-caption); color: var(--lab-text-3); font-weight: normal; }
-h2 { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: var(--lab-heading); margin: 0 0 12px; }
-/* The tip of the top row reaches over the card's edge. */
-.squares-card, .squares-card :deep(.el-card__body) { overflow: visible; }
-.ring-card { display: flex; flex-direction: column; }
-.ring-card :deep(.el-card__body) { flex: 1; }
-.pair { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(380px, 1fr); gap: 16px; }
+h2 { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: var(--lab-subhead); font-weight: 600; margin: 0 0 12px; }
+.pair { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(348px, 1fr); gap: 16px; }
 .trend { display: flex; flex-direction: column; }
 .trend :deep(.el-card__body) { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 .controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
@@ -162,20 +156,20 @@ i { width: 10px; height: 10px; border-radius: 50%; background: var(--lab-bg-hove
 :is(.rank, .legend) button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: var(--lab-radius); }
 :is(.rank, .legend) button:hover { background: var(--lab-bg-subtle); }
 :is(.rank, .legend) button:focus-visible { outline: 2px solid var(--lab-selected-fg); outline-offset: -2px; }
-.rank { max-height: 530px; overflow-y: auto; margin: 0 -10px; }
-.rank button { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, 110px) 72px; align-items: center; gap: 14px; box-sizing: border-box; width: 100%; padding: 8px 10px; text-align: left; }
-.who { display: grid; min-width: 0; }
+.rank { max-height: 336px; overflow-y: auto; margin: 0 -10px; }
+.rank button { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, 110px) 72px; align-items: center; gap: 14px; box-sizing: border-box; width: 100%; padding: 8px 10px; min-height: 56px; text-align: left; }
+.who { display: grid; line-height: 20px; min-width: 0; }
 .who b { font-weight: 500; }
 .who small { white-space: nowrap; }
 .limit { gap: 5px; font-size: var(--lab-caption); }
 .rank strong { text-align: right; }
-.rank button[aria-pressed="true"] { background: var(--lab-bg-subtle); }
+.rank button[aria-pressed="true"] { background: var(--lab-selected-bg); color: var(--lab-selected-fg); }
 .pool-card :deep(.pool) { padding: 0; }
 .pool-card :deep(.accounts) { padding: 0; border: 0; }
 @container (max-width: 940px) {
   .pair { grid-template-columns: minmax(0, 1fr); }
   .rank { max-height: none; }
-  .rank button { grid-template-columns: 10px 150px minmax(0, 1fr) 84px; }
+  .rank button { grid-template-columns: 10px 126px minmax(0, 1fr) 84px; }
 }
 @container (max-width: 480px) {
   .rank button { grid-template-columns: 10px minmax(0, 1fr) auto; row-gap: 6px; padding-block: 12px; }

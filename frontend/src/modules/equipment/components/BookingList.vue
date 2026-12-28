@@ -43,7 +43,7 @@ const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end
 </script>
 
 <template>
-  <p v-if="differentZone" class="zone-note">按北京时间筛选，时段显示本地时间。</p>
+  <p v-if="differentZone" class="zone-note">筛选按北京时间，时段为本地时间</p>
   <PageToolbar>
     <el-tag v-if="filters.project" class="project" closable @close="filters.project = ''">
       <span :title="projectName">项目 · {{ projectName || `#${filters.project}` }}</span>
@@ -104,6 +104,5 @@ const toReport = (b: Booking) => b.kind === 'use' && !b.report && new Date(b.end
 }
 .muted {
   margin-left: 6px;
-  color: var(--lab-text-3);
 }
 </style>

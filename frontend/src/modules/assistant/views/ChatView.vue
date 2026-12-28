@@ -186,7 +186,7 @@ function suggest(text: string) {
             未上传 {{ failed.join('、') }} <IconButton :icon="Close" label="忽略失败的附件" @click="failed = []" />
           </div>
           <textarea ref="input" v-model="prompt" aria-label="问题" :rows="phone ? 1 : 2"
-                    :placeholder="phone ? '输入问题' : overview?.documents ? '输入问题，或添加 Word、PDF、图片…' : '输入问题，或添加图片、文本、CSV…'"
+                    placeholder="输入问题"
                     maxlength="12000" :readonly="holding || busy" @keydown="key" />
           <div class="compose-tools">
             <input ref="picker" type="file" hidden multiple :accept="types" @change="choose" />
@@ -264,14 +264,18 @@ function suggest(text: string) {
   align-items: center;
   gap: 8px;
 }
-.chat-tools { padding: 16px 20px; }
+.chat-tools { padding: 14px 20px; }
+.chat.empty {
+  background: radial-gradient(ellipse 44% 28% at 42% 36%, color-mix(in srgb, var(--lab-spectrum-start) 7%, transparent), transparent),
+    radial-gradient(ellipse 38% 32% at 61% 43%, color-mix(in srgb, var(--lab-spectrum-end) 7%, transparent), transparent);
+}
 .grow { flex: 1; }
 .unavailable { display: flex; align-items: center; font-size: var(--lab-caption); }
 .compose-tools > .el-button.is-circle { width: 36px; height: 36px; font-size: var(--lab-heading); }
 /* Stop where send was, as a round button with a square (ChatGPT). */
 .stop .square { display: block; width: 12px; height: 12px; border-radius: 2px; background: currentColor; }
 .phone-title { margin: 0; font-size: var(--lab-heading); font-weight: 600; white-space: nowrap; }
-.recent { margin: 24px 12px 0; contain: inline-size; }
+.recent { margin: 12px 12px 0; border-top: 1px solid var(--lab-border); contain: inline-size; }
 .recent h3 { font-weight: 500; padding-left: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
 .recent button {
   display: block;
@@ -279,7 +283,7 @@ function suggest(text: string) {
   padding: 8px;
   background: transparent;
   border: none;
-  border-radius: 12px;
+  border-radius: var(--lab-radius);
   text-align: left;
   color: var(--lab-text-2);
   font: inherit;
@@ -288,25 +292,26 @@ function suggest(text: string) {
   white-space: nowrap;
   cursor: pointer;
 }
-.recent button[aria-current="true"], .recent button:hover { background: var(--lab-bg-hover); }
+.recent button:hover { background: var(--lab-bg-hover); }
+.recent button[aria-current="true"] { background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-weight: 500; }
 .suggestions button, .history-row button {
   background: transparent;
   color: var(--lab-text-2);
   padding: 8px 12px;
   border: 0;
-  border-radius: 20px;
+  border-radius: var(--lab-radius);
   cursor: pointer;
   font: inherit;
 }
-.suggestions button:hover, .history-row:hover { background: var(--lab-bg); }
+.suggestions button:hover, .history-row:hover { color: var(--lab-selected-fg); background: var(--lab-selected-bg); }
 .transcript { min-height: 0; overflow: auto; overscroll-behavior: contain; flex: 1; }
 .empty .transcript { flex: none; overflow: visible; }
 .empty { overflow: auto; }
 .empty .intro { margin: 0 auto; text-align: center; padding: 24px 16px 28px; }
 .empty:has(.model-button[aria-expanded="true"]) .intro { visibility: hidden; }
 .editor:has(.model-button[aria-expanded="true"]) textarea::placeholder { color: transparent; }
-.intro img { width: 68px; height: 68px; }
-.intro h2 { font-size: var(--lab-display); margin: 16px 0 0; font-weight: 600; letter-spacing: -0.02em; }
+.intro img { width: 64px; height: 64px; }
+.intro h2 { font-size: var(--lab-display); margin: 10px 0 0; font-weight: 600; letter-spacing: -0.02em; }
 .intro p { color: var(--lab-text-3); margin: 12px 0 20px; }
 .empty .chat-tools { margin-bottom: auto; }
 .empty::after { content: ''; flex: 0 0 10%; margin-top: auto; }
@@ -319,7 +324,7 @@ function suggest(text: string) {
   margin-left: auto;
   padding: 12px 16px;
   background: var(--lab-selected-bg);
-  border-radius: 20px 20px 4px 20px;
+  border-radius: var(--lab-radius-message);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.7;
@@ -328,9 +333,9 @@ function suggest(text: string) {
 .who img { width: 24px; height: 24px; }
 .turn-tools { margin-left: -8px; gap: 0; }
 .pictures { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
-.pictures button { max-width: 100%; padding: 0; background: none; border: 0; border-radius: 12px; cursor: zoom-in; }
+.pictures button { max-width: 100%; padding: 0; background: none; border: 0; border-radius: var(--lab-radius); cursor: zoom-in; }
 /* The height is fixed so that a picture still loading does not move the text. */
-.pictures img { display: block; height: min(320px, 50vw); max-width: 100%; object-fit: contain; border-radius: 12px; }
+.pictures img { display: block; height: min(320px, 50vw); max-width: 100%; object-fit: contain; border-radius: var(--lab-radius); }
 .editor-wrap { padding-bottom: 16px; }
 .chat:not(.empty) .editor-wrap { max-height: 68%; overflow-y: auto; }
 .editor .attachments { max-height: min(26dvh, 200px); overflow-y: auto; align-items: flex-start; }
@@ -338,11 +343,11 @@ function suggest(text: string) {
   background: var(--lab-bg-card);
   box-shadow: var(--lab-composer-shadow);
   border: 1px solid var(--lab-border);
-  border-radius: 24px;
+  border-radius: var(--lab-radius-lg);
   padding: 16px;
   margin-top: 8px;
 }
-.editor:focus-within { border-color: var(--el-color-primary-light-3); }
+.editor:focus-within { border-color: var(--el-color-primary-light-5); box-shadow: var(--lab-composer-shadow), var(--lab-focus-ring); }
 .editor textarea {
   box-sizing: border-box;
   resize: none;
@@ -365,7 +370,6 @@ function suggest(text: string) {
 .suggestions, .note { margin: 20px auto 0; justify-content: center; }
 .note { font-size: var(--lab-caption); margin-top: 12px; gap: 4px 16px; }
 .suggestions button { font-size: var(--lab-caption); background: var(--lab-bg-subtle); padding: 8px 16px; }
-.muted { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .attachments { margin: 0 0 8px; }
 .attachments.end { justify-content: flex-end; }
 .processing, .warning, .sources { overflow-wrap: anywhere; }
@@ -373,8 +377,8 @@ function suggest(text: string) {
 .sources { font-size: var(--lab-caption); margin: 12px 0; }
 .sources a { color: var(--lab-link); }
 .history-search { margin-bottom: 12px; }
-.history-row { border-radius: 12px; margin-bottom: 4px; }
-.history-row.current { background: var(--lab-bg-hover); }
+.history-row { border-radius: var(--lab-radius); margin-bottom: 4px; }
+.history-row.current { background: var(--lab-selected-bg); }
 .history-row > button:first-child { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: left; }
 .history-row.draft > button:first-child { white-space: normal; overflow-wrap: anywhere; }
 .history-row small { display: block; margin-top: 4px; }
@@ -409,7 +413,7 @@ function suggest(text: string) {
   .question { max-width: 85%; padding: 8px 14px; }
   .who { margin: 16px 0 8px; }
   .editor-wrap { display: flex; flex-direction: column; padding-bottom: 8px; }
-  .editor { margin-top: 0; padding: 6px 6px 6px 14px; border-radius: 24px; box-shadow: none; }
+  .editor { margin-top: 0; padding: 6px 6px 6px 14px; box-shadow: none; }
   .editor .attachments { max-height: clamp(92px, 18dvh, 168px); padding-top: 6px; }
   .editor .attachment { width: 100%; }
   .editor textarea { min-height: 28px; padding: 4px 0; } /* stays 16px: iOS zooms into a smaller field */

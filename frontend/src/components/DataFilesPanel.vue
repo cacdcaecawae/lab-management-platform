@@ -228,7 +228,7 @@ function openPreview(row: DataFile) {
       </template>
     </div>
     <div v-if="version" class="muted pinned">
-      提交时的版本 <span class="mono">{{ version.slice(0, 12) }}</span>，标“提交后新增”的是之后上传的
+      提交版本 <span class="mono">{{ version.slice(0, 12) }}</span>
     </div>
     <div v-if="current" class="progress">
       <div class="muted">正在上传 {{ step.at }} / {{ step.of }}：{{ current.name }}</div>
@@ -238,7 +238,7 @@ function openPreview(row: DataFile) {
       v-for="q in failed" :key="q.name" type="error" :title="`${q.name} 上传失败：${q.error}`" class="failed"
       @close="dismiss(q)"
     />
-    <el-table v-loading="loading" :data="files" :empty-text="editable ? '暂无文件，可把文件或整个文件夹拖到这里' : '暂无文件'">
+    <el-table v-loading="loading" :data="files" :empty-text="editable ? '拖入文件或文件夹' : '暂无文件'">
       <el-table-column label="文件名" min-width="200">
         <template #default="{ row }">
           <div class="name">
@@ -294,7 +294,7 @@ function openPreview(row: DataFile) {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.8);
+  background: color-mix(in srgb, var(--lab-bg-card) 80%, transparent);
   color: var(--el-color-primary);
   pointer-events: none;
 }
@@ -311,10 +311,6 @@ function openPreview(row: DataFile) {
 }
 .grow {
   flex: 1;
-}
-.muted {
-  color: var(--lab-text-3);
-  font-size: var(--el-font-size-small);
 }
 .pinned,
 .progress,

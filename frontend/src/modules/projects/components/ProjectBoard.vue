@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Calendar, Flag, Plus, User } from '@element-plus/icons-vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { projectsApi } from '@/modules/projects/api'
@@ -198,19 +199,19 @@ const transitions: Record<TaskStatus, { to: TaskStatus; label: string }[]> = {
         <el-option v-for="m in milestones" :key="m.id" :label="m.title" :value="m.id" />
       </el-select>
       <template #actions>
-        <el-button v-if="canEdit" type="primary" :disabled="busy" @click="editTask(null)">新建任务</el-button>
+        <el-button v-if="canEdit" type="primary" :icon="Plus" :disabled="busy" @click="editTask(null)">新建任务</el-button>
       </template>
     </PageToolbar>
     <div class="board">
       <section v-for="col in cols" :key="col.key" :data-status="col.key">
-        <h3>{{ col.name }}</h3>
+        <h3>{{ col.name }} <span v-if="!lanes[col.key].more">{{ lanes[col.key].rows.length }}</span></h3>
         <p v-if="!lanes[col.key].rows.length">暂无任务</p>
         <el-card v-for="task in lanes[col.key].rows" :key="task.id" class="task" shadow="never">
           <strong>{{ task.title }}</strong>
           <p v-if="task.description" class="pre">{{ task.description }}</p>
-          <p>{{ task.assignee?.name || '未分配' }}<span v-if="task.assignee && !task.assignee.current">（已不在项目中）</span></p>
-          <p v-if="task.due_date" :class="{ late: late(task) }">截止 {{ task.due_date }}<template v-if="late(task)">，已逾期</template></p>
-          <p v-if="task.milestone">里程碑：{{ task.milestone.title }}</p>
+          <p><el-icon><User /></el-icon>{{ task.assignee?.name || '未分配' }}<span v-if="task.assignee && !task.assignee.current">（已不在项目中）</span></p>
+          <p v-if="task.due_date" :class="{ late: late(task) }"><el-icon><Calendar /></el-icon>截止 {{ task.due_date }}<template v-if="late(task)">，已逾期</template></p>
+          <p v-if="task.milestone"><el-icon><Flag /></el-icon>里程碑：{{ task.milestone.title }}</p>
           <div class="actions">
             <template v-if="canEdit">
               <el-button v-for="move in transitions[task.status]" :key="move.to" link :disabled="busy"
@@ -240,7 +241,7 @@ const transitions: Record<TaskStatus, { to: TaskStatus; label: string }[]> = {
   <template v-if="tab === 'milestones'">
     <PageToolbar>
       <template #actions>
-        <el-button v-if="canManage" type="primary" :disabled="busy" @click="editMilestone(null)">新建里程碑</el-button>
+        <el-button v-if="canManage" type="primary" :icon="Plus" :disabled="busy" @click="editMilestone(null)">新建里程碑</el-button>
       </template>
     </PageToolbar>
     <el-empty v-if="!milestones.length" description="暂无里程碑" />
@@ -288,11 +289,41 @@ const transitions: Record<TaskStatus, { to: TaskStatus; label: string }[]> = {
 </template>
 
 <style scoped>
-.board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 12px; }
-.board section { padding: 4px 12px 12px; border-radius: var(--lab-radius-lg); background: var(--lab-bg); }
-.board h3 { margin: 10px 0 4px; font-size: 15px; }
-.task { margin: 10px 0; overflow-wrap: anywhere; }
-.late { color: var(--el-color-danger); }
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.board section { padding: 12px; border-radius: var(--lab-radius-lg); background: var(--lab-bg-subtle); }
+.board h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 4px 12px;
+  font-size: var(--lab-subhead);
+  font-weight: 600;
+}
+.board h3::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--lab-text-3);
+  border-radius: 50%;
+}
+[data-status="doing"] h3::before { border-color: var(--lab-chart-1); background: linear-gradient(90deg, var(--lab-chart-1) 50%, transparent 50%); }
+[data-status="done"] h3::before { background: var(--lab-chart-2); border-color: var(--lab-chart-2); }
+.board h3 span { margin-left: auto; color: var(--lab-text-3); font-size: var(--lab-caption); font-weight: 500; }
+.task { overflow-wrap: anywhere; --el-card-padding: 16px; --el-card-border-radius: var(--lab-radius-inner); }
+.task + .task { margin-top: 12px; }
+.task strong { font-size: var(--lab-subhead); font-weight: 600; }
+.task p { margin: 8px 0; color: var(--lab-text-2); font-size: var(--lab-caption); }
+.task .el-icon { margin-right: 8px; vertical-align: -.12em; }
+.board .actions:not(:empty) { border-top: 1px solid var(--lab-border); margin-top: 12px; padding-top: 10px; gap: 8px 12px; }
+.actions .el-button { margin: 0; font-size: var(--lab-caption); }
+.actions .el-button:first-child { color: var(--lab-link); }
+.task details { margin-top: 8px; color: var(--lab-text-3); font-size: var(--lab-caption); }
+.task summary { cursor: pointer; }
+.task ul { padding-left: 16px; }
+.task p.late { color: var(--el-color-danger); }
+@media (max-width: 1024px), (min-width: 1101px) and (max-width: 1160px) {
+  .board { grid-template-columns: minmax(0, 1fr); }
+}
 /* on the page's white card, not a grey lane like the tasks: an edge of its own */
 .milestone { --el-card-border-color: var(--lab-border); }
 </style>

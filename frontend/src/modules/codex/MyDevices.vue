@@ -264,13 +264,13 @@ onBeforeUnmount(() => {
   <el-card v-else-if="windows" class="my-devices device-guide" shadow="never">
     <button type="button" class="pick bar" :aria-expanded="guide" @click="guide = !guide">
       <el-icon class="monitor"><Monitor /></el-icon>
-      <span class="grow"><strong>远程连接</strong><small>在手机或另一台电脑上继续本机对话</small></span>
+      <span class="grow"><strong>远程连接</strong><small>跨设备继续对话</small></span>
       <el-icon :class="{ expanded: guide }"><ArrowRight /></el-icon>
     </button>
     <ol v-if="guide">
-      <li>打开 Windows 配置助手。只用个人订阅时，首次选「只用远程」。</li>
+      <li>打开 Windows 配置助手。仅用个人订阅时选「只用远程」。</li>
       <li>核对站点，打开「远程连接」。在网页授权后，回到助手确认账号和设备。</li>
-      <li>要继续桌面上的对话，先保存工作，再点「重启 ChatGPT」。</li>
+      <li>继续桌面对话前，保存工作并点「重启 ChatGPT」。</li>
       <li>在「我的设备」点开这台电脑。</li>
     </ol>
   </el-card>
@@ -303,7 +303,7 @@ h2 { flex: 1; margin: 0; font-size: var(--el-font-size-large); font-weight: 600;
 .pick:hover { background: var(--lab-bg-subtle); }
 .pick .el-icon { flex: none; color: var(--lab-text-3); }
 .pick .monitor { padding: 8px; font-size: var(--el-font-size-extra-large); color: var(--lab-selected-fg);
-  background: var(--lab-selected-bg); border-radius: 12px; }
+  background: var(--lab-selected-bg); border-radius: var(--lab-radius); }
 .expanded { transform: rotate(90deg); }
 small, p, ol { overflow-wrap: anywhere; line-height: 1.6; }
 small { display: block; margin-top: 4px; font-size: var(--lab-caption); color: var(--lab-text-3); }

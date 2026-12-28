@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowRight, Clock, Histogram, List, Refresh, TrendCharts, Wallet } from '@element-plus/icons-vue'
+import { ArrowRight, Refresh } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import IconButton from '@/components/IconButton.vue'
 import ModelShares from '@/components/ModelShares.vue'
@@ -104,44 +104,29 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
 
 <template>
   <div class="personal-usage" v-loading="loading || activity === undefined">
-    <el-card shadow="never">
-      <template #header>
-        <PageHeader title="我的用量" :back="{ name: back }">
-          <IconButton label="刷新用量" :icon="Refresh" :loading="loading" @click="refresh++" />
-        </PageHeader>
-      </template>
-      <el-result v-if="failure" icon="warning" title="用量暂不可用" :sub-title="failure">
-        <template #extra><el-button @click="model = ''; refresh++">重试</el-button></template>
-      </el-result>
-      <div v-if="quota" class="budget">
-        <div>
-          <el-icon class="usage-icon" aria-hidden="true"><Histogram /></el-icon>
+    <PageHeader title="我的用量" :back="{ name: back }">
+      <IconButton label="刷新用量" :icon="Refresh" :loading="loading" @click="refresh++" />
+    </PageHeader>
+    <el-result v-if="failure" icon="warning" title="用量暂不可用" :sub-title="failure">
+      <template #extra><el-button @click="model = ''; refresh++">重试</el-button></template>
+    </el-result>
+    <el-alert v-if="activity === null && !failure" title="Token 活动暂不可用，请稍后刷新" type="warning" :closable="false" />
+    <div v-if="quota || activity" class="usage-summary">
+      <el-card class="squares-card" shadow="never">
+        <div v-if="quota" class="budget">
           <span>{{ quota.since ? '重置后已用' : quota.period === 'week' ? '本周已用' : '本月已用' }}</span>
           <QuotaMeter :quota="quota" />
+          <span>剩余额度 <b>{{ formatUSD(quota.used == null ? null : Math.max(0, quota.amount - quota.used)) }}</b></span>
+          <span>下次重置 {{ formatTime(quota.reset).slice(5) || '—' }}</span>
         </div>
-        <div>
-          <el-icon class="usage-icon balance" aria-hidden="true"><Wallet /></el-icon>
-          <span>剩余额度</span>
-          <b>{{ formatUSD(quota.used == null ? null : Math.max(0, quota.amount - quota.used)) }}</b>
-        </div>
-        <div>
-          <el-icon class="usage-icon reset" aria-hidden="true"><Clock /></el-icon>
-          <span>下次重置</span>
-          <b>{{ formatTime(quota.reset).slice(5) || '—' }}</b>
-        </div>
-      </div>
-    </el-card>
-    <el-alert v-if="activity === null && !failure" title="Token 活动暂不可用，请稍后刷新" type="warning" :closable="false" />
-    <el-card v-if="activity" shadow="never"><UsageSums :days="activity.days" :to="activity.to" :unpriced="activity.unpriced" /></el-card>
-    <div v-if="activity" class="pair">
-      <el-card class="squares-card" shadow="never">
-        <UsageActivity v-model:day="day" title="Token 活动" :days="activity.days" :to="activity.to" pickable />
+        <UsageSums v-if="activity" :days="activity.days" :to="activity.to" :unpriced="activity.unpriced" :headline="!quota" />
+        <UsageActivity v-if="activity" v-model:day="day" title="Token 活动" :days="activity.days" :to="activity.to" pickable />
       </el-card>
-      <el-card class="ring-card" shadow="never"><ModelShares :models="activity.models" :names="names" /></el-card>
+      <el-card v-if="activity" class="ring-card" shadow="never"><ModelShares :models="activity.models" :names="names" /></el-card>
     </div>
-    <el-card v-if="activity" shadow="never">
+    <el-card v-if="activity" class="trend-card" shadow="never">
       <div ref="trend" class="tools trend">
-        <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-3)" aria-hidden="true"><TrendCharts /></el-icon>用量趋势 <small v-if="dataDay">{{ dayLabel(dataDay) }}，按小时{{ model && '，' + modelLabel(model) }}</small></h2>
+        <h2>用量趋势 <small v-if="dataDay">{{ dayLabel(dataDay) }}，按小时{{ model && '，' + modelLabel(model) }}</small></h2>
         <el-radio-group v-model="metric" aria-label="用量指标">
           <el-radio-button value="tokens">Token</el-radio-button>
           <el-radio-button value="cost">费用</el-radio-button>
@@ -151,11 +136,11 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
         </el-radio-group>
       </div>
       <el-empty v-if="!recent.labels.length" :image-size="56" :description="data?.count === 0 ? nothing : '趋势暂不可用'" />
-      <UsagePlot v-else :labels="recent.labels" :metric="metric" :lines="lines" :height="220" title="用量趋势" />
+      <UsagePlot v-else :labels="recent.labels" :metric="metric" :lines="lines" fill title="用量趋势" />
     </el-card>
     <el-card v-if="!failure && activity !== undefined" shadow="never">
       <div class="tools records">
-        <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-2)" aria-hidden="true"><List /></el-icon>使用记录 <el-tag v-if="day" class="picked" closable @close="day = ''">{{ dayLabel(day) }}</el-tag><small v-else>近 30 天</small></h2>
+        <h2>使用记录 <el-tag v-if="day" class="picked" closable @close="day = ''">{{ dayLabel(day) }}</el-tag><small v-else>近 30 天</small></h2>
         <PageToolbar :foldable="false">
           <el-select v-model="model" aria-label="筛选模型" placeholder="全部模型" clearable @clear="model = ''">
             <el-option v-for="name in models" :key="name" :value="name" :label="modelLabel(name)" />
@@ -218,25 +203,23 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
 
 <style scoped>
 .personal-usage { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; font-variant-numeric: tabular-nums; }
-/* The tip of the top row reaches over the card's edge. */
-.squares-card, .squares-card :deep(.el-card__body) { overflow: visible; }
-.ring-card { display: flex; flex-direction: column; }
-.ring-card :deep(.el-card__body) { flex: 1; }
-.pair { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(380px, 1fr); gap: 16px; }
-/* The same columns as the four sums below: the meter takes two. */
-.budget { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 24px; }
-.budget > div:first-child { grid-column: span 2; padding-right: 24px; }
-.budget > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-content: start; overflow-wrap: anywhere; }
-.budget > div > * { grid-column: 2; }
-.budget > div > .usage-icon { grid-column: 1; grid-row: 1 / 3; }
-.budget > div > span { color: var(--lab-text-3); font-size: var(--lab-caption); }
-.budget :deep(b) { font-size: var(--lab-display); line-height: 1.25; }
-.balance { --usage-color: var(--lab-chart-2); }
-.reset { --usage-color: var(--lab-chart-3); }
+.trend-card :deep(.el-card__body) { display: flex; flex-direction: column; }
+.budget { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; margin-bottom: 14px; color: var(--lab-text-3); font-size: var(--lab-caption); overflow-wrap: anywhere; }
+.budget > span:nth-last-child(-n+2) { justify-self: end; text-align: right; }
+.budget > span:last-child { grid-area: 1 / 2; }
+.budget b { color: var(--lab-text); }
+.budget > .quota { display: contents; }
+.budget .quota :deep(b) { margin-right: 4px; color: var(--lab-text); font-size: var(--lab-stat); font-weight: 600; }
+.budget :deep(.el-progress) { grid-column: 1 / -1; grid-row: 3; margin-top: 6px; }
+@container (max-width: 420px) {
+  .budget { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .budget > span:nth-last-child(-n+2) { grid-area: auto; justify-self: start; text-align: left; }
+  .budget :deep(.el-progress) { margin: 2px 0 4px; }
+}
 .web { --usage-color: var(--lab-chart-2); }
 .local { --usage-color: var(--lab-chart-3); }
 .tools, .totals { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.tools h2 { display: flex; align-items: center; gap: 8px; font-size: var(--lab-heading); margin: 0 auto 0 0; }
+.tools h2 { display: flex; align-items: center; gap: 8px; font-size: var(--lab-subhead); font-weight: 600; margin: 0 auto 0 0; }
 .tools h2 small { font-weight: normal; }
 .tools :deep(.page-toolbar) { margin: 0; }
 .trend { scroll-margin-top: 88px; }
@@ -250,14 +233,13 @@ watch([day, model, page, refresh], async (_, previous, cleanup) => {
 [data-effort="high"] { --usage-color: var(--lab-chart-3); }
 [data-effort="low"] { --usage-color: var(--lab-chart-6); }
 [data-effort="minimal"], [data-effort="none"] { --usage-color: var(--lab-chart-8); }
-.entries { container-type: inline-size; scroll-margin: 12px; color: var(--lab-text); }
+.entries { container-type: inline-size; scroll-margin: 64px; color: var(--lab-text); }
 .head, summary {
   /* px, not em: the header's smaller text must not shift the columns */
   display: grid; grid-template-columns: 96px 48px minmax(164px, 1.25fr) minmax(88px, .7fr) repeat(6, minmax(56px, .8fr)) minmax(88px, 1fr) 16px;
   gap: 8px; align-items: center; text-align: right; overflow-wrap: anywhere; padding: 12px;
 }
-/* Plain header over the records, as in a native list: a rule, not a grey band. */
-.head { border-bottom: 1px solid var(--lab-border); font-weight: 500; }
+.head { border-radius: var(--lab-radius); background: var(--lab-bg-subtle); font-weight: 500; }
 .head, small { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .time { font-size: var(--lab-caption); }
 .head span:nth-child(-n+4), .time, .source, .model, .effort { text-align: left; }
@@ -293,20 +275,8 @@ details[open] .el-icon { transform: rotate(90deg); }
   details:not([open]) :is(.first, .duration, .input, .output, .read, .write, summary small) { display: none; }
   details:not([open]) summary { row-gap: 8px; }
 }
-@media (max-width: 420px) {
-  .budget, .budget > div { column-gap: 8px; }
-  .budget .usage-icon { width: 28px; height: 28px; border-radius: 9px; font-size: 16px; }
-  .budget > div > b { white-space: nowrap; }
-}
 @media (max-width: 360px) { .trend :deep(.el-radio-button__inner) { padding-inline: 8px; } }
-/* The date of the reset stays on one line. */
-@media (max-width: 1320px) { .budget :deep(b) { font-size: var(--lab-usage-value); } }
-@media (max-width: 1160px) {
-  .pair { grid-template-columns: minmax(0, 1fr); }
-}
 @media (max-width: 768px) {
-  .budget { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 16px; }
-  .budget > div:first-child { padding-right: 0; }
   .tools :deep(.page-toolbar) { width: 100%; }
   .tools .el-select { width: 100%; }
   .totals { font-size: var(--lab-caption); gap: 8px 12px; }

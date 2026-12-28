@@ -187,7 +187,7 @@ p { margin: 12px 0 0; }
 .who { gap: 12px; }
 .who strong { display: block; white-space: nowrap; font-size: var(--el-font-size-medium); font-weight: 600; font-variant-numeric: tabular-nums; }
 .face {
-  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px;
+  flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: var(--lab-radius);
   font-size: var(--el-font-size-extra-large); color: var(--lab-selected-fg); background: var(--lab-selected-bg);
 }
 .off .face { color: var(--lab-text-3); background: var(--el-color-info-light-9); }
@@ -195,7 +195,7 @@ p { margin: 12px 0 0; }
 .state::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--el-color-success); }
 .off .state::before { background: var(--el-color-info-light-5); }
 
-.compare { padding: 4px 14px; border-radius: 12px; background: var(--lab-bg-subtle); }
+.compare { padding: 4px 14px; border-radius: var(--lab-radius); background: var(--lab-bg-subtle); }
 .compare > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 .compare > div > .cap { flex: none; }
 .compare > div + div { border-top: 1px solid var(--lab-border); }
