@@ -7,7 +7,7 @@
 - `datasets-deleted` 打开数据集的编辑框，在另一个标签页删除它所属的实验草稿，再保存。提示记录不存在，重新打开仍然查不到。
 
 - `datasets-redirect`：打开 `/datasets?project=1`，地址变成 `/experiments?project=1`，侧栏"实验与原始数据"高亮。
-- `datasets-version`：从已提交记录的"提交时的数据版本"（或地址 `/datasets/<id>?version=<版本码>`）进入，文件表上方写"提交时的版本 xxxxxxxxxxxx"，之后上传的标"提交后新增"；卡片头的"打包下载这一版本 ZIP"只含那个版本的文件。
+- `datasets-version`：从已提交记录的"提交时的数据版本"（或地址 `/datasets/<id>?version=<版本码>`）进入，文件表上方写"提交版本 xxxxxxxxxxxx"，之后上传的标"提交后新增"；卡片头的"打包下载这一版本 ZIP"只含那个版本的文件。
 - `datasets-empty-version` 先提交没有原始数据的实验，再上传文件。打开提交时的版本，能看到“提交后新增”，页头没有“打包下载这一版本 ZIP”。打开不带版本号的同一数据集，仍能打包下载当前文件。
 - `datasets-references`：实验原始数据的数据集页，"被引用处"列出那条实验，以及引用它的数据处理（标"引用"）和旧周报（造法见[周报](./reports.md)的「旧周报」）。
 - `datasets-download`：下载链接返回的内容 SHA256 与页面显示、本地文件一致。
@@ -28,7 +28,7 @@
 步骤：
 
 - **旧地址跳转。** 以 `s_a` 登录，`navigate_page` 到 `http://127.0.0.1:5273/datasets?project=1`，地址变成 `/experiments?project=1`。
-- **版本视图。** 打开 `/datasets/<id>?version=<版本码>`。文件表上方写"提交时的版本"，`wave_002.csv` 标"提交后新增"，`wave_001.csv` 没有。用 `evaluate_script` 取 link "打包下载这一版本 ZIP" 的内容，ZIP 里是提交时的两个文件 `wave_001.csv` 和 `采集/ch1/a.csv`，没有 `wave_002.csv`。截图存证。
+- **版本视图。** 打开 `/datasets/<id>?version=<版本码>`。文件表上方写"提交版本"，`wave_002.csv` 标"提交后新增"，`wave_001.csv` 没有。用 `evaluate_script` 取 link "打包下载这一版本 ZIP" 的内容，ZIP 里是提交时的两个文件 `wave_001.csv` 和 `采集/ch1/a.csv`，没有 `wave_002.csv`。截图存证。
 - **被引用处。** 同一页"被引用处"列出"实验与原始数据（1）"那条实验；按 `runs.md` 建过引用它的数据处理后，"数据处理"一组里有它，标"引用"。
 - **下载比对。** 用 `evaluate_script` 执行 `async () => { const r = await fetch('/api/files/1/download/'); const b = await r.arrayBuffer(); const h = await crypto.subtle.digest('SHA-256', b); return { status: r.status, sha256: [...new Uint8Array(h)].map(x => x.toString(16).padStart(2, '0')).join('') } }`，`status` 为 200，`sha256` 与页面显示一致。
 - **隔离。** `s_a` 新建一条草稿并上传一个文件，`s_b` 打开它的数据集地址，看到"记录不存在或无权查看"，页面上有 button "返回实验与原始数据"；`evaluate_script` 请求 `/api/datasets/<id>/` 和那个文件的下载地址，都是 404。

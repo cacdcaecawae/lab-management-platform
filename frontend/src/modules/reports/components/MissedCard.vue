@@ -54,7 +54,7 @@ function choose(picked: UploadFile) {
 }
 .missed :deep(.el-upload) {
   align-items: stretch;
-  border-radius: 14px;
+  border-radius: var(--lab-radius-lg);
 }
 .missed :deep(.el-upload:focus-visible) {
   outline: 2px solid var(--el-color-primary);
@@ -67,9 +67,9 @@ function choose(picked: UploadFile) {
   flex-direction: column;
   padding: 0;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--lab-radius-lg);
   background: var(--lab-bg-card);
-  box-shadow: 0 0 0 1px var(--lab-border), 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--lab-shadow-card);
   color: var(--lab-text);
   text-align: left;
   transition: box-shadow 0.18s, transform 0.18s;
@@ -102,7 +102,7 @@ function choose(picked: UploadFile) {
   transition: background-color 0.18s, color 0.18s;
 }
 .put > .el-icon {
-  font-size: 26px;
+  font-size: var(--lab-stat);
 }
 .put :deep(.el-progress__text) {
   color: var(--lab-text);
@@ -160,7 +160,7 @@ strong {
     display: grid;
     grid-template-columns: 116px minmax(0, 1fr);
     align-items: center;
-    border-radius: 10px;
+    border-radius: var(--lab-radius);
     box-shadow: none;
   }
   .missed.sending :deep(.el-upload-dragger:hover),
@@ -172,14 +172,14 @@ strong {
     box-sizing: border-box;
     padding-top: 0;
     border: 1px solid color-mix(in srgb, var(--lab-mod-reporting) 24%, var(--lab-border));
-    border-radius: 10px;
+    border-radius: var(--lab-radius);
   }
   .put {
     width: 40px;
     height: 40px;
   }
   .put > .el-icon {
-    font-size: 18px;
+    font-size: var(--el-font-size-large);
   }
   .put :deep(.el-progress) {
     zoom: 0.625;

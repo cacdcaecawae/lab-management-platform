@@ -27,7 +27,7 @@ const list = computed(() => [...new Map(props.datasets.filter((d): d is DatasetB
   margin-top: 8px;
 }
 .title {
-  font-size: 14px;
+  font-size: var(--el-font-size-base);
   color: var(--el-text-color-regular);
   margin-bottom: 4px;
 }
@@ -40,6 +40,6 @@ const list = computed(() => [...new Map(props.datasets.filter((d): d is DatasetB
 }
 .empty {
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 </style>

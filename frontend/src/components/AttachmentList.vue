@@ -162,7 +162,7 @@ async function remove(a: FileItem) {
 }
 .meta {
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .empty {
   margin: 0;

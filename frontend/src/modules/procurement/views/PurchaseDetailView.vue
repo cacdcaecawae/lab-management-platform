@@ -305,7 +305,7 @@ if (route.params.id) load(Number(route.params.id))
         class="notice"
         :title="`${lastReturn.reviewer.name}${STAGE_LABELS[lastReturn.stage]}退回：${lastReturn.comment}`"
       />
-      <el-alert v-if="correcting" type="info" :closable="false" class="notice" title="修改品名、数量或单价后，申请会重新进入审批" />
+      <el-alert v-if="correcting" type="info" :closable="false" class="notice" title="修改品名、数量或单价需重新审批" />
       <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" class="notice" />
 
       <!-- read view: what reviewers see, compact enough for a phone screen -->
@@ -341,7 +341,7 @@ if (route.params.id) load(Number(route.params.id))
             </el-select>
           </el-form-item>
           <el-form-item class="span-2" label="用途" :error="errors.fe('purpose')" required>
-            <el-input v-model="form.purpose" type="textarea" :autosize="{ minRows: 1 }" placeholder="买来做什么，用在哪个实验或项目" />
+            <el-input v-model="form.purpose" type="textarea" :autosize="{ minRows: 1 }" placeholder="用途及关联实验或项目" />
           </el-form-item>
         </div>
         <el-form-item label="明细" :error="itemsMessage" required>
@@ -445,9 +445,6 @@ if (route.params.id) load(Number(route.params.id))
 .grow {
   flex: 1;
 }
-.muted {
-  color: var(--el-text-color-secondary);
-}
 .amount {
   font-variant-numeric: tabular-nums;
   font-weight: 500;
@@ -462,7 +459,7 @@ if (route.params.id) load(Number(route.params.id))
   grid-column: 1 / -1;
 }
 .facts dt {
-  font-size: 13px;
+  font-size: var(--lab-caption);
   color: var(--el-text-color-secondary);
 }
 .facts dd {
@@ -508,18 +505,19 @@ if (route.params.id) load(Number(route.params.id))
   align-items: baseline;
   gap: 16px;
   padding-top: 12px;
-  font-size: 15px;
+  font-size: var(--lab-subhead);
 }
 .total .amount {
-  font-size: 20px;
+  font-size: var(--lab-title);
   font-weight: 600;
 }
 .rows {
   width: 100%;
+  container: purchase-items / inline-size;
 }
 .row {
   display: grid;
-  grid-template-columns: minmax(120px, 2fr) minmax(100px, 1.4fr) 110px 120px minmax(100px, 1.4fr) 32px;
+  grid-template-columns: minmax(120px, 2fr) minmax(100px, 1.4fr) 110px 120px minmax(100px, 1.4fr) 36px;
   gap: 8px;
   align-items: center;
   margin-bottom: 8px;
@@ -532,13 +530,13 @@ if (route.params.id) load(Number(route.params.id))
 }
 .row.head {
   margin-bottom: 4px;
-  font-size: 13px;
+  font-size: var(--lab-caption);
   line-height: 1.4;
   color: var(--el-text-color-secondary);
 }
 .row-error {
   margin: -4px 0 8px;
-  font-size: 13px;
+  font-size: var(--lab-caption);
   line-height: 1.4;
   color: var(--el-color-danger);
 }
@@ -548,10 +546,10 @@ if (route.params.id) load(Number(route.params.id))
   align-items: center;
 }
 .total-inline {
-  font-size: 14px;
+  font-size: var(--el-font-size-base);
 }
 .total-inline .amount {
-  font-size: 16px;
+  font-size: var(--lab-heading);
   font-weight: 600;
 }
 .comment {
@@ -580,8 +578,10 @@ if (route.params.id) load(Number(route.params.id))
     gap: 8px 16px;
     margin-bottom: 12px;
   }
+}
+@container purchase-items (max-width: 675px) {
   .row {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .row > :first-child {
     grid-column: 1 / -1;

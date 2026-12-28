@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client'
 import { authApi } from '@/api/auth'
 import { useAuthStore } from '@/stores/auth'
 import { postAuthTarget } from '@/router/post-auth'
+import { dark } from '@/layouts/theme'
 import icon from '@/assets/phase-icon.png'
 import GlassRing from './home/GlassRing.vue'
 import HomeApps from './home/HomeApps.vue'
@@ -80,7 +81,10 @@ async function submit() {
 
 let bar: IntersectionObserver | undefined
 onMounted(() => {
-  bar = new IntersectionObserver(([e]) => (scrolled.value = !e.isIntersecting))
+  // The sticky header covers up to 48px. Offer its login button as soon as the hero button's centre is covered.
+  bar = new IntersectionObserver(([e]) => (scrolled.value = e.intersectionRatio < 0.5), {
+    rootMargin: '-48px 0px 0px', threshold: 0.5,
+  })
   bar.observe(enter.value!)
   if (next) sheet.value!.showModal()
   authApi.forgotPassword().then((r) => (forgot.value = r.available), () => {})
@@ -93,12 +97,12 @@ onBeforeUnmount(() => bar?.disconnect())
     <header class="top" :class="{ scrolled }">
       <span class="brand"><img :src="icon" alt="" />Phase</span>
       <!-- inert while hidden: neither focus nor a screen reader should find a second, invisible 登录 -->
-      <button class="dark" type="button" :inert="!scrolled" @click="enterOrSignIn">{{ enterLabel }}</button>
+      <button class="dark" type="button" :inert="scrolled ? undefined : true" @click="enterOrSignIn">{{ enterLabel }}</button>
     </header>
 
     <main>
       <section class="hero">
-        <GlassRing />
+        <GlassRing :key="String(dark)" />
         <h1>Phase</h1>
         <button ref="enter" class="dark" type="button" @click="enterOrSignIn">{{ enterLabel }}</button>
         <p class="say">科研资料存得住，<br />课题组日常管得清。</p>
@@ -168,13 +172,13 @@ onBeforeUnmount(() => bar?.disconnect())
   </div>
 </template>
 
-<!-- Sizes, the white page and the shadows are this page's own (DESIGN.md "首页"); text colours come from the theme. -->
+<!-- The public page retains its original proportions in both themes (DESIGN.md "首页"). -->
 <style scoped>
 .home {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  background: #fff;
+  background: var(--lab-paper);
   color: var(--lab-text);
   font-size: 17px;
   line-height: 1.6;
@@ -193,7 +197,7 @@ main {
   justify-content: space-between;
   height: 48px;
   padding: 0 22px;
-  background: rgba(255, 255, 255, 0.82);
+  background: color-mix(in srgb, var(--lab-paper) 82%, transparent);
   backdrop-filter: saturate(1.8) blur(20px);
 }
 .brand {
@@ -232,7 +236,7 @@ main {
   border: 0;
   border-radius: 22px;
   background: var(--lab-text);
-  color: #fff;
+  color: var(--lab-paper);
   font-family: inherit;
   font-size: 17px;
   font-weight: 600;
@@ -240,7 +244,7 @@ main {
   transition: background 0.15s;
 }
 .dark:hover {
-  background: #000;
+  background: var(--home-hover);
 }
 .dark:disabled {
   opacity: 0.6;
@@ -248,7 +252,7 @@ main {
 }
 .dark:focus-visible,
 .x:focus-visible {
-  outline: 3px solid rgba(0, 113, 227, 0.45);
+  outline: 3px solid color-mix(in srgb, var(--el-color-primary) 45%, transparent);
   outline-offset: 2px;
 }
 
@@ -293,7 +297,7 @@ h1 {
   padding: 40px 40px 44px;
   box-sizing: border-box;
   border-radius: 22px;
-  background: #fff;
+  background: var(--lab-bg-card);
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.09), 0 2px 10px rgba(0, 0, 0, 0.03);
 }
 .pic {
@@ -319,8 +323,8 @@ h1 {
 
 footer {
   padding: 18px 24px 30px;
-  border-top: 1px solid #e8e8ed;
-  background: #f5f5f7;
+  border-top: 1px solid var(--lab-border);
+  background: var(--lab-bg);
   color: var(--lab-text-3);
   font-size: 12px;
   text-align: center;
@@ -332,11 +336,12 @@ dialog {
   padding: 0;
   border: 0;
   border-radius: 22px;
+  background: var(--lab-bg-card);
   color: var(--lab-text);
   box-shadow: 0 30px 90px rgba(0, 0, 0, 0.22), 0 0 0 0.5px rgba(0, 0, 0, 0.08);
 }
 dialog::backdrop {
-  background: rgba(255, 255, 255, 0.62);
+  background: color-mix(in srgb, var(--lab-paper) 62%, transparent);
   backdrop-filter: blur(22px) saturate(1.4);
 }
 dialog[open] {
@@ -373,12 +378,12 @@ dialog[open] {
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #f0f0f3;
+  background: var(--el-fill-color);
   color: var(--lab-text-3);
   cursor: pointer;
 }
 .x:hover {
-  background: #e6e6ea;
+  background: var(--lab-bg-hover);
 }
 .x svg {
   width: 12px;
@@ -397,7 +402,8 @@ dialog[open] {
   height: 52px;
   padding: 20px 16px 4px;
   box-sizing: border-box;
-  border: 1px solid #d2d2d7;
+  border: 1px solid var(--el-border-color);
+  background: transparent;
   border-radius: 12px;
   outline: none;
   color: inherit;
@@ -414,7 +420,7 @@ dialog[open] {
 }
 .field input:focus {
   border-color: var(--el-color-primary);
-  box-shadow: 0 0 0 4px rgba(0, 113, 227, 0.14);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--el-color-primary) 14%, transparent);
 }
 .field input:focus + label,
 .field input:not(:placeholder-shown) + label {

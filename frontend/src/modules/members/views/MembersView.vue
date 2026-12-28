@@ -17,7 +17,7 @@ import MemberSignups from '@/modules/members/components/MemberSignups.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { ArrowDown, ChatDotRound, Download, EditPen, Key, Message, Phone, PieChart, School } from '@element-plus/icons-vue'
+import { ArrowDown, ChatDotRound, Download, EditPen, Key, Message, Phone, PieChart, Plus, School } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 // Base role and the 管理员 / 终审人 tags decide what one may do; identity, year, status and 词条 only describe the
@@ -208,7 +208,7 @@ async function doReset() {
       <template #actions>
         <IconButton v-if="auth.isSupervisor" :icon="Download" label="导出花名册" tag="a" :href="membersApi.exportUrl(filters)" />
         <IconButton v-if="auth.isSupervisor && auth.showModule('experiments')" :icon="PieChart" label="本组存储用量" @click="storageOpen = true" />
-        <el-button v-if="isManager" type="primary" @click="openForm(null)">新建成员</el-button>
+        <el-button v-if="isManager" type="primary" :icon="Plus" @click="openForm(null)">新建成员</el-button>
       </template>
     </PageToolbar>
     <el-table class="directory" :class="{ people: !auth.isSupervisor }" row-key="id" @sort-change="sort"
@@ -430,11 +430,11 @@ async function doReset() {
 [data-identity="student"], [data-identity="other"] { --tone: var(--lab-chart-8); }
 .identity {
   display: inline-block;
-  padding: 0 8px;
-  border-radius: 12px;
+  padding: 1px 7px;
+  border-radius: var(--lab-radius-sm);
   font-size: var(--lab-caption);
   color: color-mix(in srgb, var(--tone) 70%, var(--lab-text));
-  background: color-mix(in srgb, var(--tone) 10%, var(--lab-bg-card));
+  background: color-mix(in srgb, var(--tone) 16%, var(--lab-bg-card));
 }
 .member-name {
   min-width: 0;
@@ -453,7 +453,6 @@ async function doReset() {
   height: auto;
   min-height: 24px;
   padding-block: 3px;
-  border-radius: 12px;
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -475,14 +474,16 @@ async function doReset() {
   color: var(--lab-text-3);
 }
 @media (min-width: 1101px) {
-  .member-filters :deep(.page-toolbar-filters) {
-    column-gap: 5px;
-  }
   .member-filters :deep(.page-toolbar-filters > .el-input) {
     width: clamp(214px, 16vw, 240px);
   }
   .member-filters :deep(.page-toolbar-filters > .el-select) {
     width: clamp(90px, 7vw, 132px);
+  }
+}
+@media (min-width: 1101px) and (max-width: 1399px) {
+  .member-filters :deep(.page-toolbar-filters) {
+    column-gap: 5px;
   }
   .member-filters :deep(.el-select__wrapper) {
     padding-inline: 6px;

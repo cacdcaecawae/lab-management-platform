@@ -149,38 +149,38 @@ loadFiles()
     <template #extra><el-button @click="router.push({ name: 'projects' })">返回项目列表</el-button></template>
   </el-result>
   <template v-else-if="project">
-    <el-card class="card">
-      <template #header>
-        <PageHeader :back="{ name: 'projects' }" :title="project.name">
-          <el-button v-if="canEdit" type="primary" @click="editing = true">编辑项目</el-button>
-        </PageHeader>
-      </template>
-      <el-descriptions :column="1" border>
-        <el-descriptions-item label="负责人">{{ project.leader.name }}</el-descriptions-item>
-        <el-descriptions-item label="状态"><StatusTag :status="project.status" /></el-descriptions-item>
-        <el-descriptions-item label="当前阶段">{{ project.stage }}</el-descriptions-item>
-        <el-descriptions-item label="成员">
-          <div class="actions">
+    <div class="summary">
+      <el-card class="card">
+        <template #header>
+          <PageHeader :back="{ name: 'projects' }" :title="project.name">
+            <template #tags><StatusTag :status="project.status" /></template>
+            <el-button v-if="canEdit" type="primary" @click="editing = true">编辑项目</el-button>
+          </PageHeader>
+        </template>
+        <dl class="facts">
+          <div><dt>负责人</dt><dd>{{ project.leader.name }}</dd></div>
+          <div><dt>当前阶段</dt><dd>{{ project.stage || '—' }}</dd></div>
+          <div><dt>更新时间</dt><dd>{{ formatTime(project.updated_at) }}</dd></div>
+          <div class="wide"><dt>成员</dt><dd class="actions">
             <el-tag v-for="m in project.members" :key="m.id" type="info" disable-transitions>{{ m.name }}</el-tag>
-          </div>
-        </el-descriptions-item>
-        <el-descriptions-item label="说明"><pre class="pre">{{ project.description }}</pre></el-descriptions-item>
-        <el-descriptions-item label="更新时间">{{ formatTime(project.updated_at) }}</el-descriptions-item>
-      </el-descriptions>
-    </el-card>
+          </dd></div>
+          <div class="wide"><dt>说明</dt><dd class="pre">{{ project.description || '—' }}</dd></div>
+        </dl>
+      </el-card>
 
-    <el-card class="card" header="项目文件">
-      <AttachmentList
-        :attachments="files"
-        :with-kinds="false"
-        accept=""
-        hint="开题、中期、结题报告等阶段资料，任意类型，单个不超过 2 GB"
-        :upload="canLog ? (file, _kind, onProgress) => projectsApi.upload(project!.id, file, onProgress) : undefined"
-        :can-delete="canDeleteFile"
-        :remove="projectsApi.removeFile"
-        @changed="loadFiles"
-      />
-    </el-card>
+      <el-card class="card" header="项目文件">
+        <AttachmentList
+          :attachments="files"
+          :with-kinds="false"
+          accept=""
+          hint="开题、中期、结题等资料 · 每份 ≤ 2 GB"
+          :upload="canLog ? (file, _kind, onProgress) => projectsApi.upload(project!.id, file, onProgress) : undefined"
+          :can-delete="canDeleteFile"
+          :remove="projectsApi.removeFile"
+          @changed="loadFiles"
+        />
+      </el-card>
+    </div>
 
     <el-card class="card">
       <el-tabs v-model="boardTab">
@@ -234,12 +234,38 @@ loadFiles()
 </template>
 
 <style scoped>
+.summary {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.summary .card { margin: 0; }
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 28px;
+  margin: 0;
+}
+.facts > div { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+dt { flex: none; color: var(--lab-text-3); font-size: var(--lab-caption); }
+dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.wide { flex-basis: 100%; }
+.wide dt { min-width: 3em; }
+@media (max-width: 1099px) {
+  .summary { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .facts { gap: 10px; }
+  .facts > div { flex-basis: 100%; }
+  .facts dt { width: 4em; }
+}
 .log-form {
   margin-bottom: 24px;
 }
 .meta {
   color: var(--el-text-color-secondary);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   margin-top: 4px;
 }
 </style>

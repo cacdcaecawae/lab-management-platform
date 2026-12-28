@@ -50,7 +50,7 @@ async function save(remove: boolean) {
   <h3 class="section">公告</h3>
   <el-form class="notice-form" label-position="top" :disabled="!saved || !!saving" @submit.prevent="save(false)">
     <el-form-item label="横幅文字" :error="errors.fe('text')">
-      <el-input v-model="form.text" maxlength="120" show-word-limit placeholder="如 Phase 已更新到 v0.6.0，今晚 22:00 停机 10 分钟" />
+      <el-input v-model="form.text" maxlength="120" show-word-limit placeholder="如今晚 22:00 停机维护 10 分钟" />
     </el-form-item>
     <el-form-item label="详情" :error="errors.fe('detail')">
       <el-input v-model="form.detail" type="textarea" :autosize="{ minRows: 4, maxRows: 12 }" maxlength="2000" show-word-limit />

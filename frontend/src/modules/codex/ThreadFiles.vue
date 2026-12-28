@@ -239,7 +239,7 @@ defineExpose({ open, close, receive, shown, wide, covers })
       </article>
     </div>
     <div v-else-if="rows" :key="sheetAt" class="sheet" tabindex="0" role="region" :aria-label="sheet?.name || '表格'">
-      <p v-if="sheet?.clipped" class="limit">仅预览前 500 行、50 列，下载原件可查看完整工作表。</p>
+      <p v-if="sheet?.clipped" class="limit">预览前 500 行、50 列，完整内容见原件</p>
       <p v-if="!rows.length && !sheet?.clipped" class="message">此工作表为空</p>
       <table v-else><tbody>
         <tr v-for="(row, i) in rows" :key="i">
@@ -251,7 +251,7 @@ defineExpose({ open, close, receive, shown, wide, covers })
       <AnswerText v-if="/\.md$/i.test(file.name)" :text="content.text" />
       <pre v-else-if="code"><span v-for="(token, i) in code" :key="i" :class="token.kind">{{ token.text }}</span></pre>
       <pre v-else>{{ content.text }}</pre>
-      <p v-if="content.truncated">仅显示前 128 KB，下载原件可查看全文。</p>
+      <p v-if="content.truncated">预览前 128 KB，完整内容见原件</p>
     </div>
     <PdfPages v-else-if="pdfBytes" :data="pdfBytes" @cover="cover" @error="error = '无法预览 PDF，请下载原件'" />
     <ZoomBox v-else-if="natural" :width="natural.width" :height="natural.height" pan>

@@ -13,12 +13,12 @@ const project = (id: number, overdue: number) => ({
   latest_log: null, overdue_tasks: overdue, created_at: '', updated_at: '',
 })
 
-async function open(path: string, projects: unknown[]) {
+async function open(path: string, projects: unknown[], total = projects.length) {
   const urls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     urls.push(url)
     const results = url.startsWith('/api/projects/') ? projects : []
-    return new Response(JSON.stringify({ count: results.length, next: null, previous: null, results }))
+    return new Response(JSON.stringify({ count: results === projects ? total : 0, next: null, previous: null, results }))
   }))
   const router = createRouter({
     history: createMemoryHistory(),
@@ -33,6 +33,12 @@ async function open(path: string, projects: unknown[]) {
   await flushPromises()
   return { wrapper, router, urls }
 }
+
+it('shows the filtered total even when only one page is loaded', async () => {
+  const { wrapper } = await open('/projects', Array.from({ length: 20 }, (_, i) => project(i + 1, 0)), 37)
+  expect(wrapper.get('.list-total').text()).toBe('共 37 个项目')
+  wrapper.unmount()
+})
 
 it('opens the task board of the only project with overdue tasks', async () => {
   const { wrapper, router, urls } = await open('/projects?overdue=1', [project(4, 2)])

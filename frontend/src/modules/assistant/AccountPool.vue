@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Odometer } from '@element-plus/icons-vue'
 import { formatTime } from '@/utils/format'
 import type { PoolAccount } from './api'
 
@@ -21,7 +20,7 @@ function remaining(when: string | null) {
 <template>
   <section class="pool">
     <div class="title">
-      <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-2)" aria-hidden="true"><Odometer /></el-icon>账号池 <small v-if="accounts?.length">{{ accounts.length }} 个账号<span v-if="enabled"> · {{ enabled }} 个额度可用</span></small></h2>
+      <h2>账号池 <small v-if="accounts?.length">{{ accounts.length }} 个账号<span v-if="enabled"> · {{ enabled }} 个额度可用</span></small></h2>
       <small>读取于 {{ formatTime(asOf).slice(-5) }}</small>
     </div>
     <el-empty v-if="!accounts?.length" :image-size="56" :description="accounts ? '暂无匹配的账号' : '账号额度暂不可用'" />
@@ -62,7 +61,7 @@ function remaining(when: string | null) {
 .pool { padding: 20px 0; }
 .title, .account, .reading, .windows { display: flex; align-items: center; gap: 12px; }
 .title { justify-content: space-between; margin-bottom: 12px; }
-h2 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--lab-heading); margin: 0; }
+h2 { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: var(--el-font-size-base); margin: 0; }
 small, .empty { font-size: var(--lab-caption); font-weight: normal; color: var(--lab-text-3); }
 .accounts { padding: 0 16px; border: 1px solid var(--lab-border); border-radius: var(--lab-radius-lg); }
 .account { justify-content: space-between; padding: 16px 0; }

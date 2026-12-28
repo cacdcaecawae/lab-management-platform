@@ -51,19 +51,32 @@ it('puts Phase AI in the bottom bar after the start page for those who have it, 
   bar.unmount()
 })
 
-it('on a phone the first toolbar of a list page moves its buttons to the top bar', async () => {
-  document.body.innerHTML = '<div id="phone-actions"></div><div id="app"></div>'
-  phone.value = true
+it.each([true, false])('moves only the first list toolbar actions to the top bar (phone %s)', async (mobile) => {
+  document.body.innerHTML = '<div id="page-actions"></div><div id="app"></div>'
+  phone.value = mobile
   const toolbar = (label: string) =>
     h(PageToolbar, null, { default: () => h('input'), actions: () => h('button', label) })
   mount({ render: () => [toolbar('新建设备'), toolbar('导出')] }, { attachTo: '#app', global: { plugins: [ElementPlus] } })
   await nextTick()
-  expect(document.querySelector('#phone-actions')!.textContent).toBe('新建设备')
+  expect(document.querySelector('#page-actions')!.textContent).toBe('新建设备')
   expect(document.querySelector('#app')!.textContent).toContain('导出') // a second toolbar keeps its own
 
   pageHeaders.value = 1 // a detail page: no top bar, the buttons stay in the card
   await nextTick()
-  expect(document.querySelector('#phone-actions')!.textContent).toBe('')
+  expect(document.querySelector('#page-actions')!.textContent).toBe('')
+})
+
+it.each(['el-dialog', 'el-drawer'])('keeps actions in a %s with no page toolbar', async (container) => {
+  document.body.innerHTML = `<div id="page-actions"></div><div class="${container}"></div>`
+  const wrapper = mount(PageToolbar, {
+    attachTo: '.' + container,
+    slots: { actions: () => h('button', '导出') },
+    global: { plugins: [ElementPlus] },
+  })
+  await nextTick()
+  expect(wrapper.text()).toContain('导出')
+  expect(document.getElementById('page-actions')!.textContent).toBe('')
+  wrapper.unmount()
 })
 
 it('describes the selected labels and dates when folded, never placeholders or the visible search text', async () => {
@@ -78,6 +91,10 @@ it('describes the selected labels and dates when folded, never placeholders or t
           default: () => h(ElOption, { label: '设备甲', value: 42 }),
         }),
         h(ElCheckbox, { modelValue: active.value }, () => '只看我的'),
+        h('div', { class: 'filter-flags' }, [
+          h(ElCheckbox, { modelValue: active.value }, () => '现在空闲'),
+          h(ElCheckbox, { modelValue: false }, () => '校准到期'),
+        ]),
         h(ElDatePicker, {
           type: 'daterange', valueFormat: 'YYYY-MM-DD', singlePanel: true,
           modelValue: active.value ? ['2026-11-28', '2026-12-02'] : null,
@@ -86,7 +103,7 @@ it('describes the selected labels and dates when folded, never placeholders or t
     },
   })
   await flushPromises()
-  const text = '设备甲 · 只看我的 · 2026-11-28 至 2026-12-02'
+  const text = '设备甲 · 只看我的 · 现在空闲 · 2026-11-28 至 2026-12-02'
   expect(wrapper.find('.filter-values').text()).toBe(text)
   expect(wrapper.find('.filters-toggle').attributes('aria-description')).toBe(text)
   await wrapper.find('.filters-toggle').trigger('click')
@@ -106,7 +123,7 @@ it('describes the selected labels and dates when folded, never placeholders or t
 })
 
 it('folds the dropdown filters behind 筛选 on a phone, except single chips and non-foldable toolbars', async () => {
-  document.body.innerHTML = '<div id="phone-actions"></div><div id="app"></div>'
+  document.body.innerHTML = '<div id="page-actions"></div><div id="app"></div>'
   phone.value = true
   const wrapper = mount(PageToolbar, {
     slots: { default: () => [h('input'), h('div', { class: 'el-select' })] },
@@ -151,6 +168,6 @@ it('folds the dropdown filters behind 筛选 on a phone, except single chips and
     attachTo: '#app',
   })
   await nextTick()
-  expect(actionsOnly.classes()).toContain('phone-empty')
+  expect(actionsOnly.classes()).toContain('toolbar-empty')
   actionsOnly.unmount()
 })

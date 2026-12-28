@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
-import { ArrowRight, Plus } from '@element-plus/icons-vue'
+import { ArrowRight, Calendar, Finished, Plus } from '@element-plus/icons-vue'
 import { dashboardApi } from '@/modules/workbench/api'
 import type { Dashboard } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { formatMoney, formatPeriod, labDate, toDateStr } from '@/utils/format'
 import { showError } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
+import PhaseLine, { type WeekDay } from '../components/PhaseLine.vue'
 
 const auth = useAuthStore()
 const data = ref<Dashboard | null>(null)
@@ -257,14 +258,28 @@ const others = computed(() => {
   return groups
 })
 
+// The next seven days, with how much of one's own is booked or due on each.
+const week = computed<WeekDay[]>(() => {
+  const my = data.value?.my
+  if (!my) return []
+  const dates = [
+    ...my.upcoming_bookings.map((b) => formatPeriod(b.start_at, b.end_at).slice(0, 10)),
+    ...[...my.action_items, ...(my.tasks ?? []), ...my.borrowed_specimens].map((x) => x.due_date),
+  ]
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i), key = toDateStr(d)
+    return { key, label: i ? d.toLocaleDateString('zh-CN', { weekday: 'short' }) : '今天', count: dates.filter((x) => x === key).length }
+  })
+})
+
 // One line under the greeting; a kind listing names (未交周报) counts once.
 const summary = computed(() => {
   const todo = kinds.value.reduce((n, k) => n + (k.names ? 1 : k.count), 0)
   const prefix = kinds.value.some((k) => !k.names && k.lowerBound) ? '至少 ' : ''
   const my = data.value?.my
   const booked = counted(my?.upcoming_bookings, my?.upcoming_bookings_count)
-  const appointments = booked.count ? `接下来${booked.lowerBound ? '至少' : ''} ${booked.count} 个预约` : ''
-  return [todo ? `${prefix}${todo} 件事等你处理` : '没有要你处理的事', appointments].filter(Boolean).join(' · ')
+  const appointments = booked.count ? `近期预约 ${booked.lowerBound ? '至少 ' : ''}${booked.count} 个` : ''
+  return [todo ? `待办 ${prefix}${todo} 项` : '暂无待办', appointments].filter(Boolean).join(' · ')
 })
 
 // Width of the right column: drag the gap between the cards, or focus it and use ←/→; double-click resets.
@@ -294,31 +309,37 @@ function drag(e: PointerEvent) {
   <el-empty v-if="!auth.showModule('workbench')" description="暂未开放功能" />
   <div v-else v-loading="loading" class="wb">
     <header class="wb-head">
-      <div>
+      <div class="greeting">
+        <p class="date-line">{{ today }}</p>
         <h1 class="hello">你好，{{ auth.user?.name || auth.user?.username }}</h1>
-        <p class="sub">{{ today }}<template v-if="data"> · {{ summary }}</template></p>
-        <p v-if="localToday !== todayStr" class="sub">期限按北京时间 {{ todayStr }} 判断</p>
+        <p v-if="data" class="sub muted">{{ summary }}</p>
+        <p v-if="localToday !== todayStr" class="sub muted">截止日期按北京时间（{{ todayStr }}）</p>
+        <el-button v-if="!auth.isAdvisor && auth.showModule('experiments')" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
       </div>
-      <el-button v-if="!auth.isAdvisor && auth.showModule('experiments')" type="primary" :icon="Plus" @click="$router.push({ name: 'experiment-new' })">新建实验记录</el-button>
+      <PhaseLine v-if="data" :days="week" />
     </header>
 
     <!-- Left: things only you can move forward. Right: what is already booked or borrowed, to keep in mind. -->
     <div v-if="data" class="wb-cols" :style="{ '--side': `${side}px` }">
-      <el-card class="card" header="需要你处理">
+      <el-card class="card todos">
+        <template #header><h2><el-icon><Finished /></el-icon>待办事项</h2></template>
         <ul v-if="lines.length" class="rows">
           <li v-for="r in lines" :key="r.key">
             <RouterLink :to="r.to" class="row" :class="{ more: r.more }">
               <el-tag v-if="!r.more" class="kind" :type="r.alert ? 'danger' : 'info'" disable-transitions>{{ r.type }}</el-tag>
               <span class="main">
-                <span class="title" :class="{ link: r.link }"><span v-if="r.code" class="code">{{ r.code }}</span> {{ r.text }}</span>
-                <span v-if="r.hint" class="detail" :class="{ late: r.late }">{{ r.hint }}</span>
+                <span class="title" :class="{ link: r.link }">{{ r.text }}</span>
+                <span v-if="r.code || r.hint" class="meta">
+                  <span v-if="r.code" class="detail code">{{ r.code }}</span>
+                  <span v-if="r.hint" class="detail hint" :class="{ late: r.late }">{{ r.hint }}</span>
+                </span>
               </span>
               <StatusTag v-if="r.status" :status="r.status" />
               <el-icon class="chev" aria-hidden="true"><ArrowRight /></el-icon>
             </RouterLink>
           </li>
         </ul>
-        <p v-else class="quiet">都处理完了。</p>
+        <p v-else class="quiet muted">暂无待办</p>
       </el-card>
 
       <div
@@ -336,7 +357,8 @@ function drag(e: PointerEvent) {
         @keydown.right.prevent="setSide(side - 24)"
       />
 
-      <el-card class="card" header="接下来">
+      <el-card class="card schedule">
+        <template #header><h2><el-icon><Calendar /></el-icon>近期安排</h2></template>
         <div v-for="d in days" :key="d.key" class="day">
           <div class="date" :class="{ today: d.today }">
             <span>{{ d.today ? '今天' : d.month }}</span>
@@ -347,15 +369,15 @@ function drag(e: PointerEvent) {
             <li v-for="r in d.rows" :key="r.key">
               <RouterLink :to="r.to" class="row">
                 <span class="main">
-                  <span class="title"><span class="code">{{ r.code }}</span> {{ r.text }}</span>
-                  <span class="detail">{{ r.hint }}</span>
+                  <span class="title">{{ r.text }}</span>
+                  <span class="detail">{{ r.hint }} · <span class="code">{{ r.code }}</span></span>
                 </span>
               </RouterLink>
             </li>
           </ul>
         </div>
-        <p v-if="data?.my.upcoming_bookings_count && data.my.upcoming_bookings_count > data.my.upcoming_bookings.length" class="quiet">
-          这里只列出最近 {{ data.my.upcoming_bookings.length }} 个预约
+        <p v-if="data?.my.upcoming_bookings_count && data.my.upcoming_bookings_count > data.my.upcoming_bookings.length" class="quiet muted">
+          仅显示最近 {{ data.my.upcoming_bookings.length }} 个预约
         </p>
         <section v-for="g in others" :key="g.title" class="group">
           <h3 class="group-title">{{ g.title }}</h3>
@@ -372,7 +394,7 @@ function drag(e: PointerEvent) {
             </li>
           </ul>
         </section>
-        <p v-if="!days.length && !others.length" class="quiet">近期没有安排。</p>
+        <p v-if="!days.length && !others.length" class="quiet muted">暂无安排</p>
       </el-card>
     </div>
   </div>
@@ -383,22 +405,33 @@ function drag(e: PointerEvent) {
   min-height: 200px;
 }
 .wb-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 20px;
+  display: grid;
+  grid-template-columns: minmax(340px, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 24px;
+  padding: 20px 24px;
+  margin-bottom: 16px;
+  border-radius: var(--lab-radius-lg);
+  box-shadow: var(--lab-shadow-card);
+  background:
+    radial-gradient(ellipse at 52% 110%, color-mix(in srgb, var(--lab-spectrum-start) 9%, transparent), transparent 53%),
+    radial-gradient(ellipse at 95% 0%, color-mix(in srgb, var(--lab-spectrum-end) 10%, transparent), transparent 54%),
+    var(--lab-bg-card);
 }
-.hello {
-  margin: 0;
-  font-size: 24px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-.sub {
-  margin: 4px 0 0;
+.greeting { min-width: 0; overflow-wrap: anywhere; }
+.date-line {
+  margin: 0 0 3px;
+  font-size: var(--lab-caption);
   color: var(--lab-text-3);
 }
+.greeting .el-button { margin-top: 14px; }
+.hello {
+  margin: 0;
+  font-size: var(--lab-stat);
+  font-weight: 600;
+  letter-spacing: -.025em;
+}
+.sub { margin: 6px 0 0; }
 .wb-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 16px min(var(--side), 50%);
@@ -431,7 +464,28 @@ function drag(e: PointerEvent) {
 .wb-cols > .card {
   margin-top: 0;
 }
-/* Rows are whole links: two lines (what, then the detail), a rounded highlight on hover, no rules between them. */
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: var(--lab-heading);
+  font-weight: 600;
+}
+h2 .el-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
+  font-size: var(--lab-heading);
+}
+.schedule h2 .el-icon {
+  color: var(--lab-mod-reporting);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.wb-cols :deep(.el-card__header) { border: none; padding-bottom: 10px; }
+.wb-cols :deep(.el-card__body) { padding-top: 0; }
 .rows {
   margin: 0 -10px;
   padding: 0;
@@ -440,18 +494,23 @@ function drag(e: PointerEvent) {
 .row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   padding: 9px 10px;
-  border-radius: 12px;
+  min-height: 32px;
+  border-radius: var(--lab-radius);
   color: var(--lab-text);
 }
-.row:hover {
-  background: var(--lab-bg);
+.todos { container-type: inline-size; }
+.todos li + li { border-top: 1px solid var(--lab-border); }
+.todos .rows { margin: 0; }
+.todos .row { margin-inline: -10px; }
+.row:hover, .row:focus-visible {
+  background: var(--lab-bg-subtle);
   text-decoration: none;
 }
 .kind {
   flex: none;
-  width: 92px;
+  width: 86px;
   justify-content: center;
 }
 .main {
@@ -462,22 +521,42 @@ function drag(e: PointerEvent) {
   gap: 2px;
 }
 .title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  font-weight: 500;
 }
 .title.link {
   color: var(--lab-link);
 }
 .row.more .main {
-  padding-left: 104px; /* under the titles, past the kind pills */
+  padding-left: 100px;
 }
 .detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
+}
+.main .code { white-space: normal; }
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+/* The user can resize the two panels independently of the viewport. */
+@container (min-width: 570px) {
+  .meta { display: contents; }
+  .todos .main {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 1fr) fit-content(42%);
+    column-gap: 12px;
+  }
+  .todos .title, .todos .code { grid-column: 1; }
+  .todos .hint {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    text-align: right;
+  }
 }
 .detail.late {
   color: var(--el-color-danger);
@@ -485,14 +564,17 @@ function drag(e: PointerEvent) {
 .chev {
   flex: none;
   color: var(--lab-text-3);
+  opacity: .65;
 }
+.row:hover .chev { color: var(--lab-link); opacity: 1; }
 .day {
   display: flex;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
 }
 .day + .day {
-  margin-top: 10px;
+  border-top: 1px solid var(--lab-border);
 }
 .day .rows {
   flex: 1;
@@ -504,26 +586,26 @@ function drag(e: PointerEvent) {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 52px;
-  padding: 6px 0;
-  border-radius: 12px;
-  background: var(--lab-bg);
-  line-height: 1.3;
+  width: 48px;
+  padding: 5px 0;
+  border-radius: var(--lab-radius);
+  background: var(--lab-bg-subtle);
+  line-height: 1.2;
 }
 .date span {
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .date b {
-  font-size: 20px;
+  font-size: var(--lab-title);
   font-weight: 600;
 }
 .date.today {
   background: var(--el-color-primary);
-  color: #fff;
+  color: var(--el-color-white);
 }
 .date.today span {
-  color: #fff;
+  color: inherit;
 }
 .group {
   margin-top: 16px;
@@ -531,13 +613,10 @@ function drag(e: PointerEvent) {
 .group-title {
   margin: 0 0 2px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   font-weight: 500;
 }
-.quiet {
-  margin: 0;
-  color: var(--lab-text-2);
-}
+.quiet { margin: 0; }
 @media (max-width: 1000px) {
   .wb-cols {
     grid-template-columns: minmax(0, 1fr);
@@ -548,14 +627,37 @@ function drag(e: PointerEvent) {
 }
 @media (max-width: 768px) {
   .wb-head {
-    flex-direction: column;
-    align-items: flex-start;
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px;
+    gap: 12px;
   }
+  .hello { font-size: var(--lab-title); }
+  .date-line { grid-column: 1; margin: 0; }
+  .greeting {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 6px 8px;
+  }
+  .greeting .el-button {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    margin: 0;
+    padding-inline: 10px;
+  }
+  .sub {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .row { gap: 10px; }
   .kind {
     width: auto;
   }
   .row.more .main {
     padding-left: 0;
   }
+}
+@media (max-width: 360px) {
+  .greeting { display: flex; flex-direction: column; align-items: flex-start; }
 }
 </style>

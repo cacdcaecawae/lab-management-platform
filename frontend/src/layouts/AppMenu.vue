@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, useTemplateRef, watch } from 'vue'
 import type { MenuInstance } from 'element-plus'
-import { ArrowDown } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { useNotificationsStore } from '@/stores/notifications'
 import { useOpsStore } from '@/stores/ops'
@@ -78,11 +77,9 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
         :aria-label="collapse ? m.label : undefined"
       >
         <template #title>
-          <!-- closed: the module's coloured icon; open: an arrow in its place (DESIGN.md). An <i>: Element Plus hides
-               the title's <span>s when folded. -->
+          <!-- Element Plus hides the title's spans when folded. -->
           <i class="mod-icon" :class="{ colored: m.color }" :style="tint(m)">
             <el-icon class="glyph"><component :is="m.icon" /></el-icon>
-            <el-icon class="arrow"><ArrowDown /></el-icon>
             <b v-if="collapse && dot(m)" class="dot" :class="dot(m)" />
           </i>
           <span>{{ m.label }}</span>
@@ -119,39 +116,57 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
 <style scoped>
 .app-menu {
   --el-menu-bg-color: transparent;
-  --el-menu-text-color: var(--lab-text);
-  --el-menu-active-color: var(--lab-text);
+  --el-menu-text-color: var(--lab-text-2);
+  --el-menu-active-color: var(--lab-selected-fg);
   --el-menu-hover-bg-color: var(--lab-bg-hover);
-  --el-menu-item-height: 36px;
-  --el-menu-sub-item-height: 36px;
-  --el-menu-item-font-size: 14px;
+  --el-menu-item-height: 38px;
+  --el-menu-sub-item-height: 34px;
+  --el-menu-item-font-size: var(--el-font-size-base);
   border-right: none;
   padding: 0 10px;
 }
 .app-menu .el-menu-item,
 .app-menu :deep(.el-sub-menu__title) {
-  height: 36px;
-  padding: 0 10px !important;
-  margin: 1px 0;
-  border-radius: 10px;
-  line-height: 36px;
+  height: var(--el-menu-item-height);
+  padding: 0 12px !important;
+  margin: 2px 0;
+  border-radius: var(--lab-radius);
+  line-height: var(--el-menu-item-height);
 }
 .app-menu :deep(.el-sub-menu__icon-arrow) {
-  display: none; /* the arrow takes the icon's place on the left instead */
+  right: 12px;
+  color: var(--lab-text-3);
 }
-/* A group's pages, indented to start under the group's name. */
+.app-menu:not(.el-menu--collapse) .el-sub-menu :deep(.el-menu) {
+  margin-left: 21px;
+  padding-left: 12px;
+  border-left: 1px solid var(--el-border-color);
+}
 .app-menu .el-sub-menu .el-menu-item {
-  padding-left: 42px !important;
+  min-width: 0;
+  height: var(--el-menu-sub-item-height);
+  line-height: var(--el-menu-sub-item-height);
+  font-size: var(--lab-caption);
 }
 .app-menu > li.gap {
-  margin-top: 14px;
+  margin-top: 22px;
+  position: relative;
 }
-/* The current page: a white pill on the grey sidebar, like the cards it opens. Folded, its group's icon gets it. */
+.app-menu > li.gap::before {
+  content: '';
+  position: absolute;
+  inset: -12px 10px auto;
+  border-top: 1px solid var(--lab-border);
+}
 .app-menu .el-menu-item.is-active,
 .app-menu.el-menu--collapse .el-sub-menu.is-active :deep(.el-sub-menu__title) {
-  background: var(--lab-bg-card);
-  box-shadow: var(--lab-shadow-card);
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
   font-weight: 600;
+}
+.app-menu .el-menu-item.is-active .mod-icon,
+.app-menu.el-menu--collapse .el-sub-menu.is-active .mod-icon {
+  color: var(--lab-selected-fg);
 }
 .label {
   margin-right: 8px;
@@ -164,35 +179,18 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
   width: 22px;
   height: 22px;
   margin-right: 10px;
-  border-radius: 6px;
-  color: var(--lab-text-2);
+  border-radius: var(--lab-radius-sm);
+  color: var(--lab-text-3);
   font-style: normal;
 }
 .app-menu .mod-icon .el-icon {
   width: auto;
   margin: 0;
-  font-size: 16px;
+  font-size: var(--el-font-size-large);
   color: inherit;
 }
+.mod-icon :deep(svg) { stroke: currentColor; stroke-width: 20; }
 .mod-icon.colored {
-  background: var(--c);
-  color: #fff;
-}
-.mod-icon.colored .el-icon {
-  font-size: 14px;
-}
-.app-menu .el-menu-item.is-active .mod-icon:not(.colored) {
-  color: var(--lab-selected-fg);
-}
-.mod-icon .arrow,
-.app-menu:not(.el-menu--collapse) .el-sub-menu.is-opened .mod-icon .glyph {
-  display: none;
-}
-.app-menu:not(.el-menu--collapse) .el-sub-menu.is-opened .mod-icon .arrow {
-  display: inline-flex;
-}
-.app-menu:not(.el-menu--collapse) .el-sub-menu.is-opened .mod-icon.colored {
-  background: color-mix(in srgb, var(--c) 14%, transparent);
   color: var(--c);
 }
 .badge {
@@ -200,22 +198,24 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
   min-width: 18px;
   padding: 0 6px;
   box-sizing: border-box;
-  border-radius: 999px;
-  background: var(--el-color-danger);
-  color: #fff;
-  font-size: 12px;
+  border-radius: var(--lab-radius-sm);
+  background: var(--lab-tag-danger);
+  color: var(--lab-tag-danger-fg);
+  font-size: var(--lab-caption);
   font-weight: 600;
   line-height: 18px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }
 .badge.info {
-  background: var(--el-color-primary);
+  background: var(--lab-tag-primary);
+  color: var(--lab-tag-primary-fg);
 }
 
 /* Folded: icons only, centred in a 44px row. */
 .app-menu.el-menu--collapse {
   width: auto;
+  padding: 0 6px;
 }
 .app-menu.el-menu--collapse .el-menu-item,
 .app-menu.el-menu--collapse :deep(.el-sub-menu__title) {
@@ -229,6 +229,11 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
 }
 .app-menu.el-menu--collapse .mod-icon {
   margin-right: 0;
+}
+@media (max-height: 940px) {
+  .app-menu { --el-menu-item-height: 35px; --el-menu-sub-item-height: 32px; }
+  .app-menu > li.gap { margin-top: 16px; }
+  .app-menu > li.gap::before { top: -9px; }
 }
 .dot {
   position: absolute;
@@ -255,7 +260,7 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
 .app-menu-popup .pop-title {
   padding: 4px 12px 6px;
   color: var(--lab-text-3);
-  font-size: 12px;
+  font-size: var(--lab-caption);
   line-height: 18px;
   list-style: none;
 }
@@ -263,9 +268,9 @@ const tint = (m: { key: string; color?: boolean }) => (m.color ? { '--c': `var(-
   display: flex;
   height: 36px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--lab-radius);
   color: var(--lab-text);
-  font-size: 14px;
+  font-size: var(--el-font-size-base);
   line-height: 36px;
 }
 .app-menu-popup .el-menu-item:hover {

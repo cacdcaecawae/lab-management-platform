@@ -116,7 +116,7 @@ async function create() {
 
 <style scoped>
 button { display: flex; align-items: center; gap: 8px; padding: 8px 10px; cursor: pointer; text-align: left;
-  background: transparent; border: 0; border-radius: 10px; color: var(--lab-text); font: inherit; }
+  background: transparent; border: 0; border-radius: var(--lab-radius); color: var(--lab-text); font: inherit; }
 button:disabled { cursor: default; }
 button:not(:disabled):hover { background: var(--lab-bg-hover); }
 button span, small { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

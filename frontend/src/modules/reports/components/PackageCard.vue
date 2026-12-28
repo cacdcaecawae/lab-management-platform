@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { ChatLineSquare, Document } from '@element-plus/icons-vue'
 import type { WeeklyReport } from '@/api/types'
+import { formatTime } from '@/utils/format'
 import { reportsApi } from '../api'
 import { dayLabel, isLate, saturday } from '../week'
 import PageOutline from './PageOutline.vue'
@@ -18,7 +19,7 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
 </script>
 
 <template>
-  <RouterLink class="report-card" :to="{ name: 'report-edit', params: { id: report.id } }">
+  <RouterLink class="report-card" :class="{ compact: !pack }" :to="{ name: 'report-edit', params: { id: report.id } }">
     <span class="picture">
       <img v-if="pack?.preview === 'ready'" :src="reportsApi.pageUrl(pack.id, 0)" alt="" loading="lazy" />
       <PageOutline v-else-if="pack?.preview === 'waiting'" busy class="outline" />
@@ -36,6 +37,9 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
         </span>
       </span>
       <span v-if="topics" class="topics">{{ topics }}</span>
+      <time v-if="!pack && report.submitted_at" class="submitted" :datetime="report.submitted_at" :aria-label="`提交于 ${formatTime(report.submitted_at)}`">
+        {{ formatTime(report.submitted_at) }}
+      </time>
     </span>
   </RouterLink>
 </template>
@@ -46,15 +50,16 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
   min-width: 0;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--lab-radius-lg);
   background: var(--lab-bg-card);
-  box-shadow: 0 0 0 1px var(--lab-border), 0 1px 3px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--lab-shadow-card);
   color: var(--lab-text);
   text-decoration: none;
   transition: box-shadow 0.18s, transform 0.18s;
 }
 .report-card:hover {
-  box-shadow: 0 0 0 1px var(--lab-border), 0 10px 28px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--lab-shadow-card), var(--lab-composer-shadow);
+  text-decoration: none;
   transform: translateY(-2px);
 }
 .report-card:focus-visible {
@@ -90,7 +95,7 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
   font-size: var(--lab-caption);
 }
 .no-picture .el-icon {
-  font-size: 28px;
+  font-size: var(--lab-icon-lg);
 }
 .words {
   display: flex;
@@ -140,9 +145,28 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
 }
 .said {
   color: var(--lab-mod-reporting);
-  font-size: 18px;
+  font-size: var(--el-font-size-large);
 }
+.report-card.compact {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  align-items: center;
+  align-self: start;
+  padding: 16px;
+}
+.compact .picture { padding: 0; border: 0; border-radius: var(--lab-radius); }
+.compact .no-picture {
+  aspect-ratio: auto;
+  padding: 10px 0;
+  margin: 0;
+  gap: 4px;
+  color: color-mix(in srgb, var(--lab-mod-reporting) 72%, var(--lab-text));
+  background: color-mix(in srgb, var(--lab-mod-reporting) 9%, var(--lab-bg-card));
+}
+.compact .words { padding: 0 0 0 14px; }
+.submitted { font-size: var(--lab-caption); color: var(--lab-text-3); }
 @media (max-width: 768px) {
+  .report-card.compact { padding: 0; grid-template-columns: 68px minmax(0, 1fr); }
   .report-card {
     display: grid;
     grid-template-columns: 116px minmax(0, 1fr);
@@ -158,7 +182,7 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
     padding-top: 3px;
     margin-top: 2px;
     border: 1px solid var(--lab-border);
-    border-radius: 10px;
+    border-radius: var(--lab-radius);
   }
   .outline,
   .no-picture {
@@ -169,7 +193,7 @@ const NO_PICTURE = { waiting: '', failed: '无法预览', none: '没有 PPT', re
     gap: 2px;
   }
   .no-picture .el-icon {
-    font-size: 20px;
+    font-size: var(--lab-title);
   }
   .topics {
     min-height: 0;

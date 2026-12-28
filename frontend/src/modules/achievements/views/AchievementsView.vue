@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Clock, Download, Histogram, Upload } from '@element-plus/icons-vue'
+import { Clock, Download, Histogram, Plus, Search, Upload } from '@element-plus/icons-vue'
 import { achievementsApi } from '@/modules/achievements/api'
 import { downloadAttachment } from '@/api/client'
 import { membersApi } from '@/modules/members/api'
@@ -185,7 +185,7 @@ async function removeFulltext() {
   <el-card class="card">
     <PageToolbar>
       <el-button v-if="filters.item" @click="showAll">显示全部</el-button>
-      <el-input v-model="keyword" placeholder="搜索标题、作者、出处" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索标题、作者、出处" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.type" placeholder="全部类型" aria-label="类型" clearable>
         <el-option v-for="(label, k) in ACHIEVEMENT_TYPE_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
@@ -200,6 +200,7 @@ async function removeFulltext() {
       </el-select>
       <el-checkbox v-model="filters.has_fulltext" :true-value="1" false-value="">有全文</el-checkbox>
       <template #actions>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 项成果</span>
         <IconButton :icon="Histogram" label="成果统计" @click="statsOpen = true" />
         <el-dropdown trigger="click" :disabled="exporting" @command="download">
           <el-button class="icon-only" :icon="Download" :loading="exporting" text circle aria-label="导出" />
@@ -210,7 +211,7 @@ async function removeFulltext() {
             </el-dropdown-menu>
           </template>
         </el-dropdown>
-        <el-button type="primary" @click="open(null)">登记成果</el-button>
+        <el-button type="primary" :icon="Plus" @click="open(null)">登记成果</el-button>
       </template>
     </PageToolbar>
     <el-table @sort-change="sort" v-loading="loading" :data="items" empty-text="没有符合条件的成果">
@@ -269,7 +270,7 @@ async function removeFulltext() {
       <el-input v-model="form.authors" placeholder="如 张三, 李四, 王五" />
     </el-form-item>
     <el-form-item label="本组成员" :error="errors.fe('member_ids')">
-      <el-select v-model="form.member_ids" multiple filterable placeholder="署名里的本组成员，用于按人查找">
+      <el-select v-model="form.member_ids" multiple filterable placeholder="选择署名的本组成员">
         <el-option v-for="m in memberOptions" :key="m.id" :label="m.name" :value="m.id" />
       </el-select>
     </el-form-item>
@@ -328,7 +329,7 @@ async function removeFulltext() {
   align-items: center;
   margin-bottom: 8px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .section-title {
   margin: 16px 0 8px;
@@ -339,9 +340,6 @@ async function removeFulltext() {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-}
-.muted {
-  color: var(--lab-text-3);
 }
 .left {
   float: left;

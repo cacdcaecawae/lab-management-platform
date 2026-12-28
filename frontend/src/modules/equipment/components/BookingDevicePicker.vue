@@ -96,7 +96,11 @@ function showMatches() {
   margin-right: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  border-radius: var(--lab-radius-sm);
 }
+.devices .el-checkbox:hover { background: var(--lab-bg-subtle); }
+.devices :deep(.el-checkbox__label) { font-weight: 400; }
+.devices .code { font-weight: 500; }
 :deep(.el-checkbox__input.is-checked + .el-checkbox__label) {
   color: var(--lab-text);
 }

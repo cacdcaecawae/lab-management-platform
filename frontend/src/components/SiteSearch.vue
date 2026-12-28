@@ -120,6 +120,9 @@ onBeforeUnmount(() => {
               @keydown.down.prevent="move(1)"
               @keydown.up.prevent="move(-1)"
             />
+            <button type="button" class="dismiss" aria-label="关闭搜索" @click="close">
+              <span>Esc</span><span>取消</span>
+            </button>
           </form>
           <div v-if="status || groups.length" class="search-results">
             <p v-if="status" role="status" class="search-status">{{ status }}</p>
@@ -135,7 +138,10 @@ onBeforeUnmount(() => {
                     :aria-selected="flat[active]?.key === `${group.module}-${item.id}`"
                     :class="{ active: flat[active]?.key === `${group.module}-${item.id}` }"
                   >
-                    <RouterLink :to="item.link" tabindex="-1" @click="close">{{ item.title }} <small v-if="item.subtitle">{{ item.subtitle }}</small></RouterLink>
+                    <RouterLink :to="item.link" tabindex="-1" @click="close">
+                      <span>{{ item.title }}</span>
+                      <small v-if="item.subtitle">{{ item.subtitle }}</small>
+                    </RouterLink>
                   </li>
                 </ul>
               </div>
@@ -148,6 +154,23 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.site-search { display: flex; }
+.dismiss {
+  padding: 4px 7px;
+  border: 1px solid var(--lab-border);
+  border-radius: var(--lab-radius-sm);
+  background: var(--lab-bg-subtle);
+  font-size: var(--lab-caption);
+  color: var(--lab-text-3);
+  cursor: pointer;
+}
+.dismiss:hover { background: var(--lab-bg-hover); color: var(--lab-text); }
+.dismiss span:last-child { display: none; }
+@media (max-width: 768px) {
+  .dismiss span:first-child { display: none; }
+  .dismiss { padding: 8px 0 8px 8px; border: none; background: transparent; color: var(--lab-link); }
+  .dismiss span:last-child { display: block; font-size: var(--lab-subhead); }
+}
 .search-mask {
   position: fixed;
   inset: 0;
@@ -156,15 +179,17 @@ onBeforeUnmount(() => {
   justify-content: center;
   align-items: flex-start;
   padding: 12vh 16px 0;
-  background: rgba(0, 0, 0, 0.25);
+  background: var(--el-overlay-color-lighter);
+  backdrop-filter: blur(3px);
 }
 .search-panel {
   display: flex;
   flex-direction: column;
   width: min(600px, 100%);
   max-height: 70vh;
+  max-height: 70dvh;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: var(--lab-radius-lg);
   background: var(--lab-bg-card);
   box-shadow: var(--el-box-shadow);
 }
@@ -176,7 +201,7 @@ onBeforeUnmount(() => {
   height: 52px;
   padding: 0 16px;
   color: var(--lab-text-3);
-  font-size: 18px;
+  font-size: var(--el-font-size-large);
 }
 .search-box input {
   flex: 1;
@@ -186,21 +211,26 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--lab-text);
   font: inherit;
-  font-size: 16px;
+  font-size: var(--lab-heading);
 }
 .search-results {
   overflow: auto;
-  padding: 4px 8px 12px;
+  padding: 0 8px 10px;
+  overscroll-behavior: contain;
   border-top: 1px solid var(--lab-border);
 }
 .search-status {
   margin: 12px 8px;
   color: var(--lab-text-3);
 }
+[role="group"] + [role="group"] {
+  border-top: 1px solid var(--lab-border);
+  margin-top: 8px;
+}
 h3 {
-  margin: 12px 8px 4px;
+  margin: 12px 10px 4px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   font-weight: 600;
 }
 ul {
@@ -209,8 +239,11 @@ ul {
   list-style: none;
 }
 a {
-  display: block;
-  padding: 8px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 10px;
   border-radius: var(--lab-radius);
   color: var(--lab-text);
   overflow-wrap: anywhere;
@@ -218,12 +251,14 @@ a {
 a:hover,
 a:focus-visible,
 .active a {
-  background: var(--lab-bg);
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
   text-decoration: none;
 }
 small {
-  margin-left: 8px;
+  max-width: 48%;
+  text-align: right;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 </style>

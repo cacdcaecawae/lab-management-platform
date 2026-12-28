@@ -84,7 +84,7 @@ onBeforeUnmount(() => {
   border-radius: var(--lab-radius);
   background: none;
   color: inherit;
-  font-size: 16px;
+  font-size: var(--lab-heading);
   cursor: pointer;
 }
 .close:hover,

@@ -108,23 +108,22 @@ onMounted(load)
 </template>
 
 <style scoped>
-/* Laid out like GitHub's page: the title on the ground, one flat box, square corners. */
 .auth-page { align-items: flex-start; padding: 40px 16px; }
 main { width: 100%; max-width: 480px; overflow-wrap: anywhere; } /* the client names itself, up to 64 characters */
 p { margin: 0; line-height: 1.5; }
 b { font-weight: 600; }
 .sub { color: var(--lab-text-3); font-size: var(--lab-caption); }
 .marks { display: flex; align-items: center; justify-content: center; }
-.mark { display: grid; place-items: center; width: 72px; height: 72px; border: 1px solid var(--lab-border); border-radius: 50%; background: var(--lab-bg-card); color: var(--lab-text-2); font-size: 28px; }
+.mark { display: grid; place-items: center; width: 72px; height: 72px; border: 1px solid var(--lab-border); border-radius: 50%; background: var(--lab-bg-card); color: var(--lab-text-2); font-size: var(--lab-icon-lg); }
 .mark img { width: 44px; height: 44px; }
 .link { position: relative; width: 72px; border-top: 2px dashed var(--el-border-color); }
 .link .el-icon { position: absolute; top: -13px; left: 24px; width: 24px; height: 24px; border-radius: 50%; background: var(--el-color-success); color: var(--lab-bg-card); }
 .link .no { background: var(--lab-text-3); }
-h2 { margin: 20px 0 24px; font-size: 24px; font-weight: 400; line-height: 1.35; text-align: center; text-wrap: balance; }
+h2 { margin: 20px 0 24px; font-size: var(--lab-title); font-weight: 600; line-height: 1.35; text-align: center; text-wrap: balance; }
 .next { margin-top: -12px; color: var(--lab-text-3); text-align: center; }
-.box { border: 1px solid var(--el-border-color-light); border-radius: var(--lab-radius); background: var(--lab-bg-card); }
+.box { box-shadow: var(--lab-shadow-card); border-radius: var(--lab-radius-lg); background: var(--lab-bg-card); }
 .row { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; align-items: center; }
-.row > .el-icon { justify-self: center; color: var(--lab-text-3); font-size: 24px; }
+.row > .el-icon { justify-self: center; color: var(--lab-text-3); font-size: var(--lab-title); }
 .who { margin: 0 24px; padding: 20px 0; border-bottom: 1px solid var(--lab-border); }
 ul { display: grid; gap: 16px; margin: 0; padding: 20px 24px; list-style: none; }
 .answer { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 20px 24px; border-top: 1px solid var(--el-border-color-light); }
@@ -136,5 +135,5 @@ ul { display: grid; gap: 16px; margin: 0; padding: 20px 24px; list-style: none; 
 .retry { width: 100%; }
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; margin-top: 16px; padding: 16px 24px; background: none; color: var(--lab-text-3); font-size: var(--lab-caption); }
 .facts p { display: flex; gap: 8px; }
-.facts .el-icon { flex: none; margin-top: 2px; font-size: 16px; }
+.facts .el-icon { flex: none; margin-top: 2px; font-size: var(--lab-heading); }
 </style>

@@ -28,7 +28,7 @@ import AttachmentList from '@/components/AttachmentList.vue'
 import { phone } from '@/layouts/phone'
 import PageToolbar from '@/components/PageToolbar.vue'
 import FormDialog from '@/components/FormDialog.vue'
-import { Clock, Download, Setting } from '@element-plus/icons-vue'
+import { Clock, Download, Plus, Search, Setting } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
@@ -370,7 +370,7 @@ async function remindFinance() {
 async function editFinanceEmail() {
   try {
     const { finance_email } = await reimbursementsApi.financeEmail()
-    const { value } = await ElMessageBox.prompt('每周一收到“已交财务、尚未到账”的报销提醒；留空表示不发。', '财务邮箱', {
+    const { value } = await ElMessageBox.prompt('每周一提醒已交财务但未到账的报销，留空停发。', '财务邮箱', {
       inputValue: finance_email,
       inputPattern: /^\s*$|^\s*[^\s@]+@[^\s@]+\.[^\s@]+\s*$/,
       inputErrorMessage: '请输入有效的邮箱地址',
@@ -387,7 +387,7 @@ async function editFinanceEmail() {
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索编号、说明、报销人" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索编号、说明、报销人" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.status" placeholder="全部状态" clearable aria-label="状态">
         <el-option v-for="(s, k) in REIMBURSEMENT_STATUS" :key="k" :label="s.label" :value="k" />
       </el-select>
@@ -404,7 +404,8 @@ async function editFinanceEmail() {
       </el-select>
       <el-checkbox v-model="filters.no_invoice" :true-value="1" false-value="">缺发票</el-checkbox>
       <template #actions>
-        <el-button type="primary" @click="openDialog(null)">登记报销</el-button>
+        <span v-if="tab === 'records' && !loading && count" class="list-total">共 {{ count }} 笔报销</span>
+        <el-button type="primary" :icon="Plus" @click="openDialog(null)">登记报销</el-button>
       </template>
     </PageToolbar>
 
@@ -532,7 +533,7 @@ async function editFinanceEmail() {
           type="info"
           :closable="false"
           class="notice"
-          title="已交财务的报销不能修改；需要修改请管理员先退回“待提交”。"
+          title="已交财务，修改需管理员退回至「待提交」"
         />
       </template>
     </template>
@@ -622,9 +623,6 @@ async function editFinanceEmail() {
 }
 .missing {
   color: var(--el-color-danger);
-}
-.muted {
-  color: var(--el-text-color-secondary);
 }
 .month {
   width: 150px;

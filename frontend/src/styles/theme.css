@@ -5,47 +5,86 @@
  */
 
 :root {
-  --lab-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  color-scheme: light;
+  --lab-paper: #ffffff; /* the home page */
+  --el-overlay-color-lighter: rgb(21 35 64 / 30%);
+  --lab-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
   /* The Chinese fonts come before monospace: on Windows that alone means SimSun. */
   --lab-mono: 'SF Mono', 'Cascadia Code', 'JetBrains Mono', Consolas, 'Liberation Mono', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', monospace;
-  --lab-bg: #f2f3f5;
+  --lab-bg: #f7f8fb;
   --lab-bg-card: #ffffff;
-  --lab-bg-subtle: #fafafc;
-  --lab-bg-hover: #e6e7eb;
-  --lab-bg-code: #f7f7f9;
-  --lab-bg-side: linear-gradient(180deg, #f6fafd, #f1f7f9);
-  --lab-selected-bg: #e1ecfb;
-  --lab-selected-fg: #0066cc;
-  --lab-link: #0066cc;
-  --lab-border: #e5e5ea;
-  --lab-text: #1d1d1f;
-  --lab-text-2: #3a3a3c;
-  --lab-text-3: #6e6e73;
-  --lab-radius: 8px;
-  --lab-radius-lg: 16px;
-  --lab-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.04);
-  /* One colour per module (DESIGN.md): its sidebar icon (white glyph on it, at least 3:1) and the dot on its tabs. */
-  --lab-mod-projects: #0f8b8d;
-  --lab-mod-research: #0071e3;
-  --lab-mod-reporting: #7c4dcc;
-  --lab-mod-lab: #d9730d;
-  --lab-mod-money: #2f9e44;
-  --lab-mod-library: #d6336c;
+  --lab-bg-subtle: #f4f6f9;
+  --lab-bg-hover: #ebeff5;
+  --lab-bg-raised: #ffffff; /* the chosen one on a grey track: segments, tabs */
+  --lab-bg-code: #f3f5f9;
+  --lab-bg-side: linear-gradient(180deg, #fff, #fcfdff 70%, #f3f6fe);
+  --lab-selected-bg: #e8efff;
+  --lab-selected-fg: #284fc1;
+  --lab-link: #2456cd;
+  --lab-border: #e6e9f0;
+  --lab-text: #101522;
+  --lab-text-2: #263143;
+  --lab-text-3: #49576b;
+  --lab-radius: 10px;
+  --lab-radius-sm: 6px; /* tags, counts */
+  --lab-radius-inner: 12px; /* cards inset in another surface */
+  --lab-radius-lg: 16px; /* cards */
+  --lab-radius-message: var(--lab-radius-lg) var(--lab-radius-lg) 4px var(--lab-radius-lg);
+  --lab-focus-ring: 0 0 0 3px var(--lab-selected-bg);
+  --lab-shadow-card: 0 0 0 1px rgb(26 43 78 / 6%), 0 3px 8px -3px rgb(26 43 78 / 6%);
+  --lab-shadow-control: 0 1px 2px rgb(26 43 78 / 6%);
+  --lab-shadow-thumb: 0 0 0 1px rgb(26 43 78 / 4%), 0 1px 3px rgb(26 43 78 / 12%);
+  --lab-solid: linear-gradient(180deg, #3969eb, #2856d8);
+  --lab-solid-shadow: inset 0 1px 0 rgb(255 255 255 / 20%), 0 2px 3px rgb(42 83 199 / 18%);
+  /* Tags: a clear tint under dark text of the same hue. */
+  --lab-tag-primary: #e8efff;
+  --lab-tag-primary-fg: #2d54b3;
+  --lab-tag-success: #dff6ed;
+  --lab-tag-success-fg: #096b51;
+  --lab-tag-warning: #fff1d8;
+  --lab-tag-warning-fg: #915000;
+  --lab-tag-danger: #ffeaee;
+  --lab-tag-danger-fg: #b32e4e;
+  --lab-tag-info: #edf0f5;
+  --lab-tag-info-fg: #515c70;
+  /* The same hue identifies a module in the sidebar, tabs and empty states. */
+  --lab-mod-projects: #098581;
+  --lab-mod-research: #3670d8;
+  --lab-mod-reporting: #805ac6;
+  --lab-mod-lab: #b96318;
+  --lab-mod-money: #22805a;
+  --lab-mod-library: #bb4a76;
   --lab-mod-ai: var(--el-color-primary);
   /* Series and legend share these colours, independent of the module icons. */
-  --lab-chart-1: var(--el-color-primary);
-  --lab-chart-2: #08886e;
-  --lab-chart-3: #8150ce;
-  --lab-chart-4: #cc6500;
-  --lab-chart-5: #bf4073;
-  --lab-chart-6: #477e9b;
-  --lab-chart-7: #7d801f;
-  --lab-chart-8: #595a68;
-  --lab-caption: 13px;
+  --lab-chart-1: #386aee;
+  --lab-chart-2: #159872;
+  --lab-chart-3: #8d54d4;
+  --lab-chart-4: #5858c9;
+  --lab-chart-5: #e17b44;
+  --lab-chart-6: #377cab;
+  --lab-chart-7: #bf4772;
+  --lab-chart-8: #139b9b;
+  --lab-spectrum-start: #08acc4;
+  --lab-spectrum-end: #9055eb;
+  /* Bookings: one colour per device. */
+  --lab-device-1: #0071e3;
+  --lab-device-2: #1f7a35;
+  --lab-device-3: #a34a00;
+  --lab-device-4: #7a3fbf;
+  --lab-device-5: #00796b;
+  --lab-device-6: #b0336b;
+  --lab-device-7: #3f51b5;
+  --lab-device-8: #795548;
+  --lab-figure-color: var(--el-color-primary);
+  --lab-caption: 14px;
   --lab-heading: 16px;
+  --lab-icon-lg: 28px;
   --lab-chat-tool: 15px;
   --lab-display: clamp(24px, 3vw, 32px);
   --lab-usage-value: clamp(16px, 2vw, 22px);
+  --lab-stat: 26px;
+  --lab-subhead: 15px;
+  --lab-title: 20px;
   --lab-composer-shadow: 0 4px 24px rgba(26, 42, 80, 0.08), 0 1px 4px rgba(26, 42, 80, 0.05);
   --lab-reasoning: #7536d5;
   /* Thinking-depth slider: a flowing blue-violet fill with drifting stars (tints are rgb triples for the canvas). */
@@ -56,17 +95,19 @@
   --lab-reasoning-stars: 255 255 255, 224 242 254, 243 232 255;
 
   --el-font-family: var(--lab-font);
-  --el-font-size-base: 14px;
-  --el-border-radius-base: 8px;
-  --el-border-radius-small: 6px;
+  --el-font-size-base: 15px;
+  --el-font-size-small: var(--lab-caption);
+  --el-border-radius-base: var(--lab-radius);
+  --el-border-radius-small: 8px;
+  --el-component-size: 36px;
 
-  --el-color-primary: #0071e3;
-  --el-color-primary-light-3: #4d9ceb;
-  --el-color-primary-light-5: #80b8f1;
-  --el-color-primary-light-7: #b3d4f7;
-  --el-color-primary-light-8: #cce3f9;
-  --el-color-primary-light-9: #e6f1fc;
-  --el-color-primary-dark-2: #005ab6;
+  --el-color-primary: #2e5cdc;
+  --el-color-primary-light-3: #6489ee;
+  --el-color-primary-light-5: #93aff7;
+  --el-color-primary-light-7: #bdcefb;
+  --el-color-primary-light-8: #d3dfff;
+  --el-color-primary-light-9: #eaf0ff;
+  --el-color-primary-dark-2: #244cb9;
 
   --el-color-success: #1f7a35;
   --el-color-success-light-3: #62a272;
@@ -84,7 +125,7 @@
   --el-color-warning-light-9: #f6ede6;
   --el-color-warning-dark-2: #823b00;
 
-  --el-color-danger: #c4001a;
+  --el-color-danger: #bc2c4b;
   --el-color-danger-light-3: #d64d5f;
   --el-color-danger-light-5: #e2808d;
   --el-color-danger-light-7: #edb3ba;
@@ -113,25 +154,226 @@
   --el-text-color-placeholder: var(--lab-text-3);
   --el-text-color-disabled: #8e8e93;
 
-  --el-border-color: #c7c7cc;
+  --el-border-color: #c8cfda;
+  --el-border-color-hover: #a8b4c8;
   --el-border-color-light: var(--lab-border);
-  --el-border-color-lighter: #ececf0;
-  --el-border-color-extra-light: #f2f2f5;
-  --el-fill-color: #f2f2f7;
-  --el-fill-color-light: #f5f5f7;
-  --el-fill-color-lighter: #fafafc;
+  --el-border-color-lighter: var(--lab-border);
+  --el-border-color-extra-light: #f1f3f7;
+  --el-fill-color: #eef1f6;
+  --el-fill-color-light: var(--lab-bg-subtle);
+  --el-fill-color-lighter: #f9fafd;
   --el-fill-color-blank: #ffffff;
   --el-bg-color: #ffffff;
   --el-bg-color-page: var(--lab-bg);
 
   /* Read-only forms (submitted records) must stay readable, not faded. */
   --el-disabled-bg-color: var(--lab-bg-subtle);
-  --el-disabled-text-color: #48484a;
+  --el-disabled-text-color: var(--lab-text-2);
   --el-disabled-border-color: var(--lab-border);
 
-  --el-box-shadow-light: 0 2px 8px rgba(0, 0, 0, 0.06);
-  --el-box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+  --el-box-shadow-light: 0 3px 6px -3px rgb(21 35 64 / 9%), 0 10px 28px -8px rgb(21 35 64 / 15%);
+  --el-box-shadow: 0 2px 8px rgb(21 35 64 / 6%), 0 24px 64px -8px rgb(21 35 64 / 20%);
   --el-box-shadow-lighter: 0 1px 4px rgba(0, 0, 0, 0.05);
+}
+
+/* The public page keeps its original lettering and neutral palette, independently of the workspace. */
+.home {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+  font-variant-numeric: normal;
+  --home-hover: #fff;
+}
+:root:not([data-theme='dark']) .home {
+  --home-hover: #000;
+  --lab-text: #1d1d1f;
+  --lab-text-3: #6e6e73;
+  --lab-bg: #f5f5f7;
+  --lab-border: #e8e8ed;
+  --lab-bg-hover: #e6e6ea;
+  --el-color-primary: #0071e3;
+  --el-color-danger: #c4001a;
+  --el-fill-color: #f0f0f3;
+  --el-border-color: #d2d2d7;
+}
+
+/* 黑色 (DESIGN.md 外观; layouts/theme.ts sets data-theme). Same shapes, same blue, other light: solid fills are pale and
+   carry dark text, so --el-color-white, which Element Plus writes on them, is the ink here. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --lab-paper: #0a0b0d;
+  --lab-bg: #0d0f14;
+  --lab-bg-card: #171a21;
+  --lab-bg-subtle: #1f232d;
+  --lab-bg-hover: #272c38;
+  --lab-bg-raised: #363d4c;
+  --lab-bg-code: #212632;
+  --lab-bg-side: linear-gradient(180deg, #191c24, #161922 70%, #1c2030);
+  --lab-selected-bg: #23345b;
+  --lab-selected-fg: #b0c9ff;
+  --lab-link: #98bbff;
+  --lab-border: #2b303c;
+  --lab-text: #eff2fa;
+  --lab-text-2: #c7cedc;
+  --lab-text-3: #a0a9ba;
+  --lab-shadow-card: inset 0 0 0 1px rgb(190 208 255 / 8%), 0 2px 6px rgb(0 0 0 / 10%);
+  --lab-shadow-control: none;
+  --lab-shadow-thumb: none;
+  --lab-solid: linear-gradient(180deg, #9bbdff, #83a9fc);
+  --lab-solid-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --lab-tag-primary: #1c3a5e;
+  --lab-tag-primary-fg: #a9d1ff;
+  --lab-tag-success: #163c34;
+  --lab-tag-success-fg: #82e4c3;
+  --lab-tag-warning: #4a3a0c;
+  --lab-tag-warning-fg: #fbdc72;
+  --lab-tag-danger: #54202c;
+  --lab-tag-danger-fg: #ffb3c0;
+  --lab-tag-info: #2b2e35;
+  --lab-tag-info-fg: #c5c9d0;
+  --lab-mod-projects: #58c4c1;
+  --lab-mod-research: #74b4ff;
+  --lab-mod-reporting: #b79cf5;
+  --lab-mod-lab: #f5a467;
+  --lab-mod-money: #7bce8c;
+  --lab-mod-library: #f58db0;
+  --lab-chart-1: #8baeff;
+  --lab-chart-2: #4fc4a6;
+  --lab-chart-3: #b99af5;
+  --lab-chart-4: #a39cff;
+  --lab-chart-5: #f6ac79;
+  --lab-chart-6: #7fc0e0;
+  --lab-chart-7: #f58aae;
+  --lab-chart-8: #51cfc7;
+  --lab-spectrum-start: #4de0ed;
+  --lab-spectrum-end: #ba92ff;
+  --lab-device-1: #74b4ff;
+  --lab-device-2: #7bce8c;
+  --lab-device-3: #f5a467;
+  --lab-device-4: #c29cf0;
+  --lab-device-5: #58c4c1;
+  --lab-device-6: #f58db0;
+  --lab-device-7: #99a6f5;
+  --lab-device-8: #c9ab98;
+  --lab-composer-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05), 0 12px 36px rgba(0, 0, 0, 0.45);
+  --lab-reasoning: #b99af5;
+  --lab-reasoning-groove: inset 0 1px 2px rgba(0, 0, 0, 0.5);
+
+  --el-color-white: #0c0e12;
+  --el-color-primary: #90b4ff;
+  --el-color-primary-light-3: color-mix(in srgb, var(--el-color-primary) 74%, var(--lab-bg-card));
+  --el-color-primary-light-5: color-mix(in srgb, var(--el-color-primary) 52%, var(--lab-bg-card));
+  --el-color-primary-light-7: color-mix(in srgb, var(--el-color-primary) 32%, var(--lab-bg-card));
+  --el-color-primary-light-8: color-mix(in srgb, var(--el-color-primary) 24%, var(--lab-bg-card));
+  --el-color-primary-light-9: color-mix(in srgb, var(--el-color-primary) 15%, var(--lab-bg-card));
+  --el-color-primary-dark-2: color-mix(in srgb, var(--el-color-primary) 82%, #fff);
+  --el-color-success: #6fd091;
+  --el-color-success-light-3: color-mix(in srgb, var(--el-color-success) 74%, var(--lab-bg-card));
+  --el-color-success-light-5: color-mix(in srgb, var(--el-color-success) 52%, var(--lab-bg-card));
+  --el-color-success-light-7: color-mix(in srgb, var(--el-color-success) 32%, var(--lab-bg-card));
+  --el-color-success-light-8: color-mix(in srgb, var(--el-color-success) 24%, var(--lab-bg-card));
+  --el-color-success-light-9: color-mix(in srgb, var(--el-color-success) 15%, var(--lab-bg-card));
+  --el-color-success-dark-2: color-mix(in srgb, var(--el-color-success) 82%, #fff);
+  --el-color-warning: #f5b26b;
+  --el-color-warning-light-3: color-mix(in srgb, var(--el-color-warning) 74%, var(--lab-bg-card));
+  --el-color-warning-light-5: color-mix(in srgb, var(--el-color-warning) 52%, var(--lab-bg-card));
+  --el-color-warning-light-7: color-mix(in srgb, var(--el-color-warning) 32%, var(--lab-bg-card));
+  --el-color-warning-light-8: color-mix(in srgb, var(--el-color-warning) 24%, var(--lab-bg-card));
+  --el-color-warning-light-9: color-mix(in srgb, var(--el-color-warning) 15%, var(--lab-bg-card));
+  --el-color-warning-dark-2: color-mix(in srgb, var(--el-color-warning) 82%, #fff);
+  --el-color-danger: #ff8a8f;
+  --el-color-danger-light-3: color-mix(in srgb, var(--el-color-danger) 74%, var(--lab-bg-card));
+  --el-color-danger-light-5: color-mix(in srgb, var(--el-color-danger) 52%, var(--lab-bg-card));
+  --el-color-danger-light-7: color-mix(in srgb, var(--el-color-danger) 32%, var(--lab-bg-card));
+  --el-color-danger-light-8: color-mix(in srgb, var(--el-color-danger) 24%, var(--lab-bg-card));
+  --el-color-danger-light-9: color-mix(in srgb, var(--el-color-danger) 15%, var(--lab-bg-card));
+  --el-color-danger-dark-2: color-mix(in srgb, var(--el-color-danger) 82%, #fff);
+  --el-color-info: #9a9fa9;
+  --el-color-info-light-3: color-mix(in srgb, var(--el-color-info) 74%, var(--lab-bg-card));
+  --el-color-info-light-5: color-mix(in srgb, var(--el-color-info) 52%, var(--lab-bg-card));
+  --el-color-info-light-7: color-mix(in srgb, var(--el-color-info) 32%, var(--lab-bg-card));
+  --el-color-info-light-8: color-mix(in srgb, var(--el-color-info) 24%, var(--lab-bg-card));
+  --el-color-info-light-9: color-mix(in srgb, var(--el-color-info) 15%, var(--lab-bg-card));
+  --el-color-info-dark-2: color-mix(in srgb, var(--el-color-info) 82%, #fff);
+
+  --el-text-color-disabled: #6d727c;
+  --el-border-color: #454e5f;
+  --el-border-color-hover: #596375;
+  --el-border-color-lighter: var(--lab-border);
+  --el-border-color-extra-light: #202228;
+  --el-fill-color: #25282e;
+  --el-fill-color-light: var(--lab-bg-subtle);
+  --el-fill-color-lighter: #1c1e23;
+  --el-fill-color-blank: var(--lab-bg-card);
+  --el-bg-color: var(--lab-bg-card);
+  --el-bg-color-overlay: #1f2127;
+  --el-overlay-color-lighter: rgba(0, 0, 0, 0.64);
+  --el-mask-color: rgba(23, 25, 29, 0.76);
+  --el-disabled-text-color: #b3b7bf;
+  --el-box-shadow-light: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.5);
+  --el-box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 20px 56px rgba(0, 0, 0, 0.6);
+  --el-box-shadow-lighter: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+/* The picture viewer's round buttons take a text colour as their ground. */
+[data-theme='dark'] .el-image-viewer__wrapper {
+  --el-text-color-regular: #3a3e47;
+}
+/* Element Plus writes these in white, or on white, instead of using its variables. */
+:is(.el-date-table, .el-month-table, .el-quarter-table, .el-year-table) td:is(.current:not(.disabled), .selected, .start-date, .end-date) :is(.el-date-table-cell, .el-date-table-cell__text) {
+  color: var(--el-color-white);
+}
+.el-date-range-picker__time-picker-wrap .el-picker-panel {
+  background: var(--el-bg-color-overlay);
+}
+
+/* ---------- The phase figure (DESIGN.md 基调) ---------- */
+
+/* Loading and empty states show a figure of the logo's family, the one of the module on screen (AppLayout sets
+   --lab-figure); while loading, light runs round it. */
+@property --lab-turn {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+@keyframes lab-turn {
+  to { --lab-turn: 360deg; }
+}
+.el-loading-spinner .circular,
+.el-empty__image > svg {
+  display: none;
+}
+.el-loading-spinner::before,
+.el-empty__image:has(> svg)::before,
+.el-table__empty-text::before {
+  content: '';
+  display: block;
+  width: 48px;
+  height: 48px;
+  margin: 0 auto;
+  background: var(--lab-figure-color);
+  mask: var(--lab-figure) center / contain no-repeat;
+}
+.el-loading-spinner::before {
+  background: conic-gradient(from var(--lab-turn), color-mix(in srgb, var(--lab-figure-color) 14%, transparent), var(--lab-figure-color));
+  animation: lab-turn 1.5s linear infinite;
+}
+.el-empty__image:has(> svg)::before,
+.el-table__empty-text::before {
+  background: linear-gradient(135deg, var(--lab-figure-color), var(--lab-spectrum-end));
+  opacity: .6;
+}
+.el-table .el-table__empty-text {
+  padding: 24px 0;
+  line-height: 1.6;
+  color: var(--lab-text-3);
+  font-size: var(--lab-caption);
+}
+.el-table__empty-text::before {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 8px;
+}
+.el-table:has(.el-loading-mask) .el-table__empty-text { visibility: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .el-loading-spinner::before { animation: none; }
 }
 
 html,
@@ -140,7 +382,8 @@ body {
   background: var(--lab-bg);
   color: var(--lab-text);
   font-family: var(--lab-font);
-  font-size: 14px;
+  font-size: var(--el-font-size-base);
+  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
 /* Decorative pictures (logos, thumbnails) stay put: Chrome and Safari drop a dragged picture as a file, so the logo
@@ -168,22 +411,53 @@ a:focus-visible {
 
 /* ---------- Element Plus components ---------- */
 
-/* Rounded "bubbles" (DESIGN.md): buttons, tags, segmented switches and page tabs are pills; inputs stay 8px. */
+/* One shape (DESIGN.md 形状): buttons, fields and switches are 36px high with 10px corners. :where keeps these as weak as
+   Element Plus's own rules, so its variants and the pages' styles still win. */
 .el-button {
-  border-radius: 999px;
+  border-radius: var(--lab-radius);
   font-family: inherit; /* browsers give buttons their own font: Latin letters came out in Arial */
   font-weight: 500;
+}
+.el-button:not(:where(.el-button--small, .el-button--large, .is-circle, .is-link)) {
+  height: 36px;
+  padding: 8px 14px;
+}
+.el-button--small { border-radius: var(--el-border-radius-small); }
+.el-button.is-round {
+  border-radius: var(--lab-radius);
+}
+/* A plain button: white, a hairline, a faint shadow; grey under the pointer. */
+.el-button:not(:where(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger, .el-button--info, .is-text, .is-link)) {
+  --el-button-text-color: var(--lab-text);
+  --el-button-hover-text-color: var(--lab-text);
+  --el-button-hover-bg-color: var(--lab-bg-subtle);
+  --el-button-hover-border-color: var(--el-border-color);
+  --el-button-active-bg-color: var(--lab-bg-hover);
+  --el-button-active-border-color: var(--el-border-color);
+  box-shadow: var(--lab-shadow-control);
+}
+.el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled) {
+  border-color: color-mix(in srgb, var(--el-color-primary-dark-2) 48%, transparent);
+  background: var(--lab-solid) border-box;
+  box-shadow: var(--lab-solid-shadow);
+}
+.el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled):hover {
+  filter: brightness(1.07);
+}
+.el-button--primary:not(.is-plain, .is-text, .is-link, .is-disabled):active {
+  filter: brightness(0.94);
 }
 /* A name that opens a dialog looks like the names that are links. */
 .el-button.is-link {
   font-weight: inherit;
 }
-/* Tool actions (IconButton): a grey icon on nothing, a grey circle under it on hover. */
+/* Tool actions (IconButton): a grey icon on nothing, a grey square under it on hover. */
 .el-button.icon-only {
   width: 32px;
   height: 32px;
   margin: 0;
   padding: 0;
+  border-radius: 8px;
   color: var(--lab-text-2);
   font-size: 16px;
 }
@@ -201,23 +475,24 @@ a:focus-visible {
 .el-button.icon-only.is-disabled {
   opacity: 0.4; /* e.g. 打印标签 before any row is ticked */
 }
-/* Segmented switch (月 / 周 / 日, 本月 / 本年 …): a grey track, the chosen one a white pill on it. */
+/* Segmented switch (月 / 周 / 日, 本月 / 本年 …): a grey track, the chosen one a white tile on it. */
 .el-radio-group:has(> .el-radio-button) {
-  padding: 2px;
-  border-radius: 999px;
+  padding: 3px;
+  border-radius: var(--lab-radius);
   background: var(--lab-bg-hover);
 }
 /* Element Plus sets these on each button, so they are overridden there; !important beats its first / last-child corners. */
 .el-radio-group > .el-radio-button {
-  --el-radio-button-checked-bg-color: var(--lab-bg-card);
+  --el-radio-button-checked-bg-color: var(--lab-bg-raised);
   --el-radio-button-checked-text-color: var(--lab-text);
   --el-radio-button-checked-border-color: transparent;
 }
 .el-radio-group > .el-radio-button > .el-radio-button__inner {
   border: 0 !important;
-  border-radius: 999px !important;
+  border-radius: 8px !important;
   outline: 0; /* Element Plus 2.14 draws the button's border as an outline */
   background: transparent;
+  padding: 8px 12px;
   color: var(--lab-text-2);
   box-shadow: none !important;
 }
@@ -229,8 +504,10 @@ a:focus-visible {
   outline-offset: -2px;
 }
 .el-radio-group > .el-radio-button.is-active > .el-radio-button__inner {
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14) !important;
+  background: var(--lab-bg-raised);
+  color: var(--lab-text);
+  font-weight: 500;
+  box-shadow: var(--lab-shadow-thumb) !important;
 }
 /* Tabs inside a card are the same segmented switch, not an underlined row (!important beats Element Plus's
    first / last tab padding). */
@@ -245,13 +522,13 @@ a:focus-visible {
   float: none;
   display: inline-flex;
   padding: 2px;
-  border-radius: 999px;
+  border-radius: var(--lab-radius);
   background: var(--lab-bg-hover);
 }
 .el-tabs--top:not(.el-tabs--card) > .el-tabs__header .el-tabs__item {
   height: 32px;
   padding: 0 16px !important;
-  border-radius: 999px;
+  border-radius: 8px;
   color: var(--lab-text-2);
   line-height: 32px;
 }
@@ -259,26 +536,40 @@ a:focus-visible {
   color: var(--lab-text);
 }
 .el-tabs--top:not(.el-tabs--card) > .el-tabs__header .el-tabs__item.is-active {
-  background: var(--lab-bg-card);
+  background: var(--lab-bg-raised);
   color: var(--lab-text);
-  font-weight: 600;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+  font-weight: 500;
+  box-shadow: var(--lab-shadow-thumb);
 }
 .el-tabs--top:not(.el-tabs--card) > .el-tabs__header .el-tabs__item:focus-visible {
   box-shadow: inset 0 0 0 2px var(--el-color-primary);
 }
-.el-button--primary {
-  --el-button-hover-bg-color: #0077ed;
-  --el-button-hover-border-color: #0077ed;
-  --el-button-active-bg-color: #0066cc;
-  --el-button-active-border-color: #0066cc;
+/* Fields: the buttons' height and corners. */
+.el-select__wrapper {
+  min-height: 36px;
+}
+.el-textarea__inner {
+  padding-block: 7px;
+}
+.el-input:not(.is-disabled) .el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus,
+.el-date-editor.el-range-editor.is-active {
+  box-shadow: inset 0 0 0 1px var(--el-color-primary), var(--lab-focus-ring);
+}
+.el-form-item.is-error .el-form-item__error {
+  position: static;
+  flex-basis: 100%;
+  font-size: var(--lab-caption);
+  line-height: 1.5;
 }
 
 .el-card {
-  --el-card-border-color: transparent; /* white on the grey ground is edge enough */
+  --el-card-border-color: transparent; /* the hairline is in the shadow */
   --el-card-border-radius: var(--lab-radius-lg);
   --el-card-padding: 20px;
 }
+.el-card,
 .el-card.is-always-shadow,
 .el-card.is-hover-shadow:hover {
   box-shadow: var(--lab-shadow-card);
@@ -286,8 +577,31 @@ a:focus-visible {
 .el-card__header {
   border-bottom: 1px solid var(--lab-border); /* the card itself has no border, its header keeps the divider */
   padding: 14px 20px;
-  font-size: 14px;
+  font-size: var(--lab-subhead);
   font-weight: 600;
+}
+
+/* Personal and group usage share the same scale, including the square grid. */
+.usage-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(348px, 1fr);
+  gap: 16px;
+}
+.usage-summary .squares-card {
+  background: color-mix(in srgb, var(--lab-bg-card) 55%, var(--lab-bg-hover));
+  container-type: inline-size;
+  overflow: visible;
+}
+.usage-summary .squares-card:only-child { grid-column: 1 / -1; }
+.usage-summary .squares-card .el-card__body { overflow: visible; }
+.usage-summary .ring-card .el-card__body { height: 100%; box-sizing: border-box; }
+.usage-summary .activity { margin-top: 16px; }
+.el-progress-bar__outer { background-color: var(--lab-border); }
+.quota .el-progress:not(.is-warning, .is-exception, .is-success) .el-progress-bar__inner {
+  background-image: linear-gradient(90deg, var(--lab-chart-1), var(--lab-spectrum-end));
+}
+@media (max-width: 1220px) {
+  .usage-summary { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Off switches default to the input border grey, too light for the white prompt text on them. */
@@ -301,25 +615,56 @@ a:focus-visible {
 }
 
 .el-table {
-  --el-table-header-bg-color: var(--lab-bg-subtle);
-  --el-table-header-text-color: var(--lab-text-2);
-  --el-table-border-color: #ececf0;
-  --el-table-row-hover-bg-color: var(--lab-bg);
+  --el-table-header-bg-color: var(--lab-bg-card);
+  --el-table-header-text-color: var(--lab-text);
+  --el-table-border-color: var(--el-border-color-lighter);
+  --el-table-row-hover-bg-color: color-mix(in srgb, var(--lab-selected-bg) 45%, var(--lab-bg-card));
   --el-table-text-color: var(--lab-text);
 }
+.el-table .el-table__cell {
+  padding: 10px 0;
+}
+.el-table td:is(:first-child, .el-table-column--selection + td) {
+  font-weight: 500;
+}
+.el-table tr:has(.el-table-column--selection .is-checked) {
+  --el-table-tr-bg-color: color-mix(in srgb, var(--lab-selected-bg) 68%, var(--lab-bg-card));
+}
 .el-table th.el-table__cell {
-  font-size: 13px;
+  padding: 8px 0;
+  font-size: var(--lab-caption);
   font-weight: 600;
 }
-.el-table .el-table__empty-text {
-  color: var(--lab-text-3);
+.el-table th.el-table__cell.is-leaf {
+  border-bottom-color: var(--el-border-color);
 }
 
 .el-tag {
-  --el-tag-font-size: 13px; /* Chinese text no smaller than 13px */
-  border-color: transparent; /* a tinted bubble, no outline */
-  border-radius: 999px;
+  --el-tag-font-size: var(--lab-caption);
+  padding-inline: 8px;
+  border-color: transparent; /* a tint, no outline */
+  border-radius: var(--lab-radius-sm);
   font-weight: 500;
+}
+.el-tag.el-tag--primary {
+  --el-tag-bg-color: var(--lab-tag-primary);
+  --el-tag-text-color: var(--lab-tag-primary-fg);
+}
+.el-tag.el-tag--success {
+  --el-tag-bg-color: var(--lab-tag-success);
+  --el-tag-text-color: var(--lab-tag-success-fg);
+}
+.el-tag.el-tag--warning {
+  --el-tag-bg-color: var(--lab-tag-warning);
+  --el-tag-text-color: var(--lab-tag-warning-fg);
+}
+.el-tag.el-tag--danger {
+  --el-tag-bg-color: var(--lab-tag-danger);
+  --el-tag-text-color: var(--lab-tag-danger-fg);
+}
+.el-tag.el-tag--info {
+  --el-tag-bg-color: var(--lab-tag-info);
+  --el-tag-text-color: var(--lab-tag-info-fg);
 }
 /* Avatars: the person's picture, or the first character of the name on the main blue. */
 .el-avatar {
@@ -329,27 +674,28 @@ a:focus-visible {
 /* Status chips: a dot in the tag's own color, so the state reads without relying on color alone. */
 .el-tag.status-tag::before {
   content: '';
-  width: 6px;
-  height: 6px;
-  margin-right: 6px;
+  flex: none;
+  width: 5px;
+  height: 5px;
+  margin-right: 5px;
   border-radius: 50%;
   background: currentColor;
 }
 
 /* AI usage categories use the chart hue with darker text on a pale tint. */
 .usage-chip, .el-icon.usage-icon {
-  background: color-mix(in srgb, var(--usage-color, var(--lab-chart-1)) 11%, var(--lab-bg-card));
+  background: color-mix(in srgb, var(--usage-color, var(--lab-chart-1)) 16%, var(--lab-bg-card));
   color: color-mix(in srgb, var(--usage-color, var(--lab-chart-1)) 70%, var(--lab-text));
 }
 .usage-chip {
   display: inline-block;
   box-sizing: border-box;
   max-width: 100%;
-  padding: 3px 8px;
-  border-radius: 12px;
+  padding: 3px 7px;
+  border-radius: var(--lab-radius-sm);
   font-size: var(--lab-caption);
   line-height: 18px;
-  font-weight: 600;
+  font-weight: 500;
   overflow-wrap: anywhere;
   vertical-align: middle;
 }
@@ -358,7 +704,7 @@ a:focus-visible {
   width: 36px;
   height: 36px;
   border-radius: 12px;
-  font-size: 20px;
+  font-size: var(--lab-title);
 }
 /* Before a card's title. */
 .el-icon.usage-icon.small {
@@ -369,14 +715,47 @@ a:focus-visible {
 }
 
 .el-descriptions__label.el-descriptions__cell.is-bordered-label {
-  background: var(--lab-bg-subtle);
-  color: var(--lab-text-2);
-  font-weight: 500;
+  background: transparent;
+  color: var(--lab-text-3);
+  font-size: var(--lab-caption);
+  font-weight: 400;
   width: 120px;
+}
+.el-descriptions__body:has(> .is-bordered) {
+  background: var(--lab-bg-subtle);
+  border-radius: var(--lab-radius-inner);
+  overflow: hidden;
+}
+.el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell {
+  border-width: 0 0 1px;
+  border-color: var(--lab-border);
+  padding: 11px 16px;
+  overflow-wrap: anywhere;
+}
+.el-descriptions__body .el-descriptions__table.is-bordered tr:last-child > .el-descriptions__cell:nth-last-child(-n+2) {
+  border-bottom: none;
+}
+.el-descriptions__table.is-bordered .is-bordered-content {
+  color: var(--lab-text);
+}
+.el-descriptions__table.is-bordered .is-bordered-content:empty::before,
+.el-descriptions__table.is-bordered .is-bordered-content > :is(.code, .pre):only-child:empty::before {
+  content: '—';
+  color: var(--lab-text-3);
+}
+@media (min-width: 769px) {
+  .el-descriptions__body .el-descriptions__table.is-bordered tr:last-child > .el-descriptions__cell {
+    border-bottom: none;
+  }
+  .el-table__row td > .cell:empty::before {
+    content: '—';
+    color: var(--el-text-color-disabled);
+  }
 }
 
 .el-form-item__label {
   color: var(--lab-text-2);
+  font-weight: 500;
 }
 
 .el-alert {
@@ -384,7 +763,14 @@ a:focus-visible {
   border: 1px solid transparent;
 }
 .el-alert--info.is-light {
-  border-color: var(--el-color-info-light-8);
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--lab-text-3);
+}
+.el-alert--info.is-light .el-alert__title {
+  font-size: var(--lab-caption);
+  font-weight: 400;
 }
 .el-alert--success.is-light {
   border-color: var(--el-color-success-light-8);
@@ -403,17 +789,49 @@ a:focus-visible {
   }
 }
 
-.el-dialog {
-  --el-dialog-border-radius: 16px;
-  --el-dialog-padding-primary: 20px;
+.el-message-box {
+  --el-messagebox-border-radius: var(--lab-radius-lg);
+  --el-messagebox-padding-primary: 20px;
 }
+.el-popper {
+  --el-popper-border-radius: 12px;
+}
+.el-popper.is-dark {
+  --el-popper-border-radius: 8px;
+}
+.el-select-dropdown__item {
+  margin: 0 6px;
+  padding: 0 28px 0 12px;
+  border-radius: 8px;
+}
+.el-select-dropdown__item.is-selected {
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
+  font-weight: 500;
+}
+.el-select-dropdown__item:not(.is-selected).is-hovering,
+.el-dropdown-menu__item:not(.is-disabled):focus {
+  color: var(--lab-text);
+  background: var(--lab-bg-subtle);
+}
+.el-date-table .el-date-table-cell .el-date-table-cell__text { border-radius: var(--el-border-radius-small); }
+.el-dialog {
+  --el-dialog-border-radius: var(--lab-radius-lg);
+  --el-dialog-padding-primary: 20px;
+  box-shadow: var(--el-box-shadow);
+}
+.el-dialog__header { padding-bottom: 16px; }
+.el-dialog__headerbtn { inset: 12px 12px auto auto; width: 36px; height: 36px; border-radius: var(--lab-radius); }
+.el-dialog__headerbtn:hover { background: var(--lab-bg-subtle); }
+.el-dialog__footer { padding-top: 16px; }
+.el-dialog__footer:has(.form-dialog-footer) { border-top: 1px solid var(--lab-border); }
 .el-dialog__title {
-  font-size: 16px;
+  font-size: var(--lab-heading);
   font-weight: 600;
 }
 
 .el-drawer__title {
-  font-size: 16px;
+  font-size: var(--lab-heading);
   font-weight: 600;
   color: var(--lab-text);
 }
@@ -447,18 +865,18 @@ a:focus-visible {
   --el-empty-description-margin-top: 8px;
 }
 .el-empty__description p {
-  font-size: 13px;
+  font-size: var(--lab-caption);
   color: var(--lab-text-3);
 }
 
 .el-timeline {
-  --el-timeline-node-color: #c7c7cc;
+  --el-timeline-node-color: var(--el-border-color);
   padding-left: 2px;
 }
 
 .el-dropdown-menu__item {
-  border-radius: 6px;
-  margin: 0 4px;
+  border-radius: 8px;
+  margin: 0 6px;
 }
 
 /* ---------- Shared page styles ---------- */
@@ -470,34 +888,42 @@ a:focus-visible {
   gap: 12px;
   margin-bottom: 16px;
 }
+.page-toolbar.toolbar-empty { display: none; }
 .page-toolbar:last-child {
   margin-bottom: 0; /* nothing under it in the card */
 }
+.el-table + .page-toolbar {
+  margin-top: 12px; /* the buttons for its ticked rows */
+}
 .page-toolbar-filters {
+  /* The placeholder names the filter until a value is picked. */
+  --el-text-color-placeholder: var(--lab-text-2);
+  --el-text-color-regular: var(--lab-text);
   flex: 1;
   min-width: 0;
+}
+.page-toolbar-filters, .filter-flags {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
-/* A yes / no filter ("只看我的") is a chip: an outlined pill, tinted with a check when on. The box is hidden but the
-   real checkbox stays, so keyboard and screen readers work as before. */
+/* Two-state filters keep the checkbox visible even when off. */
 .page-toolbar-filters .el-checkbox {
+  --el-checkbox-height: 36px;
+  box-sizing: border-box;
   margin-right: 0;
-  padding: 0 14px;
+  padding: 0 8px;
   border: 1px solid var(--el-border-color);
-  border-radius: 999px;
+  border-radius: var(--lab-radius);
   background: var(--lab-bg-card);
 }
 .page-toolbar-filters .el-checkbox:hover {
-  border-color: var(--lab-text-3);
-}
-.page-toolbar-filters .el-checkbox__inner {
-  display: none;
+  border-color: var(--el-border-color-hover);
 }
 .page-toolbar-filters .el-checkbox__label {
-  padding-left: 0;
+  padding-left: 6px;
+  font-size: var(--lab-caption);
   color: var(--lab-text-2);
 }
 .page-toolbar-filters .el-checkbox.is-checked {
@@ -506,10 +932,6 @@ a:focus-visible {
 }
 .page-toolbar-filters .el-checkbox.is-checked .el-checkbox__label {
   color: var(--lab-selected-fg);
-}
-.page-toolbar-filters .el-checkbox.is-checked .el-checkbox__label::before {
-  content: '✓';
-  margin-right: 6px;
 }
 .page-toolbar-filters .el-checkbox:has(:focus-visible) {
   outline: 2px solid var(--el-color-primary);
@@ -521,18 +943,62 @@ a:focus-visible {
   align-items: center;
   gap: 8px;
 }
-.page-toolbar .el-input {
-  width: 240px;
+.page-toolbar-actions .list-total {
+  margin-right: 6px;
+  color: var(--lab-text-3);
+  font-size: var(--lab-caption);
+  white-space: nowrap;
+}
+.page-toolbar-actions .list-total.selected {
+  color: var(--lab-selected-fg);
+  font-weight: 600;
+}
+@media (max-width: 768px) {
+  .page-toolbar-actions .list-total { display: none; }
+}
+.page-toolbar .el-input:not(.el-date-editor) {
+  width: 244px;
 }
 .page-toolbar .el-select {
-  width: 180px;
+  width: 148px;
+}
+.page-toolbar-filters > .el-input:not(.el-date-editor) { font-size: var(--lab-caption); }
+.page-toolbar-actions .el-button.icon-only,
+.page-head-actions .el-button.icon-only {
+  width: 36px;
+  height: 36px;
+  background: var(--lab-bg-card);
+  border: 1px solid var(--el-border-color);
+  border-radius: var(--lab-radius);
+  box-shadow: var(--lab-shadow-control);
+}
+.page-toolbar-actions .el-button + .el-button { margin-left: 0; }
+/* Filled filters use the same tint as checked flags. Keep the focus ring on the wrapper. */
+.page-toolbar-filters .el-select__wrapper:not(.is-disabled):has(.el-select__placeholder:not(.is-transparent), .el-select__tags-text),
+.page-toolbar-filters > .el-input:not(.is-disabled) .el-input__wrapper:has(input[placeholder]:not(:placeholder-shown)),
+.page-toolbar-filters > .el-range-editor:not(.is-disabled):has(input[placeholder]:not(:placeholder-shown)) {
+  --el-border-color: var(--el-color-primary-light-5);
+  background: var(--lab-selected-bg);
+}
+.page-toolbar-filters .el-select__placeholder:not(.is-transparent) {
+  color: var(--lab-selected-fg);
+  font-weight: 500;
+}
+@media (min-width: 769px) {
+  .page-toolbar-filters > .el-select {
+    width: clamp(118px, 25vw - 224px, 158px);
+  }
+  .page-toolbar-filters > .el-select .el-select__wrapper {
+    padding-inline: 10px;
+    font-size: var(--lab-caption);
+  }
 }
 @media (min-width: 769px) and (max-width: 1100px) {
   .page-toolbar-filters > .el-select {
     width: 140px;
   }
   .page-toolbar-filters > .el-input:not(.el-date-editor) {
-    width: 232px;
+    width: 240px;
   }
   .page-toolbar-filters > .el-date-editor.el-input {
     width: 172px;
@@ -603,18 +1069,28 @@ a:focus-visible {
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.pager .el-pagination__total {
+  margin-right: auto;
+  color: var(--lab-text-3);
+  font-size: var(--lab-caption);
+}
 .pager .el-pager {
   flex-wrap: wrap;
   justify-content: center;
   max-width: 100%;
 }
 .pager .el-pager li {
-  border-radius: 999px;
+  border-radius: 8px;
+  color: var(--lab-text-2);
   font-variant-numeric: tabular-nums;
+}
+.pager .el-pager li:hover {
+  background: var(--lab-bg-subtle);
 }
 .pager .el-pager li.is-active {
   background: var(--lab-selected-bg);
   color: var(--lab-selected-fg);
+  font-weight: 600;
 }
 .card + .card {
   margin-top: 16px;
@@ -628,7 +1104,7 @@ a:focus-visible {
 .mono,
 .code {
   font-family: var(--lab-mono);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .mono {
   word-break: break-all;
@@ -648,13 +1124,12 @@ a:focus-visible {
   text-align: start;
   vertical-align: top;
 }
-.muted {
-  color: var(--lab-text-3);
-}
+.table-detail { display: block; }
+.muted,
+.auth-sub,
 .table-detail {
-  display: block;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   font-weight: 400;
   line-height: 1.5;
 }
@@ -676,11 +1151,14 @@ a:focus-visible {
   justify-content: center;
   padding: 24px;
   box-sizing: border-box;
-  background: var(--lab-bg);
+  background:
+    radial-gradient(ellipse 45% 60% at 33% 24%, color-mix(in srgb, var(--lab-spectrum-start) 7%, transparent), transparent),
+    radial-gradient(ellipse 45% 60% at 70% 80%, color-mix(in srgb, var(--lab-spectrum-end) 7%, transparent), transparent),
+    var(--lab-bg);
 }
 .auth-panel {
   width: 100%;
-  max-width: 380px;
+  max-width: 420px;
   padding: 32px;
   box-sizing: border-box;
   background: var(--lab-bg-card);
@@ -690,7 +1168,7 @@ a:focus-visible {
 }
 .auth-panel h2 {
   margin: 16px 0 24px;
-  font-size: 22px;
+  font-size: var(--lab-title);
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -699,7 +1177,6 @@ a:focus-visible {
 }
 .auth-sub {
   margin: 0 0 24px;
-  color: var(--lab-text-3);
 }
 .auth-logo {
   display: block;
@@ -748,17 +1225,23 @@ a:focus-visible {
     align-items: center;
     gap: 8px;
   }
-  .page-toolbar .el-input,
+  .page-toolbar .el-input:not(.el-date-editor),
   .page-toolbar .el-select,
   .page-toolbar .el-date-editor.el-input,
   .page-toolbar .el-date-editor.el-range-editor {
     width: 100%;
   }
-  .page-toolbar.phone-empty {
+  .page-toolbar.filters-foldable:not(.filters-open) .page-toolbar-filters > :is(.el-select, .el-checkbox, .el-date-editor, .filter-flags) {
     display: none;
   }
-  .page-toolbar.filters-foldable:not(.filters-open) .page-toolbar-filters > :is(.el-select, .el-checkbox, .el-date-editor) {
-    display: none;
+  .page-toolbar > .icon-button:has(.filters-toggle) {
+    align-self: flex-start;
+    align-items: center;
+    height: var(--el-component-size);
+  }
+  .page-toolbar .filters-toggle[aria-expanded="true"] {
+    background: var(--lab-selected-bg);
+    color: var(--lab-selected-fg);
   }
   /* only folded filters: "筛选" leads the row instead of sitting alone at its right end */
   .page-toolbar .filters-toggle.lonely {
@@ -780,7 +1263,7 @@ a:focus-visible {
     margin-left: 0;
     background: var(--lab-selected-bg);
     color: var(--lab-selected-fg);
-    border-radius: 999px;
+    border-radius: var(--lab-radius);
   }
   .filter-summary > span {
     min-width: 0;
@@ -807,16 +1290,16 @@ a:focus-visible {
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  #phone-actions .page-toolbar-actions {
+  #page-actions .page-toolbar-actions {
     gap: 4px;
   }
-  #phone-actions .el-button:not(.icon-only) {
-    height: 30px;
-    padding: 0 12px;
-    font-size: 13px;
+  #page-actions .el-button:not(.icon-only) {
+    height: 36px;
+    padding: 0 10px;
+    font-size: var(--lab-caption);
   }
 
-  /* Tables are cards: one record a block, the first column its title, then "表头 值" lines in small grey; the status
+  /* Tables are cards: one record a block, the first column its title, then "表头 值" pairs; the status
      tag sits top right, the 操作 column at the bottom right. Column names come from layouts/phone.ts (data-label). */
   .el-table {
     --el-table-tr-bg-color: transparent;
@@ -876,8 +1359,8 @@ a:focus-visible {
     padding: 0;
     border: 0;
     background: transparent !important;
-    color: var(--lab-text-2);
-    font-size: 13px;
+    color: var(--lab-text);
+    font-size: var(--lab-caption);
   }
   .el-table .el-table__body td.el-table__cell .cell {
     padding: 0;
@@ -895,7 +1378,7 @@ a:focus-visible {
     content: attr(data-label);
     flex: none;
     margin-right: 6px;
-    color: var(--lab-text-3);
+    color: var(--lab-text-2);
   }
   .el-table .el-table__body td.el-table__cell[data-empty] {
     display: none;
@@ -929,7 +1412,7 @@ a:focus-visible {
     content: '全选本页';
     margin-left: 8px;
     color: var(--lab-text-2);
-    font-size: 13px;
+    font-size: var(--lab-caption);
   }
   /* the title: the first column (after the checkbox), a whole line, no label */
   .el-table .el-table__body td:is(:first-child:not(.el-table-column--selection), .el-table-column--selection + td) {
@@ -988,16 +1471,8 @@ a:focus-visible {
     flex: 1 1 100%;
     box-sizing: border-box;
   }
-  /* the cells no longer collapse their borders: one line under each, the outline on the table */
   .el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell {
-    border-width: 0 0 1px;
-  }
-  .el-descriptions__body .el-descriptions__table.is-bordered .el-descriptions__cell.is-bordered-label {
-    border-right-width: 1px;
-  }
-  .el-descriptions__body .el-descriptions__table.is-bordered {
-    border: var(--el-descriptions-table-border);
-    border-bottom: 0;
+    padding: 10px 12px;
   }
   .el-descriptions__table.is-bordered .el-descriptions__cell.is-bordered-label {
     flex: 0 0 36%;
@@ -1018,6 +1493,10 @@ a:focus-visible {
     flex: 1;
     overflow-y: auto;
   }
+  .form-dialog-footer .el-button {
+    min-height: 42px;
+    min-width: 76px;
+  }
 }
 
 /* Keep the arrows in a stable position even on a middle page with both jump controls. */
@@ -1037,7 +1516,7 @@ a:focus-visible {
     margin: 0;
     width: 44px;
     height: 40px;
-    border-radius: 999px;
+    border-radius: var(--lab-radius);
     background: var(--lab-bg);
     color: var(--lab-link);
   }
@@ -1066,4 +1545,14 @@ a:focus-visible {
     transition: none !important;
     animation: none !important;
   }
+}
+
+/* On paper: black on white in either look (the QR labels). */
+@media print {
+  html {
+    color-scheme: light;
+    --lab-print-ink: #000;
+    --lab-print-line: #888;
+  }
+  html, body { background: #fff; }
 }

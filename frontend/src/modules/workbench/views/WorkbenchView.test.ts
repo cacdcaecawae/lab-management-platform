@@ -5,6 +5,7 @@ import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Dashboard, Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { toDateStr } from '@/utils/format'
 import EquipmentView from '@/modules/equipment/views/EquipmentView.vue'
 import SpecimensView from '@/modules/specimens/views/SpecimensView.vue'
 import WorkbenchView from './WorkbenchView.vue'
@@ -173,9 +174,9 @@ it('reminds a student manager of the weekly report and links new kinds to their 
 })
 
 it.each([
-  [20, '20 件事等你处理', '全部 20 条'],
-  [23, '23 件事等你处理', '全部 23 条'],
-  [undefined, '至少 20 件事等你处理', '查看全部（至少 20 条）'],
+  [20, '待办 20 项', '全部 20 条'],
+  [23, '待办 23 项', '全部 23 条'],
+  [undefined, '待办 至少 20 项', '查看全部（至少 20 条）'],
 ] as const)('shows the actual total when the server sends %s', async (count, summary, more) => {
   const equipment = Array.from({ length: 20 }, (_, id) => ({
     id, code: `E-${id}`, name: '测试仪器', status: 'needs_check' as const,
@@ -212,10 +213,25 @@ it('keeps the missing report list as one todo with a visible headcount', async (
   })
   const wrapper = mount(WorkbenchView, { global })
   await flushPromises()
-  expect(wrapper.text()).toContain('1 件事等你处理 · 接下来 24 个预约')
-  expect(wrapper.text()).toContain('这里只列出最近 20 个预约')
+  expect(wrapper.text()).toContain('待办 1 项 · 近期预约 24 个')
+  expect(wrapper.text()).toContain('仅显示最近 20 个预约')
   const names = wrapper.get('a[href="/reports?week=2026-11-16"]').text()
   expect(names).toContain('22 人 · 同学0、同学1、同学2等')
   expect(names).not.toContain('同学3')
   wrapper.unmount()
+})
+
+it('counts what is booked or due on each of the next seven days', async () => {
+  const day = (n: number) => { const d = new Date(); d.setDate(d.getDate() + n); return toDateStr(d) }
+  const task = (id: number, due_date: string) => ({ id, title: `任务 ${id}`, due_date, project: { id: 1, name: '项目甲' } })
+  const my = { ...base.my, borrowed_specimens: [{ ...loan, due_date: day(0) }], tasks: [task(1, day(2)), task(2, day(2)), task(3, day(7)), task(4, day(-1))] }
+  const { global, pinia } = await setup('/', { ...base, my } as Dashboard)
+  useAuthStore(pinia).user = { id: 2, role: 'student', modules: ['workbench', 'specimens', 'projects'] } as Me
+  const wrapper = mount(WorkbenchView, { global })
+  try {
+    await flushPromises()
+    const week = wrapper.findAll('.phase-line li').map((d) => d.text())
+    expect(week).toHaveLength(7)
+    expect(week.map((d) => Number(/(\d+) 项/.exec(d)?.[1] ?? 0))).toEqual([1, 0, 2, 0, 0, 0, 0])
+  } finally { wrapper.unmount() }
 })

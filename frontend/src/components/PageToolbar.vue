@@ -4,8 +4,7 @@ import { Filter } from '@element-plus/icons-vue'
 import { pageHeaders, phone, topBarOwner } from '@/layouts/phone'
 import IconButton from './IconButton.vue'
 
-// Top of a list page (DESIGN.md): filters wrap on the left, #actions stay together at the top right. Styles in theme.css.
-// Phone ("手机"): the dropdown filters fold behind 筛选, and the page's first toolbar puts its #actions in the top bar.
+// Only the first list toolbar can use the sticky page bar. Nested toolbars keep their actions beside their filters.
 const props = withDefaults(defineProps<{ foldable?: boolean }>(), { foldable: true })
 const slots = useSlots()
 const root = useTemplateRef<HTMLElement>('root')
@@ -17,7 +16,7 @@ const summary = ref('')
 const showSummary = computed(() => !open.value && !!summary.value)
 const empty = ref(false)
 const me = Symbol('PageToolbar')
-const toTopBar = computed(() => phone.value && topBarOwner.value === me && pageHeaders.value === 0)
+const toTopBar = computed(() => topBarOwner.value === me && pageHeaders.value === 0)
 
 const FOLDED = '.el-select, .el-checkbox, .el-date-editor'
 
@@ -44,8 +43,8 @@ function check() {
     summary.value = ''
     return
   }
-  const folded = Array.from(el.querySelectorAll(`:scope > :is(${FOLDED})`))
-  const hasOther = !!el.querySelector(`:scope > :not(${FOLDED})`)
+  const folded = Array.from(el.querySelectorAll(`:scope > :is(${FOLDED}), :scope > .filter-flags > .el-checkbox`))
+  const hasOther = !!el.querySelector(`:scope > :not(${FOLDED}, .filter-flags)`)
   // A single chip by itself (e.g. 仅未读, 只看我的) takes the same room as 筛选, so keep it one tap away.
   const singleChip = !hasOther && folded.length === 1 && folded[0]!.classList.contains('el-checkbox')
   hasFoldable.value = folded.length > 0 && !singleChip
@@ -55,7 +54,7 @@ function check() {
 onMounted(() => {
   check()
   // not a toolbar inside a dialog or drawer, nor a second one further down the page
-  if (slots.actions && !topBarOwner.value && !root.value?.closest('.el-dialog, .el-drawer')) topBarOwner.value = me
+  if (slots.actions && !topBarOwner.value && document.getElementById('page-actions') && !root.value?.closest('.el-dialog, .el-drawer')) topBarOwner.value = me
 })
 onUpdated(check)
 onBeforeUnmount(() => {
@@ -64,7 +63,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="root" class="page-toolbar" :class="{ 'filters-open': open, 'filters-foldable': hasFoldable, 'phone-empty': toTopBar && empty }">
+  <div ref="root" class="page-toolbar" :class="{ 'filters-open': open, 'filters-foldable': hasFoldable, 'toolbar-empty': toTopBar && empty }">
     <div ref="filters" class="page-toolbar-filters"><slot /></div>
     <el-button
       v-if="phone && hasFoldable && (lonely || showSummary)"
@@ -88,7 +87,7 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       @click="open = !open"
     />
-    <Teleport v-if="$slots.actions" to="#phone-actions" :disabled="!toTopBar" defer>
+    <Teleport v-if="$slots.actions" to="#page-actions" :disabled="!toTopBar" defer>
       <div class="page-toolbar-actions"><slot name="actions" /></div>
     </Teleport>
   </div>

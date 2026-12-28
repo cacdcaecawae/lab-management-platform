@@ -191,7 +191,7 @@ h1 {
   gap: 10px;
   padding: 18px 16px 20px;
   border: 2px dashed color-mix(in srgb, var(--lab-mod-reporting) 32%, var(--lab-border));
-  border-radius: 14px;
+  border-radius: var(--lab-radius-lg);
   background: color-mix(in srgb, var(--lab-bg-card) 70%, transparent);
 }
 .chosen {
@@ -393,7 +393,7 @@ h2 .muted {
   gap: 12px;
   margin: 0 -10px;
   padding: 10px;
-  border-radius: 12px;
+  border-radius: var(--lab-radius-inner);
   color: var(--lab-text);
   text-decoration: none;
 }

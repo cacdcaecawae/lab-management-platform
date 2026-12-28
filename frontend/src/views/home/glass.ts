@@ -83,7 +83,7 @@ const VS_QUAD = `#version 300 es
 void main() { gl_Position = vec4(vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.), 0., 1.); }`
 const FS_SHADE = `#version 300 es
 precision highp float;
-uniform highp sampler2D uS, uA, uB; uniform vec2 uRes, uC; uniform float uR, uAmp, uSame;
+uniform highp sampler2D uS, uA, uB; uniform vec2 uRes, uC; uniform vec3 uPaper; uniform float uR, uAmp, uSame, uDark;
 out vec4 o;
 const vec3 CYAN = vec3(.35, .78, .98), BLUE = vec3(0., .44, .89), VIOLET = vec3(.49, .30, .80);
 const float DEPTH = .56, BEND = .78;
@@ -101,7 +101,7 @@ float blurred(vec2 p, float k) {                // the outline, softened by k pi
   vec4 f = texelFetch(uS, texel(p) / 2, 0);
   return f.w < .5 ? 0. : 1. - sm(-k, k, (f.x - 1.) * uR);
 }
-vec3 paper(vec2 p) { return vec3(1.); }       // the page is white
+vec3 paper(vec2 p) { return uPaper; }         // the page behind the canvas
 vec3 ground(vec2 p) {                           // the paper with the glass's coloured shadow on it
   float soft = blurred(p - uAmp * vec2(.06, .11), uAmp * .11);
   float core = blurred(p - uAmp * vec2(.028, .055), uAmp * .04);
@@ -121,15 +121,18 @@ vec3 glass(vec3 n, vec3 tint, out vec3 tr) {    // light the rod adds; tr = how 
   float inner = .035 * (1. - fres) * min(studio(vec3(-n.xy, n.z)), 6.);
   return vec3(fres * studio(n)) + (caustic + inner) * (.45 + .55 * tint) + .015;
 }
+vec3 lit(vec3 n, vec2 p) {                     // a dark page has no light to pass through the glass: it carries its own
+  return uDark * pow(tintAt(p), vec3(2.6)) * (.30 + .42 * pow(1. - n.z, 1.6) + .16 * max(0., -n.y));
+}
 vec3 normalOf(vec4 L) { return vec3(L.xy, sqrt(max(1. - dot(L.xy, L.xy), 0.))); }
 vec3 under(vec4 L, vec2 q) {                    // a strand seen through the one above: tinted body, no highlights, soft rim
   vec3 n = normalOf(L), g = ground(q);
   float body = sm(0., .55, 1. - length(L.xy));
-  return mix(g, g * pow(tintAt(q), vec3(.6 + .6 * n.z)) * .9, .6 * body);
+  return mix(g, g * pow(tintAt(q), vec3(.6 + .6 * n.z)) * .9, .6 * body) + .55 * body * lit(n, q);
 }
 vec3 rodOnPaper(vec4 L, vec2 p, float veil) {   // one strand with only the paper behind it; veil thins it out
   vec3 n = normalOf(L), tr, add = glass(n, mix(tintAt(p), vec3(1.), veil), tr);
-  vec3 col = ground(p - n.xy * uR * BEND) * tr + add * (1. - .5 * veil);
+  vec3 col = ground(p - n.xy * uR * BEND) * tr + add * (1. - .5 * veil) + lit(n, p);
   // seen through another rod its outline would arrive as a jagged line: let it fade in from its rim instead
   return veil > 0. ? mix(ground(p), col, sm(0., .45, 1. - length(L.xy))) : col;
 }
@@ -145,7 +148,7 @@ void main() {
   vec4 Fs = front(s), Bs = back(s);
   // the strand underneath shows through only as colour: its own highlights would read as stray stripes across this one
   vec3 behind = Fs.z >= 0. && apart(Fs.z, F.z) ? under(Fs, s) : Bs.z >= 0. ? under(Bs, s) : ground(s);
-  vec3 col = behind * tr + add;
+  vec3 col = behind * tr + add + lit(n, p);
   float shade = 0.;                             // a strand passing overhead keeps some light off this one
   for (int i = 0; i < 16; i++) {                // two rings of taps round this pixel
     float a = float(i) * .7854 + (i < 8 ? .2 : .6), reach = i < 8 ? .8 : 1.7;
@@ -173,6 +176,7 @@ export function drawGlass(cv: HTMLCanvasElement, lost: () => void): (() => void)
   const gl = cv.getContext('webgl2', { antialias: false, alpha: false })
   if (!gl || !(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'))) return
   const frozen = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const paper = (getComputedStyle(cv).backgroundColor.match(/[\d.]+/g) ?? [255, 255, 255]).slice(0, 3).map((v) => Number(v) / 255)
   const start = frozen ? 0 : performance.now() / 1000
   let dpr = Math.min(devicePixelRatio || 1, 2), W = 0, H = 0, raf = 0, skip = 0
   let ptrX = 0, ptrY = 0, tx = 0, ty = 0
@@ -342,6 +346,8 @@ export function drawGlass(cv: HTMLCanvasElement, lost: () => void): (() => void)
     g.uniform1f(shade.u.uR, R)
     g.uniform1f(shade.u.uAmp, amp)
     g.uniform1f(shade.u.uSame, same)
+    g.uniform3f(shade.u.uPaper, paper[0], paper[1], paper[2])
+    g.uniform1f(shade.u.uDark, paper[0] + paper[1] + paper[2] < 1.5 ? 1 : 0)
     ;([[S, 'uS'], [A, 'uA'], [B, 'uB']] as const).forEach(([target, name], i) => {
       g.activeTexture(g.TEXTURE0 + i)
       g.bindTexture(g.TEXTURE_2D, target.tex)

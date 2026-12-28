@@ -14,7 +14,7 @@ const props = withDefaults(
   }>(),
   {
     processing: false,
-    hint: '可选，拍一张放回位置方便下一个人找（自动压缩）',
+    hint: '归还位置照片（选填，自动压缩）',
     disabled: false,
   },
 )
@@ -105,7 +105,7 @@ function clear() {
       <img v-if="previewUrl" :src="previewUrl" :alt="modelValue.name" class="thumb" />
       <div class="info">
         <div class="name">{{ modelValue.name }}</div>
-        <div class="muted">{{ busy ? '正在压缩处理照片...' : formatSize(modelValue.size) }}</div>
+        <div class="muted">{{ busy ? '正在压缩照片…' : formatSize(modelValue.size) }}</div>
         <div class="ops">
           <el-button link type="primary" :disabled="disabled || busy" @click="input?.click()">重新选择</el-button>
           <el-button link type="danger" :disabled="disabled" @click="clear">移除</el-button>
@@ -116,7 +116,7 @@ function clear() {
       <el-button :icon="Camera" :loading="busy" :disabled="disabled" @click="input?.click()">
         {{ busy ? '照片处理中...' : '拍照 / 选图' }}
       </el-button>
-      <span class="muted">{{ busy ? '正在压缩处理照片，完成后可提交' : hint }}</span>
+      <span class="muted">{{ busy ? '照片压缩后可提交' : hint }}</span>
     </div>
     <input ref="input" type="file" accept="image/jpeg,image/png,image/webp,image/*" hidden @change="onChange" />
   </div>
@@ -164,9 +164,5 @@ function clear() {
   display: flex;
   gap: 12px;
   margin-top: 2px;
-}
-.muted {
-  color: var(--lab-text-3);
-  font-size: var(--el-font-size-small);
 }
 </style>

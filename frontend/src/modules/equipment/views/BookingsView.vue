@@ -8,7 +8,7 @@ import timeGridPlugin from '@fullcalendar/timegrid'
 import interactionPlugin from '@fullcalendar/interaction'
 import zhCnLocale from '@fullcalendar/core/locales/zh-cn'
 import type { CalendarOptions, DatesSetArg, EventInput, EventSourceFuncArg } from '@fullcalendar/core'
-import { ArrowLeft, ArrowRight } from '@element-plus/icons-vue'
+import { ArrowLeft, ArrowRight, Plus } from '@element-plus/icons-vue'
 import { bookingsApi, equipmentApi } from '../api'
 import { bookingFilters, listQuery } from '../bookingScope'
 import BookingDevicePicker from '../components/BookingDevicePicker.vue'
@@ -33,14 +33,10 @@ const equipment = useOptions(() => equipmentApi.list({ page_size: 100 }))
 const projects = useOptions(() => projectsApi.list({ status: 'active', page_size: 100 }), () => auth.showModule('projects'))
 
 // Each device keeps one colour (by its place in the list). Its bookings use it: solid for one's own, tinted for others.
-const PALETTE = ['#0071e3', '#1f7a35', '#a34a00', '#7a3fbf', '#00796b', '#b0336b', '#3f51b5', '#795548']
+const PALETTE = Array.from({ length: 8 }, (_, i) => `var(--lab-device-${i + 1})`)
 const colors = computed(() => new Map(equipment.value.map((e, i) => [e.id, PALETTE[i % PALETTE.length]])))
 const colorOf = (id: number) => colors.value.get(id) ?? PALETTE[0]
-const tint = (hex: string) => {
-  const n = parseInt(hex.slice(1), 16)
-  const mix = (c: number) => Math.round(c * 0.14 + 255 * 0.86)
-  return `rgb(${mix(n >> 16)}, ${mix((n >> 8) & 255)}, ${mix(n & 255)})`
-}
+const tint = (color: string) => `color-mix(in srgb, ${color} 16%, var(--lab-bg-card))`
 
 // A linked device goes straight into both queries, even while the directory is loading.
 // Keep a multi-selection local to the calendar: the list accepts a single equipment id.
@@ -119,7 +115,7 @@ async function fetchEvents(info: EventSourceFuncArg): Promise<EventInput[]> {
           end: b.end_at,
           classNames: [maint ? 'ev-maint' : own ? 'ev-mine' : 'ev-other'],
           ...eventColors(b),
-          textColor: maint ? undefined : own ? '#fff' : '#1d1d1f',
+          textColor: maint ? undefined : own ? 'var(--el-color-white)' : 'var(--lab-text)',
           extendedProps: { booking: b },
         }
       })
@@ -360,7 +356,7 @@ async function submitReport() {
           <el-radio-button value="list">列表</el-radio-button>
         </el-radio-group>
         <template #actions>
-          <el-button type="primary" @click="openCreate()">新建预约</el-button>
+          <el-button type="primary" :icon="Plus" @click="openCreate()">新建预约</el-button>
         </template>
       </PageToolbar>
       <el-alert
@@ -370,7 +366,7 @@ async function submitReport() {
         :closable="false"
         class="status-alert"
       />
-      <p v-if="listing && multi" class="muted">列表可按单台设备筛选。返回日历可继续查看之前勾选的设备。</p>
+      <p v-if="listing && multi" class="muted">列表仅筛选单台设备，日历保留多选</p>
       <BookingList v-if="listing" ref="list" :equipment="equipment" :project-name="projectName" @open="(b) => (detail = b)" />
       <FullCalendar v-show="!listing" ref="calendar" class="calendar" :options="options" />
     </el-card>
@@ -436,7 +432,7 @@ async function submitReport() {
         </el-radio-group>
       </el-form-item>
       <el-form-item label="说明" :error="reportErrors.fe('description')" :required="reportForm.condition === 'abnormal'">
-        <el-input v-model="reportForm.description" type="textarea" :autosize="{ minRows: 2 }" placeholder="异常时写明现象，例如 探头线接触不良" />
+        <el-input v-model="reportForm.description" type="textarea" :autosize="{ minRows: 2 }" placeholder="异常现象，如探头线接触不良" />
       </el-form-item>
       <el-form-item label="照片（可选，方便下一个人找设备）" :error="reportErrors.fe('photo')">
         <PhotoPicker v-if="detailOpen" v-model="reportForm.photo" v-model:processing="reportPhotoBusy" :disabled="busy" />
@@ -470,7 +466,7 @@ async function submitReport() {
 }
 .side {
   position: sticky;
-  top: 68px;
+  top: 56px;
 }
 .side :deep(.el-card__body) {
   display: flex;
@@ -488,12 +484,15 @@ async function submitReport() {
   min-width: 0;
   margin: 0;
 }
+.mini.el-picker-panel {
+  background: none; /* on the card, not a layer over it */
+}
 .mini :deep(.el-date-table td) {
   width: auto;
 }
 .cal-title {
   margin-left: 8px;
-  font-size: 16px;
+  font-size: var(--lab-heading);
   font-weight: 600;
 }
 .view-switch {
@@ -516,12 +515,12 @@ async function submitReport() {
 }
 .calendar {
   --fc-border-color: var(--lab-border);
-  --fc-today-bg-color: var(--el-color-primary-light-9);
+  --fc-today-bg-color: color-mix(in srgb, var(--lab-selected-bg) 48%, var(--lab-bg-card));
   --fc-now-indicator-color: var(--el-color-danger);
-  --fc-highlight-color: rgba(0, 113, 227, 0.08);
+  --fc-highlight-color: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
   --fc-neutral-bg-color: var(--lab-bg-subtle);
   --fc-page-bg-color: var(--lab-bg-card);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .calendar :deep(a) {
   color: inherit;
@@ -530,7 +529,12 @@ async function submitReport() {
 .calendar :deep(.fc-col-header-cell) {
   padding: 6px 0;
   font-weight: 500;
-  color: var(--lab-text-2);
+  color: var(--lab-text-3);
+  background: var(--lab-bg-subtle);
+}
+.calendar :deep(.fc-col-header-cell.fc-day-today) {
+  background: var(--lab-selected-bg);
+  color: var(--lab-selected-fg);
 }
 .calendar :deep(.dow),
 .calendar :deep(.dom) {
@@ -538,7 +542,7 @@ async function submitReport() {
   line-height: 1.3;
 }
 .calendar :deep(.dom) {
-  font-size: 15px;
+  font-size: var(--lab-subhead);
   font-weight: 600;
   color: var(--lab-text);
 }
@@ -562,18 +566,35 @@ async function submitReport() {
 }
 .calendar :deep(.fc-event) {
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--lab-radius-sm);
   border-width: 0 0 0 3px;
   padding: 1px 4px;
 }
+.calendar :deep(.fc-timegrid-event) {
+  padding: 3px;
+  font-size: var(--lab-caption);
+  line-height: 1.35;
+}
+.calendar :deep(.fc-timegrid-event .fc-event-title) { word-break: keep-all; overflow-wrap: anywhere; }
+.calendar :deep(.fc-timegrid-event-harness) { container: reservation / inline-size; }
+@container reservation (max-width: 76px) {
+  .calendar :deep(.fc-timegrid-event) { padding: 2px 1px; border-left-width: 2px; }
+  .calendar :deep(.fc-timegrid-event .fc-event-time) { font-size: var(--el-font-size-extra-small); }
+}
+.calendar :deep(.fc-event-time) {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+.calendar :deep(.fc-event:hover) { box-shadow: var(--lab-shadow-thumb); }
+.calendar :deep(.fc-event:focus-visible) { outline: 2px solid var(--lab-selected-fg); }
 .calendar :deep(.ev-mine) {
   border-width: 0;
 }
 .calendar :deep(.ev-maint) {
-  background: repeating-linear-gradient(135deg, #fff4e5, #fff4e5 6px, #ffe9cc 6px, #ffe9cc 12px);
+  background: repeating-linear-gradient(135deg, var(--el-color-warning-light-9) 0 6px, var(--el-color-warning-light-8) 6px 12px);
 }
 .calendar :deep(.ev-maint .fc-event-main) {
-  color: #7a4a06;
+  color: var(--el-color-warning);
 }
 @media (max-width: 1100px) {
   .booking-page {

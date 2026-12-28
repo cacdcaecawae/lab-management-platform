@@ -47,7 +47,7 @@ svg {
 .busy-words {
   z-index: 2;
   padding: 6px 14px;
-  border-radius: 999px;
+  border-radius: var(--lab-radius);
   background: var(--lab-bg-card);
   box-shadow: 0 6px 20px color-mix(in srgb, var(--lab-mod-reporting) 22%, transparent);
   color: var(--lab-text-2);

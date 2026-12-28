@@ -98,8 +98,7 @@ describe('ExperimentEditView', () => {
 
   it('shows a teammate\'s shared record read-only, with its files and where they are cited', async () => {
     const { wrapper } = await open('/experiments/7')
-    expect(wrapper.text()).toContain('学生乙 于')
-    expect(wrapper.text()).toContain('记录已锁定。')
+    expect(wrapper.get('.notice').text()).toMatch(/学生乙 · .+ 提交 · 记录已锁定/)
     for (const text of ['保存草稿', '提交', '上传文件', '上传附件', '删除']) expect(button(wrapper, text)).toHaveLength(0)
     expect(wrapper.text()).toContain('w.csv')
     expect(wrapper.text()).toContain('被引用处')
