@@ -34,6 +34,7 @@ Status: implemented
   4. 在 web 容器里经 Nginx 请求 `/api/auth/csrf/`，带上 `DJANGO_ALLOWED_HOSTS` 的第一个域名，最多等 3 分钟。
   5. 不通过就切回原来的提交和版本。如果 `django_migrations` 的行数变了，说明新版本已经改了数据库结构，先用第 2 步的快照恢复数据库，再启动。
   6. 整个脚本在 `main` 函数里，所以运行中 `git checkout` 换掉脚本文件也不受影响。
+  7. 新版通过检查后，删除更早版本的 `web`、`backend` 和预览镜像，只留新版和被换下的版本。更新失败时不删。不用强制删除，仍有容器使用的镜像会留下，删不掉也不影响更新结果。2026-12-28 正式站积了 12 个版本共 13.8 GB，触发磁盘预警，用户同意改成自动清理。没有用 `docker image prune -a`，它会连同机器上其他服务暂时没在运行的镜像一起删掉。
 - **备份**（`scripts/backup.sh`）：
   - 先 `pg_dump -Fc`，再和 `labdata` 卷一起写进同一个 restic 快照。
   - restic 是 Compose 里的 `restic` 服务（`restic/restic:0.19.1`，profile `ops`），服务器上只要装 Docker。
