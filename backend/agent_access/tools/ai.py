@@ -19,7 +19,7 @@ PAGE = serializers.IntegerField(required=False, min_value=1, help_text="从 1 �
 
 
 def state(row):
-    """In the order of the page (frontend MemberKeys.vue)."""
+    """In the order of the page (frontend AIMemberKeys.vue)."""
     if not row["active"]:
         return "账号已停用"
     if row["operator_required"]:

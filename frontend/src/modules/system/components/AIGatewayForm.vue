@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, toRaw, watch } from 'vue'
+import { onBeforeRouteUpdate } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Connection, Delete, RefreshLeft } from '@element-plus/icons-vue'
 import { ApiError } from '@/api/client'
@@ -16,9 +17,10 @@ const { interval, monitor_model, models, ...options } = structuredClone(toRaw(pr
 const draft = reactive<GatewayWrite>({ ...options, revision: props.panel.revision, web_key: '', admin_key: '' })
 const original = JSON.stringify(draft)
 const dirty = computed(() => JSON.stringify(draft) !== original)
-useUnsavedGuard(draft, () => true)
+const { ask, markSaved } = useUnsavedGuard(draft, () => true)
 const local = computed(() => draft.url === props.panel.local_url)
 const pending = ref<'check' | 'save'>()
+onBeforeRouteUpdate((to, from) => to.query.tab === from.query.tab || (!pending.value && ask()))
 const checks = ref<GatewayChecks>()
 const conflict = ref(false)
 const keys = [
@@ -59,7 +61,10 @@ async function discard(reload: boolean) {
     confirmButtonText: '放弃', cancelButtonText: '继续编辑',
   }).then(() => true, () => false)) return
   if (reload) emit('reload')
-  else emit('cancel')
+  else {
+    markSaved()
+    emit('cancel')
+  }
 }
 
 async function submit(action: 'check' | 'save') {
@@ -87,7 +92,9 @@ async function submit(action: 'check' | 'save') {
       checkedPool.value = draft.pool
       checks.value = await systemApi.checkAI(draft)
     } else {
-      emit('saved', await systemApi.saveAI({ ...draft, sync_catalog: sync.value }))
+      const saved = await systemApi.saveAI({ ...draft, sync_catalog: sync.value })
+      markSaved()
+      emit('saved', saved)
       ElMessage.success('已保存 AI 服务设置')
     }
   } catch (e) {

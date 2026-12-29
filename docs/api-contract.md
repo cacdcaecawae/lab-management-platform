@@ -729,11 +729,15 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 
 ### AI 服务
 
-仅限已改初始密码的超级用户，生产站要求 HTTPS。下列写请求都需要 CSRF 和当前整数 `revision`，与功能管理共用一个版本。过期返回 409 `ai_changed`。响应不缓存，不返回密钥、网关账户明细、原始错误或对话。
+仅限已改初始密码的超级用户，生产站要求 HTTPS。写请求需要 CSRF。配置和检测使用与功能管理共用的整数 `revision`，过期返回 409 `ai_changed`。成员操作使用该成员的授权版本。响应不缓存，不返回密钥、原始错误或对话。
 
 | 方法 | 相对路径 | 行为 |
 |---|---|---|
 | GET | `ai/` | 返回 `revision, managed, local_url, options, has_web_key, has_admin_key, groups, enabled, intervals, documents`。尚未按当前格式保存时 `managed=false`。课题组 id 为字符串 |
+| GET | `ai/dashboard/` | 全站总览，不接受参数。格式同 `/api/codex/dashboard/`，每人另含字符串 `group_id`。只统计当前成员和当前组授权能核对的调用方，前端按组筛选和汇总 |
+| GET | `ai/overview/` | 跨组成员列表，不接受参数。格式同 `/api/codex/overview/`，每人另含 `group_id`、`group_open`。不含无组、待审核或运维账号，不含个人密钥后缀和签发时间。未开放的组只读 |
+| PATCH | `ai/groups/{group_id}/members/{id}/` | 沿用组内修改个人额度和停用的请求与响应，不允许 `recover: true`。按成员当前组、功能开关和授权版本核验。错组或入口已关闭返回 404，授权已变化返回 409 |
+| POST | `ai/groups/{group_id}/members/{id}/reset/` | 同上核对组和成员。请求含 `revision, window, batch?`，沿用组内本期重置与账单规则。两种写入均逐人记录实际运维账号和目标组，同一批次的日志按组分开 |
 | GET | `ai/first-use/` | 首次开通待核对列表，每项为 `{id, member, group, stage, label, revision}`。阶段为 `create`、`limit` 或 `key`。不请求网关 |
 | POST | `ai/first-use/{id}/` | 运维提交 `{revision, confirmed: true}`，确认旧请求已结束且没有重复记录。仅核对所选授权，成功记录操作并返回 `{ok: true}`，不写网关或签发密钥。已处理返回 404，版本或授权冲突返回 409 |
 | PUT | `ai/` | 提交连接表单，保存后响应同 GET。地址或检测密钥变化会清除旧检测记录。更换检测密钥、网关或移除正在检测的模型会取消定时检测 |

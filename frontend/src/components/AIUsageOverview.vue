@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ArrowRight } from '@element-plus/icons-vue'
 import { errorMessage } from '@/utils/errors'
 import { formatTokens, formatUSD } from '@/utils/format'
 import type { UsageMetric } from '@/api/types'
@@ -9,11 +10,13 @@ import UsageActivity from '@/components/UsageActivity.vue'
 import UsagePlot from '@/components/UsagePlot.vue'
 import UsageSums from '@/components/UsageSums.vue'
 import { curve, curveLabels, DAY, dayTime, spans, sumSince, type ModelUse, type UsageDay, type UsageHour } from '@/components/usageActivity'
-import { useAuthStore } from '@/stores/auth'
-import { assistant, modelNames, type Dashboard } from './api'
-import AccountPool from './AccountPool.vue'
+import { aiUsage, type Dashboard } from '@/api/aiUsage'
+import AIAccountPool from './AIAccountPool.vue'
 
-const props = defineProps<{ reload: number }>()
+const props = defineProps<{ reload: number; groups?: { id: string; name: string }[]; loadNames?: () => Promise<Map<string, string>> }>()
+const groupId = defineModel<string>('groupId', { default: '' })
+const site = computed(() => !!props.groups && !groupId.value)
+const scope = computed(() => site.value ? '全站' : '全组')
 const loading = ref(false)
 const failure = ref('')
 const data = ref<Dashboard>()
@@ -22,7 +25,8 @@ const metric = ref<UsageMetric>('tokens')
 // Nobody: the group. One: their squares, models and curve. More: their curves side by side.
 const chosen = ref<number[]>([])
 const names = ref(new Map<string, string>())
-if (useAuthStore().showModule('ai')) void modelNames().then(map => { names.value = map })
+if (props.loadNames) void props.loadNames().then(map => { names.value = map })
+watch(groupId, () => { chosen.value = [] })
 
 watch(() => props.reload, async (_, __, cleanup) => {
   const controller = new AbortController()
@@ -30,7 +34,7 @@ watch(() => props.reload, async (_, __, cleanup) => {
   failure.value = ''
   loading.value = true
   try {
-    const next = await assistant.dashboard(controller.signal)
+    const next = await aiUsage.dashboard(controller.signal, !!props.groups)
     if (controller.signal.aborted) return
     data.value = next
     chosen.value = chosen.value.filter(id => next.members?.some(m => m.id === id))
@@ -42,7 +46,7 @@ watch(() => props.reload, async (_, __, cleanup) => {
 }, { immediate: true })
 
 const to = computed(() => data.value?.to ?? '')
-const members = computed(() => data.value?.members ?? [])
+const members = computed(() => (data.value?.members ?? []).filter(m => !groupId.value || m.group_id === groupId.value))
 const value = (n: number) => metric.value === 'cost' ? formatUSD(n) : formatTokens(n)
 const color = (i: number) => 'var(--lab-chart-' + (i + 1) + ')'
 function merge<T extends { tokens: number; cost: number }>(rows: T[], key: (row: T) => string) {
@@ -70,6 +74,17 @@ function lastUsed(days: UsageDay[]) {
 const people = computed(() => members.value
   .map(m => ({ ...m, sum: sumSince(m.days, to.value, span.value), last: lastUsed(m.days) }))
   .sort((a, b) => b.sum[metric.value] - a.sum[metric.value]))
+const rankedGroups = computed(() => {
+  const rows = new Map(props.groups?.map(g => [g.id, { ...g, count: 0, total: 0 }]))
+  for (const m of people.value) {
+    const row = rows.get(m.group_id!)
+    if (row) {
+      row.count++
+      row.total += m.sum[metric.value]
+    }
+  }
+  return [...rows.values()].sort((a, b) => b.total - a.total)
+})
 const person = computed(() => chosen.value.length === 1 ? people.value.find(m => m.id === chosen.value[0]) : undefined)
 const shown = computed(() => person.value ?? group.value)
 const labels = computed(() => curveLabels(group.value.hours.length, to.value, span.value))
@@ -77,7 +92,7 @@ const lines = computed(() => {
   const line = (name: string, use: { days: UsageDay[]; hours: UsageHour[] }, i: number) =>
     ({ name, color: color(i), values: curve(use, to.value, span.value).map(d => d[metric.value]) })
   const picked = chosen.value.flatMap(id => people.value.find(m => m.id === id) ?? [])
-  return picked.length ? picked.map((m, i) => line(m.name, m, i)) : [line('全组', group.value, 0)]
+  return picked.length ? picked.map((m, i) => line(m.name, m, i)) : [line(scope.value, group.value, 0)]
 })
 function select(id: number) {
   chosen.value = chosen.value.includes(id) ? chosen.value.filter(n => n !== id) : [...chosen.value.slice(-4), id]
@@ -94,7 +109,7 @@ function select(id: number) {
         <div class="usage-summary">
           <el-card class="squares-card" shadow="never">
             <UsageSums :days="shown.days" :to="to" :unpriced="shown.unpriced" :who="person?.name" headline />
-            <UsageActivity :title="person ? person.name + '的 Token 活动' : '全组 Token 活动'" :days="shown.days" :to="to">
+            <UsageActivity :title="person ? person.name + '的 Token 活动' : scope + ' Token 活动'" :days="shown.days" :to="to">
               <template v-if="person" #title><el-button size="small" @click="chosen = []">看全组</el-button></template>
             </UsageActivity>
           </el-card>
@@ -117,11 +132,24 @@ function select(id: number) {
               <button v-for="(id, i) in chosen" :key="id" type="button" :aria-label="'不再对比' + lines[i]?.name" @click="select(id)">
                 <i :style="{ background: color(i) }" />{{ lines[i]?.name }}<span aria-hidden="true">×</span>
               </button>
-              <span v-if="!chosen.length"><i :style="{ background: color(0) }" />全组</span>
+              <span v-if="!chosen.length"><i :style="{ background: color(0) }" />{{ scope }}</span>
             </div>
           </el-card>
-          <el-card class="rank-card" shadow="never">
+          <el-card v-if="site" class="rank-card" shadow="never">
+            <h2>课题组排名 <small>{{ rankedGroups.length }} 组</small></h2>
+            <div class="rank groups">
+              <button v-for="(g, i) in rankedGroups" :key="g.id" type="button" @click="groupId = g.id">
+                <small>{{ i + 1 }}</small>
+                <span class="who"><b>{{ g.name }}</b><small>{{ g.count }} 人</small></span>
+                <strong>{{ value(g.total) }}</strong>
+                <el-icon aria-hidden="true"><ArrowRight /></el-icon>
+              </button>
+            </div>
+            <el-empty v-if="!rankedGroups.length" description="暂无课题组" />
+          </el-card>
+          <el-card v-else class="rank-card" shadow="never">
             <h2>成员排名 <small>最多对比 5 人</small></h2>
+            <el-empty v-if="!people.length" description="暂无成员" />
             <div class="rank">
               <button v-for="m in people" :key="m.id" type="button" :aria-pressed="chosen.includes(m.id)"
                 :aria-label="m.name + '，' + value(m.sum[metric])" @click="select(m.id)">
@@ -135,7 +163,7 @@ function select(id: number) {
           </el-card>
         </div>
       </template>
-      <el-card class="pool-card" shadow="never"><AccountPool :accounts="data.accounts" :as-of="data.as_of" /></el-card>
+      <el-card class="pool-card" shadow="never"><AIAccountPool :accounts="data.accounts" :as-of="data.as_of" /></el-card>
     </template>
   </div>
 </template>
@@ -152,17 +180,19 @@ h2 { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 
 .legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; min-height: 36px; font-size: var(--lab-caption); }
 .legend > * { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
 .legend button span { color: var(--lab-text-3); }
-i { width: 10px; height: 10px; border-radius: 50%; background: var(--lab-bg-hover); flex: none; }
+i:not(.el-icon) { width: 10px; height: 10px; border-radius: 50%; background: var(--lab-bg-hover); flex: none; }
 :is(.rank, .legend) button { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; border-radius: var(--lab-radius); }
 :is(.rank, .legend) button:hover { background: var(--lab-bg-subtle); }
 :is(.rank, .legend) button:focus-visible { outline: 2px solid var(--lab-selected-fg); outline-offset: -2px; }
 .rank { max-height: 336px; overflow-y: auto; margin: 0 -10px; }
 .rank button { display: grid; grid-template-columns: 10px minmax(0, 1fr) minmax(0, 110px) 72px; align-items: center; gap: 14px; box-sizing: border-box; width: 100%; padding: 8px 10px; min-height: 56px; text-align: left; }
 .who { display: grid; line-height: 20px; min-width: 0; }
-.who b { font-weight: 500; }
+.who b { font-weight: 500; overflow-wrap: anywhere; }
 .who small { white-space: nowrap; }
 .limit { gap: 5px; font-size: var(--lab-caption); }
 .rank strong { text-align: right; }
+.rank.groups button { grid-template-columns: 20px minmax(0, 1fr) auto auto; gap: 10px; }
+.groups :is(small, .el-icon) { color: var(--lab-text-2); }
 .rank button[aria-pressed="true"] { background: var(--lab-selected-bg); color: var(--lab-selected-fg); }
 .pool-card :deep(.pool) { padding: 0; }
 .pool-card :deep(.accounts) { padding: 0; border: 0; }

@@ -1,6 +1,5 @@
 import type { AIHealth } from '@/utils/aiStatus'
 import type { GatewayModel } from '@/api/types'
-import type { ModelUse, UsageDay, UsageHour } from '@/components/usageActivity'
 import { api, ApiError, checkedFetch, csrfToken, downloadAttachment, type Page } from '@/api/client'
 
 export interface Usage {
@@ -54,21 +53,6 @@ type Frame = { conversation: Chat; turn: Turn } | { delta: string } | { drawing:
 }
 
 const base = '/api/ai/'
-export type Reading = { used: number; reset: string | null; elapsed: number | null; blocked: boolean }
-export type PoolAccount = {
-  plan: string; state: 'ready' | 'unknown' | 'stale' | 'off' | 'spent'
-  short: Reading | null; week: Reading | null; read_at: string | null
-}
-export type Dashboard = {
-  as_of: string
-  incomplete: boolean
-  to: string | null
-  members: {
-    id: number; name: string; quota: { period: 'month' | 'week'; amount: number; used: number | null } | null
-    days: UsageDay[]; hours: UsageHour[]; models: ModelUse[] | null; unpriced: number
-  }[] | null
-  accounts: PoolAccount[] | null
-}
 export const fileUrl = (id: number) => base + 'files/' + id + '/'
 export const previewUrl = (file: Attachment, page = 1) =>
   file.pages ? fileUrl(file.id) + 'pages/' + page + '/' : fileUrl(file.id)
@@ -79,7 +63,6 @@ export const modelNames = () => assistant.catalog({ existing_only: true }).then(
 export const assistant = {
   health: () => api.get<AIHealth>(base + 'management/health/'),
   catalog: (options: { existing_only?: true } = {}) => api.post<GatewayModel[]>(base + 'catalog/', options),
-  dashboard: (signal: AbortSignal) => api.get<Dashboard>('/api/codex/dashboard/', {}, signal),
   word: (id: number) => downloadAttachment(base + 'turns/' + id + '/word/', '回答.docx'),
   download: (file: Attachment) => downloadAttachment(fileUrl(file.id) + '?download=1', file.name),
   async overview(cached?: GatewayModel[]): Promise<Overview> {

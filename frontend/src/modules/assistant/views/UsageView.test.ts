@@ -7,8 +7,8 @@ import FormDialog from '@/components/FormDialog.vue'
 import { ApiError } from '@/api/client'
 import type { Me } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
-import { codex, type Overview } from '@/modules/codex/api'
-import { assistant, type Dashboard } from '../api'
+import { aiUsage, type Dashboard, type Overview } from '@/api/aiUsage'
+import { assistant } from '../api'
 import UsageView from './UsageView.vue'
 
 const spend = { calls: 5, cost: 0.000045 }
@@ -33,7 +33,7 @@ async function page(modules: string[], path = '/') {
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it('uses the same weekly amount and controls for a web-only group', async () => {
-  vi.spyOn(codex, 'overview').mockResolvedValue(local)
+  vi.spyOn(aiUsage, 'overview').mockResolvedValue(local)
   const { wrapper } = await page(['ai'], '/?tab=keys')
   try {
     expect(wrapper.get('.keys td.period .usage-chip').text()).toBe('每周')
@@ -65,7 +65,7 @@ const dashboard: Dashboard = {
 const text = (all: { text(): string }[]) => all.map(el => el.text())
 
 it('adds up the group, then shows one member and compares several without another request', async () => {
-  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  const read = vi.spyOn(aiUsage, 'dashboard').mockResolvedValue(dashboard)
   vi.spyOn(assistant, 'catalog').mockResolvedValue([{ id: 'test/a', name: 'Test A', efforts: [] }])
   const { wrapper } = await page(['ai'], '/')
   try {
@@ -115,7 +115,7 @@ it('adds up the group, then shows one member and compares several without anothe
 })
 
 it('keeps what could be read and forgets a compared member who is no longer listed', async () => {
-  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true })
+  const read = vi.spyOn(aiUsage, 'dashboard').mockResolvedValue({ ...dashboard, accounts: null, incomplete: true })
   const { wrapper } = await page(['codex'], '/')
   try {
     expect(wrapper.text()).toContain('仅统计已核对的成员')
@@ -144,8 +144,8 @@ it('keeps what could be read and forgets a compared member who is no longer list
 })
 
 it('forgets the picked member when another tab was open', async () => {
-  const read = vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
-  vi.spyOn(codex, 'overview').mockResolvedValue(local)
+  const read = vi.spyOn(aiUsage, 'dashboard').mockResolvedValue(dashboard)
+  vi.spyOn(aiUsage, 'overview').mockResolvedValue(local)
   const { wrapper } = await page(['codex'], '/')
   try {
     await wrapper.findAll('.rank button')[0]!.trigger('click')
@@ -160,7 +160,7 @@ it('forgets the picked member when another tab was open', async () => {
 })
 
 it('does not offer separate model restrictions', async () => {
-  vi.spyOn(assistant, 'dashboard').mockResolvedValue(dashboard)
+  vi.spyOn(aiUsage, 'dashboard').mockResolvedValue(dashboard)
   const { wrapper } = await page(['codex'], '/?tab=models')
   expect(wrapper.find('[aria-label="本组模型权限"]').exists()).toBe(false)
   expect(wrapper.findComponent(FormDialog).exists()).toBe(false)
@@ -169,7 +169,7 @@ it('does not offer separate model restrictions', async () => {
 
 it('limits batch selection to enabled members after filtering by status', async () => {
   const inactive = { ...local.members[0]!, id: 4, name: '停用', enabled: false }
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, members: [...local.members, inactive] })
+  vi.spyOn(aiUsage, 'overview').mockResolvedValue({ ...local, members: [...local.members, inactive] })
   const { wrapper } = await page(['codex'], '/?tab=keys')
   try {
     wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'on')
@@ -183,7 +183,7 @@ it('limits batch selection to enabled members after filtering by status', async 
 it('opens a member only with the switch; the row button adjusts or rebuilds', async () => {
   const active = local.members[0]!
   const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local,
+  vi.spyOn(aiUsage, 'overview').mockResolvedValue({ ...local,
     members: [active, { ...blank, id: 4, name: '甲一' }, { ...blank, id: 6, name: '甲三', missing: true }] })
   const { wrapper } = await page(['ai'], '/?tab=keys')
   try {
@@ -202,8 +202,8 @@ it('limits selection to visible rows and retries only unsuccessful members', asy
   const blank = { ...active, enabled: false, quota: null, revision: null, issued: false }
   const rows = [active, { ...blank, id: 4, name: '甲一' }, { ...blank, id: 5, name: '甲二' },
     { ...blank, id: 6, name: '甲三', missing: true }, { ...blank, id: 7, name: '甲四', active: false }]
-  vi.spyOn(codex, 'overview').mockResolvedValue({ ...local, members: rows })
-  const change = vi.spyOn(codex, 'change').mockResolvedValue({ synced: true })
+  vi.spyOn(aiUsage, 'overview').mockResolvedValue({ ...local, members: rows })
+  const change = vi.spyOn(aiUsage, 'change').mockResolvedValue({ synced: true })
     .mockResolvedValueOnce({ synced: true }).mockRejectedValueOnce(new Error('连接失败'))
   const { wrapper } = await page(['ai', 'codex'], '/?tab=keys')
   try {
@@ -244,9 +244,9 @@ it('preselects only confirmed reset conflicts after refresh, even if another mem
   const window = { start: '2026-12-21T00:00:00+08:00', end: '2026-12-28T00:00:00+08:00', used: .01 }
   const members = ['甲', '乙', '丙'].map((name, id) => ({ ...local.members[0]!, name, id: id + 1, reset_window: window }))
   const current = { ...members[0]!, revision: 'new', reset_window: { ...window, start: '2026-12-23T10:00:00+08:00' } }
-  vi.spyOn(codex, 'overview').mockResolvedValueOnce({ ...local, members })
+  vi.spyOn(aiUsage, 'overview').mockResolvedValueOnce({ ...local, members })
     .mockResolvedValue({ ...local, members: [current, members[1]!, members[2]!] })
-  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: true })
+  const send = vi.spyOn(aiUsage, 'resetBudget').mockResolvedValue({ synced: true })
     .mockRejectedValueOnce(new TypeError('lost reply'))
     .mockRejectedValueOnce(new ApiError(409, { code: 'grant_changed', message: '用量已变化' }))
   const { wrapper } = await page(['ai'], '/?tab=keys')
@@ -268,7 +268,7 @@ it('preselects only confirmed reset conflicts after refresh, even if another mem
 })
 
 it('reads saved health without requesting usage, gateway access or probe controls', async () => {
-  const keys = vi.spyOn(codex, 'overview')
+  const keys = vi.spyOn(aiUsage, 'overview')
   const sample = { started_at: '2026-12-01T11:50:00Z', model: 'test/example', status: 'ok', latency_ms: 123 }
   const health = vi.spyOn(assistant, 'health').mockResolvedValue({
     revision: 5, as_of: '2026-12-01T12:00:00Z', model: sample.model, interval: 15, configured: true,

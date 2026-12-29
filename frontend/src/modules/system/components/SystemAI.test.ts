@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessageBox, ElSelect } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import type { AIHealth } from '@/utils/aiStatus'
 import { systemApi, type AIService, type FirstUseHold } from '../api'
@@ -29,11 +29,13 @@ const health = (): AIHealth => ({
 
 afterEach(() => {
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
 
-async function open(managed = true, status = health(), holds: FirstUseHold[] = []) {
+async function open(managed = true, status = health(), holds: FirstUseHold[] = [], path = '/system/ai?tab=health') {
   const config = panel(managed)
+  config.groups.push({ id: '2', name: '二组' })
   vi.spyOn(systemApi, 'firstUseHolds').mockResolvedValue(holds)
   vi.spyOn(systemApi, 'ai').mockResolvedValue(config)
   const read = vi.spyOn(systemApi, 'health').mockResolvedValue(status)
@@ -44,12 +46,50 @@ async function open(managed = true, status = health(), holds: FirstUseHold[] = [
     history: createMemoryHistory(),
     routes: [{ path: '/system/ai', component: SystemAI }, { path: '/system/modules', name: 'system-modules', component: {} }],
   })
-  await router.push('/system/ai')
+  await router.push(path)
   const wrapper = mount(RouterView, { attachTo: document.body, global: { plugins: [ElementPlus, router] } })
   await flushPromises()
   const button = (name: string) => wrapper.findAll('button').find(b => b.attributes('aria-label') === name || b.text() === name)!
   return { wrapper, button, read, tryModel, schedule }
 }
+
+it('ranks groups, drills into members and keeps the selected group on the management tab', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const people = [
+    { id: 7, group_id: '1', name: '甲', tokens: 12 }, { id: 8, group_id: '2', name: '甲', tokens: 32 },
+    { id: 9, group_id: '1', name: '乙', tokens: 11 },
+  ]
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce({
+    to: '2026-12-17', as_of: '2026-12-17T11:15:00Z', incomplete: false, accounts: [],
+    members: people.map(m => ({ ...m, days: [{ date: '2026-12-17', tokens: m.tokens, cost: 1 }],
+      hours: [{ tokens: m.tokens, cost: 1 }], models: [], quota: null, unpriced: 0 })),
+  }).mockResolvedValueOnce({
+    available: true, members: people.map(m => ({ ...m, group_open: m.id !== 9, active: true, enabled: false })),
+  })
+  const { wrapper, tryModel } = await open(true, health(), [], '/system/ai')
+  try {
+    expect(wrapper.findAll('[role=tab]').map(t => t.text())).toEqual(['总览', '成员管理', '服务健康', '连接设置'])
+    expect(wrapper.get('.group-filter').text()).toContain('全部课题组')
+    expect(wrapper.get('.sums').text()).toContain('55')
+    expect(wrapper.findAll('.groups strong').map(r => r.text())).toEqual(['32', '23'])
+    await wrapper.get('.groups button').trigger('click')
+    expect(wrapper.get('.group-filter').text()).toContain('二组')
+    expect(wrapper.findAll('.rank button')).toHaveLength(1)
+    expect(wrapper.get('.sums').text()).toContain('32')
+    await wrapper.findAll('[role=tab]')[1]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.keys tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.keys tbody').text()).toContain('二组')
+    await wrapper.get('.batch input').setValue(true)
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', '')
+    await flushPromises()
+    expect(wrapper.get('.batch').text()).toContain('全选')
+    expect(wrapper.findAll('.keys tbody tr')).toHaveLength(3)
+    expect(wrapper.findAll('.keys tbody tr')[2]!.get('input[type=checkbox]').attributes('disabled')).toBeDefined()
+    expect(get.mock.calls.map(call => call[0])).toEqual(['/api/system/ai/dashboard/', '/api/system/ai/overview/'])
+    expect(tryModel).not.toHaveBeenCalled()
+  } finally { wrapper.unmount() }
+})
 
 it('reads status without inference and flags a mixed hour even after recovery', async () => {
   const { wrapper, read, tryModel, schedule } = await open()
@@ -213,6 +253,34 @@ it('only sends one manual probe after confirmation from the refresh icon', async
     await flushPromises()
     expect(tryModel).toHaveBeenCalledExactlyOnceWith({ revision: 4, model, confirm: true })
     expect(read).toHaveBeenCalledTimes(2)
+  } finally { wrapper.unmount() }
+})
+
+it('reloads the latest revision after a conflict during initial gateway setup', async () => {
+  const { wrapper, button, read } = await open(false, health(), [], '/system/ai')
+  const get = vi.spyOn(api, 'get').mockResolvedValue({})
+  const key = () => wrapper.get<HTMLInputElement>('input[aria-label="网关管理密钥"]')
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  vi.mocked(systemApi.ai).mockResolvedValue({ ...panel(false), revision: 5 })
+  const save = vi.spyOn(systemApi, 'saveAI')
+    .mockRejectedValueOnce(new ApiError(409, { code: 'conflict', message: '设置已变化' }))
+    .mockResolvedValue({ ...panel(true), revision: 6 })
+  try {
+    await key().setValue(crypto.randomUUID())
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(button('保存').attributes('disabled')).toBeDefined()
+    await button('重新加载').trigger('click')
+    await flushPromises()
+    expect(button('重新加载')).toBeUndefined()
+    expect(key().element.value).toBe('')
+    expect(save).toHaveBeenCalledTimes(1)
+    await key().setValue(crypto.randomUUID())
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(save.mock.calls.map(([body]) => body.revision)).toEqual([4, 5])
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls.map(([url]) => url)).not.toContain('/api/system/ai/dashboard/')
   } finally { wrapper.unmount() }
 })
 

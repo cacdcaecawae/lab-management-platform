@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatTime } from '@/utils/format'
-import type { PoolAccount } from './api'
+import type { PoolAccount } from '@/api/aiUsage'
 
 const props = defineProps<{ accounts: PoolAccount[] | null; asOf: string }>()
 const windows = [{ field: 'short', title: '5 小时' }, { field: 'week', title: '7 天' }] as const

@@ -1,30 +1,10 @@
 import { api, downloadAttachment } from '@/api/client'
 import type { UsagePoint } from '@/api/types'
 import type { ModelUse, UsageDay, UsageHour } from '@/components/usageActivity'
+import { aiUsage, type Grant } from '@/api/aiUsage'
 
-type Spend = { calls: number; cost: number | null }
-export type Budget = { period: 'month' | 'week'; amount: number }
-export type Grant = {
-  id: number
-  name: string
-  active: boolean
-  enabled: boolean
-  quota: (Budget & { used: number | null; reset: string | null; since?: string }) | null
-  reset_window?: { start: string; end: string; used: number }
-  reset_pending?: boolean
-  revision: string | null
-  issued: boolean
-  needs_refresh: boolean
-  sync_pending: boolean
-  first_use?: 'retry' | 'review' | ''
-  operator_required: boolean
-  missing: boolean
-  reset_at: string | null
-  suffix?: string
-  issued_at?: string | null
-  usage: { today: Spend; month: Spend; total: Spend } | null
-}
-export type Overview = { available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
+export type { Overview } from '@/api/aiUsage'
+
 export type MyUsage = {
   models: string[]
   quota: NonNullable<Grant['quota']>
@@ -48,15 +28,7 @@ export const codex = {
   usage: (day: string, model: string, page: number, signal: AbortSignal) =>
     api.get<MyUsage>(base + 'usage/', { day, model, page }, signal),
   activity: (signal: AbortSignal) => api.get<MyActivity>(base + 'activity/', {}, signal),
-  overview: (signal?: AbortSignal) => api.get<Overview>(base + 'overview/', {}, signal),
-  resetBudget: (member: Grant, batch?: string) =>
-    api.post<{ synced: boolean }>(base + 'members/' + member.id + '/reset/', {
-      revision: member.revision, window: member.reset_window, batch,
-    }),
-  change: (member: Grant, budget: Budget | null, recover: boolean, batch?: string) =>
-    api.patch<{ synced: boolean }>(base + 'members/' + member.id + '/', {
-      revision: member.revision, batch, ...(budget ? { quota: budget, recover } : { enabled: false }),
-    }),
+  overview: aiUsage.overview,
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
   assistant: () => {
     // Windows filenames cannot contain a colon. Only the public host is a setup hint.
