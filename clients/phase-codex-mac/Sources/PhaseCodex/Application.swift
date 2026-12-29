@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if automatic { NSApp.setActivationPolicy(.accessory) }
         if let suggestion { model.suggest(suggestion) }
         if !automatic {
+            window.setContentSize(controller.view.fittingSize) // still empty here, so it would grow from the middle
             window.center()
             showWindow()
         }
