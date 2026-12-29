@@ -253,11 +253,11 @@ final class AssistantTests: XCTestCase {
     }
 
     @MainActor func testOnlyLogoutRestartAndShutdownQuitWithoutAsking() {
-        func quit(_ reason: Int?) -> NSAppleEventDescriptor {
+        func quit(_ reason: OSType?) -> NSAppleEventDescriptor {
             let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
                 targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
             if let reason {
-                event.setAttribute(NSAppleEventDescriptor(typeCode: OSType(reason)), forKeyword: AEKeyword(kAEQuitReason))
+                event.setAttribute(NSAppleEventDescriptor(typeCode: reason), forKeyword: AEKeyword(kAEQuitReason))
             }
             return event
         }

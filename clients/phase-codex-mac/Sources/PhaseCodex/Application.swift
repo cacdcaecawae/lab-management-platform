@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // A question here would cancel the logout, restart or shutdown. The bridge ends with this process.
     static func endsLogin(_ event: NSAppleEventDescriptor?) -> Bool {
         let reason = event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.typeCodeValue
-        return [kAEReallyLogOut, kAERestart, kAEShutDown].contains { reason == OSType($0) }
+        return [kAEReallyLogOut, kAERestart, kAEShutDown].contains { reason == $0 }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
