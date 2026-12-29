@@ -1,3 +1,4 @@
+import Carbon
 import XCTest
 @testable import PhaseCodex
 
@@ -249,6 +250,19 @@ final class AssistantTests: XCTestCase {
         XCTAssertTrue(next.stop())
         XCTAssertFalse(fixture.login)
         XCTAssertEqual(fixture.saved?.login, false)
+    }
+
+    @MainActor func testOnlyLogoutRestartAndShutdownQuitWithoutAsking() {
+        func quit(_ reason: Int?) -> NSAppleEventDescriptor {
+            let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            if let reason {
+                event.setAttribute(NSAppleEventDescriptor(typeCode: OSType(reason)), forKeyword: AEKeyword(kAEQuitReason))
+            }
+            return event
+        }
+        for reason in [kAEReallyLogOut, kAERestart, kAEShutDown] { XCTAssertTrue(AppDelegate.endsLogin(quit(reason))) }
+        for event in [nil, quit(nil), quit(kAEQuitAll)] { XCTAssertFalse(AppDelegate.endsLogin(event)) }
     }
 
     @MainActor func testDisconnectDuringDesktopLookupDoesNotLaunchStandalone() async throws {

@@ -81,8 +81,11 @@ final class Bridge: RemoteBridge {
     init(home: URL) { self.home = home }
 
     static func environment(home: URL, source: [String: String]) -> [String: String] {
-        // Keep Node startup overrides, credentials and any previous desktop URL out of the bridge.
-        var env = source.filter { ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL", "PATH"].contains($0.key) }
+        // The restarted desktop shares this server: keep what its tasks use (SSH agent, proxy, other providers' keys).
+        // Only Node startup overrides, another Codex home and any previous desktop URL stay out, as on Windows.
+        var env = source
+        for name in ["NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY", "CODEX_HOME",
+                     "CODEX_APP_SERVER_WS_URL"] { env[name] = nil }
         env["HOME"] = home.path
         env["LOCALAPPDATA"] = home.appendingPathComponent("Library/Application Support").path
         return env

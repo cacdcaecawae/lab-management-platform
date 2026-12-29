@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
 
-import { accessOptions, bundledCLI, channel, checkDevice, desktopFiles, difference, desktopRequest, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
+import { accessOptions, bundledCLI, channel, checkDevice, desktopFiles, difference, desktopRequest, loginEnvironment, memoryFiles, packets, sharedServer, task, viewerSession, workspace } from '../../clients/phase-codex/phase-handoff.mjs'
 import { assemble, command, reader } from '../../frontend/src/modules/codex/handoff.ts'
 
 const cwd = realpathSync.native(process.cwd())
@@ -26,6 +26,24 @@ test('the Windows bridge accepts one leading UTF-8 BOM without loosening startup
   assert.equal(start('\uFEFF'), 'authorize')
   assert.equal(start('\uFEFF\uFEFF'), 'status')
   assert.equal(start('\uFEFF', 'http://phase.invalid'), 'status')
+})
+
+test('the Mac server gets the login shell environment, or the current one if the shell fails', { skip: process.platform === 'win32' }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'phase-shell-'))
+  t.after(() => rmSync(folder, { recursive: true }))
+  const shell = join(folder, 'shell'), signal = new AbortController().signal
+  writeFileSync(shell, `#!/bin/sh
+echo 'Welcome back'
+export PATH="/opt/homebrew/bin:$PATH" MODEL_KEY='a=b
+c' CODEX_HOME=/elsewhere CODEX_ACCESS_TOKEN=private
+[ "$1" = -ilc ] && exec /bin/sh -c "$2"
+`, { mode: 0o700 })
+  const env = await loginEnvironment(signal, shell)
+  assert.equal(env.PATH, '/opt/homebrew/bin:' + process.env.PATH)
+  assert.equal(env.MODEL_KEY, 'a=b\nc')
+  assert.equal(env.HOME, process.env.HOME)
+  assert.ok(!('CODEX_HOME' in env) && !('CODEX_ACCESS_TOKEN' in env))
+  for (const broken of ['/bin/false', join(folder, 'missing')]) assert.equal(await loginEnvironment(signal, broken), process.env)
 })
 
 test('a Mac must use the CLI next to its own bundled Node', { skip: process.platform === 'win32' }, () => {

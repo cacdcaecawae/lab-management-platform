@@ -15,7 +15,7 @@ enum PhaseCodexApp {
 }
 
 @MainActor
-private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model = Assistant()
     private var window: NSWindow!
     private var item: NSStatusItem?
@@ -87,7 +87,14 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        model.stop(quitting: true) ? .terminateNow : .terminateCancel
+        if Self.endsLogin(NSAppleEventManager.shared().currentAppleEvent) { return .terminateNow }
+        return model.stop(quitting: true) ? .terminateNow : .terminateCancel
+    }
+
+    // A question here would cancel the logout, restart or shutdown. The bridge ends with this process.
+    static func endsLogin(_ event: NSAppleEventDescriptor?) -> Bool {
+        let reason = event?.attributeDescriptor(forKeyword: AEKeyword(kAEQuitReason))?.typeCodeValue
+        return [kAEReallyLogOut, kAERestart, kAEShutDown].contains { reason == OSType($0) }
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

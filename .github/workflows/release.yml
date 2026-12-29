@@ -16,7 +16,9 @@ jobs:
     permissions:
       contents: read
 
+  # Without a Developer ID there is nothing to publish, so the Mac build cannot hold up a release either.
   mac:
+    if: vars.MAC_SIGN_IDENTITY != ''
     uses: ./.github/workflows/mac-assistant.yml
     permissions:
       contents: read
@@ -29,6 +31,7 @@ jobs:
 
   publish:
     needs: [check, windows, mac]
+    if: ${{ !cancelled() && !failure() }} # a skipped mac would skip this too
     runs-on: ubuntu-latest
     permissions:
       contents: write # the release

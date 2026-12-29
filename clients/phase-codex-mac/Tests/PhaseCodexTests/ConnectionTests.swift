@@ -98,13 +98,14 @@ final class ConnectionTests: XCTestCase {
         XCTAssertNil(record)
     }
 
-    func testBridgeDoesNotInheritSecretsOrOverrides() {
-        let variables = ["NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "CODEX_HOME", "PHASE_CODEX_KEY",
-                         "CODEX_APP_SERVER_WS_URL", "DYLD_INSERT_LIBRARIES", "OPENAI_API_KEY"]
+    func testBridgeDropsOverridesButKeepsWhatDesktopTasksUse() {
+        let overrides = ["NODE_OPTIONS", "NODE_PATH", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY", "CODEX_HOME",
+                         "CODEX_APP_SERVER_WS_URL"]
+        let kept = ["SSH_AUTH_SOCK", "HTTPS_PROXY", "OPENAI_API_KEY", "PATH"]
         let environment = Bridge.environment(home: URL(fileURLWithPath: folder),
-            source: Dictionary(uniqueKeysWithValues: variables.map { ($0, sample) }))
-        for name in variables { XCTAssertNil(environment[name]) }
+            source: Dictionary(uniqueKeysWithValues: (overrides + kept).map { ($0, sample) }))
+        for name in overrides { XCTAssertNil(environment[name]) }
+        for name in kept { XCTAssertEqual(environment[name], sample) }
         XCTAssertEqual(environment["HOME"], folder)
-        XCTAssertFalse(environment.values.contains(sample))
     }
 }

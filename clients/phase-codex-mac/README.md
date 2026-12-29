@@ -11,8 +11,8 @@
 - 打开网页上的 `phasecodex://setup?site=…` 只会在未配置、未输入过信息时填入 HTTPS 站点。手动复制接口地址同样可用。网页不能通过这个链接传入密钥、绑定设备、保存配置或重启 ChatGPT。
 - 使用普通用户的默认 `~/.codex`。先解析原文件、检查组织策略及同名设置，保存前重读文件。仅首次配置和提供新密钥时设 Phase 为默认提供商。单改 Fast、补齐增量传输、画图和联网搜索时保留默认选择。检查站点能力时不发送密钥。
 - 个人模型密钥沿用 Mac 命令的 `experimental_bearer_token`。当前文件和可能含旧密钥的 `config.toml.*.phase.bak` 备份仅本人可读，明文保存在本机。遇到链接、非标准 Phase 配置、不同站点或并发修改时先核对原文件。不要上传这些文件。
-- 远程默认关闭。助手通过应用标识 `com.openai.codex` 查找 ChatGPT，核对应用及其内置 Node、Codex 的签名和发布者。需要兼容的桌面包，内含 Node.js 24 或以上版本。只运行助手内的[共享脚本](../phase-codex/phase-handoff.mjs)，设备信息通过管道传递。无项目的新对话默认使用本机桌面，桌面目录不可用时使用用户主目录。请在授权前核对目录和本人账号。
-- 使用当前用户的本机钥匙串存放设备凭证和自动连接选择。绑定后可单独开启「登录 Mac 时自动连接」，由 [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice) 管理。点「关闭远程」会取消自动连接。「退出助手」只断开本次连接。登录和断线重连都不会重启桌面。
+- 远程默认关闭。助手通过应用标识 `com.openai.codex` 查找 ChatGPT，核对应用及其内置 Node、Codex 的签名和发布者。需要兼容的桌面包，内含 Node.js 24 或以上版本。只运行助手内的[共享脚本](../phase-codex/phase-handoff.mjs)，设备信息通过管道传递。启动 Codex 前和桌面一样运行一次登录 shell，取得 PATH、代理等环境变量。无项目的新对话默认使用本机桌面，桌面目录不可用时使用用户主目录。请在授权前核对目录和本人账号。
+- 使用当前用户的本机钥匙串存放设备凭证和自动连接选择。绑定后可单独开启「登录 Mac 时自动连接」，由 [SMAppService](https://developer.apple.com/documentation/servicemanagement/smappservice) 管理。点「关闭远程」会取消自动连接。「退出助手」只断开本次连接。注销、重启和关机时直接退出。登录和断线重连都不会重启桌面。
 - 「站点在线」表示已连上站点。只有用户确认重启后，助手才向目标 ChatGPT 进程传入临时回环地址。请求正常退出，无法退出时由用户处理。共享服务实际接入才显示「ChatGPT 已连接」。该行为依赖桌面版本，见[共享服务决策](../../.agents/notes/implemented/bug-fix/2026-12-19-codex-shared-desktop.md)。
 - 停用远程时，在「我的设备」撤销这台 Mac。在线助手收到撤销后清除本机授权。停用本地模型时，在网页撤销密钥，切回个人提供商并完全退出 ChatGPT。备份配置，仅移除 Phase 提供商和不再使用的 Phase 备份，保留其他配置和个人登录。
 

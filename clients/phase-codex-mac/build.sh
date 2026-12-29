@@ -13,7 +13,7 @@ contents="$app/Contents"
 resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources" "$work/PhaseCodex.iconset"
 cp Info.plist "$contents/"
-plutil -replace CFBundleShortVersionString -string "$version" "$contents/Info.plist"
+for key in CFBundleShortVersionString CFBundleVersion; do plutil -replace "$key" -string "$version" "$contents/Info.plist"; done
 cp ../phase-codex/phase-handoff.mjs ../../frontend/src/assets/phase-codex.svg "$resources/"
 
 for arch in arm64 x86_64; do

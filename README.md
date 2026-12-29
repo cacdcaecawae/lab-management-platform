@@ -72,7 +72,7 @@
 
 <img src="docs/images/codex.webp" alt="电脑和手机上的远程 Codex，右侧预览生成的图表">
 
-从「本地 Codex」下载 [Windows 助手](clients/phase-codex/README.md)或 [Mac 助手](docs/codex-mac.md)，按提示授权后，就能在手机或另一台电脑的网页里继续本机对话，提问、审批操作、预览图片、PDF、Word 和表格。[远程连接说明](docs/codex-handoff.md)
+从「本地 Codex」下载 [Windows 助手](clients/phase-codex/README.md)（[Mac 助手](docs/codex-mac.md)在签名和公证后提供），按提示授权后，就能在手机或另一台电脑的网页里继续本机对话，提问、审批操作、预览图片、PDF、Word 和表格。[远程连接说明](docs/codex-handoff.md)
 
 ### 其他模块
 
