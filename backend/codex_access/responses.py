@@ -122,5 +122,6 @@ async def relay(client):
 
 
 def server(host, port):
+    # A pong waits behind the message being uploaded, which can take minutes. IDLE ends dead connections.
     return serve(relay, host, port, process_request=handshake, max_size=LIMIT, max_queue=1, compression=None,
-                 open_timeout=8, close_timeout=2, server_header=None, logger=LOG)
+                 open_timeout=8, ping_timeout=None, close_timeout=2, server_header=None, logger=LOG)
