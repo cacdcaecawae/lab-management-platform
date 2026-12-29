@@ -6,6 +6,7 @@
 
 | 文件 | 范围 | 实际走通 |
 |---|---|---|
+| [运维跨组管理](./system.md#跨组-ai-用量和成员管理) | 组与成员排名、个人额度、批量操作、权限、日志 | 2026-12-29，`feat/ops-ai-1229`。隔离 PostgreSQL、模拟网关，4 组 13 人。Chrome 320 至 1440 宽。核对同名成员、单人修改、旧版本冲突、重置前后月账单、跨组批量启停与调整、组内权限和日志。证据 `2026-12-29-ops-ai/`。 |
 | [远程接续](./codex-handoff.md) | 对话被占用时的提示、保留草稿及核对本机调用 | 2026-12-21，`fix/desktop-busy-guidance`，390、1360 宽。隔离 HTTPS、WSS、真实中继和助手连接脚本，模拟桌面 App Server。未操作真实桌面 |
 | [远程项目](./codex-handoff.md) | 项目分组、同名切换和路径卡 | 2026-12-22，`fix/remote-desktop-projects-1222`，320、390、1440 宽。桌面包 App Server、隔离中继、模拟桌面项目设置和模型。核对新建和首次发送、鼠标、键盘和触摸。 |
 | [电脑原件](./codex-handoff.md) | 回答中的 Word 和 PDF | 2026-12-22，`fix/remote-codex-citations-1222`。Windows App Server、隔离中继与模拟模型，Chrome 1440、390 和 WebKit 320。另在离线回放中核对真实桌面输出、段落表格、页数、翻页与下载摘要。 |

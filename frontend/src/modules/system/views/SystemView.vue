@@ -23,12 +23,12 @@ watch(page, () => ops.load(), { immediate: true })
 </script>
 
 <template>
-  <el-card class="card">
+  <SystemAI v-if="page === 'system-ai'" />
+  <el-card v-else class="card">
     <SystemStorage v-if="page === 'system-storage'" v-model:info="ops.storage" />
     <SystemAccounts v-else-if="page === 'system-accounts'" />
     <SystemGroups v-else-if="page === 'system-groups'" />
     <SystemModules v-else-if="page === 'system-modules'" />
-    <SystemAI v-else-if="page === 'system-ai'" />
     <SystemMail v-else-if="page === 'system-mail'" />
     <template v-else-if="page === 'system-version'">
       <SystemVersion v-model:info="ops.version" />
