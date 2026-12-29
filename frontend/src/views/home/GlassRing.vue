@@ -32,6 +32,7 @@ canvas {
   display: block;
   width: 100%;
   height: 100%;
+  background: var(--lab-paper);
   cursor: pointer;
 }
 .still {

@@ -114,7 +114,7 @@ async function submit() {
       <img class="auth-logo" :src="icon" alt="" />
       <h2>学生注册</h2>
       <template v-if="done">
-        <p class="auth-sub">已提交，等待课题组管理员审核。审核通过后，用学号和刚才设的密码登录。</p>
+        <p class="auth-sub">申请已提交，待管理员审核。通过后用学号和密码登录。</p>
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <template v-else-if="paused">
@@ -122,7 +122,7 @@ async function submit() {
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <template v-else-if="!code">
-        <p class="auth-sub">注册要用课题组管理员发的注册链接打开，请向管理员索取。</p>
+        <p class="auth-sub">请向课题组管理员索取注册链接</p>
         <router-link :to="{ name: 'login' }">返回登录</router-link>
       </template>
       <el-form v-else label-position="top" size="large" :disabled="loading" @submit.prevent="submit">

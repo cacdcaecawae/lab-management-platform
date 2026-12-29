@@ -2,8 +2,9 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ElementPlus, { ElInput, ElMessageBox } from 'element-plus'
 import { afterEach, expect, it, vi } from 'vitest'
 import FormDialog from '@/components/FormDialog.vue'
-import { codex, type Grant } from '@/modules/codex/api'
-import MemberKeys from './MemberKeys.vue'
+import { api } from '@/api/client'
+import { aiUsage, type Grant } from '@/api/aiUsage'
+import MemberKeys from './AIMemberKeys.vue'
 
 const start = '2026-12-23T21:00:00+08:00'
 const end = '2026-12-28T00:00:00+08:00'
@@ -37,10 +38,40 @@ const monthly: Grant = {
 const pending: Grant = { ...member, id: 5, name: '学生丁', reset_window: undefined, reset_pending: true }
 const batchButton = '[aria-label="批量重置本期额度"]'
 
+it('never carries a failed batch selection into a different group after transfer', () => {
+  const wrapper = mount(MemberKeys, {
+    props: { rows: [{ ...member, group_id: '2' }], failures: { '1/3': { message: '冲突', reselect: true } } },
+    global: { plugins: [ElementPlus] },
+  })
+  try {
+    expect(wrapper.find('.failed').exists()).toBe(false)
+    expect(wrapper.find(batchButton).exists()).toBe(false)
+  } finally { wrapper.unmount() }
+})
+
+it('shows both groups for namesakes and sends each reset to its original group', async () => {
+  const post = vi.spyOn(api, 'post').mockResolvedValue({ synced: true })
+  const wrapper = mountRows([{ ...member, group_id: '5' }, { ...monthly, name: member.name, group_id: '6' }])
+  try {
+    await wrapper.setProps({ groupNames: new Map([['5', '一组'], ['6', '二组']]) })
+    await wrapper.get('.batch input').setValue(true)
+    await wrapper.get(batchButton).trigger('click')
+    await flushPromises()
+    const modal = wrapper.getComponent(FormDialog)
+    expect(modal.text()).toContain('一组 · 学生乙')
+    expect(modal.text()).toContain('二组 · 学生乙')
+    modal.vm.$emit('submit')
+    await flushPromises()
+    expect(post.mock.calls.map(call => call[0])).toEqual([
+      '/api/system/ai/groups/5/members/3/reset/', '/api/system/ai/groups/6/members/4/reset/',
+    ])
+  } finally { wrapper.unmount() }
+})
+
 it('previews only eligible selected members with their own amounts and periods before one confirmation', async () => {
-  const change = vi.spyOn(codex, 'change')
+  const change = vi.spyOn(aiUsage, 'change')
   let finish!: (response: { synced: boolean }) => void
-  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: false })
+  const send = vi.spyOn(aiUsage, 'resetBudget').mockResolvedValue({ synced: false })
     .mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
   const wrapper = mountRows([member, monthly, pending])
   try {
@@ -84,7 +115,7 @@ it('previews only eligible selected members with their own amounts and periods b
 })
 
 it('never resets filtered-out members or sends the next request after leaving the page', async () => {
-  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: true })
+  const send = vi.spyOn(aiUsage, 'resetBudget').mockResolvedValue({ synced: true })
   const wrapper = mountRows([member, monthly, pending])
   try {
     await wrapper.get('.batch input').setValue(true)
@@ -102,8 +133,8 @@ it('never resets filtered-out members or sends the next request after leaving th
 
 it('only resets the confirmed saved window and requests a refresh even for uncertain results', async () => {
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockRejectedValueOnce('cancel').mockResolvedValue('confirm' as never)
-  const send = vi.spyOn(codex, 'resetBudget').mockResolvedValue({ synced: false })
-  const change = vi.spyOn(codex, 'change')
+  const send = vi.spyOn(aiUsage, 'resetBudget').mockResolvedValue({ synced: false })
+  const change = vi.spyOn(aiUsage, 'change')
   const { wrapper, modal, button } = await edit(member)
   try {
     const amount = modal.getComponent(ElInput)
@@ -135,7 +166,7 @@ it('only resets the confirmed saved window and requests a refresh even for uncer
 it('labels spending after a manual reset and refreshes when the browser loses the reply', async () => {
   const row = { ...member, quota: { ...member.quota!, since: start } }
   const confirm = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
-  const send = vi.spyOn(codex, 'resetBudget').mockRejectedValue(new TypeError('offline'))
+  const send = vi.spyOn(aiUsage, 'resetBudget').mockRejectedValue(new TypeError('offline'))
   const { wrapper, modal, button } = await edit(row)
   try {
     expect(modal.text()).toContain('本期上次重置于')

@@ -105,7 +105,7 @@ const months = computed(() => usage.value?.month_keys.filter((m) => usage.value!
   <el-descriptions v-if="info" title="备份" :column="1" border label-width="140px" class="next">
     <el-descriptions-item label="最近成功">
       <template v-if="info.backup.last_ok">{{ describe(info.backup.last_ok) }}</template>
-      <template v-else>尚无成功备份：确认已按安装结束时的提示加了每日定时任务</template>
+      <template v-else>尚无成功备份，请检查每日备份任务</template>
       <el-tag v-if="info.backup.overdue && info.backup.last_ok" class="status-tag" type="danger" disable-transitions>逾期</el-tag>
     </el-descriptions-item>
     <el-descriptions-item label="最近失败">
@@ -135,7 +135,7 @@ const months = computed(() => usage.value?.month_keys.filter((m) => usage.value!
         <template #default="{ row }">{{ amount(row as Usage) }}</template>
       </el-table-column>
     </el-table>
-    <h3 class="section">近 12 个月上传、现在还在的文件</h3>
+    <h3 class="section">近 12 个月上传且仍保留的文件</h3>
     <el-table v-if="months.length" :data="usage.groups" empty-text="暂无课题组">
       <el-table-column prop="name" label="课题组" min-width="120" />
       <el-table-column v-for="m in months" :key="m" :label="m" min-width="90" align="right">
@@ -146,7 +146,7 @@ const months = computed(() => usage.value?.month_keys.filter((m) => usage.value!
     <p v-if="usage.projection" class="muted">
       按 {{ usage.projection.basis_months.join('、') }} 估算，一年约 {{ size(usage.projection.annual_retained_known_bytes) }}
     </p>
-    <p v-else-if="months.length" class="muted">过去三个完整月份的用量数据不全，暂不估算一年的用量</p>
+    <p v-else-if="months.length" class="muted">近三个完整月数据不足，暂不估算全年用量</p>
   </template>
 </template>
 

@@ -106,7 +106,7 @@ async function printLabels() {
       <router-link v-if="disabled" :to="{ name: auth.home }">返回首页</router-link>
       <router-link v-else :to="{ name: SOURCES[kind ?? 'equipment'].list }">返回{{ SOURCES[kind ?? 'equipment'].back }}</router-link>
       <h1>打印二维码标签</h1>
-      <p>二维码使用当前站点地址 <strong>{{ origin }}</strong>。请先在正式域名下小批试印，扫码确认后再批量打印；打印请选择 A4、实际大小，并关闭浏览器页眉页脚。建议使用覆膜标签纸。</p>
+      <p class="muted">{{ origin }} · A4 实际大小，关闭页眉页脚。请用正式域名试印并扫码确认。</p>
       <el-alert v-if="disabled" title="该功能已关闭，暂时无法打印标签。" type="warning" :closable="false" />
       <el-alert v-else-if="!request" title="标签参数无效。请从列表或详情打开，每次最多打印 96 项。" type="warning" :closable="false" />
       <el-alert v-else-if="failed.length" :title="`有 ${failed.length} 项未能生成标签（可能已删除、无权查看或加载失败）。请重试或重新选择。`" type="error" :closable="false" />
@@ -141,13 +141,13 @@ async function printLabels() {
 .label {
   display: flex;
   align-items: center;
-  border: 1px dashed #888;
+  border: 1px dashed var(--lab-text-3);
   padding: 2mm;
   min-width: 0;
   box-sizing: border-box;
 }
 .label img { display: block; flex: none; }
-.label-text { display: grid; gap: 2px; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+.label-text { display: grid; gap: 2px; min-width: 0; font-size: var(--el-font-size-base); overflow-wrap: anywhere; }
 .label-text a { font-weight: 600; }
 @media screen and (max-width: 720px) {
   .label-sheet { grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
@@ -156,14 +156,14 @@ async function printLabels() {
 @media print {
   /* A leftover popover host after the named sheets can start an empty, unnamed page. */
   :global(body:has(.label-print) > :not(#app)) { display: none !important; }
-  .label-print { page: label-sheet; margin: 0; width: auto; max-width: none; padding: 0; color: #000; }
+  .label-print { page: label-sheet; margin: 0; width: auto; max-width: none; padding: 0; color: var(--lab-print-ink); }
   .label-toolbar { display: none; }
   .label-sheet { grid-auto-rows: 32mm; margin: 0; }
   .label-sheet + .label-sheet { break-before: page; }
-  .label { break-inside: avoid; overflow: hidden; padding: 1mm; gap: 1mm; }
+  .label { break-inside: avoid; overflow: hidden; padding: 1mm; gap: 1mm; border-color: var(--lab-print-line); }
   .label img { width: 27mm; height: 27mm; }
   .label-text { font-size: 9pt; }
-  .label-text a { color: #000; text-decoration: none; }
+  .label-text a { color: inherit; text-decoration: none; }
   .label-text span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 }
 </style>

@@ -115,7 +115,7 @@ async function save() {
             <div v-for="item in group.items" :key="item.key" class="choice">
               <label :for="'feature-' + item.key" @click.prevent="toggle(item.key)">{{ item.label }}</label>
               <span v-if="item.key === 'handoff' && !selected.includes('codex')">需本地 Codex</span>
-              <router-link v-else-if="!item.configured" :to="{ name: 'system-ai' }">待配置</router-link>
+              <router-link v-else-if="!item.configured" :to="{ name: 'system-ai', query: { tab: 'settings' } }">待配置</router-link>
               <el-switch :id="'feature-' + item.key" :aria-label="item.label" :model-value="selected.includes(item.key)"
                 :disabled="disabled(item.key)" @keydown.space.prevent="toggle(item.key)"
                 @change="toggle(item.key, $event === true)" />

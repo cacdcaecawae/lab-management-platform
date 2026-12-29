@@ -28,7 +28,7 @@ defineEmits<{ open: []; remove: [] }>()
   display: flex;
   align-items: center;
   background: var(--lab-bg-card);
-  border-radius: 12px;
+  border-radius: var(--lab-radius-inner);
   border: 1px solid var(--lab-border);
   padding: 4px;
   max-width: 100%;

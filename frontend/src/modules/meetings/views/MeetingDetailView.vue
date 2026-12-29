@@ -375,7 +375,6 @@ async function reload() {
 }
 .muted {
   margin: 0;
-  color: var(--lab-text-3);
 }
 .overdue {
   color: var(--el-color-danger);

@@ -221,7 +221,6 @@ const blocks = (props: { value: string; live?: boolean; depth?: number }): VNode
 </template>
 
 <style scoped>
-/* Sizes and gaps as ChatGPT's desktop app shows an answer. */
 .answer { --line: color-mix(in srgb, var(--lab-text) 12%, transparent); line-height: 1.625; overflow-wrap: anywhere; min-width: 0; }
 .answer :deep(.pending-formula) { height: 3em; background: var(--lab-bg-subtle); border-radius: var(--lab-radius); }
 .answer :deep(p) { margin: 8px 0 4px; white-space: pre-wrap; text-wrap: pretty; }
@@ -251,10 +250,10 @@ const blocks = (props: { value: string; live?: boolean; depth?: number }): VNode
 .answer :deep(> *:last-child:last-child) { margin-bottom: 0; }
 .answer :deep(pre), .answer :deep(.code-block) { background: var(--lab-bg-code); font-family: var(--lab-mono); border-radius: var(--lab-radius); }
 .answer :deep(pre) { overflow: auto; padding: 14px 16px; font-size: var(--el-font-size-base); line-height: 1.6; }
-.answer :deep(code) { padding: 1px 6px; font-family: var(--lab-mono); font-size: .92em; border-radius: 6px;
+.answer :deep(code) { padding: 1px 6px; font-family: var(--lab-mono); font-size: .92em; border-radius: var(--lab-radius-sm);
   background: color-mix(in srgb, var(--lab-text) 8%, transparent); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
 .answer :deep(a) { color: var(--lab-link); font-weight: 500; text-decoration: none; }
-.answer :deep(.file-ref) { font-family: var(--lab-mono); font-size: .875em; padding: 2px 5px; border-radius: 6px; background: var(--lab-bg-code); }
+.answer :deep(.file-ref) { font-family: var(--lab-mono); font-size: .875em; padding: 2px 5px; border-radius: var(--lab-radius-sm); background: var(--lab-bg-code); }
 .answer :deep(.open-file) { background: none; border: 0; padding: 0; color: var(--lab-link); font: inherit; font-weight: 500;
   cursor: pointer; max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 .answer :deep(.open-file > svg) { width: 1em; height: 1em; margin-right: 3px; vertical-align: -.14em; }
@@ -268,13 +267,15 @@ const blocks = (props: { value: string; live?: boolean; depth?: number }): VNode
 .answer :deep(.code-block .number) { color: var(--el-color-warning); }
 .answer :deep(.code-block .keyword) { color: var(--lab-reasoning); }
 .answer :deep(.table-scroll) { max-width: 100%; overflow-x: auto; margin: 16px 0 8px; }
-.answer :deep(table) { border-collapse: collapse; width: 100%; font-size: var(--el-font-size-base); font-variant-numeric: tabular-nums; }
-.answer :deep(:is(th, td)) { text-align: left; vertical-align: top; padding: 10px 24px 10px 0; min-width: 5em;
-  border-bottom: 1px solid color-mix(in srgb, var(--lab-text) 6%, transparent); }
-.answer :deep(th) { font-weight: 600; line-height: 1.25; padding-block: 8px; white-space: nowrap; border-bottom-color: var(--line); }
+.answer :deep(table) { border-spacing: 0; width: 100%; font-size: var(--el-font-size-base); font-variant-numeric: tabular-nums; }
+.answer :deep(:is(th, td)) { text-align: left; vertical-align: top; padding: 10px 12px; min-width: 5em; border-bottom: 1px solid var(--lab-border); }
+.answer :deep(th) { font-size: var(--lab-caption); font-weight: 500; color: var(--lab-text-2); background: var(--lab-bg-subtle); padding-block: 8px; white-space: nowrap; border: 0; }
+.answer :deep(th:first-child) { border-radius: var(--lab-radius) 0 0 var(--lab-radius); }
+.answer :deep(th:last-child) { border-radius: 0 var(--lab-radius) var(--lab-radius) 0; }
+.answer :deep(th:only-child) { border-radius: var(--lab-radius); }
 .answer :deep(tr:last-child > td) { border-bottom: 0; }
 .answer :deep(:is(th, td):last-child) { padding-right: 0; }
 @media (max-width: 768px) {
-  .answer :deep(:is(th, td)) { padding-right: 14px; min-width: 4.5em; }
+  .answer :deep(:is(th, td)) { padding-inline: 8px; min-width: 4.5em; }
 }
 </style>

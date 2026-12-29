@@ -81,8 +81,8 @@ const canReturn = computed(() => !auth.focused && record.value?.status === 'subm
 const readonlyHint = computed(() => {
   const r = record.value
   if (!r || editable.value) return ''
-  if (r.status === 'draft') return `${r.owner.name} 的草稿，只有本人可以编辑。`
-  return `${r.owner.name} 于 ${formatTime(r.submitted_at)} 提交，记录已锁定${isOwner.value ? '；如需修改，请联系导师退回。' : '。'}`
+  if (r.status === 'draft') return `${r.owner.name} 的草稿 · 仅本人可编辑`
+  return `${r.owner.name} · ${formatTime(r.submitted_at)} 提交 · 记录已锁定${isOwner.value ? '，修改请联系导师退回' : ''}`
 })
 
 const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
@@ -386,7 +386,7 @@ else prefillFromQuery()
               {{ record.project.name }}（提交后项目成员可见）
             </el-form-item>
             <el-form-item v-if="auth.showModule('projects')" class="span-2" label="项目" :error="errors.fe('project_id')">
-              <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
+              <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填，提交后项目成员可见">
                 <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
               </el-select>
             </el-form-item>
@@ -397,15 +397,15 @@ else prefillFromQuery()
               <el-date-picker v-model="form.date" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
             <el-form-item v-if="auth.showModule('equipment')" label="台账设备" :error="errors.fe('equipment_item_id')">
-              <el-select v-model="form.equipment_item_id" filterable clearable :value-on-clear="null" placeholder="从设备台账选择">
+              <el-select v-model="form.equipment_item_id" filterable clearable :value-on-clear="null" placeholder="选择设备">
                 <el-option v-for="e in equipmentOptions" :key="e.id" :label="`${e.code} ${e.name}`" :value="e.id" />
               </el-select>
             </el-form-item>
             <el-form-item class="span-2" label="设备说明" :error="errors.fe('equipment')">
-              <el-input v-model="form.equipment" placeholder="台账外的设备、探头；外部导入或仿真数据可不填" />
+              <el-input v-model="form.equipment" placeholder="台账外设备或探头（选填）" />
             </el-form-item>
             <el-form-item v-if="auth.showModule('specimens')" class="span-2" label="台账试件" :error="errors.fe('specimen_item_ids')">
-              <el-select v-model="form.specimen_item_ids" multiple filterable remote :remote-method="specimens.search" :loading="specimens.loading.value" placeholder="从试样与标准件中选择，可搜编号、名称">
+              <el-select v-model="form.specimen_item_ids" multiple filterable remote :remote-method="specimens.search" :loading="specimens.loading.value" placeholder="搜索试件编号或名称">
                 <el-option v-for="s in specimenOptions" :key="s.id" :label="`${s.code} ${s.name}`" :value="s.id" />
               </el-select>
             </el-form-item>

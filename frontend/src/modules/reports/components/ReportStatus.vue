@@ -20,8 +20,8 @@ const unread = computed(() => auth.isAdvisor && props.report.owner.id !== auth.u
 .unread.el-tag {
   --usage-color: var(--lab-mod-reporting);
   display: inline-flex;
-  padding: 0 9px;
-  border-radius: 999px;
+  padding: 0 7px;
+  border-radius: var(--lab-radius-sm);
   font-weight: 500;
 }
 </style>

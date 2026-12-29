@@ -220,7 +220,7 @@ section > p { margin: 0; }
 h2 { margin: 0; font-size: var(--lab-heading); }
 .copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .copy strong { margin-right: 8px; }
-.symbol { width: 36px; height: 36px; border-radius: 12px; background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-size: var(--lab-heading); }
+.symbol { width: 36px; height: 36px; border-radius: var(--lab-radius); background: var(--lab-selected-bg); color: var(--lab-selected-fg); font-size: var(--lab-heading); }
 .email { background: var(--el-color-success-light-9); color: var(--el-color-success); }
 .app { background: var(--el-color-warning-light-9); color: var(--el-color-warning); }
 .browser { background: var(--lab-bg-subtle); color: var(--lab-text-2); }

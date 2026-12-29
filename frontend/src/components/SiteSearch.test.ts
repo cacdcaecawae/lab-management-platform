@@ -35,14 +35,19 @@ it('debounces and drops earlier results as soon as the query changes', async () 
   }
 })
 
-it('teleports the search overlay to body and closes on Escape', async () => {
+it('opens search from the compact icon and closes the overlay on Escape', async () => {
   const wrapper = mount(SiteSearch, { global: { plugins: [ElementPlus], stubs: { RouterLink: true } }, attachTo: document.body })
   try {
-    await wrapper.get('button').trigger('click')
+    const search = wrapper.get('button[aria-label="全站搜索"]')
+    expect(search.text()).toBe('')
+    expect(search.attributes('aria-keyshortcuts')).toBe('/')
+    await search.trigger('click')
+    expect(search.attributes('aria-expanded')).toBe('true')
     expect(document.body.querySelector(':scope > .search-mask')).not.toBeNull()
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
     expect(document.body.querySelector(':scope > .search-mask')).toBeNull()
+    expect(search.attributes('aria-expanded')).toBe('false')
   } finally {
     wrapper.unmount()
   }

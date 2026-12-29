@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Clock, Upload } from '@element-plus/icons-vue'
+import { Clock, Plus, Search, Upload } from '@element-plus/icons-vue'
 import { docsApi } from '../api'
 import { equipmentApi } from '@/modules/equipment/api'
 import type { DocCategory, DocDetail, DocWrite } from '@/api/types'
@@ -264,7 +264,7 @@ watch(() => route.query.doc, (doc, previous) => {
   <el-card class="card">
     <p v-if="detailLoading" role="status">正在加载文档…</p>
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索标题、标签、说明、设备" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索标题、标签、说明、设备" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.category" placeholder="全部分类" aria-label="分类" clearable>
         <el-option v-for="(label, k) in DOC_CATEGORY_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
@@ -275,7 +275,8 @@ watch(() => route.query.doc, (doc, previous) => {
         <el-option v-for="t in tags.values.value" :key="t" :label="t" :value="t" />
       </el-select>
       <template #actions>
-        <el-button type="primary" @click="openFromList(null)">新建文档</el-button>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 份文档</span>
+        <el-button type="primary" :icon="Plus" @click="openFromList(null)">新建文档</el-button>
       </template>
     </PageToolbar>
     <el-table @sort-change="sort" v-loading="loading" :data="items" empty-text="没有符合条件的文档">
@@ -344,12 +345,12 @@ watch(() => route.query.doc, (doc, previous) => {
       </el-form-item>
     </div>
     <el-form-item label="标签" :error="errors.fe('tags')">
-      <el-select v-model="form.tags" multiple filterable allow-create default-first-option :reserve-keyword="false" placeholder="输入后回车，可多个" @visible-change="(open: boolean) => open && tags.search()">
+      <el-select v-model="form.tags" multiple filterable allow-create default-first-option :reserve-keyword="false" placeholder="回车添加标签" @visible-change="(open: boolean) => open && tags.search()">
         <el-option v-for="t in tags.values.value" :key="t" :label="t" :value="t" />
       </el-select>
     </el-form-item>
     <el-form-item label="说明" :error="errors.fe('description')">
-      <el-input v-model="form.description" type="textarea" :autosize="{ minRows: 3, maxRows: 12 }" placeholder="用途、适用版本、注意事项；调试经验可以直接写在这里" />
+      <el-input v-model="form.description" type="textarea" :autosize="{ minRows: 3, maxRows: 12 }" placeholder="用途、适用版本或调试记录" />
     </el-form-item>
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
     <template #after>
@@ -368,14 +369,14 @@ watch(() => route.query.doc, (doc, previous) => {
         </ul>
         <p v-else class="muted">暂无文件</p>
         <div v-if="writer" class="add">
-          <el-input v-model="note" :disabled="progress !== null" class="version-note" placeholder="本版说明（可不填），如 适配新固件" maxlength="200" />
+          <el-input v-model="note" :disabled="progress !== null" class="version-note" placeholder="本版说明（选填）" maxlength="200" />
           <el-button :icon="Upload" :disabled="busy" :loading="progress !== null" @click="picker?.click()">
             {{ current.versions.length ? '上传新版本' : '上传文件' }}
           </el-button>
           <input ref="picker" type="file" hidden @change="onPick" />
         </div>
         <el-progress v-if="progress !== null" :percentage="progress" />
-        <p v-if="writer" class="muted">本版说明随文件上传。旧版本仍可下载。<template v-if="dirty">文档修改需另点“保存”。</template></p>
+        <p v-if="writer" class="muted">本版说明随文件上传，旧版可下载<template v-if="dirty">。文档修改需另点「保存」</template></p>
       </template>
     </template>
     <template #extra>
@@ -398,17 +399,13 @@ watch(() => route.query.doc, (doc, previous) => {
   margin: 0 4px 2px 0;
   cursor: pointer;
 }
-.muted {
-  color: var(--lab-text-3);
-  font-size: 13px;
-}
 .meta-line {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-bottom: 8px;
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .section-title {
   margin: 16px 0 8px;
@@ -432,7 +429,7 @@ watch(() => route.query.doc, (doc, previous) => {
 }
 .note {
   flex-basis: 100%;
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .add {
   display: flex;

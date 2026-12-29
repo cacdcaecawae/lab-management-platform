@@ -191,7 +191,7 @@ load()
           </el-tag>
         </div>
       </template>
-      <p v-if="specimen.defects === null" class="muted">缺陷参数未公开（用于盲测），管理员公开后才能看到。</p>
+      <p v-if="specimen.defects === null" class="muted">盲测中，缺陷参数待管理员公开</p>
       <el-table v-else :data="specimen.defects" empty-text="暂无缺陷">
         <el-table-column label="类型" min-width="80">
           <template #default="{ row }">{{ DEFECT_KIND_LABELS[row.kind] }}</template>
@@ -266,7 +266,7 @@ load()
       @submit="submitReturn"
     >
       <el-form-item label="放回位置（可选）" :error="returnErrors.fe('return_location')">
-        <el-input v-model="returnForm.return_location" :placeholder="specimen.location ? `当前：${specimen.location}，换了位置再填` : '例如 A302 试块柜 2 层'" />
+        <el-input v-model="returnForm.return_location" :placeholder="specimen.location ? `当前位置 ${specimen.location}，未变可留空` : '例如 A302 试块柜 2 层'" />
       </el-form-item>
       <el-form-item label="归还说明（可选）" :error="returnErrors.fe('note')">
         <el-input v-model="returnForm.note" placeholder="例如 完好、表面有划痕" />
@@ -282,9 +282,6 @@ load()
 </template>
 
 <style scoped>
-.muted {
-  color: var(--el-text-color-secondary);
-}
 .overdue {
   color: var(--el-color-danger);
 }

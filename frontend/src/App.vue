@@ -29,7 +29,7 @@ async function retry() {
       <img class="auth-logo" :src="icon" alt="Phase" />
       <template v-if="auth.unavailable">
         <h2 role="alert">暂时无法确认登录状态</h2>
-        <p class="auth-sub">请检查网络后重试，原来的页面地址已保留。</p>
+        <p class="auth-sub">请检查网络后重试，页面地址已保留</p>
         <el-button type="primary" size="large" class="auth-submit" :loading="retrying" @click="retry">重试</el-button>
       </template>
       <h2 v-else role="status">正在确认登录状态…</h2>

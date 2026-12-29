@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus, Search } from '@element-plus/icons-vue'
 import { computed, reactive, ref } from 'vue'
 import { membersApi } from '@/modules/members/api'
 import { fundsApi } from '@/modules/procurement/api'
@@ -51,13 +52,14 @@ async function save() {
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索经费号、名称" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索经费号、名称" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.owner" placeholder="全部负责人" clearable filterable aria-label="负责人">
         <el-option v-for="m in members" :key="m.id" :label="m.name" :value="m.id" />
       </el-select>
       <el-checkbox v-model="filters.active" :true-value="1" false-value="">只看可用</el-checkbox>
       <template #actions>
-        <el-button type="primary" @click="openDialog(null)">新建经费来源</el-button>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 项经费</span>
+        <el-button type="primary" :icon="Plus" @click="openDialog(null)">新建经费来源</el-button>
       </template>
     </PageToolbar>
     <el-table v-loading="loading" :data="items" empty-text="暂无经费来源">
@@ -106,7 +108,7 @@ async function save() {
     <el-form-item label="备注" :error="errors.fe('notes')">
       <el-input v-model="form.notes" type="textarea" :autosize="{ minRows: 2 }" />
     </el-form-item>
-    <el-alert v-if="editing && !form.active" type="info" :closable="false" title="停用后不能再在新的采购和报销里选择，已有记录照常显示。" />
+    <el-alert v-if="editing && !form.active" type="info" :closable="false" title="停用后不可用于新采购或报销，历史记录保留" />
     <el-alert v-for="msg in errors.others.value" :key="msg" :title="msg" type="error" :closable="false" />
   </FormDialog>
 </template>

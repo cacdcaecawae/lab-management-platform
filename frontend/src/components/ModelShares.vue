@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { PieChart } from '@element-plus/icons-vue'
 import { formatTokens, modelColor, modelLabel } from '@/utils/format'
 import type { ModelUse } from './usageActivity'
 
@@ -29,7 +28,7 @@ const shares = computed(() => {
 
 <template>
   <section>
-    <h2><el-icon class="usage-icon small" style="--usage-color: var(--lab-chart-4)" aria-hidden="true"><PieChart /></el-icon>模型占比 <small>近 30 天</small></h2>
+    <h2>模型占比 <small>近 30 天</small></h2>
     <el-empty v-if="!shares.length" :image-size="56" :description="models ? '近 30 天没有使用' : '模型占比暂不可用'" />
     <div v-else class="shares">
       <div class="ring" :style="{ background: 'conic-gradient(' + shares.map(s => s.stop).join() + ')' }" aria-hidden="true">
@@ -49,19 +48,19 @@ const shares = computed(() => {
 
 <style scoped>
 section { container-type: inline-size; display: flex; flex-direction: column; height: 100%; font-variant-numeric: tabular-nums; }
-h2 { display: flex; align-items: center; gap: 8px; min-height: 32px; margin: 0 0 12px; font-size: var(--lab-heading); }
+h2 { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin: 0 0 12px; font-size: var(--lab-subhead); font-weight: 600; }
 small { font-size: var(--lab-caption); color: var(--lab-text-3); font-weight: normal; }
-.shares { display: flex; align-items: center; gap: 20px; flex: 1; }
+/* The ring over its list; side by side where the card has the whole row. */
+.shares { display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; gap: 12px; flex: 1; }
 .ring, .ring div { display: grid; place-items: center; border-radius: 50%; flex: none; }
-.ring { width: 128px; height: 128px; }
+.ring { width: clamp(128px, 42cqi, 156px); aspect-ratio: 1; }
+.ring b { font-weight: 600; font-size: var(--lab-heading); }
 .ring div { width: 76%; height: 76%; background: var(--lab-bg-card); align-content: center; gap: 2px; }
-ul { flex: 1; min-width: 0; list-style: none; margin: 0; padding: 0; }
+ul { width: 100%; min-width: 0; list-style: none; margin: 0; padding: 0; }
 li { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto 40px; align-items: center; gap: 10px; padding: 7px 0; font-size: var(--lab-caption); }
 li i { width: 10px; height: 10px; border-radius: 50%; }
 li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 li b { text-align: right; }
-/* The name matters more than its Token count. */
-@container (max-width: 350px) { li small { display: none; } li { grid-template-columns: 10px minmax(0, 1fr) 40px; } }
-@media (max-width: 480px) { .shares { gap: 18px; } .ring { width: 108px; height: 108px; } }
-@media (max-width: 360px) { .shares { gap: 14px; } .ring { width: 84px; height: 84px; } .ring small { display: none; } li { grid-template-columns: 8px minmax(0, 1fr) 34px; gap: 6px; } li i { width: 8px; height: 8px; } }
+@container (min-width: 520px) { .shares { flex-direction: row; gap: 32px; } }
+@container (max-width: 280px) { li { gap: 6px; grid-template-columns: 8px minmax(0, 1fr) auto 32px; } }
 </style>

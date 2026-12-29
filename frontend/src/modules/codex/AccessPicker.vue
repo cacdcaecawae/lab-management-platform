@@ -56,11 +56,11 @@ const help = computed(() => {
 </template>
 
 <style scoped>
-button { display: flex; align-items: center; color: var(--lab-text); font: inherit; gap: 10px; border: 0; border-radius: 12px;
+button { display: flex; align-items: center; color: var(--lab-text); font: inherit; gap: 10px; border: 0; border-radius: var(--lab-radius);
   padding: 8px 10px; cursor: pointer; text-align: left; background: transparent; }
 button:disabled { cursor: default; }
 button:not(:disabled):hover { background: var(--lab-bg-hover); }
-.access { gap: 6px; white-space: nowrap; padding: 5px 8px; color: var(--lab-text-2); border-radius: 10px; font-size: var(--lab-chat-tool); }
+.access { gap: 6px; white-space: nowrap; padding: 5px 8px; color: var(--lab-text-2); border-radius: var(--lab-radius); font-size: var(--lab-chat-tool); }
 button.access.full { color: var(--el-color-warning); }
 .mark { display: none; }
 .el-icon { font-size: var(--lab-heading); }

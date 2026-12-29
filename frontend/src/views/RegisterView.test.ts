@@ -51,7 +51,7 @@ describe('RegisterView', () => {
 
   it('without a link explains where registration starts', () => {
     const wrapper = show()
-    expect(wrapper.text()).toContain('注册要用课题组管理员发的注册链接打开')
+    expect(wrapper.text()).toContain('请向课题组管理员索取注册链接')
     expect(wrapper.find('form').exists()).toBe(false)
   })
 
@@ -64,7 +64,7 @@ describe('RegisterView', () => {
       code: 'abc123def456', username: '2026001', name: '新同学', email: 'new@example.edu', password: 'Signup-2026!',
       identity: '', enrollment_year: null, // optional, left empty
     })
-    expect(wrapper.text()).toContain('已提交，等待课题组管理员审核')
+    expect(wrapper.text()).toContain('申请已提交，待管理员审核')
   })
 
   it("sends the identity and year when given, offering only a student's identities", async () => {

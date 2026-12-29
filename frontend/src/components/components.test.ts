@@ -118,6 +118,11 @@ const pages = import.meta.glob<string>('/src/modules/**/*.vue', { query: '?raw',
 const offenders = (re: RegExp) => Object.keys(pages).filter((path) => re.test(pages[path]))
 
 describe('pages use the shared skeleton (DESIGN.md)', () => {
+  it('uses theme colours and type sizes in business pages', () => {
+    expect(offenders(/\b(?:color|background|border)\s*:[^;{}\n]*(?:#[\da-f]{3,8}\b|(?:rgb|hsl)a?\()/i)).toEqual([])
+    expect(offenders(/\bfont-size\s*:\s*[\d.]+px\b/i)).toEqual([])
+  })
+
   it('a dialog with a form is a FormDialog; el-dialog only shows content', () => {
     const withForm = Object.keys(pages).filter((path) =>
       (pages[path].match(/<el-dialog\b[\s\S]*?<\/el-dialog>/g) ?? []).some((dialog) => /<el-form\b|<el-input\b/.test(dialog)),

@@ -11,7 +11,7 @@ import { SPECIMEN_KIND_LABELS, SPECIMEN_STATUSES, STATUS } from '@/utils/format'
 import StatusTag from '@/components/StatusTag.vue'
 import SpecimenFormDialog from '../components/SpecimenFormDialog.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
-import { Printer } from '@element-plus/icons-vue'
+import { Plus, Printer, Search } from '@element-plus/icons-vue'
 import IconButton from '@/components/IconButton.vue'
 
 const auth = useAuthStore()
@@ -48,7 +48,7 @@ const onCreated = (s: Specimen) => router.push({ name: 'specimen-detail', params
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索编号、名称、材料、位置" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索编号、名称、材料、位置" clearable @change="filters.search = keyword" />
       <el-select v-model="filters.kind" aria-label="类别" placeholder="全部类别" clearable>
         <el-option v-for="(label, k) in SPECIMEN_KIND_LABELS" :key="k" :label="label" :value="k" />
       </el-select>
@@ -65,12 +65,16 @@ const onCreated = (s: Specimen) => router.push({ name: 'specimen-detail', params
         <el-option label="对学生公开" value="1" />
         <el-option label="盲测（不公开）" value="0" />
       </el-select>
-      <el-checkbox v-model="filters.on_loan" :true-value="1" false-value="">只看借出的</el-checkbox>
-      <el-checkbox v-model="filters.mine" :true-value="1" false-value="">我借的</el-checkbox>
-      <el-checkbox v-model="filters.overdue" :true-value="1" false-value="">逾期未还</el-checkbox>
+      <div class="filter-flags">
+        <el-checkbox v-model="filters.on_loan" :true-value="1" false-value="">只看借出的</el-checkbox>
+        <el-checkbox v-model="filters.mine" :true-value="1" false-value="">我借的</el-checkbox>
+        <el-checkbox v-model="filters.overdue" :true-value="1" false-value="">逾期未还</el-checkbox>
+      </div>
       <template #actions>
+        <span v-if="selected.length" class="list-total selected">已选 {{ selected.length }} 项</span>
+        <span v-else-if="!loading && count" class="list-total">共 {{ count }} 件试件</span>
         <IconButton v-if="auth.isManager" :icon="Printer" label="打印标签" :disabled="loading || !selected.length" @click="printSelected" />
-        <el-button v-if="auth.isManager" type="primary" @click="creating = true">新建试件</el-button>
+        <el-button v-if="auth.isManager" type="primary" :icon="Plus" @click="creating = true">新建试件</el-button>
       </template>
     </PageToolbar>
     <el-table empty-text="暂无试件" v-loading="loading" :data="items" @selection-change="selectLabels" @sort-change="sort">

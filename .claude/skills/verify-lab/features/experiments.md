@@ -19,7 +19,7 @@
 - `experiments-upload`：在"原始数据"卡片点"上传文件"传 `wave_001.csv`，表里多一行，SHA256 与 `SHA256SUMS` 一致；再传同一个文件，出现"wave_001.csv 上传失败：已存在同名文件：wave_001.csv"，行数不变。
 - `experiments-folder`：把一个文件夹（含子文件夹）拖进"原始数据"卡片，卡片出现虚线框和"松开上传"；松开后每个文件以"文件夹/子文件夹/文件名"出现在表里；"打包下载 ZIP"里是同样的目录结构。
 - `experiments-delete-file`：草稿里点某个文件的"删除"并确认，出现"文件已删除"，文件从表里和磁盘上消失。
-- `experiments-submit`：提交后出现"已提交，记录已锁定"；"保存草稿""提交"按钮消失；"原始数据"写"提交时的版本 xxxxxxxxxxxx"；已固定的文件没有"删除"。之后再上传的文件标"提交后新增"，它可以删除。
+- `experiments-submit`：提交后出现"已提交，记录已锁定"；"保存草稿""提交"按钮消失；"原始数据"写"提交版本 xxxxxxxxxxxx"；已固定的文件没有"删除"。之后再上传的文件标"提交后新增"，它可以删除。
 - `experiments-return`：导师点"退回"并填原因，出现"已退回"，状态回到"草稿"；之前固定的文件又能删除。
 - `experiments-history`：点"修改历史"能看到提交和退回，包括退回原因。
 - `experiments-shared`：学生乙（同一项目的成员）在"实验与原始数据"列表里看到学生甲已提交的记录，打开后只读（"……提交，记录已锁定。"），能预览、下载提交时固定的文件，没有"上传文件""删除"。学生甲提交后再上传的文件（标"提交后新增"），学生乙看不到，直接请求下载地址是 404；学生甲和导师看得到。列表的"文件数"也是各人读得到的个数：这时学生乙那一行比学生甲少 1。
@@ -48,9 +48,9 @@
 - **上传与同名拒绝。** 对 "原始数据" 卡片的 button "上传文件" 用 `upload_file` 传 `wave_001.csv`，`wait_for` "已上传 1 个文件"。表里一行 `wave_001.csv`，SHA256 与 `SHA256SUMS` 一致。再传一次同一文件，`wait_for` "上传失败"。
 - **拖入文件夹。** chrome-devtools 不能拖真实文件夹：用 `evaluate_script` 在 "原始数据" 卡片上派发一个 `drop` 事件，`dataTransfer.items` 的 `webkitGetAsEntry()` 返回模拟的目录项（`isDirectory`、`createReader().readEntries` 分批返回、文件项的 `file()` 返回 `new File(...)`），目录 `采集/ch1/a.csv`、`采集/ch2/a.csv`。`wait_for` "已上传 2 个文件"，表里出现 `采集/ch1/a.csv` 和 `采集/ch2/a.csv`。用 `evaluate_script` 取 "打包下载 ZIP" 链接的内容，确认 ZIP 里的路径（或用 query.sh 读 `DataFile.name`）。
 - **删除文件。** 点 `采集/ch2/a.csv` 那一行的 button "删除"，确认框点 "删除"，`wait_for` "文件已删除"。
-- **关联项目并提交。** 点 combobox "项目"，`ArrowDown`、`Enter` 选"导波螺栓松动"，点 button "提交"，`wait_for` "已提交，记录已锁定"。"原始数据"写着"提交时的版本"，各文件没有"删除"。再上传 `wave_002.csv`，它标"提交后新增"，有"删除"。截图存证。
+- **关联项目并提交。** 点 combobox "项目"，`ArrowDown`、`Enter` 选"导波螺栓松动"，点 button "提交"，`wait_for` "已提交，记录已锁定"。"原始数据"写着"提交版本"，各文件没有"删除"。再上传 `wave_002.csv`，它标"提交后新增"，有"删除"。截图存证。
 - **第二视角。** `query.sh 'from research.models import Experiment; e = Experiment.objects.get(); print(e.status, e.project_id, e.data_versions, list(e.dataset.files.values_list("name", flat=True)))'`。
-- **项目内共享。** 新开 `isolatedContext` 为 `s_b` 的页面登录，打开"实验与原始数据"，列表里有这条记录；打开后显示"学生甲 于 …… 提交，记录已锁定。"，提交时固定的文件能预览，没有"上传文件""删除""保存草稿"；上一步提交后才传的 `wave_002.csv` 不在表里。截图存证。
+- **项目内共享。** 新开 `isolatedContext` 为 `s_b` 的页面登录，打开"实验与原始数据"，列表里有这条记录；打开后显示"学生甲 · …… 提交 · 记录已锁定"，提交时固定的文件能预览，没有"上传文件""删除""保存草稿"；上一步提交后才传的 `wave_002.csv` 不在表里。截图存证。
 - **不共享的情况。** `s_a` 再新建一条不选项目的记录并提交，`s_b` 打开它的地址看到"记录不存在或无权查看"。`mgr` 打开第一条的地址也是。
 - **导师退回、修改历史。** 以 `adv` 登录打开第一条，点 button "退回"，原因填 `参数表缺少采样率`，`wait_for` "已退回"。点 button "修改历史"，能看到提交和退回（"原因：参数表缺少采样率"）。`s_a` 刷新后"保存草稿""提交"重新出现，已固定的文件又有"删除"。
 - **预填。** 用 query.sh 查出设备 id（没有设备时先按 `equipment.md` 建一台），打开 `/experiments/new?project=1&equipment=<id>&date=2026-11-20`，三个字段已填好。

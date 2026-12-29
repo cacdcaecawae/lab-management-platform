@@ -1,5 +1,6 @@
 import asyncio
 from datetime import timedelta
+from functools import partial
 from http.client import HTTPConnection
 
 import pytest
@@ -124,6 +125,29 @@ def test_response_activity_extends_idle_timeout(gateway, api, student_a, monkeyp
                 await ws.send("start")
                 assert [await ws.recv() for _ in range(3)] == ["one", "two", "three"]
                 await asyncio.wait_for(ws.wait_closed(), 5)
+
+    run()
+
+
+def test_late_pong_does_not_end_a_slow_upload(gateway, api, student_a, monkeypatch):
+    auth = {**HEADERS, "Authorization": "Bearer " + issue(api(student_a)).data["key"]}
+    # Shorten the library's 20 s defaults. The arguments of responses.server() still win.
+    monkeypatch.setattr(responses, "serve", partial(serve, ping_interval=0.1, ping_timeout=0.1))
+
+    async def echo(ws):
+        async for message in ws:
+            await ws.send(message)
+
+    @async_to_sync
+    async def run():
+        async with serve(echo, "127.0.0.1", 0) as upstream, responses.server("127.0.0.1", 0) as server:
+            monkeypatch.setattr(responses, "UPSTREAM", address(upstream))
+            async with connect(address(server) + PATH, additional_headers=auth, proxy=None) as ws:
+                ws.transport.pause_reading()  # pings stay unanswered, as behind a long upload
+                await asyncio.sleep(1)
+                ws.transport.resume_reading()
+                await ws.send("turn")
+                assert await asyncio.wait_for(ws.recv(), 5) == "turn"
 
     run()
 

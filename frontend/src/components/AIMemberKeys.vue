@@ -6,12 +6,14 @@ import { ApiError } from '@/api/client'
 import FormDialog from '@/components/FormDialog.vue'
 import IconButton from '@/components/IconButton.vue'
 import QuotaMeter from '@/components/QuotaMeter.vue'
-import { codex, type Budget, type Grant } from '@/modules/codex/api'
+import { aiUsage, type Budget, type Grant } from '@/api/aiUsage'
 import { errorMessage, showActionError, useFieldErrors } from '@/utils/errors'
 import { formatTime, formatUSD } from '@/utils/format'
 import { requestId } from '@/utils/requestId'
 
-const props = defineProps<{ rows: Grant[] }>()
+const props = defineProps<{ rows: Grant[]; groupNames?: Map<string, string> }>()
+const groupName = (row: Grant) => row.group_id && (props.groupNames?.get(row.group_id) ?? '课题组 #' + row.group_id)
+const label = (row: Grant) => row.group_id ? groupName(row) + ' · ' + row.name : row.name
 const emit = defineEmits<{ saved: [] }>()
 const open = ref(false)
 const busy = ref(false)
@@ -23,10 +25,11 @@ const invalid = computed(() => amount.value &&
   (!/^(?:\d{1,8}(?:\.\d{1,2})?|\.\d{1,2})$/.test(amount.value) || !Number(amount.value))
   ? '请输入 0.01 到 99999999.99 之间的金额，最多两位小数' : '')
 const errors = useFieldErrors([])
-export type BatchFailures = Record<number, { message: string; reselect: boolean }>
+export type BatchFailures = Record<string, { message: string; reselect: boolean }>
 const failures = defineModel<BatchFailures>('failures', { required: true })
-const selected = ref(new Set(props.rows.filter(r => failures.value[r.id]?.reselect).map(r => r.id)))
-const eligible = (r: Grant) => r.enabled || (r.active && !r.operator_required && !r.missing)
+const target = (r: Grant) => r.group_id ? r.group_id + '/' + r.id : String(r.id)
+const selected = ref(new Set(props.rows.filter(r => failures.value[target(r)]?.reselect).map(r => r.id)))
+const eligible = (r: Grant) => r.group_open !== false && (r.enabled || (r.active && !r.operator_required && !r.missing))
 const eligibleRows = computed(() => props.rows.filter(eligible))
 const picked = computed(() => eligibleRows.value.filter(r => selected.value.has(r.id)))
 const enabled = computed(() => picked.value.filter(r => r.enabled))
@@ -49,7 +52,7 @@ function start(action: Action, targets: Grant[]) {
   errors.clear()
   member.value = undefined
   const skipped = action === '批量重置本期额度'
-    ? picked.value.filter(r => !canReset(r)).map(r => r.name) : undefined
+    ? picked.value.filter(r => !canReset(r)).map(label) : undefined
   batch.value = { action, rows: targets, skipped }
   completed.value = 0
   amount.value = ''
@@ -66,13 +69,13 @@ async function applyBatch(rows: Grant[], budget: Budget | null | 'reset') {
   for (const row of rows) {
     if (closed) return
     try {
-      const result = reset ? await codex.resetBudget(row, batchId) : await codex.change(row, budget, false, batchId)
-      if (!result.synced) failed[row.id] = {
+      const result = reset ? await aiUsage.resetBudget(row, batchId) : await aiUsage.change(row, budget, false, batchId)
+      if (!result.synced) failed[target(row)] = {
         message: reset ? resetPending : '本站已暂停访问，网关待核对', reselect: !reset,
       }
     } catch (e) {
       // A lost response can hide a successful reset. Only preselect confirmed conflicts.
-      failed[row.id] = {
+      failed[target(row)] = {
         message: reset && !(e instanceof ApiError) ? resetUnknown : errorMessage(e),
         reselect: !reset || (e instanceof ApiError && e.status === 409),
       }
@@ -90,6 +93,7 @@ async function applyBatch(rows: Grant[], budget: Budget | null | 'reset') {
 }
 
 function status(row: Grant) {
+  if (row.group_open === false) return '组未开放'
   if (!row.active) return '账号停用'
   if (row.first_use === 'retry' && !row.missing) return '首次开通待确认'
   if (row.operator_required) return '待运维核对'
@@ -120,15 +124,15 @@ async function save(row: Grant, budget: Budget | null) {
     if (!budget || recover) {
       const message = recover
         ? '旧密钥将失效，原用量不会计入新额度。请填写本期剩余额度，下期需手动调回原上限。'
-        : row.name + ' 将无法继续使用网页和本地 AI，个人密钥会失效。'
+        : label(row) + ' 将无法继续使用网页和本地 AI，个人密钥会失效。'
       if (!await ElMessageBox.confirm(message, recover ? '重建网关记录' : '停用成员 AI', {
         type: 'warning', confirmButtonText: recover ? '重建' : '停用', cancelButtonText: '取消',
-      }).then(() => true, () => false)) return
+      }).then(() => true, () => false) || closed) return
     }
-    const result = await codex.change(row, budget, recover)
+    const result = await aiUsage.change(row, budget, recover)
     if (!result.synced) ElMessage.warning('本站已暂停访问，网关额度待核对。')
     else ElMessage.success(budget ? '已保存额度' : '已停用')
-    delete failures.value[row.id]
+    delete failures.value[target(row)]
     open.value = false
     emit('saved')
   } catch (e) {
@@ -145,16 +149,16 @@ async function save(row: Grant, budget: Budget | null) {
 async function resetBudget(row: Grant) {
   if (busy.value || edited.value || !row.reset_window || !row.quota) return
   const periodName = row.quota.since ? '上次重置后' : row.quota.period === 'week' ? '本周' : '本月'
-  const message = `${row.name}${periodName}已用 ${formatUSD(row.reset_window.used)}。重置后可用 ${formatUSD(row.quota.amount)}，` +
+  const message = `${label(row)}${periodName}已用 ${formatUSD(row.reset_window.used)}。重置后可用 ${formatUSD(row.quota.amount)}，` +
     `之前的费用仍计入账单。下次自动重置时间为 ${formatTime(row.reset_window.end)}。`
   if (!await ElMessageBox.confirm(message, '重置本期额度', {
     type: 'warning', confirmButtonText: '确认重置', cancelButtonText: '取消',
   }).then(() => true, () => false) || closed || !open.value || busy.value) return
   busy.value = true
   try {
-    const result = await codex.resetBudget(row)
+    const result = await aiUsage.resetBudget(row)
     if (result.synced) {
-      delete failures.value[row.id]
+      delete failures.value[target(row)]
       ElMessage.success('已重置本期额度')
     } else ElMessage.warning(resetPending)
   } catch (e) {
@@ -198,25 +202,35 @@ function submit() {
       <IconButton :icon="CircleClose" label="批量停用" type="danger" :disabled="busy || !enabled.length" @click="start('批量停用', enabled)" />
     </div>
   </div>
-  <table class="members keys" aria-label="成员密钥">
+  <table class="members keys" :class="{ 'site-keys': groupNames }" :aria-label="groupNames ? '成员管理' : '成员密钥'">
     <thead>
       <tr>
-        <th>成员</th><th class="state">状态</th><th>本期已用 / 上限 (USD)</th><th class="period">周期</th>
+        <th>成员</th><th class="state">状态</th><th v-if="groupNames" class="spend">本月调用</th>
+        <th>本期已用 / 上限 (USD)</th><th class="period">周期</th>
         <th class="reset">下次重置</th><th class="switch">启用</th><th class="action">操作</th>
       </tr>
     </thead>
     <tbody>
       <tr v-for="row in rows" :key="row.id" :class="{ inactive: !row.enabled && !row.missing }">
         <th scope="row">
-          <el-checkbox :model-value="selected.has(row.id)" :disabled="busy || !eligible(row)" :aria-label="'选择' + row.name"
+          <el-checkbox :model-value="selected.has(row.id)" :disabled="busy || !eligible(row)" :aria-label="'选择' + label(row)"
             @change="v => v ? selected.add(row.id) : selected.delete(row.id)">{{ row.name }}</el-checkbox>
-          <div v-if="failures[row.id]" class="failed" role="alert">{{ failures[row.id].message }}</div>
+          <div v-if="groupNames" class="group-name">{{ groupName(row) }}</div>
+          <div v-if="failures[target(row)]" class="failed" role="alert">{{ failures[target(row)].message }}</div>
         </th>
         <td class="state">
-          <el-tag class="status-tag" :type="row.operator_required || row.missing || row.sync_pending ? 'danger'
+          <el-tag class="status-tag" :type="row.group_open === false ? 'info' : row.operator_required || row.missing || row.sync_pending ? 'danger'
             : !row.enabled || !row.active ? 'info' : ['已启用', '已领密钥', '已领取'].includes(status(row)) ? 'success' : 'warning'">
             {{ status(row) }}
           </el-tag>
+        </td>
+        <td v-if="groupNames" class="spend">
+          <span class="mobile">本月调用 </span>
+          <template v-if="row.usage">
+            {{ row.usage.month.calls.toLocaleString('zh-CN') }} 次
+            <span class="cost">{{ formatUSD(row.usage.month.cost) }}</span>
+          </template>
+          <template v-else>—</template>
         </td>
         <td class="meter">
           <QuotaMeter v-if="row.quota?.amount" :quota="row.quota" />
@@ -235,11 +249,11 @@ function submit() {
         </td>
         <!-- one entry per action: the switch turns AI on (开通) and off, the button adjusts or rebuilds -->
         <td class="switch">
-          <el-switch :model-value="row.enabled" :before-change="() => toggle(row)" :aria-label="row.name + ' AI'"
-            :disabled="busy || ((!row.active || row.operator_required || row.missing) && !row.enabled)" />
+          <el-switch :model-value="row.enabled && row.group_open !== false" :before-change="() => toggle(row)"
+            :aria-label="label(row) + ' AI'" :disabled="busy || !eligible(row)" />
         </td>
         <td class="action">
-          <IconButton v-if="row.active && !row.operator_required && (row.enabled || row.missing)" :disabled="busy"
+          <IconButton v-if="row.group_open !== false && row.active && !row.operator_required && (row.missing ? !groupNames : row.enabled)" :disabled="busy"
             :icon="row.missing ? RefreshRight : EditPen" :label="row.missing ? '重建' : '调整额度'" @click="edit(row)" />
         </td>
       </tr>
@@ -253,7 +267,7 @@ function submit() {
     <div class="reset-review" role="region" aria-label="成员额度明细" tabindex="0">
       <ul class="reset-list" aria-label="将重置的成员">
         <li v-for="row in batch.rows" :key="row.id">
-          <div><b>{{ row.name }}</b> <span class="usage-chip" :class="row.quota?.period">{{ row.quota?.period === 'week' ? '每周' : '每月' }}</span></div>
+          <div><b>{{ label(row) }}</b> <span class="usage-chip" :class="row.quota?.period">{{ row.quota?.period === 'week' ? '每周' : '每月' }}</span></div>
           <div>{{ row.quota?.since ? '上次重置后已用' : '已用' }} {{ formatUSD(row.reset_window?.used) }}，重置后可用 {{ formatUSD(row.quota?.amount) }}</div>
           <el-text type="info">下次自动重置 {{ formatTime(row.reset_window?.end) }}</el-text>
         </li>
@@ -261,10 +275,10 @@ function submit() {
       <el-text v-if="batch.skipped?.length" type="info">本次跳过 {{ batch.skipped.length }} 人（本期无消费或暂不可重置）<br>{{ batch.skipped.join('、') }}</el-text>
     </div>
   </FormDialog>
-  <FormDialog v-else v-model="open" :title="batch ? batch.action + ' · ' + batch.rows.length + ' 人' : '成员额度 · ' + member?.name" :loading="busy" size="sm"
+  <FormDialog v-else v-model="open" :title="batch ? batch.action + ' · ' + batch.rows.length + ' 人' : '成员额度 · ' + (member && label(member))" :loading="busy" size="sm"
     :confirm-text="batch ? batch.action.slice(2) : member?.missing ? '重建' : member?.enabled ? '保存' : '开通'"
     :disabled="batch?.action !== '批量停用' && (!amount || !!invalid)" @submit="submit">
-    <p v-if="batch" class="names">{{ batch.rows.map(r => r.name).join('、') }}</p>
+    <p v-if="batch" class="names">{{ batch.rows.map(label).join('、') }}</p>
     <el-progress v-if="batch && busy" :percentage="Math.floor(completed * 100 / batch.rows.length)" aria-label="完成进度" />
     <el-alert v-if="batch?.action === '批量停用'" type="warning" :closable="false"
       title="网页和本地 AI 将同时停用，个人密钥会失效。" />
@@ -305,6 +319,14 @@ function submit() {
 .keys :deep(.el-checkbox__label) { min-width: 0; overflow-wrap: anywhere; }
 .keys .status-tag.el-tag--info { color: var(--el-color-info-dark-2); }
 .keys .meter { font-size: var(--lab-caption); color: var(--lab-text-2); }
+.group-name, .cost { color: var(--lab-text-2); font-size: var(--lab-caption); margin-top: 4px; }
+.group-name { margin-left: 22px; font-weight: 400; }
+th.spend { width: 112px; }
+.cost { display: block; }
+@container (max-width: 880px) {
+  .spend { grid-column: 1 / -1; }
+  .cost { display: inline; margin-left: 8px; }
+}
 .meter :deep(.quota b) { font-size: var(--el-font-size-base); color: var(--lab-text); }
 .week { --usage-color: var(--lab-chart-3); }
 .refresh { display: inline-flex; align-items: center; gap: 4px; font-size: var(--lab-caption); }

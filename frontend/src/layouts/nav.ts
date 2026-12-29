@@ -9,9 +9,9 @@ import { hasTabDraft } from '@/composables/useUnsavedGuard'
 
 // DESIGN.md: the sidebar lists the modules; one with several pages is a group that opens and closes.
 // color: the module has its own colour (--lab-mod-<key> in theme.css) on its sidebar icon and on its pages' tabs.
-// gap: a little space above it.
+// figure: its curve in the logo's family, as a ratio of two frequencies. gap: a little space above it.
 type Module = {
-  key: string; label: string; icon: Component; color?: boolean; gap?: boolean
+  key: string; label: string; icon: Component; color?: boolean; gap?: boolean; figure?: [number, number]
   pages: { name: string; label: string; icon?: Component }[]
 }
 const MODULES: Module[] = [
@@ -19,23 +19,23 @@ const MODULES: Module[] = [
   { key: 'ai', label: 'Phase AI', icon: MagicStick, color: true, pages: [{ name: 'ai', label: 'Phase AI' }] },
   { key: 'ai-usage', label: 'AI 管理', icon: DataAnalysis, pages: [{ name: 'ai-usage', label: 'AI 管理' }] },
   { key: 'notifications', label: '通知', icon: Bell, pages: [{ name: 'notifications', label: '通知' }] },
-  { key: 'projects', label: '项目', icon: Collection, color: true, gap: true, pages: [{ name: 'projects', label: '项目' }] },
+  { key: 'projects', label: '项目', icon: Collection, color: true, gap: true, figure: [1, 1], pages: [{ name: 'projects', label: '项目' }] },
   {
-    key: 'research', label: '科研记录', icon: Memo, color: true,
+    key: 'research', label: '科研记录', icon: Memo, color: true, figure: [2, 3],
     pages: [
       { name: 'experiments', label: '实验与原始数据' },
       { name: 'runs', label: '数据处理' },
     ],
   },
   {
-    key: 'reporting', label: '周报组会', icon: ChatDotRound, color: true,
+    key: 'reporting', label: '周报组会', icon: ChatDotRound, color: true, figure: [1, 2],
     pages: [
       { name: 'reports', label: '周报' },
       { name: 'meetings', label: '组会' },
     ],
   },
   {
-    key: 'lab', label: '设备耗材', icon: Monitor, color: true,
+    key: 'lab', label: '设备耗材', icon: Monitor, color: true, figure: [3, 4],
     pages: [
       { name: 'equipment', label: '设备台账' },
       { name: 'bookings', label: '设备预约' },
@@ -44,7 +44,7 @@ const MODULES: Module[] = [
     ],
   },
   {
-    key: 'money', label: '采购经费', icon: Wallet, color: true,
+    key: 'money', label: '采购经费', icon: Wallet, color: true, figure: [1, 3],
     pages: [
       { name: 'purchases', label: '采购申请' },
       { name: 'purchase-reviews', label: '我的审批' },
@@ -53,7 +53,7 @@ const MODULES: Module[] = [
     ],
   },
   {
-    key: 'library', label: '知识成果', icon: Notebook, color: true,
+    key: 'library', label: '知识成果', icon: Notebook, color: true, figure: [2, 1],
     pages: [
       { name: 'knowledge', label: '知识库' },
       { name: 'achievements', label: '成果归档' },
@@ -83,6 +83,8 @@ export function pageColor(page: string) {
   const m = MODULES.find((x) => x.pages.some((p) => p.name === page))
   return m?.color ? `var(--lab-mod-${m.key})` : 'var(--lab-text-3)'
 }
+
+export const pageFigure = (page: string) => MODULES.find((x) => x.pages.some((p) => p.name === page))?.figure
 
 // Pages the user has opened (lists and records; not the workbench, the ops pages or the -new forms) are closable tabs
 // in the top bar, one strip shared by all modules (DESIGN.md). None at first. Kept for this browser tab only

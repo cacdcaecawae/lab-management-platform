@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Plus, Search } from '@element-plus/icons-vue'
 import { computed, inject, reactive, ref, watch } from 'vue'
 import { routeLocationKey } from 'vue-router'
 import { runsApi } from '@/modules/research/api'
@@ -37,7 +38,7 @@ const { items, count, page, pageSize, loading, sort } = usePagedList(runsApi.lis
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索名称" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索名称" clearable @change="filters.search = keyword" />
       <el-select v-if="auth.showModule('projects')" v-model="filters.project" aria-label="项目" placeholder="全部项目" clearable filterable>
         <el-option v-for="p in projects" :key="p.id" :label="p.name" :value="p.id" />
       </el-select>
@@ -50,7 +51,8 @@ const { items, count, page, pageSize, loading, sort } = usePagedList(runsApi.lis
         <el-option label="已提交" value="submitted" />
       </el-select>
       <template #actions>
-        <el-button type="primary" @click="$router.push({ name: 'run-new' })">新建数据处理</el-button>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 条处理记录</span>
+        <el-button type="primary" :icon="Plus" @click="$router.push({ name: 'run-new' })">新建数据处理</el-button>
       </template>
     </PageToolbar>
     <el-table @sort-change="sort" empty-text="暂无数据处理记录" v-loading="loading" :data="items">

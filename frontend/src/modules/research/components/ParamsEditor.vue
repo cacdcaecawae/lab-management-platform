@@ -50,7 +50,7 @@ defineExpose({ validate: () => !problem.value })
 }
 .problem {
   color: var(--el-color-danger);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   margin-bottom: 8px;
 }
 .empty {

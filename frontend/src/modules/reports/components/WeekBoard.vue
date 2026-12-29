@@ -205,9 +205,6 @@ async function remind() {
   background-origin: border-box;
   background-image: linear-gradient(115deg, color-mix(in srgb, var(--lab-mod-reporting) 9%, var(--lab-bg-card)), var(--lab-bg-card) 46%);
 }
-.hero :deep(.el-card__body) {
-  padding: 24px;
-}
 .bar,
 .call,
 .controls,
@@ -226,7 +223,7 @@ async function remind() {
 }
 h1 {
   margin: 0;
-  font-size: var(--lab-display);
+  font-size: var(--lab-stat);
   font-weight: 600;
   line-height: 40px;
 }
@@ -371,7 +368,7 @@ h2 {
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--lab-radius-inner);
   color: var(--lab-text);
   text-decoration: none;
 }
@@ -386,14 +383,14 @@ h2 {
 .what {
   overflow: hidden;
   flex: 1;
-  color: var(--lab-text-3);
+  color: var(--lab-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .what .el-icon {
   margin-right: 8px;
   color: var(--lab-mod-reporting);
-  font-size: 16px;
+  font-size: var(--lab-heading);
   vertical-align: -3px;
 }
 time {
@@ -465,7 +462,7 @@ time {
 }
 @media (max-width: 360px) {
   h1 {
-    font-size: 20px;
+    font-size: var(--lab-title);
   }
   .legend .total {
     margin-left: -12px;

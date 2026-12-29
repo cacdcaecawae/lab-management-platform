@@ -4,7 +4,7 @@ from django.urls import include, path, re_path
 from agent_access import oauth
 from agent_access.mcp import endpoint as mcp
 from codex_access.first_use import ConfirmFirstUse, FirstUseHolds
-from codex_access.views import check as codex_check
+from codex_access import views as codex
 from system.ai import GroupHealth
 from workbench.storage import GroupStorageView, OpsStorageView
 from workbench.search import SearchView
@@ -29,6 +29,10 @@ urlpatterns = [
     path("api/system/storage/", OpsStorageView.as_view(), name="ops-storage"),
     path("api/system/ai/first-use/", FirstUseHolds.as_view()),
     path("api/system/ai/first-use/<int:pk>/", ConfirmFirstUse.as_view()),
+    path("api/system/ai/dashboard/", codex.Dashboard.as_view(site_wide=True)),
+    path("api/system/ai/overview/", codex.Overview.as_view(site_wide=True)),
+    path("api/system/ai/groups/<int:group_id>/members/<int:pk>/", codex.SetLimit.as_view(site_wide=True)),
+    path("api/system/ai/groups/<int:group_id>/members/<int:pk>/reset/", codex.ResetBudget.as_view(site_wide=True)),
     path("api/storage-usage/", GroupStorageView.as_view(), name="group-storage-usage"),
     path("api/system/", include("system.urls")),
     path("api/", include("projects.urls")),
@@ -42,7 +46,7 @@ urlpatterns = [
     path("api/", include("meetings.urls")),
     path("api/", include("achievements.urls")),
     path("api/", include("specimens.urls")),
-    path("_internal/codex/check/", codex_check, {"exchange": True}),
+    path("_internal/codex/check/", codex.check, {"exchange": True}),
     path("api/codex/", include("codex_access.urls")),
     re_path(r"^api/mcp/?$", mcp),
     re_path(r"^\.well-known/oauth-protected-resource(?:/api/mcp/?)?$", oauth.protected_resource),

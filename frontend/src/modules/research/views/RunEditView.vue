@@ -79,8 +79,8 @@ const canReturn = computed(() => !auth.focused && record.value?.status === 'subm
 const readonlyHint = computed(() => {
   const r = record.value
   if (!r || editable.value) return ''
-  if (r.status === 'draft') return `${r.owner.name} 的草稿，只有本人可以编辑。`
-  return `${r.owner.name} 于 ${formatTime(r.submitted_at)} 提交，记录已锁定${isOwner.value ? '；如需修改，请联系导师退回。' : '。'}`
+  if (r.status === 'draft') return `${r.owner.name} 的草稿 · 仅本人可编辑`
+  return `${r.owner.name} · ${formatTime(r.submitted_at)} 提交 · 记录已锁定${isOwner.value ? '，修改请联系导师退回' : ''}`
 })
 
 const projects = useOptions(() => projectsApi.list({ page_size: 100 }), () => auth.showModule('projects'))
@@ -388,7 +388,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
             {{ record.project.name }}（提交后项目成员可见）
           </el-form-item>
           <el-form-item v-if="auth.showModule('projects')" class="span-2" label="项目" :error="errors.fe('project_id')">
-            <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填；关联项目并提交后，项目成员可以查看">
+            <el-select v-model="form.project_id" filterable clearable :value-on-clear="null" placeholder="选填，提交后项目成员可见">
               <el-option v-for="p in projectOptions" :key="p.id" :label="p.name" :value="p.id" />
             </el-select>
           </el-form-item>
@@ -405,7 +405,7 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
             remote
             :remote-method="experiments.search"
             :loading="experiments.loading.value"
-            placeholder="选择实验与原始数据，可搜编号、名称；也能选项目里队友已提交的"
+            placeholder="搜索实验编号或名称，含项目成员已提交的记录"
           >
             <el-option v-for="e in experimentOptions" :key="e.id" :label="label(e)" :value="e.id" />
           </el-select>
@@ -466,14 +466,14 @@ else if (typeof route.query.copy === 'string' && Number(route.query.copy) > 0) l
           </div>
         </el-form-item>
         <el-form-item label="软件/方法说明" :error="errors.fe('method')">
-          <el-input v-model="form.method" type="textarea" :autosize="{ minRows: 3 }" placeholder="用 Origin、Excel 或仪器软件处理时，写下做了哪些操作" />
+          <el-input v-model="form.method" type="textarea" :autosize="{ minRows: 3 }" placeholder="软件名称与处理步骤" />
         </el-form-item>
         <div class="form-grid">
           <el-form-item class="span-2" label="方法版本" :error="errors.fe('method_version')">
             <el-input v-model="form.method_version" />
           </el-form-item>
           <el-form-item class="span-2" label="运行环境" :error="errors.fe('environment')">
-            <el-input v-model="form.environment" placeholder="如 Python 3.11 + numpy 2.1，MATLAB R2024b" />
+            <el-input v-model="form.environment" placeholder="如 Python 3.11、NumPy 2.1" />
           </el-form-item>
         </div>
         <el-form-item label="处理参数" :error="errors.fe('params')">

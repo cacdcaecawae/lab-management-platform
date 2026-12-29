@@ -11,7 +11,7 @@ import { PURCHASE_STATUSES, STATUS, formatMoney, formatTime } from '@/utils/form
 import StatusTag from '@/components/StatusTag.vue'
 import PageToolbar from '@/components/PageToolbar.vue'
 import IconButton from '@/components/IconButton.vue'
-import { Download } from '@element-plus/icons-vue'
+import { Download, Plus, Search } from '@element-plus/icons-vue'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -46,7 +46,7 @@ const open = (id: number) => router.push(detail(id))
 <template>
   <el-card class="card">
     <PageToolbar>
-      <el-input v-model="keyword" placeholder="搜索用途、品名、申请人" clearable @change="filters.search = keyword" />
+      <el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索用途、品名、申请人" clearable @change="filters.search = keyword" />
       <el-select v-if="!reviewing" v-model="filters.status" placeholder="全部状态" clearable aria-label="状态">
         <el-option v-for="s in PURCHASE_STATUSES" :key="s" :label="STATUS[s].label" :value="s" />
       </el-select>
@@ -62,8 +62,9 @@ const open = (id: number) => router.push(detail(id))
         <el-option label="没被退回" value="0" />
       </el-select>
       <template #actions>
+        <span v-if="!loading && count" class="list-total">共 {{ count }} 份申请</span>
         <IconButton :icon="Download" label="导出 Excel" tag="a" :href="purchasesApi.exportUrl(filters)" />
-        <el-button v-if="!reviewing" type="primary" @click="router.push({ name: 'purchase-new' })">新建采购申请</el-button>
+        <el-button v-if="!reviewing" type="primary" :icon="Plus" @click="router.push({ name: 'purchase-new' })">新建采购申请</el-button>
       </template>
     </PageToolbar>
     <el-table

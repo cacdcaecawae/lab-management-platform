@@ -24,11 +24,10 @@ from rest_framework.views import APIView
 from accounts.models import User
 from core import ai_gateway, ai_service, audit, modules
 from core.exceptions import Conflict
-from core.permissions import IsActiveMember, IsSupervisor
+from core.permissions import IsActiveMember, IsSupervisor, IsSuperuser
 
-from . import magpie, shared, usage
+from . import dashboard, magpie, shared, usage
 from .models import CodexGrant
-from .dashboard import overview as group_usage
 
 MAX_HELPER = 4 * 1024 * 1024
 MAX_MAC_HELPER = 16 * 1024 * 1024  # Universal .app (Apple Silicon and Intel), compressed.
@@ -181,11 +180,23 @@ def require_secure(request):
 class BudgetView(PerGroup):
     # A web-only group can manage shared budgets but must never receive a device key.
     module_key = None
+    site_wide = False  # Set only by the /api/system/ai/ URL configuration.
+
+    def get_permissions(self):
+        return [IsSuperuser()] if self.site_wide else super().get_permissions()
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
-        if not request.modules.intersection({"ai", "codex"}):
+        if not self.site_wide and not request.modules.intersection({"ai", "codex"}):
             raise NotFound(code="module_disabled")
+
+    def target(self, request, pk, group_id):
+        people = User.objects.select_for_update().filter(pending=False)
+        if self.site_wide:
+            if not modules.for_group(group_id, modules.lock_settings().enabled) & {"ai", "codex"}:
+                raise NotFound(code="module_disabled")
+            return get_object_or_404(people, group_id=group_id, is_superuser=False, pk=pk)
+        return get_object_or_404(people, group_id=request.user.group_id, pk=pk)
 
 
 class MyUsage(BudgetView):
@@ -204,12 +215,11 @@ class MyActivity(BudgetView):
 
 class Overview(BudgetView):
     def get(self, request):
+        if self.site_wide and request.query_params:
+            raise NotFound()
         user = request.user
-        people = user.group.members.filter(pending=False).order_by("name", "pk") if user.is_supervisor else [user]
-        grants = CodexGrant.objects.filter(group=user.group)
-        if not user.is_supervisor:
-            grants = grants.filter(member=user)
-        by_member = {g.member_id: g for g in grants}
+        people, by_member = dashboard.roster(user, site_wide=self.site_wide)
+        opened = dashboard.open_groups(people)
         keys = {}
         accounts = []
         available = magpie.configured()
@@ -218,20 +228,27 @@ class Overview(BudgetView):
                 snapshot = magpie.request()
                 accounts = magpie.pool(snapshot)  # missing providers stop forwarding
                 keys = {k["id"]: k for k in snapshot["keys"]}
+                if len(keys) != len(snapshot["keys"]):
+                    keys = {}
+                    available = False
             except magpie.Unavailable:
                 available = False
         rows = []
         restored = shared.restore_pending()
         defaults = not restored and magpie.configured()
         for member in people:
-            grant = by_member.get(member.pk)
-            if not grant and defaults and member.is_active:
+            grant = by_member.get((member.group_id, member.pk))
+            group_open = member.group_id in opened
+            if not grant and defaults and group_open and member.is_active:
                 grant = shared.initial(member)
-            entry = keys.get(grant.caller) if grant else None
-            if entry and entry.get("name") != grant.label:
-                entry = None
+            entry = None
+            if grant and grant.caller in keys:
+                try:
+                    entry = magpie.owned(grant, snapshot)
+                except magpie.Unavailable:
+                    pass
             usage = magpie.usage(entry) if entry else None
-            approved = bool(grant and grant.quota_amount and grant.sealed_key is not None)
+            approved = bool(group_open and grant and grant.quota_amount and grant.sealed_key is not None)
             issued = bool(grant and grant.digest)
             row = {
                 "id": member.pk, "name": member.display_name, "active": member.is_active,
@@ -241,28 +258,34 @@ class Overview(BudgetView):
                 "sync_pending": bool(grant and grant.sync_pending),
                 "first_use": shared.recovery(grant) if grant and not restored else "",
                 "operator_required": restored or bool(grant and grant.pending_amount == 0),
-                "missing": bool(grant and available and magpie.missing(grant, keys.values())),
+                "missing": bool(grant and available and not entry and magpie.missing(grant, keys.values())),
                 "reset_at": grant.reset_at if grant else None,
             }
-            if member.pk == user.pk and "codex" in request.modules:
+            if self.site_wide:
+                row.update(group_id=str(member.group_id), group_open=group_open)
+            elif member.pk == user.pk and "codex" in request.modules:
                 row["suffix"] = grant.suffix if issued else ""
                 row["issued_at"] = grant.issued_at if grant else None
-            if user.is_supervisor and approved and member.is_active and not member.must_change_password and not restored:
+            if ((self.site_wide or user.is_supervisor) and approved
+                    and member.is_active and not member.must_change_password and not restored):
                 if magpie.reset_pending(grant, entry):
                     row["reset_pending"] = True
                 elif window := magpie.reset_window(grant, entry, row["quota"], accounts):
                     row["reset_window"] = window
             rows.append(row)
         return Response({"available": available, "members": rows,
-                         "windows": windows_available(), "mac": mac_available(),
-                         "handoff": "handoff" in request.modules})
+                         "windows": not self.site_wide and windows_available(),
+                         "mac": not self.site_wide and mac_available(),
+                         "handoff": not self.site_wide and "handoff" in request.modules})
 
 
 class Dashboard(BudgetView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
     def get(self, request):
-        return Response(group_usage(request.user, request.query_params))
+        if request.query_params:
+            raise NotFound()
+        return Response(dashboard.overview(request.user, site_wide=self.site_wide))
 
 
 def revoke(grant):
@@ -335,14 +358,16 @@ def budget(grant):
 class SetLimit(BudgetView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
-    def patch(self, request, pk):
+    def patch(self, request, pk, group_id=None):
         data = request.data if isinstance(request.data, dict) else {}
+        if self.site_wide and data.get("recover") is True:
+            raise ValidationError("运维不能重建成员的网关记录")
         batch = serializers.UUIDField().run_validation(data["batch"]) if "batch" in data else None
         action = "recover" if data.get("recover") is True and data.get("quota") else "budget"
         try:
             # Commit the hold and its event before Magpie can increase the quota, even if the worker exits.
             with transaction.atomic(durable=True):
-                member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+                member = self.target(request, pk, group_id)
                 grant, before = self.update_limit(request, member)
                 pending = grant.sync_pending or not grant.quota_amount
                 event = audit.record(request.user, action, target=member, before=before, after=budget(grant),
@@ -411,12 +436,12 @@ class SetLimit(BudgetView):
 class ResetBudget(BudgetView):
     permission_classes = [IsActiveMember, IsSupervisor]
 
-    def post(self, request, pk):
+    def post(self, request, pk, group_id=None):
         data = request.data if isinstance(request.data, dict) else {}
         batch = serializers.UUIDField().run_validation(data["batch"]) if "batch" in data else None
         try:
             with transaction.atomic(durable=True):
-                member = get_object_or_404(User.objects.select_for_update(), group=request.user.group, pending=False, pk=pk)
+                member = self.target(request, pk, group_id)
                 grant, end = self.stage(data, member)
                 event = audit.record(request.user, "reset_budget", target=member, batch=batch, outcome="pending",
                                      before={"本期已用": data["window"]["used"]},

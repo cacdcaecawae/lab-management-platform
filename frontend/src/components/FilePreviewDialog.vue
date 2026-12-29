@@ -296,14 +296,14 @@ onBeforeUnmount(() => {
     <div v-loading="loading" class="body">
       <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
       <template v-else-if="!target || !kind">
-        <el-empty description="该文件类型暂不支持在线预览，请下载查看" />
+        <el-empty description="暂不支持预览，请下载查看" />
       </template>
       <div v-else-if="kind === 'image'" class="image-wrap">
         <el-image :src="rawUrl" :preview-src-list="[rawUrl]" preview-teleported fit="contain" class="preview-img" :alt="target.name" />
       </div>
       <div v-else-if="kind === 'pdf' && pdfTooLarge" class="large-pdf">
         <el-empty
-          :description="`PDF 超过弹窗预览上限（${formatSize(maxPdfBytes)}）${pdfTooLargeSize ? `，当前约 ${formatSize(pdfTooLargeSize)}` : ''}，请新窗口打开或下载查看`"
+          :description="`PDF 超过弹窗预览上限（${formatSize(maxPdfBytes)}）${pdfTooLargeSize ? `，当前约 ${formatSize(pdfTooLargeSize)}` : ''}`"
         >
           <div class="actions">
             <el-button tag="a" :href="rawUrl" target="_blank" rel="noopener">新窗口打开</el-button>
@@ -321,7 +321,7 @@ onBeforeUnmount(() => {
           :closable="false"
           show-icon
           class="trunc-alert"
-          title="文件较大，仅展示前 200 行（最多 256 KB），完整内容请点击右上角下载。"
+          title="仅预览前 200 行（最多 256 KB）"
         />
         <el-alert
           v-if="textView === 'table' && parsedTable?.clippedColumns"
@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
           :closable="false"
           show-icon
           class="trunc-alert"
-          :title="`表格只显示前 ${parsedTable.headers.length} 列，可切换到「原文」查看其余列。`"
+          :title="`表格只显示前 ${parsedTable.headers.length} 列，其余见「原文」`"
         />
         <el-table v-if="textView === 'table' && parsedTable" :data="parsedTable.data" max-height="62vh" border size="small" empty-text="暂无内容">
           <el-table-column v-for="(h, idx) in parsedTable.headers" :key="idx" :label="h" min-width="120">
@@ -417,7 +417,5 @@ onBeforeUnmount(() => {
 }
 .muted {
   white-space: nowrap;
-  color: var(--lab-text-3);
-  font-size: var(--el-font-size-small);
 }
 </style>

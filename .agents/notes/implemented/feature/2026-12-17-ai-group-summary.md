@@ -20,6 +20,8 @@ Status: implemented
 
 ## Consequences
 
+[运维总览](./2026-12-29-ops-ai-usage.md)共用统计和图表，运维响应与组内响应的缓存分开。
+
 模型占比和图例与[个人用量共用模型颜色](./2026-12-20-ai-dashboard-colors.md)。
 
 [个人用量趋势](./2026-12-18-personal-usage-trend.md)与总览共用时间分段、调用方核对和曲线组件。成员继续只读自己的账本。

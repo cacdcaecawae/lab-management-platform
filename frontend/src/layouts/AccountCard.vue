@@ -113,7 +113,7 @@ async function upload() {
   background: var(--lab-bg-card);
   box-shadow: var(--el-box-shadow-light);
   color: var(--lab-text-2);
-  font-size: 13px;
+  font-size: var(--lab-caption);
 }
 .el-avatar {
   flex: none;
@@ -134,7 +134,7 @@ async function upload() {
   flex: none;
 }
 .name {
-  font-size: 18px;
+  font-size: var(--el-font-size-large);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -142,7 +142,7 @@ async function upload() {
 }
 .line {
   color: var(--lab-text-3);
-  font-size: 13px;
+  font-size: var(--lab-caption);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
