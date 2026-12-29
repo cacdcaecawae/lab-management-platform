@@ -320,7 +320,7 @@ function submit() {
 .keys .status-tag.el-tag--info { color: var(--el-color-info-dark-2); }
 .keys .meter { font-size: var(--lab-caption); color: var(--lab-text-2); }
 .group-name, .cost { color: var(--lab-text-2); font-size: var(--lab-caption); margin-top: 4px; }
-.group-name { margin-left: 22px; }
+.group-name { margin-left: 22px; font-weight: 400; }
 th.spend { width: 112px; }
 .cost { display: block; }
 @container (max-width: 880px) {
