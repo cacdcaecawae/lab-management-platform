@@ -28,9 +28,11 @@ async function load() {
 }
 onMounted(load)
 
-function closeSettings(data?: AIService) {
+async function closeSettings(data?: AIService) {
+  const navigation = router.replace({ query: { ...route.query, tab: 'health' } })
+  // On first setup the panel mounts immediately and would fetch the site ledger on the default tab.
+  if (!panel.value?.managed) await navigation
   if (data) panel.value = data
-  void router.replace({ query: { ...route.query, tab: 'health' } })
 }
 </script>
 
@@ -40,7 +42,7 @@ function closeSettings(data?: AIService) {
       <el-button link type="primary" @click="load">重试</el-button>
     </el-alert>
     <el-card v-if="panel && !panel.managed" shadow="never">
-      <AIGatewayForm :panel="panel" @saved="closeSettings" @reload="load" />
+      <AIGatewayForm :key="panel.revision" :panel="panel" @saved="closeSettings" @reload="load" />
     </el-card>
     <AIUsagePanel v-else-if="panel" :groups="panel.groups">
       <template #health>

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
-import ElementPlus, { ElSelect } from 'element-plus'
+import ElementPlus, { ElMessageBox, ElSelect } from 'element-plus'
 import { api, ApiError } from '@/api/client'
 import type { AIHealth } from '@/utils/aiStatus'
 import { systemApi, type AIService, type FirstUseHold } from '../api'
@@ -253,6 +253,34 @@ it('only sends one manual probe after confirmation from the refresh icon', async
     await flushPromises()
     expect(tryModel).toHaveBeenCalledExactlyOnceWith({ revision: 4, model, confirm: true })
     expect(read).toHaveBeenCalledTimes(2)
+  } finally { wrapper.unmount() }
+})
+
+it('reloads the latest revision after a conflict during initial gateway setup', async () => {
+  const { wrapper, button, read } = await open(false, health(), [], '/system/ai')
+  const get = vi.spyOn(api, 'get').mockResolvedValue({})
+  const key = () => wrapper.get<HTMLInputElement>('input[aria-label="网关管理密钥"]')
+  vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+  vi.mocked(systemApi.ai).mockResolvedValue({ ...panel(false), revision: 5 })
+  const save = vi.spyOn(systemApi, 'saveAI')
+    .mockRejectedValueOnce(new ApiError(409, { code: 'conflict', message: '设置已变化' }))
+    .mockResolvedValue({ ...panel(true), revision: 6 })
+  try {
+    await key().setValue(crypto.randomUUID())
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(button('保存').attributes('disabled')).toBeDefined()
+    await button('重新加载').trigger('click')
+    await flushPromises()
+    expect(button('重新加载')).toBeUndefined()
+    expect(key().element.value).toBe('')
+    expect(save).toHaveBeenCalledTimes(1)
+    await key().setValue(crypto.randomUUID())
+    await button('保存').trigger('click')
+    await flushPromises()
+    expect(save.mock.calls.map(([body]) => body.revision)).toEqual([4, 5])
+    expect(read).toHaveBeenCalledTimes(1)
+    expect(get.mock.calls.map(([url]) => url)).not.toContain('/api/system/ai/dashboard/')
   } finally { wrapper.unmount() }
 })
 
