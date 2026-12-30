@@ -1174,6 +1174,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
       view.note = '已发送到电脑'
     } else if (action.kind === 'steer' && view.state === 'running' && !needsInput && text) {
       await rpc('turn/steer', { threadId, expectedTurnId: turnId, input })
+      pollAfter = fullAfter = 0 // Codex can accept a steer without notifying us that the transcript changed.
       view.note = '已补充到当前任务'
     } else if (action.kind === 'stop' && attached && threadId && turnId && !idle(view.state)) {
       await rpc('turn/interrupt', ongoing || !approval ? { threadId, turnId } : { threadId: approval.threadId, turnId: approval.turnId })
