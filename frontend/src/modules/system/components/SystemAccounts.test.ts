@@ -49,10 +49,11 @@ it('offers the identities of the base role, and drops one the role cannot have',
 
   await click('编辑')
   expect(field('身份').getComponent(ElSelect).props('modelValue')).toBe('')
-  // saving it, whatever was edited, clears the stored identity: the form sends 身份 with the rest
+  // Keep clearing the invalid identity, without overwriting other edits made since opening.
+  await field('研究方向').get('input').setValue('传热学')
   wrapper.findAllComponents(FormDialog)[0]!.vm.$emit('submit')
   await flushPromises()
-  expect(api.updateAccount).toHaveBeenCalledWith(7, expect.objectContaining({ role: 'student', identity: '' }))
+  expect(api.updateAccount).toHaveBeenCalledWith(7, { identity: '', research_direction: '传热学' })
   wrapper.unmount()
 })
 

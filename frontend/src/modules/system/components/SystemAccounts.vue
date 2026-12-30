@@ -9,6 +9,7 @@ import { useDirectory } from '@/composables/useOptions'
 import { useLiveSearch } from '@/composables/useLiveSearch'
 import { MEMBER_STATUS, ROLE_LABELS, formatTime, identitiesOf, renamedMessage, roleText } from '@/utils/format'
 import { showError, useFieldErrors } from '@/utils/errors'
+import { changed } from '@/utils/changed'
 import PageToolbar from '@/components/PageToolbar.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
 import FormDialog from '@/components/FormDialog.vue'
@@ -64,7 +65,7 @@ async function save() {
   try {
     const { username, password, email, group_id, enrollment_year, ...common } = form
     const year = enrollment_year ?? null
-    if (editing.value) await systemApi.updateAccount(editing.value.id, { ...common, enrollment_year: year, username })
+    if (editing.value) await systemApi.updateAccount(editing.value.id, changed({ ...common, enrollment_year: year, username }, editing.value))
     else await systemApi.createAccount({ ...common, enrollment_year: year, username, password, email, group_id: group_id! })
     ElMessage.success(editing.value ? renamedMessage(editing.value.username, username) : '已新建，对方首次登录时需修改密码')
     dialog.value = false
