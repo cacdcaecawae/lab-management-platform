@@ -1512,13 +1512,15 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
       peer.first = undefined // The next full look compares with what was sent since, not with the last full look.
     }
   }
-  async function publish(peer, page) {
+  async function publish(peer, page, request) {
     const view = peer.work.view
     const current = JSON.stringify(view)
     if (!page && peer.last === current) return
     // Another client may have finished several turns between polls. Replace the
     // previous partial turn too. A larger gap gets a fresh page and cursor.
-    if (!page && peer.tail && view.latest && view.latest.id !== peer.tail) {
+    const gap = !page && peer.tail && view.latest && view.latest.id !== peer.tail
+    const accepted = view.ok && view.receipt === request
+    if (gap && !accepted) {
       page = await peer.work.history()
       const start = page.history.findIndex(turn => turn.id === peer.tail)
       if (start >= 0) page = { history: page.history.slice(start), cursor: peer.older }
@@ -1530,6 +1532,8 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
     const patch = !page && peer.patches ? difference(peer.shown, view.latest) : undefined
     peer.send({ kind: 'view', now: Date.now(), selection: peer.selection, task: patch ? { ...view, latest: null } : view, patch,
       models: page || peer.models !== models ? models : undefined, history: page?.history, more: !!older })
+    // Deliver the receipt first. Keep the previous tail so the next refresh can retry history independently.
+    if (gap && accepted) return
     // Only once it is on its way: a failed round is repeated in full.
     Object.assign(peer, { older, models, tail: view.latest?.id, last: current, shown: view.latest })
   }
@@ -1618,7 +1622,7 @@ export function workspace(cwd, rpc, reply, files = memoryFiles(), permissionChan
         await work.apply(op, signal)
       } finally {
         if (work.view.thread) listDue = 0
-        await publish(peer)
+        await publish(peer, undefined, op.id)
       }
     } catch {
       error(peer, op, op.kind === 'list' || op.kind === 'more' ? '无法读取对话列表，请在电脑上检查 Codex'

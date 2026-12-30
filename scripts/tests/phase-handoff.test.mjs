@@ -813,6 +813,42 @@ test('only the selected original thread can be resumed, and a busy writer never 
   assert.equal(work.idle, true)
 })
 
+test('an accepted follow-up reaches the page before a failed history read, which retries without resending', async () => {
+  const thread = { id: 'main', cwd, status: { type: 'idle' } }
+  const data = [{ id: 'old', status: 'completed', items: [] }]
+  let starts = 0, reads = 0
+  const work = workspace(cwd, async (method, p) => {
+    if (method === 'thread/list') return { data: [thread] }
+    if (method === 'thread/resume') return { thread, cwd }
+    if (method === 'turn/start') {
+      starts++
+      thread.status.type = 'active'
+      data.unshift({ id: 'next', status: 'inProgress', items: [{ type: 'userMessage', content: p.input }] })
+      return { turn: data[0] }
+    }
+    if (method === 'thread/turns/list') {
+      if (p.cursor) return { data: [{ id: p.cursor, status: 'completed', items: [] }] }
+      if (starts && p.limit === 8 && ++reads === 1) throw Error('history not ready')
+      return { data: data.slice(0, p.limit), nextCursor: starts ? 'changed' : 'older' }
+    }
+  }, assert.fail)
+  const phone = viewer(work), id = randomUUID()
+  const open = await phone.call('open', { thread: thread.id, patches: true })
+  const sent = await phone.call('start', { id, selection: open.selection, revision: open.task.revision, text: '继续' })
+  assert.equal(sent.kind, 'view')
+  assert.equal(sent.task.receipt, id)
+  assert.ok(sent.task.ok && sent.more)
+  assert.equal(sent.task.latest.items[0].text, '继续')
+  assert.equal(reads, 0)
+  await work.refresh()
+  assert.equal(reads, 1)
+  await work.refresh()
+  assert.deepEqual(phone.messages.at(-1).history.map(t => t.id), ['old', 'next'])
+  assert.ok(!phone.messages.some(m => m.kind === 'error'))
+  assert.equal((await phone.call('earlier', { selection: open.selection })).history[0].id, 'older')
+  assert.equal(starts, 1)
+})
+
 test('desktop turns between refreshes replace the partial answer and include intermediate turns', async () => {
   const thread = { id: 'main', cwd, status: { type: 'active' } }
   const turn = id => ({ id, status: 'completed', items: [{ type: 'agentMessage', text: id }] })
