@@ -55,16 +55,15 @@ const nextLogPage = ref(1)
 const loadingLogs = ref(false)
 let logRequest = 0
 
-async function loadLogs(reset = false) {
-  if (!reset && (loadingLogs.value || !nextLogPage.value)) return
-  if (reset) nextLogPage.value = 1
-  const page = nextLogPage.value
+async function loadLogs(page = nextLogPage.value) {
+  nextLogPage.value = page
   const mine = ++logRequest
   loadingLogs.value = true
   try {
     const res = await projectsApi.logs(id, { page })
     if (mine !== logRequest) return
-    logs.value = page === 1 ? res.results : [...logs.value, ...res.results]
+    const read = new Set(res.results.map((l) => l.id))
+    logs.value = page === 1 ? res.results : [...logs.value.filter((l) => !read.has(l.id)), ...res.results]
     nextLogPage.value = res.next ? page + 1 : 0
   } catch (e) {
     if (mine === logRequest) showError(e)
@@ -86,7 +85,7 @@ async function addLog() {
     logForm.content = ''
     logErrors.clear()
     ElMessage.success('已添加进展')
-    loadLogs(true)
+    loadLogs(1)
   } catch (e) {
     logErrors.handle(e)
   } finally {
@@ -111,7 +110,7 @@ async function saveLog() {
     const { date, content } = logEdit
     const saved = await projectsApi.updateLog(openedLog.id, changed({ date, content }, openedLog))
     logs.value = logs.value.map((l) => (l.id === saved.id ? saved : l))
-    if (saved.date !== openedLog.date) void loadLogs(true)
+    if (saved.date !== openedLog.date) void loadLogs(1)
     logEdit.open = false
     ElMessage.success('已保存')
   } catch (e) {
@@ -130,8 +129,8 @@ async function removeLog(log: ProjectLog) {
   try {
     await projectsApi.removeLog(log.id)
     logs.value = logs.value.filter((l) => l.id !== log.id)
-    // The first record on the next page just moved into the visible range.
-    if (nextLogPage.value) void loadLogs(true)
+    // The first record of the next page moved up: read the last page shown again. The rest of the list stays in place.
+    if (nextLogPage.value) void loadLogs(Math.max(1, nextLogPage.value - 1))
     ElMessage.success('已删除')
   } catch (e) {
     showError(e)
@@ -150,7 +149,7 @@ async function loadFiles() {
 const canDeleteFile = (f: ProjectFile) => canEdit.value || f.uploaded_by.id === auth.user?.id
 
 load()
-loadLogs(true)
+loadLogs()
 loadFiles()
 </script>
 

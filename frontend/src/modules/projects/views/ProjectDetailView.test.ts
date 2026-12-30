@@ -82,6 +82,19 @@ it('retries the failed page and appends its results once', async () => {
   } finally { wrapper.unmount() }
 })
 
+it('keeps the pages already shown when a record is deleted', async () => {
+  const { wrapper, logs, click } = await open()
+  try {
+    vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
+    vi.spyOn(projectsApi, 'removeLog').mockResolvedValue(undefined)
+    logs.mockResolvedValueOnce(page(1, 'next')).mockResolvedValueOnce(page(0))
+    await click('加载更多')
+    await click('删除')
+    expect(logs.mock.calls.map(([, q]) => q?.page)).toEqual([1, 2, 2])
+    expect(wrapper.findAll('.el-timeline pre').map(row => row.text())).toEqual(['进展1', '进展0'])
+  } finally { wrapper.unmount() }
+})
+
 it('fills the gap after deletion even if an older next page returns afterwards', async () => {
   const { wrapper, logs, click } = await open()
   try {
