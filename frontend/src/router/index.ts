@@ -31,6 +31,7 @@ import * as system from '@/modules/system'
 // (UI only — the API enforces it).
 export const appRoutes: RouteRecordRaw[] = [
   { path: '/security', name: 'security', component: () => import('@/views/SecurityView.vue'), meta: { title: '账号与安全' } },
+  { path: '/skills', name: 'skills', component: () => import('@/views/SkillsView.vue'), meta: { title: '组内 skill', menu: 'agent' } },
   ...workbench.routes,
   ...assistant.routes,
   ...members.routes,

@@ -16,3 +16,43 @@ export const agentApi = {
   asked: (query: string) => api.get<{ client: string }>('/api/agent/authorize/' + query),
   decide: (query: string, allow: boolean) => api.post<{ redirect: string }>('/api/agent/authorize/' + query, { allow }),
 }
+
+// A skill the group shares: how a thing is done here, written for an AI (backend agent_access/skills.py).
+export interface SkillRow {
+  id: number
+  name: string
+  description: string
+  version: number
+  files: number
+  updated_at: string
+  author: string
+}
+export interface SkillFile { name: string; size: number }
+export interface SkillVersion { number: number; description: string; created_at: string; author: string }
+export interface Skill extends Omit<SkillRow, 'files'> {
+  text: string
+  files: SkillFile[]
+  versions: SkillVersion[]
+}
+export interface SkillContent {
+  name?: string // only for a new one
+  description: string
+  text: string
+  file?: Blob // left out: the files of the version before stay
+}
+
+function form(content: SkillContent) {
+  const data = new FormData()
+  for (const key of ['name', 'description', 'text'] as const) if (content[key] !== undefined) data.append(key, content[key])
+  if (content.file) data.append('file', content.file, 'files.zip')
+  return data
+}
+const SKILLS = '/api/agent/skills/'
+export const skillsApi = {
+  list: () => api.get<SkillRow[]>(SKILLS),
+  get: (id: number) => api.get<Skill>(`${SKILLS}${id}/`),
+  create: (content: SkillContent) => api.post<Skill>(SKILLS, form(content)),
+  update: (id: number, content: SkillContent) => api.post<Skill>(`${SKILLS}${id}/versions/`, form(content)),
+  restore: (id: number, number: number) => api.post<Skill>(`${SKILLS}${id}/versions/`, { restore: number }),
+  remove: (id: number) => api.delete(`${SKILLS}${id}/`),
+}

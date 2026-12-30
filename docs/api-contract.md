@@ -665,6 +665,10 @@
 | GET | `connections/` | 本人授权过的客户端 `[{id, client, system, created_at, seen_at}]` |
 | DELETE | `connections/{id}/` | 断开，204。它的访问令牌、续期令牌和文件令牌同时失效。别人的 404 |
 | GET | `authorize/?<客户端给浏览器的参数>` | 授权页用。返回 `{client}`，即客户端的名字。参数不对 400 |
+| GET | `skills/` | 组内 skill `[{id, name, description, version, files, updated_at, author}]`，`files` 是其他文件的个数 |
+| POST | `skills/` | 导师和管理员。`multipart`：`name`（`phase-` 开头，小写字母、数字和连字符，至多 64 字）、`description`（至多 1024 字）、`text`（说明书，至多 20 万字）、可选 `file`（其他文件的 zip，至多 512 个、解开 50 MB）。201 返回详情。组里已有同名 409 `name_taken` |
+| GET、DELETE | `skills/{id}/` | 详情：上面的字段，另有 `text`、`files: [{name, size}]`、`versions: [{number, description, created_at, author}]`。删除限导师和管理员，连同全部版本 |
+| POST | `skills/{id}/versions/` | 导师和管理员。`description`、`text`、可选 `file` 发布新版本，没有 `file` 时沿用上一版的其他文件。或 `{restore: 版本号}`，把那一版再发一次 |
 | POST | `authorize/?<同上>` | `{allow}`，只有 `true` 算同意。返回 `{redirect}`，浏览器要去的地址（`register/` 收下的那种），带 `code` 或 `error=access_denied`，以及 `state` 和 `iss` |
 
 客户端访问，不带 Cookie。授权按 MCP 规范 2025-11-25，错误是 OAuth 的格式 `{error, error_description?}`：
@@ -679,11 +683,12 @@
 | POST | `/api/mcp`，末尾可带 `/` | MCP，`Authorization: Bearer <访问令牌>`。每次一条 JSON-RPC 消息，回一个 JSON，无会话。支持 `2025-11-25` 和 `2025-06-18` 的 `initialize`、`ping`、`tools/list`、`tools/call`。令牌失效 401，`WWW-Authenticate` 指出说明文件，带 `Origin` 头 403，GET 和 DELETE 405 |
 | GET | `/api/agent/files/week/` | 文件令牌。返回 curl 配置，逐个下载这一周的压缩包 |
 | GET | `/api/agent/files/packages/{id}/`、`files/template/` | 文件令牌。压缩包、周报模板的原件 |
+| GET | `/api/agent/files/skill/` | 文件令牌。组内 skill 某一版的全部文件，`.tar.gz` |
 | POST | `/api/agent/files/weekly-report/` | 文件令牌，`multipart` 的 `week_start` 和 `file`。成功返回纯文本「已提交」。周次和令牌不一致 400，这一周的压缩包在签发后变过 409 `replaced` |
 
 文件令牌由工具签发，放在同一个 `Authorization` 头里，2 小时有效，只对签发时写明的文件和周次有用。
 
-工具列表按功能开关和成员角色生成，写在 `backend/agent_access/tools/`。工具转调本文件里的现有接口，权限、校验、通知和修改历史与网页相同，只返回写明的字段。每人每分钟 60 次调用，其中写入最多 10 次。操作没有成功时返回 `isError: true` 和原来的提示。
+工具列表按功能开关和成员角色生成，写在 `backend/agent_access/tools/`。工具转调本文件里的现有接口，权限、校验、通知和修改历史与网页相同，只返回写明的字段。每人每分钟 60 次调用，其中写入最多 10 次。操作没有成功时返回 `isError: true` 和原来的提示。`initialize` 的 `instructions` 带有[组内 skill](../.agents/notes/implemented/feature/2026-12-29-group-skills.md) 的名单。
 
 ### 本人设备和远程连接
 

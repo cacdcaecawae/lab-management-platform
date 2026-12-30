@@ -152,7 +152,10 @@ onMounted(load)
         <template #header>
           <div class="heading">
             <h2>MCP 服务</h2>
-            <el-button @click="connecting = true">接入</el-button>
+            <div class="actions">
+              <el-button @click="router.push({ name: 'skills' })">组内 skill</el-button>
+              <el-button @click="connecting = true">接入</el-button>
+            </div>
           </div>
         </template>
         <div v-loading="busy">

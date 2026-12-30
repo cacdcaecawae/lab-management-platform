@@ -148,6 +148,8 @@ Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue Router。
 
 ### MCP 服务
 
+[组内 skill](../.agents/notes/implemented/feature/2026-12-29-group-skills.md) 由导师和管理员在网页发布，存在 `Skill`、`SkillVersion`，通过两个普通工具和一个文件令牌送到成员的客户端。
+
 [成员自己的 AI 客户端](../.agents/notes/implemented/feature/2026-12-24-agent-access.md)凭访问令牌调用 `POST /api/mcp`。每个工具在进程内以成员身份调用现有的 REST 视图，不直接查业务表，所以角色、数据范围、功能开关、事务、通知和修改历史只有视图里的一套。新增工具写在 `agent_access/tools/`，用 `pick()` 列出要返回的字段：返回的内容会发给成员所用的模型公司。导师的工具不返回学生周报和科研记录里写的内容。
 
 令牌由[浏览器授权](../.agents/notes/implemented/feature/2026-12-24-agent-oauth.md)取得，`agent_access/oauth.py` 是只给本机客户端用的授权服务。数据库里没有令牌：令牌是签名的，里面写着那次授权（`AgentKey`）的随机编号。授权绑定当时的账号状态和课题组，每次请求都重新核对，改密码、改邮箱、开关二次验证、停用或换组时删除。文件不进入工具的回答：工具返回一条 curl 命令，带限时的签名令牌，由客户端在成员的电脑上运行。
