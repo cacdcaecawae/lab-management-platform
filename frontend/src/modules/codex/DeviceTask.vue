@@ -166,7 +166,10 @@ const doing = computed(() => {
   return step ? '正在执行 · ' + (step.text === '执行命令' ? '终端命令' : step.text) : '正在思考'
 })
 const problem = ref('')
-const pending = ref<{ id: string; text: string; key: string; kind: Action }>()
+type Pending = { id: string; text: string; key: string; kind: Action; turn?: string; count: number }
+const pending = ref<Pending>()
+// A successful steer can be acknowledged before the computer sends its text.
+const outgoing = ref<Pending[]>([])
 const confirming = ref(false)
 const removing = computed(() => {
   const op = computer.value?.state.managing
@@ -242,7 +245,7 @@ function updateDraft(text: string, quote = quoted.value) {
   else if (key) drafts.set(key, { text, quote, scope: drafts.get(key)?.scope || scope.value || lastScope,
     label: device.value?.label + ' · ' + active.value!.title, access: fresh.value ? access.value : undefined })
 }
-const draft = computed({ get: () => drafts.get(draftKey.value)?.text || '', set: updateDraft })
+const draft = computed(() => drafts.get(draftKey.value)?.text || '')
 function selectText() {
   selected.value = ''
   const selection = window.getSelection()
@@ -303,22 +306,24 @@ let stopped = false
 
 // A receipt can get lost although the question arrived. Recognize it in the conversation, from the turn that was the
 // last one when it was sent. Not recognized, the text stays and asks before it goes out again.
-let unsure: { key: string; text: string; turn?: string; count: number } | undefined
+let unsure: Pending | undefined
 const said = (turn: Turn | undefined, text: string) => turn?.items.filter(i => i.role === 'user' && i.text === text).length ?? 0
 function unconfirmed() {
   const op = pending.value
   if (!op) return
-  const turn = turns.value.at(-1), saved = drafts.get(op.key)
-  if (op.text && active.value?.thread) unsure = { key: op.key, text: op.text, turn: turn?.id, count: said(turn, op.text) }
+  const saved = drafts.get(op.key)
+  if (op.text && active.value?.thread) unsure = op
   if (op.text && saved) saved.scope = UNSURE
   pending.value = undefined
   ElMessage.warning('电脑尚未确认，请核对任务后再操作')
 }
-function arrived() {
-  if (unsure?.key !== draftKey.value || message(drafts.get(draftKey.value)) !== unsure.text) return false
-  const { text, turn, count } = unsure
+function arrived({ text, turn, count }: Pending) {
   const at = turn === undefined ? 0 : turns.value.findIndex(t => t.id === turn)
   return turns.value.slice(at).some(t => said(t, text) > (t.id === turn ? count : 0))
+}
+function failed(id: string, note: string) {
+  outgoing.value = outgoing.value.filter(m => m.id !== id)
+  ElMessage.warning(note)
 }
 
 function remember() {
@@ -339,6 +344,7 @@ function closeSelection(message = '') {
   lastScope = ''
   selected.value = ''
   unconfirmed()
+  outgoing.value = []
   task.value = undefined
   models.value = []
   // A new chat exists only here. Losing its 只读 on a reconnect would send the question with write access.
@@ -364,7 +370,7 @@ function receive(pc: string, packet: Packet) {
       clearTimeout(wait)
       if (pending.value?.kind === 'settings') choice.value = undefined
       pending.value = undefined
-      ElMessage.warning(packet.note)
+      failed(packet.request, packet.note)
     }
     return
   }
@@ -456,7 +462,8 @@ function receive(pc: string, packet: Packet) {
   }
   const typed = drafts.get(draftKey.value)
   if (typed && !typed.scope) typed.scope = scope.value
-  if (arrived()) {
+  if (outgoing.value.length) outgoing.value = outgoing.value.filter(m => !arrived(m))
+  if (unsure?.key === draftKey.value && message(typed) === unsure.text && arrived(unsure)) {
     drafts.delete(draftKey.value)
     unsure = undefined
     ElMessage.success('刚才的内容已经送达')
@@ -476,7 +483,7 @@ function receive(pc: string, packet: Packet) {
   if (receipt.ok && op.text && message(drafts.get(op.key)) === op.text) drafts.delete(op.key)
   // What you just sent comes into view, wherever you were reading.
   if (receipt.ok && op.text) follow = true
-  if (!receipt.ok) ElMessage.warning(receipt.note || '操作未确认，请核对电脑')
+  if (!receipt.ok) failed(op.id, receipt.note || '操作未确认，请核对电脑')
 }
 
 function openCurrent() {
@@ -749,7 +756,13 @@ async function act(kind: Action, more: Pick<Operation, 'access' | 'answers'> = {
       task.value.state === view.state && task.value.turn === view.turn &&
       (!op.approval || (ask ? ask.id === task.value.question?.id : review?.id === approval.value?.id && review?.detail === approval.value?.detail &&
         review?.cwd === approval.value?.cwd && review?.reason === approval.value?.reason && (kind !== 'accept' || canAccept.value))))
-    pending.value = { id: op.id, text, key, kind }
+    const turn = turns.value.at(-1)
+    pending.value = { id: op.id, text, key, kind, turn: turn?.id, count: 0 }
+    if (text) {
+      pending.value.count = said(turn, text) + outgoing.value.filter(m => m.turn === turn?.id && m.text === text).length
+      outgoing.value.push(pending.value)
+      void nextTick(() => jump())
+    }
     wait = window.setTimeout(() => {
       disconnect(target.pc, '', false)
       void link.connect()
@@ -842,7 +855,8 @@ onBeforeUnmount(() => {
           <div v-if="older" class="earlier">
             <el-button text :loading="!!loadingOlder" @click="loadOlder">查看更早的消息</el-button>
           </div>
-          <ThreadTurns v-if="turns.length" :key="active.pc + '/' + active.thread" :turns="turns" :covers="inspector?.covers"
+          <ThreadTurns v-if="turns.length || outgoing.length" :key="active.pc + '/' + active.thread" :turns="turns" :covers="inspector?.covers"
+            :outgoing="outgoing" :sending="pending?.id"
             :live="task?.state === 'running'" :reading="above"
             :working="working" :can-quote="!!mode && !busy" @quote="quote" @preview="preview" />
           <div v-else class="blank">
@@ -901,11 +915,12 @@ onBeforeUnmount(() => {
             @choose="key => newThread(device!.id, key)" />
         </div>
         <div class="composer">
-          <div v-if="quoted" class="quote">
+          <div v-if="quoted && !pending?.text" class="quote">
             <span>{{ quoted }}</span>
             <IconButton :icon="Close" label="移除引用" :disabled="busy" @click="updateDraft(draft, '')" />
           </div>
-          <el-input v-if="mode || draft || waiting" ref="input" v-model="draft" type="textarea" :readonly="(!mode && !waiting) || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 1, maxRows: 8 }"
+          <el-input v-if="mode || draft || waiting" ref="input" :model-value="pending?.text ? '' : draft" @update:model-value="updateDraft"
+            type="textarea" :readonly="(!mode && !waiting) || (busy && pending?.kind !== 'settings')" :autosize="{ minRows: 1, maxRows: 8 }"
             :aria-label="!mode && !waiting ? '保留的草稿' : mode === 'start' ? '新问题' : '补充要求'"
             :placeholder="mode === 'steer' ? '给当前任务补充要求…' : fresh ? '输入你的问题…' : '继续这条对话…'"
             @keydown.enter="enter" />
@@ -930,8 +945,8 @@ onBeforeUnmount(() => {
                 </span>
               </template>
             </ModelPicker>
-            <span v-if="pending && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
-            <span v-if="size > limit - 200" class="count" :class="{ over: tooLong }" :role="tooLong ? 'status' : undefined">{{ size }} / {{ limit }}</span>
+            <span v-if="pending && !pending.text && pending.kind !== 'settings'" role="status">等待电脑确认…</span>
+            <span v-if="!pending?.text && size > limit - 200" class="count" :class="{ over: tooLong }" :role="tooLong ? 'status' : undefined">{{ size }} / {{ limit }}</span>
             <IconButton v-if="task && ['running', 'command', 'file', 'attention'].includes(task.state)"
               class="stop-task" :icon="Stop" :disabled="busy" label="停止任务" @click="act('stop')" />
             <el-button v-if="waiting || mode === 'start' || (mode && draft.trim())" :disabled="!mode || busy || !draft.trim() || tooLong" :aria-label="mode === 'steer' ? '发送补充' : '发送问题'"

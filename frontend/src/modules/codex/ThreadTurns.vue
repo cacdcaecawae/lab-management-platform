@@ -14,6 +14,7 @@ import type { ThreadFile, Turn } from './handoff'
 
 // working: the last turn is not over, whether it answers or waits for you. reading: the reader is further up in it.
 const props = defineProps<{ turns: Turn[]; live?: boolean; working?: boolean; reading?: boolean; canQuote?: boolean
+  outgoing?: { id: string; text: string }[]; sending?: string
   covers?: ReadonlyMap<string, string> }>()
 defineEmits<{ preview: [file: ThreadFile]; quote: [text: string] }>()
 type Block = Turn['items'][number] & { steps?: Turn['items']; rows?: string[][]; file?: string; attachment?: ThreadFile
@@ -185,6 +186,10 @@ function present(turn: Turn) {
       <IconButton v-if="turn.blocks.some(b => b.role === 'user')" :icon="Up" label="回到提问" @click="back" />
     </div>
   </article>
+  <div v-for="message in outgoing" :key="message.id" class="turn outgoing">
+    <p class="question" dir="auto">{{ message.text }}</p>
+    <small v-if="message.id === sending" role="status">发送中…</small>
+  </div>
 </template>
 
 <style scoped>
@@ -213,6 +218,8 @@ p, pre, td { margin: 0; white-space: pre-wrap; }
   font-size: var(--lab-caption); line-height: 1.4; color: var(--lab-text-3); }
 @media (hover: hover) { .turn:not(:hover) .question::after { opacity: 0; } }
 .question:not(:first-child), .question + * { margin-top: 12px; }
+.turn.outgoing { gap: 4px; }
+.outgoing small { justify-self: end; margin-top: 0; color: var(--lab-text-3); font-size: var(--lab-caption); }
 summary { display: flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary > svg { width: 1em; flex: none; }

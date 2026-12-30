@@ -392,9 +392,18 @@ it('holds an excerpt with the original draft, limits the entire question and cle
   await byIcon('发送问题').trigger('click')
   const op = await peer.waitFor('start')
   expect(op.text).toBe('> ' + excerpt + '\n\n继续核对')
+  expect(page.get('.question').text()).toBe(op.text)
+  expect(page.find('.quote').exists()).toBe(false)
+  await peer.publish({ kind: 'error', request: op.id, note: '无法发送' })
+  await sendable()
   expect(page.find('.quote').exists()).toBe(true)
-  await peer.show({ latest, state: 'done', receipt: op.id, ok: true })
-  await vi.waitFor(() => expect(page.find('.quote').exists()).toBe(false))
+  expect(input().element.value).toBe('继续核对')
+  expect(page.find('.question').exists()).toBe(false)
+  await byIcon('发送问题').trigger('click')
+  const retry = await peer.waitFor('start', 2)
+  await peer.show({ latest: question('two', retry.text!), state: 'done', receipt: retry.id, ok: true })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(page.find('.quote').exists()).toBe(false)
   expect(input().element.value).toBe('')
 })
 
@@ -530,7 +539,8 @@ it('waits for the matching receipt and preserves an unsent draft after rollback 
   expect(op).toMatchObject({ revision: 'v1', kind: 'steer', text: '核对单位', ts: expect.any(Number) })
   expect(input().element.readOnly).toBe(true)
   await peer.show({ receipts: [{ id: op.id, ok: true, note: '已收到' }] })
-  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('')
   await input().setValue('补充图例')
   await peer.show({ state: 'waiting', turn: '', revision: 'v2' })
   await vi.waitFor(() => expect(page.find('button[aria-label="发送问题"]').exists()).toBe(true))
@@ -980,8 +990,12 @@ it('keeps a new draft across a location change and a thread that failed on its f
   await byIcon('发送问题').trigger('click')
   const op = await peer.waitFor('start')
   expect(ElMessageBox.confirm).toHaveBeenCalled()
+  expect(page.get('.question').text()).toBe('核对试验记录')
+  expect(page.text()).toContain('发送中')
+  expect(input().element.value).toBe('')
   await peer.show({ ...fresh, source: 'new', thread: 'new-id', cwd: 'other', project: 'paper', receipt: op.id, ok: false })
   await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(page.find('.question').exists()).toBe(false)
   expect(input().element.value).toBe('核对试验记录')
 })
 
@@ -1198,6 +1212,33 @@ async function reconnect(peer: Peer) {
   return next
 }
 
+it('shows each identical addition once, including when receipts lead the transcript', async () => {
+  await visit()
+  const peer = await select()
+  const text = '核对单位'
+  const latest = question('one', text)
+  await peer.show({ latest })
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  for (const n of [1, 2]) {
+    await input().setValue(text)
+    await byIcon('发送补充').trigger('click')
+    const op = await peer.waitFor('steer', n)
+    expect(page.findAll('.question')).toHaveLength(n + 1)
+    expect(page.text()).toContain('发送中')
+    expect(input().element.value).toBe('')
+    expect(input().element.readOnly).toBe(true)
+    await peer.show({ latest, receipt: op.id, ok: true })
+    await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+    expect(page.text()).not.toContain('发送中')
+    expect(page.findAll('.question')).toHaveLength(n + 1)
+  }
+  for (const count of [2, 3]) {
+    await peer.show({ latest: question('one', ...Array(count).fill(text)) })
+    await vi.waitFor(() => expect(page.findAll('.outgoing')).toHaveLength(3 - count))
+    expect(page.findAll('.question')).toHaveLength(3)
+  }
+})
+
 it('says why a turn failed, what a long one left out, and why nothing moves', async () => {
   await visit()
   const peer = await select()
@@ -1241,7 +1282,8 @@ it('lets the draft go on through a reconnect, and only asks when there really is
   expect(op.text).toBe('接着写')
   expect(ElMessageBox.confirm).not.toHaveBeenCalled()
   await peer.show({ state: 'done', receipt: op.id, ok: true, latest: question('two', '接着写') })
-  await vi.waitFor(() => expect(input().element.value).toBe(''))
+  await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+  expect(input().element.value).toBe('')
   await input().setValue('旧草稿')
   await peer.show({ state: 'done', latest: question('three', '电脑上又问了一句') })
   await vi.waitFor(() => expect(page.text()).toContain('电脑上又问了一句'))
@@ -1260,11 +1302,13 @@ it('clears a question that arrived although its receipt was lost, never one that
     await peer.waitFor('start')
     const next = await reconnect(peer)
     await next.waitFor('open')
+    expect(page.find('.outgoing').exists()).toBe(false)
     await next.show({ state: 'done', latest: question(arrived ? 'two' : 'one', '核对温度') })
     // The button is there while reconnecting too: wait for what only the computer's answer brings.
     if (arrived) await vi.waitFor(() => expect(input().element.value).toBe(''))
     else await sendable()
     expect(input().element.value).toBe(arrived ? '' : '核对温度')
+    expect((await next.actions()).some(op => op.kind === 'start')).toBe(false)
     page.unmount()
     Peer.all = []
     sessionStorage.clear()
@@ -1527,7 +1571,8 @@ it('asks about text typed on the page read before when the computer has moved on
     if (asks) break
     const op = await peer.waitFor('start')
     await peer.show({ state: 'done', receipt: op.id, ok: true, latest: question('five', '方案一还是二') })
-    await vi.waitFor(() => expect(input().element.value).toBe(''))
+    await vi.waitFor(() => expect(input().element.readOnly).toBe(false))
+    expect(input().element.value).toBe('')
     await open('t2')
     await peer.waitFor('open', 4)
     await peer.show({ state: 'done' })
@@ -1672,11 +1717,17 @@ it('brings a sent question into view, and follows by where the reader was, not b
   await sendable()
   await byIcon('发送问题').trigger('click')
   const op = await peer.waitFor('start')
+  expect(page.get('.question').text()).toBe('追问')
+  expect(page.text()).toContain('发送中')
+  expect(chat.element.scrollTop).toBe(5000)
+  expect(byIcon('发送问题').attributes('disabled')).toBeDefined()
   await peer.show({ state: 'running' })
   await flushPromises()
-  expect(chat.element.scrollTop).toBe(1200)
-  await peer.show({ state: 'running', receipt: op.id, ok: true })
-  await vi.waitFor(() => expect(chat.element.scrollTop).toBe(5000))
+  expect(page.text()).toContain('发送中')
+  await peer.show({ state: 'running', receipt: op.id, ok: true, latest: question('new', '追问') })
+  await vi.waitFor(() => expect(page.text()).not.toContain('发送中'))
+  expect(page.findAll('.question')).toHaveLength(1)
+  expect(chat.element.scrollTop).toBe(5000)
   chat.element.scrollTop = 4700
   await chat.trigger('scroll')
   height = 150 // five lines typed
