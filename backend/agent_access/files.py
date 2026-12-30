@@ -13,8 +13,10 @@ from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
 from core.exceptions import Conflict
+from core.files import download
 
 from . import keys
+from .models import SkillVersion
 from .oauth import origin
 from .registry import Refused, Site
 
@@ -93,6 +95,13 @@ def package(request, pk):
 def template(request):
     found = keys.signed(request, "template")
     return as_member(request, found[0].member, "/api/reports/template/") if found else gone()
+
+
+@require_GET
+def skill(request):
+    found = keys.signed(request, "skill")
+    version = found and SkillVersion.objects.filter(pk=found[1]["version"], skill__group_id=found[0].group_id).first()
+    return download(version.file, "skill.tar.gz") if version else gone()
 
 
 def current_package(site, week_start):

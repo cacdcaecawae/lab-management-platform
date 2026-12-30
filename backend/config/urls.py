@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path, re_path
 
-from agent_access import oauth
+from agent_access import oauth, skills
 from agent_access.mcp import endpoint as mcp
 from codex_access.first_use import ConfirmFirstUse, FirstUseHolds
 from codex_access import views as codex
@@ -33,6 +33,9 @@ urlpatterns = [
     path("api/system/ai/overview/", codex.Overview.as_view(site_wide=True)),
     path("api/system/ai/groups/<int:group_id>/members/<int:pk>/", codex.SetLimit.as_view(site_wide=True)),
     path("api/system/ai/groups/<int:group_id>/members/<int:pk>/reset/", codex.ResetBudget.as_view(site_wide=True)),
+    path("api/system/groups/<int:group_id>/skills/", skills.Skills.as_view(site_wide=True)),
+    path("api/system/groups/<int:group_id>/skills/<int:pk>/", skills.SkillDetail.as_view(site_wide=True)),
+    path("api/system/groups/<int:group_id>/skills/<int:pk>/versions/", skills.SkillVersions.as_view(site_wide=True)),
     path("api/storage-usage/", GroupStorageView.as_view(), name="group-storage-usage"),
     path("api/system/", include("system.urls")),
     path("api/", include("projects.urls")),

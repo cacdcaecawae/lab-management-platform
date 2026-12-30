@@ -138,7 +138,8 @@ def test_every_tool_answers(api, client, book, lab, chat, week, student_a, manag
         if error or isinstance(answer, dict) and answer.get("items") == [] and arguments != {"kind": "phd"}:
             broken.append((name, answer))
     assert not broken, "\n".join(map(str, broken))
-    tested_elsewhere = {"comment_on_weekly_report", "download_weekly_report_template", "my_ai_requests"}  # the last one below
+    tested_elsewhere = {"comment_on_weekly_report", "download_weekly_report_template", "my_ai_requests",  # the last one below
+                        "list_group_skills", "read_group_skill"}  # test_skills.py
     assert {name for _, name, _ in calls} | tested_elsewhere == set(registry.TOOLS)
 
     usage = answers["s_a", "my_ai_usage"]

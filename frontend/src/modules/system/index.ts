@@ -16,6 +16,7 @@ export const routes: RouteRecordRaw[] = [
   page('groups', 'system-groups', '课题组'),
   page('modules', 'system-modules', '功能管理'),
   page('ai', 'system-ai', 'AI 服务'),
+  page('skills', 'system-skills', '组内 skill'),
   page('mail', 'system-mail', '邮件'),
   page('version', 'system-version', '版本'),
   page('logins', 'system-logins', '登录记录'),

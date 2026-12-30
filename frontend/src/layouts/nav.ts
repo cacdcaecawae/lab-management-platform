@@ -70,6 +70,7 @@ const MODULES: Module[] = [
       { name: 'system-groups', label: '课题组', icon: OfficeBuilding },
       { name: 'system-modules', label: '功能管理', icon: Operation },
       { name: 'system-ai', label: 'AI 服务', icon: MagicStick },
+      { name: 'system-skills', label: '组内 skill', icon: Notebook },
       { name: 'system-mail', label: '邮件', icon: Message },
       { name: 'system-version', label: '版本', icon: Promotion },
       { name: 'system-logins', label: '登录记录', icon: Key },
