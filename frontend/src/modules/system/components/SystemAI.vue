@@ -12,16 +12,20 @@ import FirstUseHolds from './FirstUseHolds.vue'
 const panel = ref<AIService>()
 const route = useRoute()
 const router = useRouter()
-const failure = ref('')
+const failure = ref<{ message: string; groupsOnly: boolean }>()
 const loading = ref(false)
 
-async function load() {
+async function load(groupsOnly = false) {
+  if (loading.value) return
   loading.value = true
-  failure.value = ''
+  failure.value = undefined
   try {
-    panel.value = await systemApi.ai()
+    const next = await systemApi.ai()
+    // Refreshing a usage tab must not replace a connection draft or its revision.
+    if (groupsOnly && panel.value) panel.value.groups = next.groups
+    else panel.value = next
   } catch (e) {
-    failure.value = errorMessage(e)
+    failure.value = { message: errorMessage(e), groupsOnly }
   } finally {
     loading.value = false
   }
@@ -38,13 +42,13 @@ async function closeSettings(data?: AIService) {
 
 <template>
   <section v-loading="loading" class="service" aria-label="AI 服务">
-    <el-alert v-if="failure" type="error" :closable="false" :title="failure">
-      <el-button link type="primary" @click="load">重试</el-button>
+    <el-alert v-if="failure" type="error" :closable="false" :title="failure.message">
+      <el-button link type="primary" @click="load(failure.groupsOnly)">重试</el-button>
     </el-alert>
     <el-card v-if="panel && !panel.managed" shadow="never">
       <AIGatewayForm :key="panel.revision" :panel="panel" @saved="closeSettings" @reload="load" />
     </el-card>
-    <AIUsagePanel v-else-if="panel" :groups="panel.groups">
+    <AIUsagePanel v-else-if="panel" :groups="panel.groups" @refresh-groups="load(true)">
       <template #health>
         <PageToolbar :foldable="false">
           <h2>Magpie</h2>
