@@ -7,6 +7,7 @@ import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectFile, ProjectLog } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 import { useUnsavedGuard } from '@/composables/useUnsavedGuard'
+import { changed } from '@/utils/changed'
 import { formatTime, toDateStr } from '@/utils/format'
 import { errorMessage, showError, useFieldErrors } from '@/utils/errors'
 import StatusTag from '@/components/StatusTag.vue'
@@ -50,23 +51,25 @@ async function load() {
 
 // ---- progress logs ----
 const logs = ref<ProjectLog[]>([])
-const logPage = ref(1)
-const hasMore = ref(false)
+const nextLogPage = ref(1)
+const loadingLogs = ref(false)
+let logRequest = 0
 
-async function loadLogs(reset = false) {
-  if (reset) logPage.value = 1
+async function loadLogs(page = nextLogPage.value) {
+  nextLogPage.value = page
+  const mine = ++logRequest
+  loadingLogs.value = true
   try {
-    const res = await projectsApi.logs(id, { page: logPage.value })
-    logs.value = reset ? res.results : [...logs.value, ...res.results]
-    hasMore.value = !!res.next
+    const res = await projectsApi.logs(id, { page })
+    if (mine !== logRequest) return
+    const read = new Set(res.results.map((l) => l.id))
+    logs.value = page === 1 ? res.results : [...logs.value.filter((l) => !read.has(l.id)), ...res.results]
+    nextLogPage.value = res.next ? page + 1 : 0
   } catch (e) {
-    showError(e)
+    if (mine === logRequest) showError(e)
+  } finally {
+    if (mine === logRequest) loadingLogs.value = false
   }
-}
-
-function more() {
-  logPage.value++
-  loadLogs()
 }
 
 const logForm = reactive({ date: toDateStr(new Date()), content: '' })
@@ -75,14 +78,14 @@ const logErrors = useFieldErrors(['date', 'content'])
 const addingLog = ref(false)
 
 async function addLog() {
-  if (!auth.showModule('projects')) return
+  if (addingLog.value || !auth.showModule('projects')) return
   addingLog.value = true
   try {
     await projectsApi.addLog(id, logForm)
     logForm.content = ''
     logErrors.clear()
     ElMessage.success('已添加进展')
-    loadLogs(true)
+    loadLogs(1)
   } catch (e) {
     logErrors.handle(e)
   } finally {
@@ -90,20 +93,24 @@ async function addLog() {
   }
 }
 
-const logEdit = reactive({ open: false, id: 0, date: '', content: '' })
+const logEdit = reactive({ open: false, date: '', content: '' })
+let openedLog: ProjectLog
 const logEditErrors = useFieldErrors(['date', 'content'])
 const savingLog = ref(false)
 
 function editLog(log: ProjectLog) {
-  Object.assign(logEdit, { open: true, id: log.id, date: log.date, content: log.content })
+  openedLog = log
+  Object.assign(logEdit, { open: true, date: log.date, content: log.content })
   logEditErrors.clear()
 }
 
 async function saveLog() {
   savingLog.value = true
   try {
-    const saved = await projectsApi.updateLog(logEdit.id, { date: logEdit.date, content: logEdit.content })
+    const { date, content } = logEdit
+    const saved = await projectsApi.updateLog(openedLog.id, changed({ date, content }, openedLog))
     logs.value = logs.value.map((l) => (l.id === saved.id ? saved : l))
+    if (saved.date !== openedLog.date) void loadLogs(1)
     logEdit.open = false
     ElMessage.success('已保存')
   } catch (e) {
@@ -122,6 +129,8 @@ async function removeLog(log: ProjectLog) {
   try {
     await projectsApi.removeLog(log.id)
     logs.value = logs.value.filter((l) => l.id !== log.id)
+    // The first record of the next page moved up: read the last page shown again. The rest of the list stays in place.
+    if (nextLogPage.value) void loadLogs(Math.max(1, nextLogPage.value - 1))
     ElMessage.success('已删除')
   } catch (e) {
     showError(e)
@@ -140,7 +149,7 @@ async function loadFiles() {
 const canDeleteFile = (f: ProjectFile) => canEdit.value || f.uploaded_by.id === auth.user?.id
 
 load()
-loadLogs(true)
+loadLogs()
 loadFiles()
 </script>
 
@@ -192,7 +201,7 @@ loadFiles()
       <ProjectAssets v-if="boardTab === 'assets'" :key="assets.join()" :project-id="project.id" :enabled="assets" />
       <ProjectBoard v-else :project="project" :session-user-id="auth.user?.id" :can-manage="canEdit" :tab="boardTab" />
       <template v-if="boardTab === 'progress'">
-        <el-form v-if="canLog" label-position="top" class="log-form form-page" @submit.prevent="addLog">
+        <el-form v-if="canLog" label-position="top" class="log-form form-page" :disabled="addingLog" @submit.prevent="addLog">
           <el-form-item label="日期" :error="logErrors.fe('date')">
             <el-date-picker v-model="logForm.date" type="date" value-format="YYYY-MM-DD" :clearable="false" />
           </el-form-item>
@@ -203,7 +212,7 @@ loadFiles()
           <el-button type="primary" :loading="addingLog" :disabled="!auth.showModule('projects')" native-type="submit">添加进展</el-button>
           <span v-if="!auth.showModule('projects')" class="muted">项目功能已关闭</span>
         </el-form>
-        <el-empty v-if="!logs.length" description="暂无进展" />
+        <el-empty v-if="!logs.length && !nextLogPage" description="暂无进展" />
         <el-timeline>
           <el-timeline-item v-for="log in logs" :key="log.id" :timestamp="log.date" placement="top">
             <pre class="pre">{{ log.content }}</pre>
@@ -216,7 +225,8 @@ loadFiles()
             </div>
           </el-timeline-item>
         </el-timeline>
-        <el-button v-if="hasMore" link type="primary" @click="more">加载更多</el-button>
+        <el-button v-if="nextLogPage && (!loadingLogs || nextLogPage > 1)" link type="primary" :loading="loadingLogs"
+          @click="loadLogs()">{{ nextLogPage === 1 ? '重试' : '加载更多' }}</el-button>
       </template>
     </el-card>
 
