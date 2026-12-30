@@ -43,7 +43,13 @@ const filters = reactive({
   no_invoice: (routeQuery.no_invoice === '1' ? 1 : '') as 1 | '',
 })
 const keyword = useLiveSearch(filters)
-const { items, count, page, pageSize, loading, load, sort } = usePagedList(reimbursementsApi.list, filters)
+const { items, count, page, pageSize, loading, load: loadRecords, sort } = usePagedList(reimbursementsApi.list, filters)
+const statsReload = ref(0)
+function load() {
+  if (tab.value === 'stats') statsReload.value++
+  return loadRecords()
+}
+
 const dates = computed({
   get: () => (filters.from && filters.to ? [filters.from, filters.to] : null),
   set: (range: string[] | null) => Object.assign(filters, { from: range?.[0] ?? '', to: range?.[1] ?? '' }),
@@ -325,8 +331,7 @@ const statsLoading = ref(false)
 const statsQuery = computed(() => ({ ...filters, by: by.value }))
 
 const statsFailed = ref(false)
-const statsRetry = ref(0)
-watch([tab, statsQuery, statsRetry], async ([activeTab, query], _, onCleanup) => {
+watch([tab, statsQuery, statsReload], async ([activeTab, query], _, onCleanup) => {
   if (activeTab !== 'stats') return
   let currentQuery = true
   onCleanup(() => { currentQuery = false })
@@ -504,7 +509,7 @@ async function editFinanceEmail() {
         >
           <template v-if="statsFailed" #empty>
             统计加载失败
-            <el-button link type="primary" @click="statsRetry++">重试</el-button>
+            <el-button link type="primary" @click="statsReload++">重试</el-button>
           </template>
           <el-table-column prop="label" :label="BY_LABELS[by]" min-width="160" />
           <el-table-column prop="count" label="笔数" min-width="80" align="right" />

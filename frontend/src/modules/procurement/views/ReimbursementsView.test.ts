@@ -7,6 +7,7 @@ import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import type { Me, Reimbursement } from '@/api/types'
 import { routeLocationKey } from 'vue-router'
+import FormDialog from '@/components/FormDialog.vue'
 import ReimbursementsView from './ReimbursementsView.vue'
 
 const ask = vi.hoisted(() => vi.fn().mockResolvedValue('confirm'))
@@ -320,6 +321,35 @@ it('opens the missing invoice directly and hides batch actions for another perso
     wrapper.unmount()
     document.body.innerHTML = ''
   }
+})
+
+it('refreshes the visible statistics when registering a reimbursement on that tab', async () => {
+  let saved = false
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      saved = true
+      return Response.json(record)
+    }
+    if (url.includes('/stats/')) return Response.json({
+      by: 'category', count: saved ? 1 : 0, total: saved ? record.amount : '0.00',
+      rows: saved ? [{ key: record.category, label: '耗材', count: 1, total: record.amount }] : [],
+    })
+    return Response.json({ count: 0, results: [], next: null, previous: null })
+  }))
+  const pinia = createPinia()
+  useAuthStore(pinia).user = { ...me, is_manager: true } as Me
+  const wrapper = mount(ReimbursementsView, { global: { plugins: [ElementPlus, pinia] } })
+  try {
+    wrapper.getComponent(ElTabs).vm.$emit('update:modelValue', 'stats')
+    await flushPromises()
+    const table = wrapper.findAllComponents(ElTable)[1]!
+    expect(table.text()).not.toContain(record.amount)
+    await wrapper.findAll('button').find(b => b.text() === '登记报销')!.trigger('click')
+    wrapper.getComponent(FormDialog).vm.$emit('submit')
+    await flushPromises()
+    expect(saved).toBe(true)
+    expect(table.text()).toContain(record.amount)
+  } finally { wrapper.unmount() }
 })
 
 it('keeps statistics aligned with the selected grouping even if an earlier query arrives last', async () => {
