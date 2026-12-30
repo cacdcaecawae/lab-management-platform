@@ -3,6 +3,7 @@ import { Calendar, Flag, Plus, User } from '@element-plus/icons-vue'
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { projectsApi } from '@/modules/projects/api'
+import { loadOptions } from '@/composables/useOptions'
 import type { MilestoneWrite, Project, ProjectMilestone, ProjectTask, TaskStatus, TaskWrite } from '@/api/types'
 import { errorMessage } from '@/utils/errors'
 import { formatTime, labDate } from '@/utils/format'
@@ -68,9 +69,14 @@ async function loadMilestones(reset = true) {
   const token = ++milestoneVersion
   const page = reset ? 1 : milestonePage.value + 1
   try {
-    const res = await projectsApi.milestones(props.project.id, { page })
+    // The task filter and editor search the project's full list. Only the milestone cards page through it.
+    const choices = props.tab === 'tasks'
+    const res = choices
+      ? { results: await loadOptions(projectsApi.milestones(props.project.id, { page_size: 100 })), next: null }
+      : await projectsApi.milestones(props.project.id, { page })
     if (token !== milestoneVersion) return
     milestones.value = reset ? res.results : [...milestones.value, ...res.results]
+    if (choices && onMilestone.value && !res.results.some(m => m.id === onMilestone.value)) onMilestone.value = ''
     milestonePage.value = page
     moreMilestones.value = !!res.next
   } catch (e) {
@@ -274,7 +280,6 @@ const transitions: Record<TaskStatus, { to: TaskStatus; label: string }[]> = {
             :value="shownMilestone.id" :label="shownMilestone.title" />
           <el-option v-for="m in milestones" :key="m.id" :value="m.id" :label="m.title" />
         </el-select>
-        <el-button v-if="moreMilestones" link @click="loadMilestones(false)">加载更多里程碑</el-button>
       </el-form-item>
     </div>
     <el-alert v-if="formError" :title="formError" type="error" :closable="false" />

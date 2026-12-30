@@ -1,6 +1,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElOption, ElSelect } from 'element-plus'
 import { describe, expect, it, vi } from 'vitest'
+import { api } from '@/api/client'
 import { projectsApi } from '@/modules/projects/api'
 import type { Project, ProjectMilestone, ProjectTask } from '@/api/types'
 import ProjectBoard from './ProjectBoard.vue'
@@ -20,12 +21,42 @@ const empty = { count: 0, previous: null, next: null, results: [] }
 const lane = (tasks: ProjectTask[]) => ({ ...empty, count: tasks.length, results: tasks })
 
 function setup(sessionUserId: number) {
+  vi.mocked(projectsApi.milestones).mockResolvedValue(empty)
   vi.mocked(projectsApi.tasks).mockImplementation(async (_id, q) => q?.status === 'todo' ? lane([task]) : empty)
   vi.mocked(projectsApi.updateTask).mockResolvedValue({ ...task, status: 'doing' })
   return mount(ProjectBoard, { props: { project, sessionUserId, canManage: false, tab: 'tasks' }, global: { plugins: [ElementPlus] } })
 }
 
 describe('ProjectBoard', () => {
+  it('makes later milestones filterable and drops only a filter whose milestone disappeared', async () => {
+    const first = { id: 1, title: '开题', due_date: null, done_at: null, task_total: 0, task_done: 0 }
+    const last = { ...first, id: 2, title: '验收' }
+    const next = '/api/projects/4/milestones/?page=2'
+    const remaining = { ...empty, results: [first], count: 1 }
+    vi.mocked(projectsApi.milestones)
+      .mockResolvedValueOnce({ ...empty, results: [first], count: 2, next })
+      .mockResolvedValueOnce(remaining).mockResolvedValueOnce(remaining)
+    const get = vi.spyOn(api, 'get').mockResolvedValueOnce({ ...empty, results: [last], count: 2 })
+    const wrapper = setup(2)
+    try {
+      await flushPromises()
+      expect(wrapper.findAllComponents(ElOption).map(o => o.props('label'))).toContain('验收')
+      const [person, milestone] = wrapper.findAllComponents(ElSelect)
+      person!.vm.$emit('update:modelValue', 2)
+      milestone!.vm.$emit('update:modelValue', last.id)
+      await flushPromises()
+      expect(projectsApi.tasks).toHaveBeenLastCalledWith(4, { status: 'done', assignee: 2, milestone: 2 })
+      await wrapper.setProps({ tab: 'milestones' })
+      await flushPromises()
+      await wrapper.setProps({ tab: 'tasks' })
+      await flushPromises()
+      expect(projectsApi.tasks).toHaveBeenLastCalledWith(4, { status: 'done', assignee: 2, milestone: undefined })
+    } finally {
+      wrapper.unmount()
+      get.mockRestore()
+    }
+  })
+
   it('loads three status lanes and sends a status-only PATCH for a transition', async () => {
     const wrapper = setup(2)
     await flushPromises()
