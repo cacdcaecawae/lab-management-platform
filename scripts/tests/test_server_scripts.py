@@ -48,7 +48,7 @@ if args[-1] == 'config' and 'restic' not in args:
     sys.exit(0)
 if args[:1] == ['images']:
     print(os.environ.get('IMAGES', ''))
-    sys.exit(0)
+    sys.exit(1 if mode == 'images-fail' else 0)
 if args[:1] == ['rmi']:
     sys.exit(1 if mode == 'rmi-fails' else 0)
 if 'record_ops_run' in args:
@@ -396,6 +396,13 @@ class ServerScripts(unittest.TestCase):
         r = self.run_script('update.sh', 'v0.2.0', mode='rmi-fails')  # a container still uses one of them
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual([c for c in self.calls() if c[0] == 'rmi'], [['rmi', *old]])
+
+    def test_failed_image_listing_skips_cleanup_even_after_partial_output(self):
+        self.env['IMAGES'] = 'ghcr.io/x/web:v0.0.9'
+        r = self.run_script('update.sh', 'v0.2.0', mode='images-fail')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(any(c[0] == 'rmi' for c in self.calls()))
+        self.assertIn('旧版本的镜像没有全部删掉', r.stderr)
 
     def test_failed_backup_restarts_the_old_version_without_updating(self):
         r = self.run_script('update.sh', 'v0.2.0', mode='backup-fails')

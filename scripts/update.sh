@@ -110,14 +110,15 @@ start_version() {
 # Each release leaves about 1 GB of images. Keep this one and the one it replaced. Without -f Docker refuses to remove
 # an image that a container still uses.
 remove_old_images() {
-  local image prefix name old=()
+  local image images prefix name old=()
   image=$(dc ps --format '{{.Image}}' backend) || return 1
+  images=$(docker images --format '{{.Repository}}:{{.Tag}}') || return 1
   prefix=${image%/*}/
   while read -r image; do
     name=${image#"$prefix"}
     [[ "$name" != "$image" && "$name" =~ ^(web:|backend:|backend:preview-)(v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || continue
     [[ ${BASH_REMATCH[2]} == "$current" || ${BASH_REMATCH[2]} == "$target" ]] || old+=("$image")
-  done < <(docker images --format '{{.Repository}}:{{.Tag}}')
+  done <<< "$images"
   [[ ${#old[@]} == 0 ]] || docker rmi "${old[@]}" >/dev/null
 }
 
