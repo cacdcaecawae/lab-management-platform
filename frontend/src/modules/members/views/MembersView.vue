@@ -12,6 +12,7 @@ import { IDENTITY_LABELS, MEMBER_STATUS, ROLE_LABELS, identitiesOf, permissionsO
 import { authApi } from '@/api/auth'
 import TwoFactorDialog from '@/components/TwoFactorDialog.vue'
 import { showError, useFieldErrors } from '@/utils/errors'
+import { changed } from '@/utils/changed'
 import StorageUsage from '@/components/StorageUsage.vue'
 import MemberSignups from '@/modules/members/components/MemberSignups.vue'
 import AccountLabel from '@/components/AccountLabel.vue'
@@ -87,7 +88,8 @@ async function save() {
     const year = enrollment_year ?? null
     if (before) {
       // one's own status stays 在籍 (the server refuses otherwise)
-      await membersApi.update(before.id, { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) })
+      const fields = { ...common, enrollment_year: year, username, ...(before.id === auth.user?.id ? {} : { member_status }) }
+      await membersApi.update(before.id, changed(fields, { ...blank, ...before }))
     } else await membersApi.create({ ...common, enrollment_year: year, username, password, email })
     ElMessage.success(renamedMessage(before?.username, username))
     if (before?.id === auth.user?.id) auth.user = await authApi.me() // own account: the sidebar shows the new name

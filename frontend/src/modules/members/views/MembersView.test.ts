@@ -6,6 +6,7 @@ import { createPinia } from 'pinia'
 import { useAuthStore } from '@/stores/auth'
 import { membersApi } from '@/modules/members/api'
 import type { Me, MemberListItem } from '@/api/types'
+import FormDialog from '@/components/FormDialog.vue'
 import MembersView from './MembersView.vue'
 
 vi.mock('@/modules/members/api', () => ({
@@ -121,6 +122,19 @@ it('lets the 终审人 give the 管理员 tag', async () => {
   await flushPromises()
   expect(membersApi.setManager).toHaveBeenCalledWith(2, true)
   expect(row('学生乙').find('button[aria-label="编辑"]').exists()).toBe(false) // not a manager
+  wrapper.unmount()
+})
+
+it('edits only changed fields, including deliberately cleared contact details', async () => {
+  const { wrapper, row } = await show({ is_manager: true, is_supervisor: true })
+  await row('学生乙').get('button[aria-label="编辑"]').trigger('click')
+  await flushPromises()
+  const field = (label: string) => wrapper.findAllComponents(ElFormItem).find(i => i.props('label') === label)!
+  await field('研究方向').get('input').setValue('结构力学')
+  await field('电话').get('input').setValue('')
+  wrapper.getComponent(FormDialog).vm.$emit('submit')
+  await flushPromises()
+  expect(membersApi.update).toHaveBeenCalledWith(student.id, { research_direction: '结构力学', phone: '' })
   wrapper.unmount()
 })
 
