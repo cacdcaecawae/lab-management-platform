@@ -18,6 +18,8 @@ Status: implemented
 
 ## Consequences
 
+[远程发送反馈](../../implemented/feature/2026-12-30-remote-send-feedback.md)补充发送期间的消息与状态显示。
+
 定位提问只展示已从电脑取回的记录。加载更早消息后列表同步扩展。
 
 ## Verification

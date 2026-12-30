@@ -19,6 +19,8 @@ Status: implemented
 
 ## Consequences
 
+[远程发送反馈](../../implemented/feature/2026-12-30-remote-send-feedback.md)保留本篇的操作确认和草稿清除条件。
+
 这里的设备授权和[账号与安全](./2026-12-21-account-security.md)里的网页登录分别管理。退出网页登录不会撤销本地密钥。
 
 手机与电脑共用页面。离线或访问权限改变后不显示旧任务内容。收到匹配的成功回执，或[重连后在对话里看到同一句](../bug-fix/2026-12-23-remote-content-and-state.md)，才清空已发送的文字。断网时可能已有操作交给电脑，未收到结果时须核对当前任务，页面不重发。
