@@ -40,7 +40,9 @@ def read_group_skill(site, skill, file="", offset=0):
     answer = {"skill": skill, "version": version.number, "text": text[offset:end], **({"next_offset": end} if end < len(text) else {})}
     if file or offset or not version.files:
         return answer
-    folder = f"$HOME/.phase-skills/{skill}-{version.number}"  # the same words in both shells; no client looks for skills there
+    # The same words in both shells; no client looks for skills there. Not the number: a skill deleted and published again
+    # starts at 1 once more, and the member's client would go on with the files of the old one.
+    folder = f"$HOME/.phase-skills/{skill}-{version.pk}"
     token = keys.sign(site.key, "skill", version=version.pk)
     commands = files.curl(folder, [
         f'-fsS -H "Authorization: Bearer {token}" "{files.origin(site.request)}/api/agent/files/skill/" -o skill.tar.gz'])

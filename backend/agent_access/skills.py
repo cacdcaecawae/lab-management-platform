@@ -65,11 +65,12 @@ def unpacked(uploaded):
 
 
 def packed(name, description, text, files):
-    """A .tar.gz with SKILL.md in front: every system's own tar opens it, a zip needs another program on Linux."""
+    """A .tar.gz: every system's own tar opens it, a zip needs another program on Linux. SKILL.md goes last: once it is in
+    the folder, the rest is too."""
     head = f"---\nname: {name}\ndescription: {json.dumps(description, ensure_ascii=False)}\n---\n\n"
     out = BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as tar:
-        for path, data in [(MAIN, (head + text).encode()), *files]:
+        for path, data in [*files, (MAIN, (head + text).encode())]:
             entry = tarfile.TarInfo(path)
             entry.size, entry.mode, entry.mtime = len(data), 0o755, int(time.time())
             tar.addfile(entry, BytesIO(data))
@@ -101,7 +102,7 @@ class Content(serializers.Serializer):
     def validate_text(self, value):
         if not value.strip():
             raise ValidationError("说明书不能为空")
-        return value
+        return value.replace("\r\n", "\n")  # browsers send the lines of a form field with CRLF
 
 
 class NewSkill(Content):

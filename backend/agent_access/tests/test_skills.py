@@ -59,8 +59,9 @@ def test_a_member_reads_and_fetches_what_a_manager_published(client, student_a, 
     assert not error and answer["text"] == content()["text"] and "next_offset" not in answer
     assert [f["name"] for f in answer["files"]] == ["scripts/make.py", "模板/校徽.png"]
     for command in answer["commands"].values():
-        assert f'"$HOME/.phase-skills/{NAME}-1"' in command and "tar -xzf skill.tar.gz" in command
+        assert f'"{answer["folder"]}"' in command and "tar -xzf skill.tar.gz" in command
     package = opened_package(fetch(client, answer["commands"]["bash"]))
+    assert list(package)[-1] == "SKILL.md"  # by it the client knows that the folder is complete
     assert package.pop("SKILL.md").decode() == (
         f'---\nname: {NAME}\ndescription: "按老师的要求写周报 \\"PPT\\""\n---\n\n' + content()["text"])
     assert package == {"scripts/make.py": SCRIPT, "模板/校徽.png": PICTURE}
@@ -140,6 +141,16 @@ def test_ops_manage_every_group_in_its_own_place(client, api, ops, manager, advi
     assert list(log) == [(who.pk, where.group_id, [{"field": NAME, "old": old, "new": new}]) for who, where, old, new in [
         (manager, manager, None, "第 1 版"), (ops, manager, "第 1 版", "第 2 版"),
         (ops, other_manager, None, "第 1 版"), (other_manager, other_manager, "第 1 版", "已删除")]]
+
+
+def test_a_skill_published_again_after_deleting_gets_its_own_folder(client, api, manager, student_a, skill):
+    token, boss = connect(client, student_a), api(manager)
+    before = use(client, token, "read_group_skill", skill=NAME)[0]
+    boss.delete(f"{URL}{skill['id']}/")
+    assert boss.post(URL, content(text="一\r\n二", file=folder({"scripts/make.py": b"new"}))).status_code == 201
+    now = use(client, token, "read_group_skill", skill=NAME)[0]
+    assert now["version"] == before["version"] == 1 and now["folder"] != before["folder"]
+    assert now["text"] == "一\n二"  # as a browser sends it
 
 
 def test_deleting_takes_the_files_and_ends_the_links(client, api, manager, student_a, skill, django_capture_on_commit_callbacks):
