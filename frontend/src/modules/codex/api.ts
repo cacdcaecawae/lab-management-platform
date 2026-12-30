@@ -30,7 +30,8 @@ export const codex = {
   activity: (signal: AbortSignal) => api.get<MyActivity>(base + 'activity/', {}, signal),
   overview: aiUsage.overview,
   issue: (replace: boolean) => api.post<{ key: string }>(base + 'key/', { replace }),
-  assistant: () => {
+  assistant: (platform: 'mac' | 'windows') => {
+    if (platform === 'mac') return downloadAttachment(base + 'assistant/mac/', 'PhaseCodex.zip')
     // Windows filenames cannot contain a colon. Only the public host is a setup hint.
     const { protocol, host } = location
     const hint = protocol === 'https:' && /^[a-z0-9.:\[\]-]{1,190}$/.test(host) ? ` (${host.replaceAll(':', '_')})` : ''

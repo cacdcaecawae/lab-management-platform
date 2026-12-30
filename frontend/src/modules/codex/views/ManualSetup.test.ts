@@ -13,11 +13,11 @@ vi.mock('@/api/client', async importOriginal => ({
   downloadAttachment: vi.fn(),
 }))
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
+afterEach(() => { vi.mocked(downloadAttachment).mockClear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 
-async function manualSetup(windows = false, issued = true, state = {}) {
+async function manualSetup(windows = false, issued = true, state = {}, macAvailable = false, handoff = false) {
   vi.spyOn(api, 'get').mockResolvedValue({
-    available: true, windows, handoff: false,
+    available: true, windows, mac: macAvailable, handoff,
     members: [{ id: 2, active: true, issued, suffix: issued ? '演练' : '', enabled: true, quota: { period: 'week', amount: 10, used: 2 }, ...state }],
   })
   const pinia = createPinia()
@@ -137,6 +137,41 @@ it('downloads a reusable Windows program independently of rotating the personal 
   } finally {
     page.unmount()
   }
+})
+
+it('downloads the Mac app without issuing or embedding a key and keeps platform hints separate', async () => {
+  vi.stubGlobal('location', new URL('https://phase.invalid:8443/codex?ignore=private#history'))
+  const { page, mac } = await manualSetup(true, false, {}, true)
+  const post = vi.spyOn(api, 'post')
+  try {
+    await mac()
+    expect(page.find('[aria-label="下载 Windows 配置助手"]').exists()).toBe(false)
+    expect(page.find('.fields [aria-label="复制接口地址"]').exists()).toBe(true)
+    expect(page.find('a[href^="phasecodex:"]').exists()).toBe(false)
+    for (let i = 0; i < 2; i++) {
+      await page.get('button[aria-label="下载 Mac 配置助手"]').trigger('click')
+      await flushPromises()
+    }
+    expect(downloadAttachment).toHaveBeenCalledTimes(2)
+    expect(downloadAttachment).toHaveBeenCalledWith('/api/codex/assistant/mac/', 'PhaseCodex.zip')
+    expect(page.get('a[href^="phasecodex:"]').attributes('href')).toBe('phasecodex://setup?site=https%3A%2F%2Fphase.invalid%3A8443')
+    await page.get('input[value="windows"]').setValue()
+    expect(page.text()).not.toContain('解压')
+    expect(page.text()).not.toContain('下一步')
+    expect(post).not.toHaveBeenCalled()
+  } finally { page.unmount() }
+})
+
+it('offers a Mac download for remote-only members, even without a Windows build', async () => {
+  const { page } = await manualSetup(false, false, { enabled: false }, true, true)
+  try {
+    expect(page.text()).toContain('只用远程')
+    expect(page.text()).not.toContain('领取密钥')
+    expect(page.find('input[value="windows"]').exists()).toBe(false)
+    await page.get('button[aria-label="下载 Mac 配置助手"]').trigger('click')
+    await flushPromises()
+    expect(downloadAttachment).toHaveBeenCalledWith('/api/codex/assistant/mac/', 'PhaseCodex.zip')
+  } finally { page.unmount() }
 })
 
 it('keeps one grant across systems and opens the personal usage page with a return path', async () => {

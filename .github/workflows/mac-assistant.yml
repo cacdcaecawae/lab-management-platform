@@ -1,0 +1,51 @@
+name: Mac assistant
+
+on:
+  workflow_call:
+    secrets:
+      MAC_CERTIFICATE: { required: false }
+      MAC_CERTIFICATE_PASSWORD: { required: false }
+      MAC_NOTARY_KEY: { required: false }
+      MAC_NOTARY_ID: { required: false }
+      MAC_NOTARY_ISSUER: { required: false }
+    outputs:
+      distributable:
+        value: ${{ jobs.build.outputs.distributable }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    outputs:
+      distributable: ${{ steps.sign.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - run: node --test scripts/tests/phase-handoff.test.mjs
+      - run: swift test --package-path clients/phase-codex-mac --force-resolved-versions
+      - run: |
+          version=0.0.0
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then version=${GITHUB_REF_NAME#v}; fi
+          bash clients/phase-codex-mac/build.sh "$version"
+      # A PR never receives signing secrets. Without a Developer ID keep the site's manual Mac setup.
+      - id: sign
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && vars.MAC_SIGN_IDENTITY != ''
+        env:
+          MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_CERTIFICATE_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          MAC_NOTARY_KEY: ${{ secrets.MAC_NOTARY_KEY }}
+          MAC_NOTARY_ID: ${{ secrets.MAC_NOTARY_ID }}
+          MAC_NOTARY_ISSUER: ${{ secrets.MAC_NOTARY_ISSUER }}
+        run: bash clients/phase-codex-mac/sign-release.sh
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'pull_request' || steps.sign.outcome == 'success'
+        with:
+          name: mac-assistant
+          path: backend/var/codex-build/mac/PhaseCodex.zip
+          if-no-files-found: error
+          overwrite: true

@@ -5,8 +5,13 @@ on:
   pull_request:
     paths:
       - .github/workflows/windows-assistant.yml
+      - .github/workflows/mac-assistant.yml
       - .github/workflows/release.yml
       - clients/phase-codex/**
+      - clients/phase-codex-mac/**
+      - scripts/tests/phase-handoff.test.mjs
+      - frontend/src/assets/phase-icon.png
+      - frontend/src/assets/phase-codex.svg
       - infra/backend.Dockerfile
       - .dockerignore
       - backend/config/settings.py
@@ -29,10 +34,14 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
-  # Tags build this same target in release.yml. PRs never push images.
+  mac-pr:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/mac-assistant.yml
+
+  # Check the combined image on PRs without publishing it or using release credentials.
   check-image:
     if: github.event_name == 'pull_request'
-    needs: build
+    needs: [build, mac-pr]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -40,7 +49,12 @@ jobs:
         with:
           name: windows-assistant
           path: var
+      - uses: actions/download-artifact@v8
+        with:
+          name: mac-assistant
+          path: var
       - run: |
-          docker build --target release -f infra/backend.Dockerfile -t phase-backend .
+          docker build --target release-mac -f infra/backend.Dockerfile -t phase-backend .
           docker run --rm -v "$PWD/run/codex:/app/var/codex:ro" phase-backend cat /app/PhaseCodex.exe | cmp var/PhaseCodex.exe -
+          docker run --rm -v "$PWD/run/codex:/app/var/codex:ro" phase-backend cat /app/PhaseCodex.zip | cmp var/PhaseCodex.zip -
         shell: bash

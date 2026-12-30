@@ -6,6 +6,12 @@
 
 本文和 `.agents/notes/`、`.claude/skills/verify-lab/features/` 里 2026-11-17 及以前写的提交编号（例如"代码 `e6d92a7`"）指开源前的内部开发历史，公开仓库里没有这些提交，见[开源发布](../.agents/notes/implemented/process/2026-11-17-open-source-fresh-history.md)。
 
+## Mac 配置助手（2026-12-27，已做本地隔离测试）
+
+成员可以在「本地 Codex → Mac」下载[配置助手](../clients/phase-codex-mac/README.md)，也可以跳过领取密钥，只连接自己的电脑。两端使用同一套设备授权和远程对话脚本。站点没有 Mac 包时继续提供原命令。见[设计决策](../.agents/notes/implemented/feature/2026-12-27-macos-codex-assistant.md)。
+
+Swift 测试、共享脚本的 Mac 适用测试、模拟授权和接续、双架构打包通过。已单独检查下载和平台切换逻辑。待验完整站点的下载权限、浏览器流程和隔离 Mac 上的真实桌面接续。正式分发还需签名和公证。无需数据库迁移。
+
 ## 切换模型提供商时保持电脑在线（2026-12-19）
 
 更新站点和 Windows 助手后，[设备连接独立于本机对话订阅](../.agents/notes/implemented/bug-fix/2026-12-19-codex-provider-reconnect.md)。切换登录方式时仅重连浏览器窗口。切到后台不再误报设备离线。

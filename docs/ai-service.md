@@ -46,7 +46,7 @@ networks:
 
 画图走 `/codex/v1/images/generations`，改图走 `/codex/v1/images/edits`，搜索走 `/codex/v1/alpha/search`，都用个人密钥。画图计入预算，用量里记为 `gpt-image-2`。Magpie 0.1.6651 不记录搜索，因此搜索不占预算，也不出现在用量里。
 
-Codex 只对带有下面两行的自定义提供商提供这些工具。Windows 助手和 Mac 命令会自动写入，不需要登录 ChatGPT。用 WSL 或自定义 `CODEX_HOME` 时，自己加到 `config.toml` 的 `[model_providers.phase]` 下，再重启 ChatGPT。
+Codex 只对带有下面两行的自定义提供商提供这些工具。Windows 和 [Mac 助手](codex-mac.md)检测到站点支持时会添加缺少的选项，Mac 手动配置命令也会写入。默认无需登录 ChatGPT。用 WSL 或自定义 `CODEX_HOME` 时，自己加到 `config.toml` 的 `[model_providers.phase]` 下，再重启 ChatGPT。
 
 ```toml
 http_headers = { "x-openai-actor-authorization" = "local-image-extension" }

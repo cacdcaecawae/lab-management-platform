@@ -8,6 +8,8 @@ Status: implemented
 
 ## Decision
 
+[Mac 助手](../feature/2026-12-27-macos-codex-assistant.md)使用单独的构建机和文件名，正式包需签名和公证。Windows 下载路径和体积限制不变。
+
 [正式发版](2026-11-18-release-update-backup.md)从同一标签在 Windows 编译并测试[通用助手](../feature/2026-12-18-codex-windows-provider.md)。[一次性配置包](../feature/2026-12-16-codex-windows.md)已停用，[本地授权](../feature/2026-12-16-codex-access.md)与下载分开。只传递本次工作流的 `PhaseCodex.exe`。后端镜像的 `release` 阶段把程序放在只读的 `/app/PhaseCodex.exe`，并用下载接口的可用性检查把关。发布说明列出程序的 SHA-256。
 
 运维文件仍从 `/app/var/codex` 读取，旧程序不参与选择。源码试用环境保留不依赖 Windows 的默认构建。成员和课题组的开放范围、个人密钥以及远程授权规则不变。

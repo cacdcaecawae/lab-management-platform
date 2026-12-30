@@ -25,7 +25,7 @@ export type Grant = {
   issued_at?: string | null
   usage: { today: Spend; month: Spend; total: Spend } | null
 }
-export type Overview = { available: boolean; windows: boolean; handoff: boolean; members: Grant[] }
+export type Overview = { available: boolean; windows: boolean; mac?: boolean; handoff: boolean; members: Grant[] }
 
 export type Reading = { used: number; reset: string | null; elapsed: number | null; blocked: boolean }
 export type PoolAccount = {

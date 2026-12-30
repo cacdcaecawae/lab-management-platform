@@ -13,7 +13,7 @@ Status: implemented
 - Nginx 用同一个位置块接收 `responses`、`images/generations`、`images/edits` 和 `alpha/search`，把匹配到的地址名交给内部鉴权。后端按同一份名单核对，再返回对应的网关地址。密钥、额度、账号组、请求大小和异机并发限制都沿用对话的规则。其他地址仍是 404。
 - 在 Phase 提供商下写入固定标记 `x-openai-actor-authorization` 和 `supports_standalone_web_search = true`。sub2api 的配置也用这个标记。没有登录 ChatGPT 的成员因此也能画图。
 - Windows 助手沿用[按需更新](2026-12-21-codex-setup-update.md)。它先不带密钥请求搜索地址，401 表示站点支持，404 表示旧站点，不支持时不写入。
-- Mac 改为运行站点提供的 `codex-mac.sh`，一次写好提供商、密钥和这两行。密钥写进 `config.toml`，不再依赖环境变量。原来的演示视频讲的是手动添加，一并移除。
+- [Mac 助手](2026-12-27-macos-codex-assistant.md)也按站点能力更新。手动配置仍可运行站点提供的 `codex-mac.sh`，一次写好提供商、密钥和这两行。密钥写进 `config.toml`，不再依赖环境变量。
 
 ## Alternatives considered
 

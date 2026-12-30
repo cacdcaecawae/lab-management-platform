@@ -19,5 +19,9 @@ FROM backend AS release
 COPY --chmod=0444 var/PhaseCodex.exe /app/PhaseCodex.exe
 RUN DJANGO_DEBUG=1 python manage.py shell -c "from codex_access.views import windows_available; assert windows_available()"
 
+FROM release AS release-mac
+COPY --chmod=0444 var/PhaseCodex.zip /app/PhaseCodex.zip
+RUN DJANGO_DEBUG=1 python manage.py shell -c "from codex_access.views import mac_available; assert mac_available()"
+
 # Local Compose builds need only the source checkout.
 FROM backend AS local

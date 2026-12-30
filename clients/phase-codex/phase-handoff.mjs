@@ -1,10 +1,10 @@
-// Embedded in the Windows helper. Only user-visible conversations resolved locally can be continued.
-import { spawn } from 'node:child_process'
+// Embedded in the Windows and Mac helpers. Only user-visible conversations resolved locally can be continued.
+import { execFile, spawn } from 'node:child_process'
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
-import { homedir } from 'node:os'
+import { homedir, userInfo } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as wait } from 'node:timers/promises'
@@ -264,6 +264,7 @@ export function desktopFiles(env = process.env) {
     },
     // Another Codex process keeps an OS lock on this file while it has the chat open. Reading it takes nothing from
     // that process, while resuming the chat to find out could stop ChatGPT from opening it.
+    // shortcut: only Windows refuses the read. On macOS the chat looks free until a message is sent ("active writer").
     held(id) {
       try { if (uuid.test(id)) readFileSync(join(home, 'thread-writer-locks', id + '.lock')) }
       catch (error) { return error.code === 'EBUSY' && error.syscall === 'read' }
@@ -291,8 +292,8 @@ function filePath(cwd, path) {
   return full
 }
 
-// Windows ignores case, and a link need not match the name on disk.
-const samePath = (a, b) => a.toLowerCase() === b.toLowerCase()
+// Mac volumes can be case-sensitive. Never fold two different projects together there.
+const samePath = (a, b) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
 // Codex keeps the spelling a chat was started with: f:\work and \\?\F:\work are the same folder.
 const sameFolder = (a, b) => typeof a === 'string' && typeof b === 'string' && samePath(displayPath(a), displayPath(b))
 // Four frames. The relay drops a browser that takes over 2 s for a frame, and a longer burst does that to a slow phone.
@@ -647,22 +648,24 @@ function effectiveAccess(session) {
   return ['auto_review', 'guardian_subagent'].includes(session.approvalsReviewer) ? 'review' : 'custom'
 }
 
-async function accessOptions(rpc, cwd) {
+export async function accessOptions(rpc, cwd, platform = process.platform) {
   try {
     const [profiles, { requirements }, windows] = await Promise.all([
-      rpc('permissionProfile/list', { cwd }), rpc('configRequirements/read', {}), rpc('windowsSandbox/readiness', {}),
+      rpc('permissionProfile/list', { cwd }), rpc('configRequirements/read', {}),
+      platform === 'darwin' ? null : rpc('windowsSandbox/readiness', {}),
     ])
+    const workspaceReady = platform === 'darwin' || windows.status === 'ready'
     const allowed = (values, value) => values == null || values.includes(value)
     const options = Object.keys(permissions).filter(key => {
       const preset = permissions[key]
       return requirements?.allowRemoteControl !== false &&
-        (preset.permissions !== ':workspace' || windows.status === 'ready') &&
+        (preset.permissions !== ':workspace' || workspaceReady) &&
         profiles.data.some(p => p.allowed === true && p.id === preset.permissions) &&
         allowed(requirements?.allowedSandboxModes, sandboxes[key]) &&
         allowed(requirements?.allowedApprovalPolicies, preset.approvalPolicy) &&
         allowed(requirements?.allowedApprovalsReviewers, preset.approvalsReviewer)
     })
-    return { options, reason: windows.status === 'ready' ? '' : 'sandbox' }
+    return { options, reason: workspaceReady ? '' : 'sandbox' }
   } catch { return { options: [], reason: 'unavailable' } }
 }
 
@@ -1114,7 +1117,7 @@ export function task(cwd, rpc, reply, target = '', project, permissionChanges = 
           await attach(true)
         } catch (error) {
           view.note = error.message === 'active writer'
-            ? '对话被占用，请先保存工作。若 Windows 助手显示「ChatGPT 未连接」，点「重启 ChatGPT」。若是其他客户端占用，请退出该客户端后重试。'
+            ? '对话被占用，请先保存工作。若助手显示「ChatGPT 未连接」，点「重启 ChatGPT」。若是其他客户端占用，请退出该客户端后重试。'
             : error.message === 'timeout' ? '连接电脑上的 Codex 超时，请刷新后重试'
               : '无法接续这条对话，请在电脑上核对账号与工作目录'
           return
@@ -1790,14 +1793,37 @@ function forwardDesktop(endpoint, client, key, first, connected) {
   req.end()
 }
 
+// ChatGPT for Mac starts its own server with the login shell's environment, by this same command and limit. Opened from
+// the Dock we lack it: Homebrew and npx on PATH, a proxy, other providers' keys. On failure keep what we have.
+export function loginEnvironment(signal, shell = userInfo().shell || '/bin/zsh') {
+  const mark = '\0PHASE_ENV\0', print = "printf '\\0PHASE_ENV\\0'"
+  return new Promise(done => {
+    const child = execFile(shell, ['-ilc', `${print}; command env -0 || exit; ${print}; exit`], {
+      signal, timeout: 5000, killSignal: 'SIGKILL', maxBuffer: 4 * 1024 * 1024,
+      env: { ...process.env, DISABLE_AUTO_UPDATE: 'true', ZSH_TMUX_AUTOSTARTED: 'true', ZSH_TMUX_AUTOSTART: 'false' },
+    }, (_, stdout) => {
+      const [, found, end] = stdout.split(mark)
+      if (end === undefined) return done(process.env)
+      const env = Object.fromEntries(found.split('\0').filter(line => line.indexOf('=') > 0)
+        .map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]))
+      // The helper only supports the default Codex home and never hands over a shell's sign-in.
+      for (const name of ['CODEX_HOME', 'CODEX_ACCESS_TOKEN', 'CODEX_APP_SERVER_WS_URL']) delete env[name]
+      done({ ...process.env, ...env })
+    })
+    child.stdin?.end()
+  })
+}
+
 export async function sharedServer(codex, cwd, signal, notify) {
+  signal.throwIfAborted()
+  const env = process.platform === 'darwin' ? await loginEnvironment(signal) : process.env
   signal.throwIfAborted()
   // Only the digest is visible to process listings. Codex chooses its own port.
   const secret = randomBytes(32).toString('base64url')
   // Release idle writers once the last subscriber leaves. Active turns stay loaded.
   const app = spawn(codex, ['app-server', '--listen', 'ws://127.0.0.1:0', '--ws-auth', 'capability-token',
     '--ws-token-sha256', createHash('sha256').update(secret).digest('hex'), '-c', 'thread_unload_delay_secs=0'], {
-    cwd, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+    cwd, env, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
   })
   const endpoint = { headers: { Authorization: 'Bearer ' + secret } }
   const path = '/' + randomBytes(32).toString('base64url')
@@ -2046,6 +2072,14 @@ async function run(device, codex, stop) {
   }
 }
 
+// The Mac helper starts ChatGPT's own Resources/cua_node/bin/node. Keep the CLI in that same bundle.
+export function bundledCLI(codex, platform = process.platform, node = process.execPath) {
+  if (typeof codex !== 'string' || !isAbsolute(codex)) return false
+  if (platform !== 'darwin') return basename(codex).toLowerCase() === 'codex.exe'
+  return node.endsWith('/Contents/Resources/cua_node/bin/node') &&
+    codex === resolve(dirname(node), '../../codex-cli/CodexCLI.app/Contents/MacOS/codex')
+}
+
 async function main() {
   const input = createInterface({ input: process.stdin })
   const stop = new AbortController()
@@ -2059,8 +2093,8 @@ async function main() {
   }
   try {
     const { site, codex, cwd: folder, device: saved } = await read(true)
-    if (new URL(site).origin !== site || !site.startsWith('https://') || !isAbsolute(codex) ||
-        !isAbsolute(folder) || basename(codex).toLowerCase() !== 'codex.exe') throw Error('配置有误')
+    if (new URL(site).origin !== site || !site.startsWith('https://') || !bundledCLI(codex) ||
+        !isAbsolute(folder)) throw Error('配置有误')
     const cwd = realpathSync.native(folder)
     if (!statSync(cwd).isDirectory() || Buffer.byteLength(cwd) > 2048) throw Error('目录无效')
     const device = saved ? checkDevice(saved, site, cwd) : await bind(site, cwd, read, stop.signal)

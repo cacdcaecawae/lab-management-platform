@@ -1,3 +1,4 @@
+import os
 import secrets
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
@@ -477,29 +478,49 @@ def test_disable_while_checking_the_gateway_prevents_issue(api, advisor, ops, st
     assert check(api(), key) == 401
 
 
+@pytest.mark.parametrize("platform,route,filename,setting,limit", [
+    ("windows", "assistant/", "PhaseCodex.exe", "PHASE_CODEX_HELPER", 4),
+    ("mac", "assistant/mac/", "PhaseCodex.zip", "PHASE_CODEX_MAC_HELPER", 16),
+])
 def test_helper_is_a_generic_download_independent_of_personal_keys(
-        api, advisor, student_a, student_b, gateway, settings, tmp_path):
+        api, advisor, student_a, student_b, other_advisor, ops, gateway, settings, tmp_path,
+        platform, route, filename, setting, limit):
     # A previous install may still mount an old helper alongside the restore marker.
     settings.PHASE_CODEX_DIR = tmp_path / "codex"
     settings.PHASE_CODEX_DIR.mkdir()
-    (settings.PHASE_CODEX_DIR / "PhaseCodex.exe").write_bytes(b"old helper")
-    path = settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
+    (settings.PHASE_CODEX_DIR / filename).write_bytes(b"old helper")
+    settings.PHASE_CODEX_HELPER = tmp_path / "PhaseCodex.exe"
+    settings.PHASE_CODEX_MAC_HELPER = tmp_path / "PhaseCodex.zip"
+    path = getattr(settings, setting)
     client = api(student_a)
-    url = BASE + "assistant/"
-    for binary in (None, b"", bytes(4 * 1024 * 1024 + 1)):
+    url = BASE + route
+    for binary in (None, b"", bytes(limit * 1024 * 1024 + 1)):
         if binary is not None:
             path.write_bytes(binary)
-        assert not client.get(BASE + "overview/", secure=True).data["windows"]
+        assert not client.get(BASE + "overview/", secure=True).data[platform]
         assert client.get(url, secure=True).status_code == 404
+    if os.name == "posix":  # Windows developers may not have permission to create symlinks.
+        path.unlink()
+        path.symlink_to(settings.PHASE_CODEX_DIR / filename)
+        assert not client.get(BASE + "overview/", secure=True).data[platform]
+        assert client.get(url, secure=True).status_code == 404
+        path.unlink()
     path.write_bytes(b"test helper")
-    assert client.get(BASE + "overview/", secure=True).data["windows"]
+    info = client.get(BASE + "overview/", secure=True).data
+    assert info[platform] and not info["windows" if platform == "mac" else "mac"]
     assert api().get(url, secure=True).status_code in (401, 403)
+    assert api(other_advisor).get(url, secure=True).status_code == 404
+    assert api(ops).get(url, secure=True).status_code == 403
     assert client.get(url).status_code == 403
+    package = client.get(url, secure=True)
+    assert package.status_code == 200 and "no-store" in package["Cache-Control"]
+    assert b"".join(package.streaming_content) == b"test helper"
+    assert not CodexGrant.objects.exists()
     set_limit(api(advisor), student_a, 500)
     key = issue(client).data["key"]
     for user in (student_a, student_b, student_a):
         response = api(user).get(url, secure=True)
-        assert response.status_code == 200 and "PhaseCodex.exe" in response["Content-Disposition"]
+        assert response.status_code == 200 and filename in response["Content-Disposition"]
         assert b"".join(response.streaming_content) == b"test helper"
     assert check(api(), key) == 204
     assert CodexGrant.objects.count() == 1

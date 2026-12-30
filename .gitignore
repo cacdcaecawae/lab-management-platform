@@ -12,6 +12,9 @@ venv/
 # runtime data (uploaded files, db dumps, logs)
 backend/var/
 /backend/PhaseCodex.exe
+/backend/PhaseCodex.zip
+/clients/phase-codex-mac/.build/
+/clients/phase-codex-mac/.swiftpm/
 var/
 # one-click update (scripts/update-agent.sh): requests, progress, lock and log stay on the server
 /run/update/*
