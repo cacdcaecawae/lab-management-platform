@@ -23,13 +23,6 @@ const utf8 = (data: Uint8Array) => {
   }
 }
 
-// Windows packs Chinese names as GBK and does not say so; fflate then hands out one character per byte.
-function zipName(name: string) {
-  if (!/[\u0080-\u00ff]/.test(name) || /[^\u0000-\u00ff]/.test(name)) return name.replaceAll('\\', '/')
-  const raw = Uint8Array.from(name, (c) => c.charCodeAt(0))
-  return (utf8(raw) ?? new TextDecoder('gb18030').decode(raw)).replaceAll('\\', '/')
-}
-
 /** One field of the YAML header: plain, quoted, or folded over several lines. Only a proposal, shown in the form. */
 function field(head: string, name: string) {
   const found = head.match(new RegExp(`^${name}:[ \\t]*(.*(?:\\n(?:[ \\t]+.*|(?=\\n)))*)`, 'm'))?.[1] ?? ''
@@ -51,9 +44,11 @@ export async function readSkillFolder(picked: DroppedFile[]): Promise<SkillFolde
   if (picked.length === 1 && /\.(zip|skill)$/i.test(picked[0]!.file.name)) {
     let size = 0
     const entries = unzipSync(new Uint8Array(await picked[0]!.file.arrayBuffer()), {
+      // Only unmarked names need a fallback for Windows archives with GBK filenames.
+      filenameDecoder: raw => utf8(raw) ?? new TextDecoder('gb18030').decode(raw),
       filter: (f) => !f.name.endsWith('/') && !JUNK.test(f.name) && (size += f.originalSize) < LIMIT })
     if (size >= LIMIT) throw new Error(TOO_LARGE)
-    all = Object.entries(entries).map(([name, data]) => [zipName(name), data])
+    all = Object.entries(entries).map(([name, data]) => [name.replaceAll('\\', '/'), data])
   } else {
     const kept = picked.map(({ file, path }) => ({ file, path: path || file.name })).filter(({ path }) => !JUNK.test(path))
     if (kept.reduce((sum, { file }) => sum + file.size, 0) >= LIMIT) throw new Error(TOO_LARGE)

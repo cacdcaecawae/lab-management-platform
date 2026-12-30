@@ -26,12 +26,12 @@ it('reads quoted headers, and a text without one', async () => {
   expect(['phase-ppt', '周报', 'A  b_', 'x'.repeat(57) + ' yz'].map(skillName)).toEqual(['ppt', '', 'a-b', 'x'.repeat(57)])
 })
 
-it('opens a zip, also one whose Chinese names Windows wrote as GBK', async () => {
-  const zip = zipSync({ 'ppt/SKILL.md': strToU8('正文'), 'ppt/xxxx.txt': strToU8('1') })
+it('keeps UTF-8 filenames and decodes unmarked Windows GBK names in the same zip', async () => {
+  const zip = zipSync({ 'ppt/SKILL.md': strToU8('正文'), 'ppt/xxxx.txt': strToU8('1'), 'ppt/µm.csv': strToU8('2') })
   const gbk = [0xc4, 0xa3, 0xb0, 0xe5] // 模板
   for (let i = 0; i < zip.length - 4; i++) if (zip.subarray(i, i + 4).every((b) => b === 0x78)) zip.set(gbk, i)
   const found = await readSkillFolder([file('下载.zip', new Uint8Array(zip))])
-  expect([found.name, found.text, Object.keys(found.files)]).toEqual(['ppt', '正文', ['模板.txt']])
+  expect([found.name, found.text, Object.keys(found.files)]).toEqual(['ppt', '正文', ['模板.txt', 'µm.csv']])
 })
 
 it('names the files that point at this computer or hold a key, and refuses what is no skill', async () => {
