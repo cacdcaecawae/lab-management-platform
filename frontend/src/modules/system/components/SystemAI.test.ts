@@ -91,6 +91,31 @@ it('ranks groups, drills into members and keeps the selected group on the manage
   } finally { wrapper.unmount() }
 })
 
+it('refreshes group names and new choices without losing the selected member filter', async () => {
+  const row = { id: 7, group_id: '1', name: '学生甲', active: true, enabled: false }
+  vi.spyOn(api, 'get').mockResolvedValue({ available: true, members: [row, { ...row, id: 8, group_id: '2' }] })
+  const { wrapper, button } = await open(true, health(), [], '/system/ai?tab=keys')
+  try {
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', '1')
+    await flushPromises()
+    expect(wrapper.get('.keys tbody').text()).toContain('测试组')
+    const groups = [{ id: '1', name: '振动组' }, { id: '2', name: '二组' }, { id: '3', name: '新组' }]
+    vi.mocked(systemApi.ai).mockRejectedValueOnce(new Error()).mockResolvedValueOnce({ ...panel(false), groups })
+    await button('刷新数据').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('网络错误')
+    expect(wrapper.get('.keys tbody').text()).toContain('测试组')
+    await button('重试').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('网络错误')
+    expect(wrapper.findAll('.keys tbody tr')).toHaveLength(1)
+    expect(wrapper.get('.keys tbody').text()).toContain('振动组')
+    expect(wrapper.get('.group-filter').text()).toContain('振动组')
+    expect(wrapper.get('.group-filter').text()).not.toContain('测试组')
+    expect(document.body.textContent).toContain('新组')
+  } finally { wrapper.unmount() }
+})
+
 it('reads status without inference and flags a mixed hour even after recovery', async () => {
   const { wrapper, read, tryModel, schedule } = await open()
   expect(wrapper.text()).not.toContain('首次开通待核对')

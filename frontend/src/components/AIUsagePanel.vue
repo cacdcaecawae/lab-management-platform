@@ -10,6 +10,7 @@ import AIUsageOverview from './AIUsageOverview.vue'
 import AIMemberKeys, { type BatchFailures } from './AIMemberKeys.vue'
 
 const props = defineProps<{ groups?: { id: string; name: string }[]; loadNames?: () => Promise<Map<string, string>> }>()
+const emit = defineEmits<{ refreshGroups: [] }>()
 const groupId = ref('')
 const groupNames = computed(() => new Map(props.groups?.map(g => [g.id, g.name])))
 const route = useRoute()
@@ -29,6 +30,10 @@ const failures = ref<BatchFailures>({})
 const loading = ref(false)
 const failure = ref('')
 const reload = ref(0)
+function refresh() {
+  if (props.groups) emit('refreshGroups')
+  reload.value++
+}
 const keys = ref<Overview>()
 const memberRows = computed(() => (keys.value?.members ?? []).filter(row =>
   (!groupId.value || row.group_id === groupId.value) && row.name.toLowerCase().includes(search.value.trim().toLowerCase())
@@ -68,7 +73,7 @@ watch([tab, reload], async (_, __, cleanup) => {
           <el-option label="全部课题组" value="" />
           <el-option v-for="g in groups" :key="g.id" :label="g.name" :value="g.id" />
         </el-select>
-        <IconButton :label="tab === 'traffic' ? '刷新总览' : '刷新数据'" :icon="Refresh" :loading="loading" @click="reload++" />
+        <IconButton :label="tab === 'traffic' ? '刷新总览' : '刷新数据'" :icon="Refresh" :loading="loading" @click="refresh" />
       </div>
     </div>
     <el-card v-if="tab !== 'traffic'" shadow="never">
