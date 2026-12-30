@@ -47,12 +47,13 @@ function form(content: SkillContent) {
   if (content.file) data.append('file', content.file, 'files.zip')
   return data
 }
-const SKILLS = '/api/agent/skills/'
+// group: only ops name one; everybody else gets their own.
+const skills = (group?: number) => group ? `/api/system/groups/${group}/skills/` : '/api/agent/skills/'
 export const skillsApi = {
-  list: () => api.get<SkillRow[]>(SKILLS),
-  get: (id: number) => api.get<Skill>(`${SKILLS}${id}/`),
-  create: (content: SkillContent) => api.post<Skill>(SKILLS, form(content)),
-  update: (id: number, content: SkillContent) => api.post<Skill>(`${SKILLS}${id}/versions/`, form(content)),
-  restore: (id: number, number: number) => api.post<Skill>(`${SKILLS}${id}/versions/`, { restore: number }),
-  remove: (id: number) => api.delete(`${SKILLS}${id}/`),
+  list: (group?: number) => api.get<SkillRow[]>(skills(group)),
+  get: (id: number, group?: number) => api.get<Skill>(`${skills(group)}${id}/`),
+  create: (content: SkillContent, group?: number) => api.post<Skill>(skills(group), form(content)),
+  update: (id: number, content: SkillContent, group?: number) => api.post<Skill>(`${skills(group)}${id}/versions/`, form(content)),
+  restore: (id: number, number: number, group?: number) => api.post<Skill>(`${skills(group)}${id}/versions/`, { restore: number }),
+  remove: (id: number, group?: number) => api.delete(`${skills(group)}${id}/`),
 }

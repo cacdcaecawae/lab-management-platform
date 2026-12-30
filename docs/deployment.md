@@ -312,7 +312,7 @@ HTTPS 启用后，**备份、恢复、更新、运维 Compose 和续期钩子始
 2. 成员在「账号与安全 → MCP 服务」点「接入」，把「让 AI 配置」里的提示词粘贴给自己的 AI 工具，或按工具复制命令自己运行。浏览器打开授权页后点「授权」。授权后浏览器显示 localhost 拒绝连接，多半是电脑上的代理软件拦了本机连接，先暂停它的 TUN 模式再登录（Cursor 会遇到）。
 3. 一直在用就自动续期，90 天没用才要重新授权。改密码、改邮箱、开关二次验证、停用或换组都会断开，成员也可以随时逐个断开，断开的要重新授权。恢复备份后所有人要重新授权。
 
-导师和管理员可以在「账号与安全 → MCP 服务 → 组内 skill」发布共享的 skill，接入了的成员直接对自己的 AI 说「用课题组的 phase-…」。发布的内容会指挥每个成员电脑上的 AI，只发布看过的，发布人的账号开启二次验证。规则见[笔记](../.agents/notes/implemented/feature/2026-12-29-group-skills.md)。
+共享的 skill 由运维在「系统管理 → 组内 skill」、组内管理员在「账号与安全 → MCP 服务 → 组内 skill」发布，接入了的成员直接对自己的 AI 说「用课题组的 phase-…」。发布的内容会指挥每个成员电脑上的 AI，只发布看过的，发布人的账号开启二次验证。规则见[笔记](../.agents/notes/implemented/feature/2026-12-29-group-skills.md)。
 
 外面另有反向代理时，`/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server` 和它们下面的路径也要转到 Phase，客户端靠它们找到授权页。
 

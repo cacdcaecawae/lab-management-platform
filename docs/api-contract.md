@@ -666,9 +666,9 @@
 | DELETE | `connections/{id}/` | 断开，204。它的访问令牌、续期令牌和文件令牌同时失效。别人的 404 |
 | GET | `authorize/?<客户端给浏览器的参数>` | 授权页用。返回 `{client}`，即客户端的名字。参数不对 400 |
 | GET | `skills/` | 组内 skill `[{id, name, description, version, files, updated_at, author}]`，`files` 是其他文件的个数 |
-| POST | `skills/` | 导师和管理员。`multipart`：`name`（`phase-` 开头，小写字母、数字和连字符，至多 64 字）、`description`（至多 1024 字）、`text`（说明书，至多 20 万字）、可选 `file`（其他文件的 zip，至多 512 个、解开 50 MB）。201 返回详情。组里已有同名 409 `name_taken` |
-| GET、DELETE | `skills/{id}/` | 详情：上面的字段，另有 `text`、`files: [{name, size}]`、`versions: [{number, description, created_at, author}]`。删除限导师和管理员，连同全部版本 |
-| POST | `skills/{id}/versions/` | 导师和管理员。`description`、`text`、可选 `file` 发布新版本，没有 `file` 时沿用上一版的其他文件。或 `{restore: 版本号}`，把那一版再发一次 |
+| POST | `skills/` | 管理员。`multipart`：`name`（`phase-` 开头，小写字母、数字和连字符，至多 64 字）、`description`（至多 1024 字）、`text`（说明书，至多 20 万字）、可选 `file`（其他文件的 zip，至多 512 个、解开 50 MB）。201 返回详情。组里已有同名 409 `name_taken` |
+| GET、DELETE | `skills/{id}/` | 详情：上面的字段，另有 `text`、`files: [{name, size}]`、`versions: [{number, description, created_at, author}]`。删除限管理员，连同全部版本 |
+| POST | `skills/{id}/versions/` | 管理员。`description`、`text`、可选 `file` 发布新版本，没有 `file` 时沿用上一版的其他文件。或 `{restore: 版本号}`，把那一版再发一次 |
 | POST | `authorize/?<同上>` | `{allow}`，只有 `true` 算同意。返回 `{redirect}`，浏览器要去的地址（`register/` 收下的那种），带 `code` 或 `error=access_denied`，以及 `state` 和 `iss` |
 
 客户端访问，不带 Cookie。授权按 MCP 规范 2025-11-25，错误是 OAuth 的格式 `{error, error_description?}`：
@@ -791,6 +791,7 @@ WSS 路径为 `/ws/codex/{id}/`，首帧须在 5 秒内发送。4403 表示授�
 | POST | `/api/system/update/` | `{target}` → 202 `{target, requested_at}`（秒）。`target` 必须就是 `latest` 且比 `current` 新，否则 409 `not_latest`；助手没在运行时 409 `no_agent`；上一个请求还没被接走时 409 `updating`。接口只在 `run/update/request/` 里放一个以版本号命名的空文件，更新由服务器上的助手运行 `scripts/update.sh`。进度在不需要登录的 `/update-status.json`（Nginx 提供的静态文件，更新时 backend 停着）：`{state: running\|done\|failed, step: 0–3, target, started}`，不含日志 |
 | GET / POST | `/api/system/groups/` | 课题组 `{id, name, finance_email, member_count, created_at}`（`member_count`：在籍成员）；名称重复 400 |
 | PATCH | `/api/system/groups/{id}/` | `{name?, finance_email?}`；不能删除 |
+| 同组内 | `/api/system/groups/{id}/skills/`、`…/skills/{skill}/`、`…/skills/{skill}/versions/` | 该课题组的组内 skill，请求和响应同 `/api/agent/skills/`，不受「MCP 服务」开关影响。skill 不属于这个组 404 |
 | GET | `/api/system/accounts/?search=&group=&role=&is_active=` | 所有课题组的成员账号，分页，不含运维账号 |
 | POST | `/api/system/accounts/` | `{username, name, role, group_id, password, is_manager?, is_approver?, identity?, enrollment_year?, tags?, email?, phone?, wechat?, research_direction?}` → 201，`must_change_password=true`；用户名重复 409 |
 | PATCH | `/api/system/accounts/{id}/` | `{username?, name?, role?, is_manager?, is_approver?, identity?, enrollment_year?, member_status?, tags?, phone?, wechat?, research_direction?, is_active?}`；`username`（登录名）可以改正，已被任何账号使用 → 409 `conflict`；课题组创建后不能改；运维账号 404 |

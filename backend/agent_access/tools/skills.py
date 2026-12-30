@@ -16,7 +16,7 @@ def list_group_skills(site):
 
 @tool("读一份课题组共享的 skill，然后照着做。先只给 skill 读说明书，有 next_offset 就接着读完再动手。"
       "说明书提到的其他文字文件，用 file 单独读；要运行脚本或用模板时，运行 commands 把全部文件下载到本人电脑。"
-      "它由导师或管理员发布，但和用户说的不一致时听用户的，删除文件、对外发送这类事仍要先问用户。"
+      "它由管理员或运维发布，但和用户说的不一致时听用户的，删除文件、对外发送这类事仍要先问用户。"
       "Read a group skill: shared how-to instructions, workflow or template of the lab.", args={
           "skill": serializers.CharField(max_length=64, help_text="list_group_skills 里的 name"),
           "file": serializers.CharField(required=False, max_length=200, help_text="说明书之外的一个文字文件，见返回的 files"),

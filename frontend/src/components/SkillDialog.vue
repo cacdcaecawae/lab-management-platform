@@ -9,12 +9,13 @@ import { useFieldErrors } from '@/utils/errors'
 import { formatSize } from '@/utils/format'
 import { packed, readSkillFolder, type SkillFolder } from '@/utils/skillFolder'
 
-// Publish a skill or a new version of one: choose the folder, or write the text here.
-const props = defineProps<{ skill?: Skill }>()
+// Publish a skill or a new version of one: choose the zip or the folder, which fills the form, or write the text here.
+const props = defineProps<{ skill?: Skill; group?: { id: number; name: string } }>()
 const emit = defineEmits<{ close: []; saved: [skill: Skill] }>()
 const form = reactive({ name: '', description: props.skill?.description ?? '', text: props.skill?.text ?? '' })
 const errors = useFieldErrors(['name', 'description', 'text', 'file'], 'name')
 const folder = ref<SkillFolder>()
+const writing = ref(!!props.skill) // the form comes with a package; empty fields would look like work to do
 const reading = ref(false)
 const saving = ref(false)
 const over = ref(false)
@@ -28,6 +29,7 @@ async function take(picked: DroppedFile[] | Promise<DroppedFile[]>) {
   try {
     const found = await readSkillFolder(await picked)
     folder.value = found
+    writing.value = true
     if (!props.skill) form.name = found.name
     form.description = found.description || form.description
     form.text = found.text
@@ -54,8 +56,8 @@ async function save() {
   errors.clear()
   const content: SkillContent = { description: form.description, text: form.text, file: folder.value && packed(folder.value.files) }
   try {
-    const saved = props.skill ? await skillsApi.update(props.skill.id, content)
-      : await skillsApi.create({ ...content, name: 'phase-' + form.name })
+    const saved = props.skill ? await skillsApi.update(props.skill.id, content, props.group?.id)
+      : await skillsApi.create({ ...content, name: 'phase-' + form.name }, props.group?.id)
     ElMessage.success('已发布')
     emit('saved', saved)
   } catch (e) {
@@ -67,17 +69,18 @@ async function save() {
 </script>
 
 <template>
-  <FormDialog :model-value="true" :title="skill ? `更新 ${skill.name}` : '发布 skill'" size="lg" confirm-text="发布" :loading="saving"
+  <FormDialog :model-value="true" :title="(skill ? `更新 ${skill.name}` : '发布 skill') + (group ? ` · ${group.name}` : '')" size="lg" confirm-text="发布" :loading="saving"
     :disabled="reading || !(skill || form.name) || !form.description.trim() || !form.text.trim()"
     @update:model-value="emit('close')" @submit="save">
     <template #before>
-      <div v-loading="reading" class="drop" :class="{ over }" @dragover.prevent="over = true" @dragleave.self="over = false" @drop.prevent="drop">
+      <div v-loading="reading" class="drop" :class="{ over, first: !writing }" @dragover.prevent="over = true" @dragleave.self="over = false" @drop.prevent="drop">
         <el-icon class="symbol"><FolderOpened /></el-icon>
-        <span>把 skill 文件夹或 zip 拖到这里</span>
+        <span>把 skill 的 zip 或文件夹拖到这里</span>
         <span class="choices">
-          <el-button :disabled="saving" @click="directory?.click()">选择文件夹</el-button>
           <el-button :disabled="saving" @click="archive?.click()">选择 zip</el-button>
+          <el-button :disabled="saving" @click="directory?.click()">选择文件夹</el-button>
         </span>
+        <el-button v-if="!writing" link type="primary" @click="writing = true">没有现成的，直接写</el-button>
         <input ref="directory" type="file" webkitdirectory hidden @change="choose" />
         <input ref="archive" type="file" accept=".zip,.skill" hidden @change="choose" />
       </div>
@@ -85,20 +88,22 @@ async function save() {
         {{ folder.personal.join('、') }}
       </el-alert>
     </template>
-    <el-form-item v-if="!skill" label="名称" required :error="errors.fe('name')">
-      <el-input v-model="form.name" maxlength="58" placeholder="weekly-report-ppt"><template #prepend>phase-</template></el-input>
-    </el-form-item>
-    <el-form-item label="介绍" required :error="errors.fe('description')">
-      <el-input v-model="form.description" type="textarea" autosize maxlength="1024" placeholder="做什么用、什么时候用。AI 靠这句决定要不要用它" />
-    </el-form-item>
-    <el-form-item label="说明书" required :error="errors.fe('text')">
-      <el-input v-model="form.text" type="textarea" class="text" :autosize="{ minRows: 8, maxRows: 11 }" maxlength="200000" placeholder="一步步写清楚怎么做，可以用 Markdown" />
-    </el-form-item>
-    <el-form-item v-if="files.length || errors.fe('file')" :label="`其他文件 ${files.length} 个`" :error="errors.fe('file')">
-      <ul class="files" tabindex="0" aria-label="其他文件">
-        <li v-for="file in files" :key="file.name"><span>{{ file.name }}</span><small>{{ formatSize(file.size) }}</small></li>
-      </ul>
-    </el-form-item>
+    <template v-if="writing">
+      <el-form-item v-if="!skill" label="名称" required :error="errors.fe('name')">
+        <el-input v-model="form.name" maxlength="58" placeholder="weekly-report-ppt"><template #prepend>phase-</template></el-input>
+      </el-form-item>
+      <el-form-item label="介绍" required :error="errors.fe('description')">
+        <el-input v-model="form.description" type="textarea" autosize maxlength="1024" placeholder="做什么用、什么时候用。AI 靠这句决定要不要用它" />
+      </el-form-item>
+      <el-form-item label="说明书" required :error="errors.fe('text')">
+        <el-input v-model="form.text" type="textarea" class="text" :autosize="{ minRows: 8, maxRows: 11 }" maxlength="200000" placeholder="一步步写清楚怎么做，可以用 Markdown" />
+      </el-form-item>
+      <el-form-item v-if="files.length || errors.fe('file')" :label="`其他文件 ${files.length} 个`" :error="errors.fe('file')">
+        <ul class="files" tabindex="0" aria-label="其他文件">
+          <li v-for="file in files" :key="file.name"><span>{{ file.name }}</span><small>{{ formatSize(file.size) }}</small></li>
+        </ul>
+      </el-form-item>
+    </template>
   </FormDialog>
 </template>
 
@@ -115,6 +120,7 @@ async function save() {
   border-radius: var(--lab-radius);
   background: var(--lab-bg-subtle);
 }
+.drop.first { flex-direction: column; gap: 16px; padding: 40px 16px; }
 .choices { display: flex; gap: 8px; }
 .choices .el-button { margin: 0; }
 .drop.over { border-color: var(--el-color-primary); background: var(--lab-selected-bg); }

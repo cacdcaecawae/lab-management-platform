@@ -9,6 +9,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 
 from agent_access import keys, skills
 from agent_access.models import AgentKey, Skill, SkillVersion
+from conftest import make_user
+from core.models import AdminEvent
 
 from .test_agent import connect, names, opened, rpc, switch, use  # noqa: F401
 
@@ -69,9 +71,9 @@ def test_a_member_reads_and_fetches_what_a_manager_published(client, student_a, 
         assert error and said in text
 
 
-def test_a_long_text_comes_in_parts_that_fit_together(client, api, advisor, student_a):
+def test_a_long_text_comes_in_parts_that_fit_together(client, api, manager, student_a):
     text = "".join(f"{n} 步\n" for n in range(9000))
-    assert api(advisor).post(URL, content(text=text)).status_code == 201
+    assert api(manager).post(URL, content(text=text)).status_code == 201
     token, got, offset = connect(client, student_a), "", 0
     while offset is not None:
         answer = use(client, token, "read_group_skill", skill=NAME, offset=offset)[0]
@@ -80,12 +82,14 @@ def test_a_long_text_comes_in_parts_that_fit_together(client, api, advisor, stud
     assert got == text
 
 
-def test_only_advisors_and_managers_publish_and_groups_stay_apart(client, api, student_a, other_manager, other_advisor, manager, skill):
+def test_only_managers_publish_and_groups_stay_apart(client, api, student_a, advisor, other_manager, other_advisor, skill):
     path = f"{URL}{skill['id']}/"
     member, stranger = api(student_a), api(other_manager)
     assert member.get(URL).json()[0]["name"] == NAME and member.get(path).json()["text"] == content()["text"]
-    assert [member.post(URL, content(name="phase-x")).status_code, member.post(f"{path}versions/", content()).status_code,
-            member.delete(path).status_code] == [403, 403, 403]
+    for reader in (member, api(advisor)):
+        assert reader.get(path).status_code == 200
+        assert [reader.post(URL, content(name="phase-x")).status_code, reader.post(f"{path}versions/", content()).status_code,
+                reader.delete(path).status_code] == [403, 403, 403]
     assert stranger.get(URL).json() == []
     assert [stranger.get(path).status_code, stranger.post(f"{path}versions/", content()).status_code,
             stranger.post(f"{path}versions/", {"restore": 1}).status_code, stranger.delete(path).status_code] == [404] * 4
@@ -96,8 +100,8 @@ def test_only_advisors_and_managers_publish_and_groups_stay_apart(client, api, s
     assert member.get(URL).status_code == 404 and member.get(URL).json()["code"] == "module_disabled"
 
 
-def test_every_change_is_a_version_and_an_earlier_one_comes_back(client, api, manager, advisor, student_a, skill):
-    boss, path = api(advisor), f"{URL}{skill['id']}/versions/"
+def test_every_change_is_a_version_and_an_earlier_one_comes_back(client, api, manager, student_a, skill):
+    boss, path = api(make_user("mgr2", manager.group, is_manager=True)), f"{URL}{skill['id']}/versions/"
     token = connect(client, student_a)
     first = use(client, token, "read_group_skill", skill=NAME)[0]["commands"]["bash"]
     second = boss.post(path, content(text="第二版")).json()
@@ -108,11 +112,34 @@ def test_every_change_is_a_version_and_an_earlier_one_comes_back(client, api, ma
     assert (third["version"], third["files"]) == (3, [])
     fourth = boss.post(path, {"restore": 1}).json()
     assert (fourth["version"], fourth["text"], fourth["files"]) == (4, skill["text"], skill["files"])
-    assert [(v["number"], v["author"]) for v in fourth["versions"]] == [(4, "adv"), (3, "adv"), (2, "adv"), (1, "mgr")]
+    assert [(v["number"], v["author"]) for v in fourth["versions"]] == [(4, "mgr2"), (3, "mgr2"), (2, "mgr2"), (1, "mgr")]
     assert boss.post(path, {"restore": 9}).status_code == 404
     package = opened_package(fetch(client, use(client, token, "read_group_skill", skill=NAME)[0]["commands"]["bash"]))
     assert package["scripts/make.py"] == SCRIPT
     assert fetch(client, first).status_code == 200  # the version it was given for
+
+
+def test_ops_manage_every_group_in_its_own_place(client, api, ops, manager, advisor, student_a, other_manager, skill):
+    mine, theirs = (f"/api/system/groups/{user.group_id}/skills/" for user in (manager, other_manager))
+    for user in (student_a, advisor, manager):
+        assert api(user).get(mine).status_code == 403 and api(user).post(mine, content(name="phase-x")).status_code == 403
+        assert api(user).delete(f"{mine}{skill['id']}/").status_code == 403
+    boss = api(ops)
+    assert [i["name"] for i in boss.get(mine).json()] == [NAME] and boss.get(theirs).json() == []
+    # A skill opens only at its own group's address, so what the page shows and what it changes are the same group's.
+    assert [boss.get(f"{theirs}{skill['id']}/").status_code, boss.delete(f"{theirs}{skill['id']}/").status_code,
+            boss.post(f"{theirs}{skill['id']}/versions/", {"restore": 1}).status_code,
+            boss.get("/api/system/groups/0/skills/").status_code] == [404] * 4
+    assert boss.post(f"{mine}{skill['id']}/versions/", content(text="运维改的")).json()["version"] == 2
+    created = boss.post(theirs, content(file=folder({"a.txt": b"1"})))
+    assert created.status_code == 201 and created.json()["author"] == "运维"
+    read = use(client, connect(client, student_a), "read_group_skill", skill=NAME)[0]
+    assert (read["version"], read["text"]) == (2, "运维改的")
+    assert api(other_manager).delete(f"{URL}{created.json()['id']}/").status_code == 204
+    log = AdminEvent.objects.filter(action="skill").order_by("pk").values_list("actor_id", "group_id", "changes")
+    assert list(log) == [(who.pk, where.group_id, [{"field": NAME, "old": old, "new": new}]) for who, where, old, new in [
+        (manager, manager, None, "第 1 版"), (ops, manager, "第 1 版", "第 2 版"),
+        (ops, other_manager, None, "第 1 版"), (other_manager, other_manager, "第 1 版", "已删除")]]
 
 
 def test_deleting_takes_the_files_and_ends_the_links(client, api, manager, student_a, skill, django_capture_on_commit_callbacks):

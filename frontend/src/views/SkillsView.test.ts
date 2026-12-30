@@ -38,10 +38,10 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('lets a student read a skill and copy how to ask for it, not change it', async () => {
+it.each([{ role: 'student' }, { role: 'advisor', is_supervisor: true }] as Partial<Me>[])('lets $role read a skill and copy how to ask for it, not change it', async (reader) => {
   const copy = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { clipboard: { writeText: copy } })
-  await show({ role: 'student' })
+  await show(reader)
   expect(page.text()).toContain('第 2 版 · 张老师')
   await click('复制用法')
   expect(copy).toHaveBeenCalledWith('用课题组的 phase-weekly-ppt，帮我')
@@ -55,8 +55,9 @@ it('lets a student read a skill and copy how to ask for it, not change it', asyn
 })
 
 it('publishes a chosen folder and shows a refused field where it belongs', async () => {
-  await show({ role: 'advisor', is_supervisor: true })
+  await show({ role: 'student', is_manager: true })
   await click('发布')
+  expect(document.querySelector('textarea')).toBeNull() // a package fills the form; nothing to write before it
   const input = document.querySelector<HTMLInputElement>('input[type=file]')!
   const picked = ['ppt/SKILL.md', 'ppt/make.py'].map((path) => Object.defineProperty(
     new File([path.endsWith('md') ? '---\nname: weekly-ppt\ndescription: 写周报\n---\n第一步' : 'print(1)'], path.split('/')[1]!), 'webkitRelativePath', { value: path }))
@@ -73,6 +74,13 @@ it('publishes a chosen folder and shows a refused field where it belongs', async
   expect(text()).toContain('使用中') // the published one is shown
 })
 
+it('opens the form for writing one by hand', async () => {
+  await show({ role: 'student', is_manager: true })
+  await click('发布')
+  await click('没有现成的，直接写')
+  expect(document.querySelectorAll('textarea')).toHaveLength(2)
+})
+
 it('changes only the text without sending the files again, brings a version back and deletes', async () => {
   await show({ role: 'student', is_manager: true, is_supervisor: true })
   page.get<HTMLButtonElement>('button.open').element.click()
@@ -80,12 +88,12 @@ it('changes only the text without sending the files again, brings a version back
   await click('更新')
   const update = vi.spyOn(skillsApi, 'update').mockResolvedValue({ ...skill, version: 3 })
   await click('发布', true)
-  expect(update).toHaveBeenCalledWith(3, { description: '写周报 PPT', text: '# 步骤', file: undefined })
+  expect(update).toHaveBeenCalledWith(3, { description: '写周报 PPT', text: '# 步骤', file: undefined }, undefined)
   vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never)
   const restore = vi.spyOn(skillsApi, 'restore').mockResolvedValue(skill)
   await click('恢复')
-  expect(restore).toHaveBeenCalledWith(3, 1)
+  expect(restore).toHaveBeenCalledWith(3, 1, undefined)
   const remove = vi.spyOn(skillsApi, 'remove').mockResolvedValue(undefined)
   await click('删除')
-  expect(remove).toHaveBeenCalledWith(3)
+  expect(remove).toHaveBeenCalledWith(3, undefined)
 })

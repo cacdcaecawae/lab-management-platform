@@ -6,6 +6,7 @@ import SystemAI from '@/modules/system/components/SystemAI.vue'
 import SystemGroups from '@/modules/system/components/SystemGroups.vue'
 import SystemMail from '@/modules/system/components/SystemMail.vue'
 import SystemModules from '@/modules/system/components/SystemModules.vue'
+import SystemSkills from '@/modules/system/components/SystemSkills.vue'
 import SystemStorage from '@/modules/system/components/SystemStorage.vue'
 import SystemNotice from '@/modules/system/components/SystemNotice.vue'
 import SystemVersion from '@/modules/system/components/SystemVersion.vue'
@@ -29,6 +30,7 @@ watch(page, () => ops.load(), { immediate: true })
     <SystemAccounts v-else-if="page === 'system-accounts'" />
     <SystemGroups v-else-if="page === 'system-groups'" />
     <SystemModules v-else-if="page === 'system-modules'" />
+    <SystemSkills v-else-if="page === 'system-skills'" />
     <SystemMail v-else-if="page === 'system-mail'" />
     <template v-else-if="page === 'system-version'">
       <SystemVersion v-model:info="ops.version" />

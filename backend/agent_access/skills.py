@@ -1,5 +1,5 @@
-"""The group's shared skills: how a thing is done here, written for an AI. An advisor or a manager publishes them; a
-member's client reads the text through a tool and fetches the other files to disk. Every change is a new version."""
+"""The group's shared skills: how a thing is done here, written for an AI. A manager of the group or ops publishes
+them; a member's client reads the text through a tool and fetches the other files to disk. Every change is a new version."""
 import json
 import re
 import tarfile
@@ -19,9 +19,11 @@ from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import ResearchGroup
+from core import audit
 from core.exceptions import Conflict
 from core.files import checked_upload, delete_on_commit, open_stored
-from core.permissions import IsActiveMember, IsSupervisor, scope_group
+from core.permissions import IsActiveMember, IsManager, IsSuperuser
 
 from .models import Skill, SkillVersion
 
@@ -120,46 +122,60 @@ def publish(skill, author, description, text, files):
             newest = skill.versions.first()
             version.number = newest.number + 1 if newest else 1
             version.save()
+            audit.record(author, "skill", group=skill.group, before={skill.name: f"第 {newest.number} 版"} if newest else {},
+                         after={skill.name: f"第 {version.number} 版"})
     except BaseException:
         version.file.delete(save=False)
         raise
     return version
 
 
+def signature(version):
+    return "运维" if version.author.is_superuser else version.author.display_name  # members need not learn that login name
+
+
 def row(version):
     return {"id": version.skill_id, "name": version.skill.name, "description": version.description, "version": version.number,
-            "files": len(version.files), "updated_at": timezone.localtime(version.created_at), "author": version.author.display_name}
+            "files": len(version.files), "updated_at": timezone.localtime(version.created_at), "author": signature(version)}
 
 
 def detail(version):
     versions = version.skill.versions.select_related("author").defer("text", "files")
     return {**row(version), "text": version.text, "files": version.files, "versions": [
-        {"number": v.number, "description": v.description, "created_at": timezone.localtime(v.created_at), "author": v.author.display_name}
+        {"number": v.number, "description": v.description, "created_at": timezone.localtime(v.created_at), "author": signature(v)}
         for v in versions]}
 
 
 class SkillView(APIView):
-    """The group reads, advisors and managers write."""
+    """The group reads, its managers write. Ops do both, for the group in the address."""
+
+    site_wide = False  # Set only by the /api/system/ URL configuration.
 
     def get_permissions(self):
-        return [IsActiveMember(), *([] if self.request.method in SAFE_METHODS else [IsSupervisor()])]
+        if self.site_wide:
+            return [IsSuperuser()]
+        return [IsActiveMember(), *([] if self.request.method in SAFE_METHODS else [IsManager()])]
 
-    def skill(self, pk):
-        return get_object_or_404(scope_group(Skill.objects.all(), self.request.user), pk=pk)
+    def initial(self, request, *args, group_id=None, **kwargs):
+        super().initial(request, *args, **kwargs)
+        self.group = get_object_or_404(ResearchGroup, pk=group_id) if self.site_wide else request.user.group
+
+    def skill(self, pk, rows=Skill.objects):
+        return get_object_or_404(rows.filter(group=self.group), pk=pk)
 
 
 class Skills(SkillView):
-    def get(self, request):
-        return Response([row(v) for v in current(request.user.group_id).defer("text")])
+    def get(self, request, **_):
+        return Response([row(v) for v in current(self.group.pk).defer("text")])
 
-    def post(self, request):
+    def post(self, request, **_):
         form = NewSkill(data=request.data)
         form.is_valid(raise_exception=True)
         name, given = form.validated_data.pop("name"), form.validated_data
         files = unpacked(checked_upload(request, max_size=LIMIT)[0]) if "file" in request.FILES else []
         try:
             with transaction.atomic():
-                skill = Skill.objects.create(group=request.user.group, name=name)
+                skill = Skill.objects.create(group=self.group, name=name)
                 version = publish(skill, request.user, files=files, **given)
         except IntegrityError:
             raise Conflict("组里已有同名 skill，请打开它再更新", code="name_taken") from None
@@ -167,13 +183,16 @@ class Skills(SkillView):
 
 
 class SkillDetail(SkillView):
-    def get(self, request, pk):
+    def get(self, request, pk, **_):
         return Response(detail(self.skill(pk).versions.select_related("skill", "author").first()))
 
-    def delete(self, request, pk):
+    def delete(self, request, pk, **_):
         with transaction.atomic():
-            skill = get_object_or_404(scope_group(Skill.objects.select_for_update(), request.user), pk=pk)
-            delete_on_commit([v.file for v in skill.versions.all()])
+            skill = self.skill(pk, Skill.objects.select_for_update())
+            versions = list(skill.versions.defer("text"))
+            audit.record(request.user, "skill", group=self.group, before={skill.name: f"第 {versions[0].number} 版"},
+                         after={skill.name: "已删除"})
+            delete_on_commit([v.file for v in versions])
             skill.delete()
         return Response(status=204)
 
@@ -181,7 +200,7 @@ class SkillDetail(SkillView):
 class SkillVersions(SkillView):
     """A new version: the changed text, and other files only when a folder was chosen. Or an earlier one once more."""
 
-    def post(self, request, pk):
+    def post(self, request, pk, **_):
         skill = self.skill(pk)
         if "restore" in request.data:
             number = serializers.IntegerField().run_validation(request.data["restore"])
