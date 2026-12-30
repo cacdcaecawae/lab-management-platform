@@ -2031,6 +2031,19 @@ test('a page that puts a turn together from its changes always ends up with the 
   assert.equal(assemble(a, difference(b, c)), undefined)
 })
 
+test('a confirmed steer is visible on the next poll without a Codex notification', async () => {
+  const c = mock()
+  await c.refresh()
+  await c.send('steer')
+  assert.ok(c.view.ok)
+  const addition = { type: 'userMessage', content: [{ type: 'text', text: '补充' }] }
+  c.turns[0] = { ...c.turn, items: [...c.turn.items, addition] }
+  await c.refresh(true)
+  assert.ok(c.view.latest.items.some(i => i.role === 'user' && i.text === '补充'))
+  await c.refresh(true)
+  assert.deepEqual(c.views, ['full', 'full'])
+})
+
 test('a streaming answer costs its new words, an older page still gets whole turns, and Codex is not read for every word', async () => {
   const thread = { id: 'main', cwd, status: { type: 'active' } }
   const turn = { id: 'one', status: 'inProgress', items: [{ type: 'userMessage', content: [{ type: 'text', text: '问' }] },
