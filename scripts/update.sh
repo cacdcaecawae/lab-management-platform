@@ -78,6 +78,7 @@ main() {
   trap - EXIT INT TERM HUP
   if start_version; then
     echo "已更新到 $target。更新前的备份是快照 $snap"
+    remove_old_images || echo "旧版本的镜像没有全部删掉，不影响网站" >&2
     exit 0
   fi
 
@@ -104,6 +105,21 @@ start_version() {
   # web kept running while backend restarted: Nginx resolved backend's address at its start.
   dc up -d && dc restart web && healthy || return 1
   check_release_images "$APP_VERSION"
+}
+
+# Each release leaves about 1 GB of images. Keep this one and the one it replaced. Without -f Docker refuses to remove
+# an image that a container still uses.
+remove_old_images() {
+  local image images prefix name old=()
+  image=$(dc ps --format '{{.Image}}' backend) || return 1
+  images=$(docker images --format '{{.Repository}}:{{.Tag}}') || return 1
+  prefix=${image%/*}/
+  while read -r image; do
+    name=${image#"$prefix"}
+    [[ "$name" != "$image" && "$name" =~ ^(web:|backend:|backend:preview-)(v[0-9]+\.[0-9]+\.[0-9]+)$ ]] || continue
+    [[ ${BASH_REMATCH[2]} == "$current" || ${BASH_REMATCH[2]} == "$target" ]] || old+=("$image")
+  done <<< "$images"
+  [[ ${#old[@]} == 0 ]] || docker rmi "${old[@]}" >/dev/null
 }
 
 resume_before_start() {
